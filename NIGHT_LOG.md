@@ -110,3 +110,35 @@ Done:
 Still open:
 - No image downsampling yet; image-heavy PDFs may not shrink.
 - Sign is still sample-only.
+
+### Production build and handoff
+- `pnpm check` clean, 7 Rust tests pass, release built at 7.04 MiB.
+- Production PDF.js worker verified by launching the release with
+  `EF_OPEN_PDF=fixtures/sample-3-page.pdf`: real page 1, 3 real thumbnails, 27 KB,
+  Page 1 of 3, real Start recents.
+- Release is running (PID 55017) with the fixture open. Normal launches start at the
+  Start window; the env hook only exists for automated smoke tests.
+- Stale debug/release bundles were removed before the final build. Only the current
+  release bundle remains at:
+  apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app
+- Screenshots: nightly/release-document.png, nightly/release-start.png,
+  nightly/command-palette.png.
+
+## Morning test
+1. The app is open with sample-3-page.pdf. Page 1 should render; the left rail has
+   three real thumbnails. Navigate pages and use View → zoom.
+2. Press Cmd+K and try “export”, “page”, “theme”.
+3. Open a real PDF with Cmd+O or drag one onto the window. It should get its own window.
+4. Export a PDF copy and a PNG from the Export rail. Check the actual sizes in the toast.
+5. Compress a copy from the Compress rail. It reports the actual before/after size.
+6. Quit and reopen: the recent list should persist.
+
+## Known gaps
+- Real signing is not implemented; Sign is sample-only.
+- PDF.js is the renderer tonight; PDFium forms/annotations and Windows remain later.
+- No text layer/selection; text export is real via PDF.js extraction.
+- Combine, Split, Rotate are still stubs.
+- Canvas, Table, Text, Timeline, Archive and Generator are not implemented.
+- Windows build/CI, signing/notarization, and the release .dmg are not done.
+- Open/save dialogs and drag/drop are wired but not exercised by an automated UI driver;
+  the Rust copy/write/compress paths and production rendering were exercised.

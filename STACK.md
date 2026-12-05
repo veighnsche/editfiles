@@ -87,9 +87,9 @@ resources/
 - `apps/desktop` is scaffolded with Tauri v2, Svelte 5, Vite and TypeScript.
 - The first release app is built at `apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app`.
 - Shell: one 44px window shell. macOS keeps native traffic lights and the system menu bar; Windows/Linux use custom caption buttons. No in-app brand row, no command bar.
-- Current UI: Start window, one window per open PDF, history, compress, sign, export, undo/redo, File panel and theme toggle.
+- Current UI: Start window with SQLite recents, one window per open PDF, real PDF.js rendering, real export/compress-a-copy, command palette, PDF drag/drop and theme toggle. Sign remains sample-only.
 - Run: `pnpm tauri dev`; build: `pnpm tauri build --bundles app`.
-- Windows CI and the release `.dmg` are next. Windows/Linux shell layouts are configured but not yet human-tested.
+- Renderer note: PDF.js is bundled for tonight's real rendering; PDFium remains the committed engine for forms/annotations and Windows. Windows CI and the release `.dmg` are next.
 - Shell rules: `SHELL.md`.
 
 ## Build order

@@ -46,11 +46,11 @@ pnpm tauri build --debug --bundles app
 
 - Start screen with real SQLite recent files.
 - Native open dialog and drag/drop for PDFs; each PDF gets its own window.
-- Real PDF.js page rendering, thumbnails, page navigation and zoom.
+- Real PDF.js page rendering, thumbnails, page navigation and zoom (offline worker).
 - Real export of PDF copies, PNG/JPG pages and text, with real output sizes.
 - Real compress-a-copy with honest before/after sizes.
 - Sample PDF workspace with simulated sign/compress/export for design review.
-- Command palette with context actions.
+- Command palette with context actions, plus PDF drag/drop into any window.
 - Theme toggle, light and dark.
 - Signing real PDFs and the other workspaces (Canvas, Table, Text, Timeline, Archive, Generator) are placeholders.
 
