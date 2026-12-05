@@ -241,6 +241,7 @@ def main() -> None:
     try_run(FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-t", "5", "-i", str(base), "-c:v", "mpeg2video", "-q:v", "3", "-c:a", "mp2", "-b:a", "192k", "-ar", "44100", "-ac", "2", "-f", "mpeg", str(video / "sample.mpeg"))
     try_run(FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-t", "5", "-i", str(base), "-c:v", "libx265", "-preset", "ultrafast", "-crf", "30", "-tag:v", "hvc1", "-c:a", "aac", str(video / "sample-h265.mp4"))
     run(FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-t", "5", "-i", str(base), "-an", "-c:v", "copy", str(video / "noaudio.mp4"))
+    try_run(FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-display_rotation", "90", "-i", str(base), "-c", "copy", str(video / "rotated-90.mp4"))
     run(
         FFMPEG, "-y", "-hide_banner", "-loglevel", "error", "-t", "4", "-i", str(base),
         "-vf", "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280",

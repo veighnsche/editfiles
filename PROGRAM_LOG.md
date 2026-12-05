@@ -293,3 +293,43 @@ Limits:
 - Audio/Frame/GIF/Format panels operate on the whole file and say so. Trim is the
   range-aware tool.
 - Windows media preview remains unverified on a Windows host.
+
+
+## Media core edits: crop, resize, rotate, speed, compress, batch
+
+Implemented:
+- Applied working-copy editing. Crop/resize/rotate/speed/compress write a cached
+  H.264/AAC intermediate and leave the original untouched; undo/redo restores the
+  previous working version and the in/out range. Reset to original is undoable.
+- Working copies live under `app_cache/media-working/<session>/`, are removed when
+  the window closes, and stale sessions are pruned after 24 hours.
+- Crop uses a draggable preview overlay with rule-of-thirds, aspect presets and
+  numeric X/Y/W/H fields. Resize supports pixels/percent, keep proportions and an
+  allow-upscale guard. Rotate supports 90°/180°, left/right and flips.
+- Speed uses `setpts` plus an `atempo` chain, preserving pitch, and rescales the
+  timeline selection. Compress exposes Smaller/Balanced/Best, max height and audio
+  bitrate, and reports the real before/after bytes.
+- Display-rotation metadata is parsed and normalized; a rotated fixture verifies
+  upright display and no double rotation.
+- Batch applies Compress, Resize, Rotate, Speed or Convert to multiple originals
+  in a chosen folder. Names are collision-safe, progress is per-file overall,
+  cancel stops the running item, and per-file errors are reported.
+- Export/trim/exact-copy now use the current working file. Fast copy reports
+  keyframe drift; accurate mode reports actual duration and bytes.
+
+Verified:
+- Crop 1200×800 → 800×800 at the selected square.
+- Resize 50% → 600×400; rotate 90° → 400×600; speed 2× → 5.08s; compress
+  54 KB → 52 KB, all in one working-copy chain with 4 history entries.
+- Undo/redo across applied edits and in/out changes; reset to original; export
+  from a resized working copy produced a 600×400, 10s file.
+- Batch command compressed two mixed fixtures successfully; the dialog exposes
+  file list, operation tabs, output folder, progress and results.
+- Rotated-metadata source displayed correctly and rotated to 1200×800.
+- 47 Rust tests pass; `pnpm check` clean.
+
+Limits:
+- Working copies are re-encoded intermediates; repeated edits can compound
+  generation loss. Long media can use cache space until the window closes.
+- Windows media editing is still unverified on a Windows host.
+- Batch crop is intentionally omitted; framing is per-file.

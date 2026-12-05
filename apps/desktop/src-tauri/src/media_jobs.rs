@@ -93,7 +93,7 @@ impl JobHandle {
         self.control.attach(child)
     }
 
-    fn is_cancelled(&self) -> bool {
+    pub(crate) fn is_cancelled(&self) -> bool {
         self.control.is_cancelled()
     }
 
@@ -123,6 +123,12 @@ struct MediaProgressEvent {
     job: String,
     stage: String,
     percent: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    index: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
 }
 
 pub(crate) fn validate_job(job: &str) -> Result<(), String> {
@@ -137,11 +143,14 @@ pub(crate) fn validate_job(job: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn emit_progress(
+fn emit_progress_full(
     app: &AppHandle,
     job: &str,
     stage: &str,
     percent: Option<f64>,
+    index: Option<u32>,
+    total: Option<u32>,
+    label: Option<String>,
 ) {
     let _ = app.emit(
         "media-progress",
@@ -149,8 +158,31 @@ pub(crate) fn emit_progress(
             job: job.to_string(),
             stage: stage.to_string(),
             percent: percent.map(|value| value.clamp(0.0, 100.0)),
+            index,
+            total,
+            label,
         },
     );
+}
+
+pub(crate) fn emit_progress(
+    app: &AppHandle,
+    job: &str,
+    stage: &str,
+    percent: Option<f64>,
+) {
+    emit_progress_full(app, job, stage, percent, None, None, None);
+}
+
+pub(crate) fn emit_batch_progress(
+    app: &AppHandle,
+    job: &str,
+    percent: Option<f64>,
+    index: u32,
+    total: u32,
+    label: String,
+) {
+    emit_progress_full(app, job, "batch", percent, Some(index), Some(total), Some(label));
 }
 
 fn wait_for(handle: &JobHandle) -> Option<std::process::ExitStatus> {
@@ -184,10 +216,25 @@ pub(crate) fn run_progress_job(
     job: &str,
     stage: &str,
     duration: f64,
-    mut command: Command,
+    command: Command,
 ) -> Result<(), String> {
     let handle = JobHandle::start(app, job)?;
+    run_progress_with(&handle, duration, command, |percent| {
+        emit_progress(app, job, stage, Some(percent));
+    })
+}
 
+/// Run one ffmpeg child under an existing job. Batch jobs reuse one handle
+/// across files so a single cancel id stops the whole batch.
+pub(crate) fn run_progress_with<F>(
+    handle: &JobHandle,
+    duration: f64,
+    mut command: Command,
+    mut report: F,
+) -> Result<(), String>
+where
+    F: FnMut(f64),
+{
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = command
         .spawn()
@@ -206,7 +253,7 @@ pub(crate) fn run_progress_job(
     });
 
     handle.attach(child)?;
-    emit_progress(app, job, stage, Some(0.0));
+    report(0.0);
 
     let reader = BufReader::new(stdout);
     let mut last_emit = Instant::now();
@@ -219,20 +266,20 @@ pub(crate) fn run_progress_job(
             continue;
         };
         if percent - last_percent >= 0.5 || last_emit.elapsed() >= Duration::from_millis(100) {
-            emit_progress(app, job, stage, Some(percent));
+            report(percent);
             last_percent = percent;
             last_emit = Instant::now();
         }
     }
 
-    let status = wait_for(&handle);
+    let status = wait_for(handle);
     let error_text = stderr_handle.join().unwrap_or_default();
     if handle.is_cancelled() {
         return Err("Canceled.".into());
     }
     match status {
         Some(status) if status.success() => {
-            emit_progress(app, job, stage, Some(100.0));
+            report(100.0);
             Ok(())
         }
         _ => Err(engine_error(&error_text)),

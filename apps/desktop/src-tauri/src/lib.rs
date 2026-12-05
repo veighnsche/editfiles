@@ -4,6 +4,8 @@ mod files;
 mod generator;
 mod images;
 mod media;
+mod media_batch;
+mod media_edit;
 mod media_jobs;
 mod media_preview;
 mod office;
@@ -595,6 +597,9 @@ pub fn run() {
             media_preview::media_filmstrip,
             media_preview::media_proxy,
             media_preview::clean_media_cache,
+            media_edit::media_apply_edit,
+            media_edit::clear_media_session,
+            media_batch::batch_media,
             list_archive,
             extract_archive,
             create_zip,
@@ -637,6 +642,8 @@ pub fn run() {
                 db: Mutex::new(connection),
             });
             app.manage(media_jobs::MediaJobs::default());
+            let prune_handle = app.handle().clone();
+            std::thread::spawn(move || media_edit::prune_working_cache(&prune_handle));
 
             if std::env::args().any(|argument| argument == "--generator") {
                 let _ = open_generator(app.handle().clone());
@@ -733,6 +740,117 @@ pub fn run() {
                     "debug-proxy".into(),
                 ));
                 eprintln!("EF_MEDIA_PROXY: {:?}", proxy);
+                let edit_session = "debug-media-session";
+                let crop = tauri::async_runtime::block_on(media_edit::media_apply_edit(
+                    handle.clone(),
+                    "debug-edit-crop".into(),
+                    edit_session.into(),
+                    source.clone(),
+                    media_edit::MediaEdit::Crop {
+                        x: 100,
+                        y: 100,
+                        width: 600,
+                        height: 400,
+                    },
+                ));
+                eprintln!(
+                    "EF_MEDIA_CROP: {:?}",
+                    crop.as_ref().map(|item| (item.info.width, item.info.height, item.bytes))
+                );
+                if let Ok(crop) = &crop {
+                    let resize = tauri::async_runtime::block_on(media_edit::media_apply_edit(
+                        handle.clone(),
+                        "debug-edit-resize".into(),
+                        edit_session.into(),
+                        crop.path.clone(),
+                        media_edit::MediaEdit::Resize {
+                            width: None,
+                            height: None,
+                            percent: Some(50.0),
+                            preserve_aspect: true,
+                            allow_upscale: false,
+                        },
+                    ));
+                    eprintln!(
+                        "EF_MEDIA_RESIZE: {:?}",
+                        resize.as_ref().map(|item| (item.info.width, item.info.height))
+                    );
+                    if let Ok(resize) = &resize {
+                        let rotate = tauri::async_runtime::block_on(media_edit::media_apply_edit(
+                            handle.clone(),
+                            "debug-edit-rotate".into(),
+                            edit_session.into(),
+                            resize.path.clone(),
+                            media_edit::MediaEdit::Rotate {
+                                quarter_turns: 1,
+                                flip_horizontal: false,
+                                flip_vertical: false,
+                            },
+                        ));
+                        eprintln!(
+                            "EF_MEDIA_ROTATE: {:?}",
+                            rotate.as_ref().map(|item| (item.info.width, item.info.height))
+                        );
+                        if let Ok(rotate) = &rotate {
+                            let speed = tauri::async_runtime::block_on(media_edit::media_apply_edit(
+                                handle.clone(),
+                                "debug-edit-speed".into(),
+                                edit_session.into(),
+                                rotate.path.clone(),
+                                media_edit::MediaEdit::Speed { factor: 2.0 },
+                            ));
+                            eprintln!(
+                                "EF_MEDIA_SPEED: {:?}",
+                                speed.as_ref().map(|item| item.info.duration)
+                            );
+                        }
+                    }
+                }
+                let compress = tauri::async_runtime::block_on(media_edit::media_apply_edit(
+                    handle.clone(),
+                    "debug-edit-compress".into(),
+                    edit_session.into(),
+                    source.clone(),
+                    media_edit::MediaEdit::Compress {
+                        quality: "balanced".into(),
+                        max_height: Some(720),
+                        audio_bitrate: Some(128),
+                    },
+                ));
+                eprintln!(
+                    "EF_MEDIA_COMPRESS: {:?}",
+                    compress.as_ref().map(|item| (item.bytes, item.info.width, item.info.height))
+                );
+                let batch_output = output.join("batch");
+                let batch = tauri::async_runtime::block_on(media_batch::batch_media(
+                    handle.clone(),
+                    "debug-batch".into(),
+                    media_batch::BatchRequest {
+                        sources: vec![
+                            source.clone(),
+                            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                                .join("../../../fixtures/sample.wav")
+                                .to_string_lossy()
+                                .to_string(),
+                        ],
+                        destination: batch_output.to_string_lossy().to_string(),
+                        operation: media_batch::BatchOperation::Compress {
+                            quality: "balanced".into(),
+                            max_height: Some(480),
+                            audio_bitrate: Some(96),
+                        },
+                    },
+                ));
+                eprintln!(
+                    "EF_MEDIA_BATCH: {:?}",
+                    batch.as_ref().map(|result| {
+                        (
+                            result.items.len(),
+                            result.canceled,
+                            result.items.iter().filter(|item| item.error.is_none()).count(),
+                        )
+                    })
+                );
                 let gif = media::convert_media(
                     handle.clone(),
                     source.clone(),

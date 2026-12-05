@@ -1,17 +1,24 @@
 <script lang="ts">
   import {
+    clamp,
     formatBytes,
     formatTimecode,
     parseTimecode,
+    type CropRect,
     type HistoryEntry,
+    type MediaEdit,
     type MediaInfo,
     type MediaTool,
+    type TrimQuality,
     type TrimResult,
     type TrimSettings,
   } from "./media";
 
   export let info: MediaInfo | null = null;
   export let activeTool: MediaTool = "trim";
+  export let cropRect: CropRect = { x: 0, y: 0, width: 1, height: 1 };
+  export let cropAspect: number | null = null;
+  export let lastCompress: { before: number; after: number } | null = null;
   export let playhead = 0;
   export let inPoint = 0;
   export let outPoint = 0;
@@ -27,6 +34,9 @@
 
   export let onSettings: (patch: Partial<TrimSettings>) => void = () => {};
   export let onRange: (which: "in" | "out", value: number, commit: boolean) => void = () => {};
+  export let onEdit: (edit: MediaEdit) => void = () => {};
+  export let onCropRect: (rect: CropRect) => void = () => {};
+  export let onCropAspect: (aspect: number | null) => void = () => {};
   export let onExport: () => void = () => {};
   export let onFrame: () => void = () => {};
   export let onGif: () => void = () => {};
@@ -45,25 +55,82 @@
   let outText = formatTimecode(outPoint);
   let audioFormat = "m4a";
   let convertFormat = "mp4";
+  let cropX = 0;
+  let cropY = 0;
+  let cropW = 1;
+  let cropH = 1;
+  let cropEditing = false;
+  let resizeMode: "pixels" | "percent" = "pixels";
+  let resizeWidth = 0;
+  let resizeHeight = 0;
+  let resizePercent = 100;
+  let resizePreserve = true;
+  let resizeAllowUpscale = false;
+  let rotateQuarterTurns = 1;
+  let rotateFlipH = false;
+  let rotateFlipV = false;
+  let speedFactor = 2;
+  let compressQuality: TrimQuality = "balanced";
+  let compressMaxHeight: "source" | "1080" | "720" | "480" = "source";
+  let compressAudioBitrate = 160;
+  let lastSizeKey = "";
 
   $: if (!editingIn) inText = formatTimecode(inPoint);
   $: if (!editingOut) outText = formatTimecode(outPoint);
   $: if (info) {
     convertFormat = info.video ? "mp4" : "mp3";
     audioFormat = info.video ? "m4a" : "mp3";
+    const sizeKey = `${info.width}x${info.height}`;
+    if (sizeKey !== lastSizeKey) {
+      lastSizeKey = sizeKey;
+      resizeWidth = info.width;
+      resizeHeight = info.height;
+      cropW = info.width;
+      cropH = info.height;
+    }
+  }
+  $: if (info && !cropEditing) {
+    cropX = Math.round(cropRect.x * info.width);
+    cropY = Math.round(cropRect.y * info.height);
+    cropW = Math.round(cropRect.width * info.width);
+    cropH = Math.round(cropRect.height * info.height);
   }
   $: selectionDuration = Math.max(0, outPoint - inPoint);
   $: fastCopy = settings.mode === "copy";
   $: title =
     activeTool === "trim"
       ? "Trim"
-      : activeTool === "audio"
-        ? "Extract audio"
-        : activeTool === "frame"
-          ? "Extract frame"
-          : activeTool === "gif"
-            ? "Make a GIF"
-            : "Convert";
+      : activeTool === "crop"
+        ? "Crop"
+        : activeTool === "resize"
+          ? "Resize"
+          : activeTool === "rotate"
+            ? "Rotate"
+            : activeTool === "speed"
+              ? "Speed"
+              : activeTool === "compress"
+                ? "Compress"
+                : activeTool === "audio"
+                  ? "Extract audio"
+                  : activeTool === "frame"
+                    ? "Extract frame"
+                    : activeTool === "gif"
+                      ? "Make a GIF"
+                      : "Convert";
+  $: cropIsFull =
+    cropRect.x <= 0.001 &&
+    cropRect.y <= 0.001 &&
+    cropRect.width >= 0.999 &&
+    cropRect.height >= 0.999;
+  $: speedDuration = speedFactor > 0 ? duration / speedFactor : duration;
+  $: rotateWidth =
+    info && (rotateQuarterTurns === 1 || rotateQuarterTurns === 3)
+      ? info.height
+      : info?.width ?? 0;
+  $: rotateHeight =
+    info && (rotateQuarterTurns === 1 || rotateQuarterTurns === 3)
+      ? info.width
+      : info?.height ?? 0;
 
   function commitIn() {
     const parsed = parseTimecode(inText);
@@ -83,6 +150,111 @@
       return;
     }
     onRange("out", parsed, true);
+  }
+
+  function even(value: number): number {
+    const rounded = Math.max(2, Math.round(value));
+    return rounded - (rounded % 2);
+  }
+
+  function evenPosition(value: number): number {
+    const rounded = Math.max(0, Math.round(value));
+    return rounded - (rounded % 2);
+  }
+
+  function applyCropFields() {
+    if (!info) return;
+    const x = Math.max(0, Math.min(info.width - 2, evenPosition(cropX)));
+    const y = Math.max(0, Math.min(info.height - 2, evenPosition(cropY)));
+    const width = Math.max(2, Math.min(info.width - x, even(cropW)));
+    const height = Math.max(2, Math.min(info.height - y, even(cropH)));
+    cropEditing = false;
+    onCropRect({
+      x: x / info.width,
+      y: y / info.height,
+      width: width / info.width,
+      height: height / info.height,
+    });
+  }
+
+  function chooseCropAspect(aspect: number | null) {
+    onCropAspect(aspect);
+    if (!info || !aspect) return;
+    const frameAspect = info.width / info.height;
+    let targetWidth = info.width;
+    let targetHeight = even(info.width / aspect);
+    if (aspect >= frameAspect) {
+      targetHeight = info.height;
+      targetWidth = even(info.height * aspect);
+    }
+    if (targetWidth > info.width) {
+      targetWidth = info.width;
+      targetHeight = even(targetWidth / aspect);
+    }
+    if (targetHeight > info.height) {
+      targetHeight = info.height;
+      targetWidth = even(targetHeight * aspect);
+    }
+    const x = evenPosition((info.width - targetWidth) / 2);
+    const y = evenPosition((info.height - targetHeight) / 2);
+    onCropRect({
+      x: x / info.width,
+      y: y / info.height,
+      width: targetWidth / info.width,
+      height: targetHeight / info.height,
+    });
+  }
+
+  function applyCrop() {
+    if (!info) return;
+    let left = Math.round(cropRect.x * info.width);
+    let top = Math.round(cropRect.y * info.height);
+    let right = Math.round((cropRect.x + cropRect.width) * info.width);
+    let bottom = Math.round((cropRect.y + cropRect.height) * info.height);
+    if (left <= 3) left = 0;
+    if (top <= 3) top = 0;
+    if (info.width - right <= 3) right = info.width;
+    if (info.height - bottom <= 3) bottom = info.height;
+    const x = Math.max(0, Math.min(info.width - 2, evenPosition(left)));
+    const y = Math.max(0, Math.min(info.height - 2, evenPosition(top)));
+    const width = Math.max(2, Math.min(info.width - x, even(right - x)));
+    const height = Math.max(2, Math.min(info.height - y, even(bottom - y)));
+    onEdit({ kind: "crop", x, y, width, height });
+  }
+
+  function applyResize() {
+    onEdit({
+      kind: "resize",
+      width: resizeMode === "pixels" ? resizeWidth : null,
+      height: resizeMode === "pixels" ? resizeHeight : null,
+      percent: resizeMode === "percent" ? resizePercent : null,
+      preserveAspect: resizePreserve,
+      allowUpscale: resizeAllowUpscale,
+    });
+  }
+
+  function applyRotate() {
+    if (rotateQuarterTurns === 0 && !rotateFlipH && !rotateFlipV) return;
+    onEdit({
+      kind: "rotate",
+      quarterTurns: rotateQuarterTurns,
+      flipHorizontal: rotateFlipH,
+      flipVertical: rotateFlipV,
+    });
+  }
+
+  function applySpeed() {
+    onEdit({ kind: "speed", factor: speedFactor });
+  }
+
+  function applyCompress() {
+    onEdit({
+      kind: "compress",
+      quality: compressQuality,
+      maxHeight:
+        compressMaxHeight === "source" ? null : Number(compressMaxHeight),
+      audioBitrate: compressAudioBitrate,
+    });
   }
 
   function selectMode(mode: "copy" | "accurate") {
@@ -254,6 +426,124 @@
         {/if}
       </section>
 
+    {:else if activeTool === "crop"}
+      <section class="section">
+        <h3>Frame</h3>
+        <p class="hint">Drag the crop box on the preview, or enter pixels. The frame is the current working copy.</p>
+        <div class="two">
+          <label class="field"><span>X</span><input type="number" min="0" step="2" bind:value={cropX} onfocus={() => (cropEditing = true)} oninput={() => (cropEditing = true)} onchange={applyCropFields} onblur={applyCropFields} /></label>
+          <label class="field"><span>Y</span><input type="number" min="0" step="2" bind:value={cropY} onfocus={() => (cropEditing = true)} oninput={() => (cropEditing = true)} onchange={applyCropFields} onblur={applyCropFields} /></label>
+        </div>
+        <div class="two">
+          <label class="field"><span>Width</span><input type="number" min="2" step="2" bind:value={cropW} onfocus={() => (cropEditing = true)} oninput={() => (cropEditing = true)} onchange={applyCropFields} onblur={applyCropFields} /></label>
+          <label class="field"><span>Height</span><input type="number" min="2" step="2" bind:value={cropH} onfocus={() => (cropEditing = true)} oninput={() => (cropEditing = true)} onchange={applyCropFields} onblur={applyCropFields} /></label>
+        </div>
+        <div class="aspects">
+          <button type="button" class:active={cropAspect === null} onclick={() => chooseCropAspect(null)}>Free</button>
+          <button type="button" class:active={cropAspect === info.width / info.height} onclick={() => chooseCropAspect(info.width / info.height)}>Original</button>
+          <button type="button" class:active={cropAspect === 16 / 9} onclick={() => chooseCropAspect(16 / 9)}>16:9</button>
+          <button type="button" class:active={cropAspect === 9 / 16} onclick={() => chooseCropAspect(9 / 16)}>9:16</button>
+          <button type="button" class:active={cropAspect === 1} onclick={() => chooseCropAspect(1)}>1:1</button>
+          <button type="button" class:active={cropAspect === 4 / 3} onclick={() => chooseCropAspect(4 / 3)}>4:3</button>
+        </div>
+        <div class="summary"><span>Frame</span><b>{info.width} × {info.height}</b></div>
+        <p class="hint">The crop is saved as a cached working copy. The original is untouched.</p>
+      </section>
+
+    {:else if activeTool === "resize"}
+      <section class="section">
+        <h3>Size</h3>
+        <div class="segwide">
+          <button type="button" class:active={resizeMode === "pixels"} onclick={() => (resizeMode = "pixels")}>Pixels</button>
+          <button type="button" class:active={resizeMode === "percent"} onclick={() => (resizeMode = "percent")}>Percent</button>
+        </div>
+        {#if resizeMode === "pixels"}
+          <div class="two">
+            <label class="field"><span>Width</span><input type="number" min="2" step="2" bind:value={resizeWidth} /></label>
+            <label class="field"><span>Height</span><input type="number" min="2" step="2" bind:value={resizeHeight} /></label>
+          </div>
+        {:else}
+          <label class="field"><span>Scale (%)</span><input type="number" min="1" max="1000" bind:value={resizePercent} /></label>
+        {/if}
+        <label class="checkline"><input type="checkbox" bind:checked={resizePreserve} />Keep proportions</label>
+        <label class="checkline"><input type="checkbox" bind:checked={resizeAllowUpscale} />Allow upscaling</label>
+        <div class="summary"><span>Current</span><b>{info.width} × {info.height}</b></div>
+        <p class="hint">Resizing re-encodes the video. The original is untouched.</p>
+      </section>
+
+    {:else if activeTool === "rotate"}
+      <section class="section">
+        <h3>Rotation</h3>
+        <label class="field"><span>Turn</span>
+          <select bind:value={rotateQuarterTurns}>
+            <option value={1}>90° right</option>
+            <option value={3}>90° left</option>
+            <option value={2}>180°</option>
+            <option value={0}>No quarter turn</option>
+          </select>
+        </label>
+        <label class="checkline"><input type="checkbox" bind:checked={rotateFlipH} />Flip horizontally</label>
+        <label class="checkline"><input type="checkbox" bind:checked={rotateFlipV} />Flip vertically</label>
+        <div class="summary"><span>Current frame</span><b>{info.width} × {info.height}</b></div>
+        <div class="summary"><span>After applying</span><b>{rotateWidth} × {rotateHeight}</b></div>
+        <p class="hint">Rotation is physical; old rotation metadata is removed from the working copy.</p>
+      </section>
+
+    {:else if activeTool === "speed"}
+      <section class="section">
+        <h3>Playback speed</h3>
+        <label class="field"><span>Speed</span>
+          <select bind:value={speedFactor}>
+            <option value={0.25}>0.25×</option>
+            <option value={0.5}>0.5×</option>
+            <option value={1}>1×</option>
+            <option value={1.5}>1.5×</option>
+            <option value={2}>2×</option>
+            <option value={4}>4×</option>
+          </select>
+        </label>
+        <div class="summary"><span>Current duration</span><b>{formatTimecode(duration)}</b></div>
+        <div class="summary"><span>After applying</span><b>{formatTimecode(speedDuration)}</b></div>
+        <p class="hint">Audio pitch is preserved. The in/out selection scales with the new duration.</p>
+      </section>
+
+    {:else if activeTool === "compress"}
+      <section class="section">
+        <h3>Compression</h3>
+        <label class="field"><span>Quality</span>
+          <select bind:value={compressQuality}>
+            <option value="smaller">Smaller file</option>
+            <option value="balanced">Balanced</option>
+            <option value="best">Best quality</option>
+          </select>
+        </label>
+        <div class="two">
+          <label class="field"><span>Max height</span>
+            <select bind:value={compressMaxHeight}>
+              <option value="source">Keep original</option>
+              <option value="1080">1080p box</option>
+              <option value="720">720p box</option>
+              <option value="480">480p box</option>
+            </select>
+          </label>
+          <label class="field"><span>Audio</span>
+            <select bind:value={compressAudioBitrate}>
+              <option value={128}>128 kbps</option>
+              <option value={160}>160 kbps</option>
+              <option value={192}>192 kbps</option>
+            </select>
+          </label>
+        </div>
+        <div class="summary"><span>Current size</span><b>{formatBytes(info.bytes)}</b></div>
+        {#if lastCompress}
+          <div class="summary">
+            <span>Last compression</span>
+            <b>{formatBytes(lastCompress.before)} → {formatBytes(lastCompress.after)}</b>
+          </div>
+        {/if}
+        <p class="hint">The result is measured from the real file. If it is larger, the working copy still updates and can be undone.</p>
+      </section>
+
     {:else if activeTool === "audio"}
       <section class="section">
         <h3>Extract audio</h3>
@@ -300,7 +590,11 @@
       </section>
     {/if}
 
-    <p class="note">A new file is written where you choose. {info?.format ? `The original ${info.format} file` : "The original file"} stays untouched.</p>
+    {#if ["crop", "resize", "rotate", "speed", "compress"].includes(activeTool)}
+      <p class="note">Changes are stored as a cached working copy. The original file stays untouched.</p>
+    {:else}
+      <p class="note">A new file is written where you choose. The original file stays untouched.</p>
+    {/if}
 
     <div class="history">
       <div class="history-head">
@@ -327,7 +621,7 @@
     {#if busy}
       <div class="job" role="status" aria-live="polite">
         <div class="job-line">
-          <span>{activeTool === "trim" ? "Writing the copy…" : "Working…"}</span>
+          <span>{activeTool === "trim" ? "Writing the copy…" : "Applying…"}</span>
           <b>{progress === null ? "" : `${Math.round(progress)}%`}</b>
           <button type="button" class="cancel-job" onclick={onCancel}>Cancel</button>
         </div>
@@ -344,6 +638,34 @@
       <button class="secondary" type="button" onclick={onFrame} disabled={busy || !info?.video}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-frame" /></svg>
         Save a frame instead
+      </button>
+    {:else if activeTool === "crop"}
+      <button class="primary" type="button" onclick={applyCrop} disabled={busy || !info?.video || cropIsFull}>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-crop" /></svg>
+        Apply crop to working copy
+      </button>
+      <button class="secondary" type="button" onclick={() => { onCropAspect(null); onCropRect({ x: 0, y: 0, width: 1, height: 1 }); }} disabled={busy || cropIsFull}>
+        Reset crop
+      </button>
+    {:else if activeTool === "resize"}
+      <button class="primary" type="button" onclick={applyResize} disabled={busy || !info?.video}>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-resize" /></svg>
+        Apply resize
+      </button>
+    {:else if activeTool === "rotate"}
+      <button class="primary" type="button" onclick={applyRotate} disabled={busy || !info?.video || (rotateQuarterTurns === 0 && !rotateFlipH && !rotateFlipV)}>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate" /></svg>
+        Apply rotation
+      </button>
+    {:else if activeTool === "speed"}
+      <button class="primary" type="button" onclick={applySpeed} disabled={busy}>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-speed" /></svg>
+        Apply speed
+      </button>
+    {:else if activeTool === "compress"}
+      <button class="primary" type="button" onclick={applyCompress} disabled={busy}>
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-compress" /></svg>
+        Compress working copy
       </button>
     {:else if activeTool === "audio"}
       <button class="primary" type="button" onclick={() => onExtractAudio(audioFormat)} disabled={busy || !info?.audio}>
@@ -471,6 +793,20 @@
   .field input:focus,
   .field select:focus { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .aspects { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 10px; }
+  .aspects button {
+    height: 26px;
+    padding: 0 7px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-2xs);
+    cursor: pointer;
+  }
+  .aspects button:hover { background: var(--bg-subtle); color: var(--text-primary); }
+  .aspects button.active { border-color: var(--action-primary); background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; }
   .summary {
     display: flex;
     align-items: baseline;

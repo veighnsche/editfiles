@@ -1,6 +1,8 @@
 export type MediaInfo = {
   duration: number;
   start: number;
+  bytes: number;
+  rotation: number;
   format: string;
   container: string;
   detail: string;
@@ -31,9 +33,112 @@ export type MediaProgress = {
   job: string;
   stage: string;
   percent: number | null;
+  index?: number;
+  total?: number;
+  label?: string;
 };
 
-export type MediaTool = "trim" | "audio" | "frame" | "gif" | "format";
+export type MediaTool =
+  | "trim"
+  | "crop"
+  | "resize"
+  | "rotate"
+  | "speed"
+  | "compress"
+  | "audio"
+  | "frame"
+  | "gif"
+  | "format";
+
+export type CropRect = { x: number; y: number; width: number; height: number };
+
+export type MediaEdit =
+  | { kind: "crop"; x: number; y: number; width: number; height: number }
+  | {
+      kind: "resize";
+      width: number | null;
+      height: number | null;
+      percent: number | null;
+      preserveAspect: boolean;
+      allowUpscale: boolean;
+    }
+  | {
+      kind: "rotate";
+      quarterTurns: number;
+      flipHorizontal: boolean;
+      flipVertical: boolean;
+    }
+  | { kind: "speed"; factor: number }
+  | {
+      kind: "compress";
+      quality: TrimQuality;
+      maxHeight: number | null;
+      audioBitrate: number | null;
+    };
+
+export type MediaEditResult = {
+  path: string;
+  bytes: number;
+  info: MediaInfo;
+  audioCopied: boolean;
+};
+
+export type BatchOperation =
+  | {
+      kind: "compress";
+      quality: TrimQuality;
+      maxHeight: number | null;
+      audioBitrate: number | null;
+    }
+  | {
+      kind: "resize";
+      width: number | null;
+      height: number | null;
+      percent: number | null;
+      preserveAspect: boolean;
+      allowUpscale: boolean;
+    }
+  | {
+      kind: "rotate";
+      quarterTurns: number;
+      flipHorizontal: boolean;
+      flipVertical: boolean;
+    }
+  | { kind: "speed"; factor: number }
+  | { kind: "convert"; format: string };
+
+export type BatchItemResult = {
+  source: string;
+  destination: string | null;
+  bytes: number;
+  width: number;
+  height: number;
+  duration: number;
+  error: string | null;
+};
+
+export type BatchResult = {
+  items: BatchItemResult[];
+  canceled: boolean;
+};
+
+export type SessionVersion = {
+  path: string;
+  info: MediaInfo;
+  bytes: number;
+  label: string;
+  peaks: Peak[] | null;
+  filmstripUrl: string;
+  filmstripFrames: number;
+  proxyPath: string | null;
+  previewKind: "direct" | "proxy";
+};
+
+export type SessionSnapshot = {
+  versionIndex: number;
+  inPoint: number;
+  outPoint: number;
+};
 export type TrimMode = "copy" | "accurate";
 export type TrimFormat = "source" | "mp4" | "mov" | "webm" | "m4a" | "mp3" | "wav";
 export type TrimQuality = "better" | "balanced" | "smaller";

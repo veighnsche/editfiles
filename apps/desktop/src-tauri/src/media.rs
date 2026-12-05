@@ -10,6 +10,8 @@ use tauri::{AppHandle, Manager};
 pub struct MediaInfo {
     pub duration: f64,
     pub start: f64,
+    pub bytes: u64,
+    pub rotation: i32,
     pub format: String,
     pub container: String,
     pub detail: String,
@@ -303,6 +305,7 @@ fn parse_audio_channels(line: &str) -> u32 {
 fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
     let mut duration = 0.0;
     let mut start = 0.0;
+    let mut rotation = 0_i32;
     let mut demuxer = String::new();
     let mut audio = false;
     let mut video = false;
@@ -317,6 +320,14 @@ fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
 
     for line in text.lines() {
         let line = line.trim();
+        if let Some(index) = line.find("rotation of ") {
+            let rest = &line[index + "rotation of ".len()..];
+            if let Some(value) = rest.split_whitespace().next() {
+                if let Ok(angle) = value.parse::<f64>() {
+                    rotation = (angle.round() as i32).rem_euclid(360);
+                }
+            }
+        }
         if let Some(rest) = line.strip_prefix("Input #0,") {
             if let Some(name) = rest.trim().split(',').next() {
                 let name = name.trim();
@@ -390,10 +401,15 @@ fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
     } else {
         0
     };
+    if rotation % 180 == 90 {
+        std::mem::swap(&mut width, &mut height);
+    }
 
     Ok(MediaInfo {
         duration,
         start,
+        bytes: 0,
+        rotation,
         format: container.clone(),
         container,
         detail: details.join(" · "),
@@ -414,7 +430,11 @@ pub(crate) fn media_info(app: &AppHandle, path: &Path) -> Result<MediaInfo, Stri
     let canonical = canonical_file(path)?;
     let extension = extension(&canonical);
     let text = probe_text(app, &canonical)?;
-    parse_media_info(&text, &extension)
+    let mut info = parse_media_info(&text, &extension)?;
+    info.bytes = std::fs::metadata(&canonical)
+        .map(|metadata| metadata.len())
+        .unwrap_or(0);
+    Ok(info)
 }
 
 #[tauri::command]
@@ -855,6 +875,8 @@ mod tests {
         let info = parse_media_info(output, "mp4").expect("mp4");
         assert_eq!(info.format, "MP4");
         assert_eq!(info.container, "MP4");
+        assert_eq!(info.rotation, 0);
+        assert_eq!(info.bytes, 0);
         assert!((info.duration - 10.0).abs() < 0.01);
         assert!((info.start - 0.0).abs() < 0.01);
         assert_eq!(info.width, 1200);
@@ -911,6 +933,20 @@ mod tests {
         assert!((info.start - 0.529089).abs() < 0.0001);
         assert_eq!(info.fps, 25.0);
         assert_eq!(info.video_codec, "mpeg2video");
+    }
+
+    #[test]
+    fn reads_display_rotation_and_swaps_dimensions() {
+        let output = r#"Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'rotated.mp4':
+  Duration: 00:00:01.00, start: 0.000000, bitrate: 186 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High), yuv420p, 1200x800, 25 fps, 25 tbr, 12800 tbn (default)
+    displaymatrix: rotation of 90.00 degrees
+  Stream #0:1[0x2](und): Audio: aac (LC), 22050 Hz, mono, fltp
+"#;
+        let info = parse_media_info(output, "mp4").expect("rotated");
+        assert_eq!(info.rotation, 90);
+        assert_eq!(info.width, 800);
+        assert_eq!(info.height, 1200);
     }
 
     #[test]

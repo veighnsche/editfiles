@@ -3,6 +3,8 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import MediaTimeline from "./MediaTimeline.svelte";
   import MediaInspector from "./MediaInspector.svelte";
+  import MediaCropOverlay from "./MediaCropOverlay.svelte";
+  import MediaBatchDialog from "./MediaBatchDialog.svelte";
   import Waveform from "./Waveform.svelte";
   import {
     canPlayDirect,
@@ -14,14 +16,20 @@
     formatTimecode,
     frameDuration,
     snapToFrame,
+    type CropRect,
     type HistoryEntry,
     type MediaArtifact,
+    type MediaEdit,
+    type MediaEditResult,
     type MediaInfo,
     type MediaPeaks,
     type MediaProgress,
     type MediaStatus,
     type MediaTool,
     type Peak,
+    type SessionSnapshot,
+    type SessionVersion,
+    type TrimQuality,
     type TrimRequest,
     type TrimResult,
     type TrimSettings,
@@ -40,8 +48,45 @@
   export let onStatus: (status: MediaStatus) => void = () => {};
   export let onHistoryState: (state: { canUndo: boolean; canRedo: boolean }) => void = () => {};
 
-  type RangeSnapshot = { inPoint: number; outPoint: number };
-  type JobStage = "proxy" | "waveform" | "filmstrip" | "trim";
+  type JobStage = "proxy" | "waveform" | "filmstrip" | "trim" | "edit";
+
+  function createSessionId(): string {
+    const random = globalThis.crypto?.randomUUID?.();
+    return (
+      random ??
+      `session-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+    );
+  }
+
+  function computeFrameSize(
+    media: MediaInfo | null,
+    availableWidth: number,
+    availableHeight: number,
+    scale: "fit" | "actual",
+  ): { width: number; height: number } {
+    if (!media?.video || media.width <= 0 || media.height <= 0) {
+      return { width: 0, height: 0 };
+    }
+    if (scale === "actual") {
+      return { width: media.width, height: media.height };
+    }
+    if (availableWidth < 1 || availableHeight < 1) {
+      return { width: 0, height: 0 };
+    }
+    const factor = Math.min(
+      availableWidth / media.width,
+      availableHeight / media.height,
+    );
+    return {
+      width: Math.max(1, Math.floor(media.width * factor)),
+      height: Math.max(1, Math.floor(media.height * factor)),
+    };
+  }
+
+  let versions: SessionVersion[] = [];
+  let versionIndex = 0;
+  let currentVersion: SessionVersion | null = null;
+  let session = createSessionId();
 
   let info: MediaInfo | null = null;
   let infoError = "";
@@ -81,6 +126,27 @@
 
   let activeTool: MediaTool = "trim";
   let inspectorOpen = true;
+  let batchOpen = false;
+  let cropRect: CropRect = { x: 0, y: 0, width: 1, height: 1 };
+  let cropAspect: number | null = null;
+  let resizeMode: "pixels" | "percent" = "pixels";
+  let resizeWidth = 0;
+  let resizeHeight = 0;
+  let resizePercent = 100;
+  let resizePreserve = true;
+  let resizeAllowUpscale = false;
+  let rotateQuarterTurns = 1;
+  let rotateFlipH = false;
+  let rotateFlipV = false;
+  let speedFactor = 2;
+  let compressQuality: TrimQuality = "balanced";
+  let compressMaxHeight: "source" | "1080" | "720" | "480" = "source";
+  let compressAudioBitrate = 160;
+  let editBusy = false;
+  let editProgress: number | null = null;
+  let editError = "";
+  let editJob = "";
+  let lastCompress: { before: number; after: number } | null = null;
   let settings: TrimSettings = {
     mode: "accurate",
     format: "mp4",
@@ -98,33 +164,63 @@
   let actionError = "";
 
   let history: HistoryEntry[] = [];
-  let undoStack: RangeSnapshot[] = [];
-  let redoStack: RangeSnapshot[] = [];
-  let rangeDragStart: RangeSnapshot | null = null;
+  let undoStack: SessionSnapshot[] = [];
+  let redoStack: SessionSnapshot[] = [];
+  let rangeDragStart: SessionSnapshot | null = null;
   let historyId = 1;
 
   let jobProgress: Record<string, number | null> = {};
   let activeJobs: Record<string, JobStage> = {};
   let mediaEl: HTMLMediaElement | undefined;
   let previewEl: HTMLDivElement | undefined;
+  let stageInner: HTMLDivElement | undefined;
+  let stageObserver: ResizeObserver | undefined;
+  let stageInnerWidth = 0;
+  let stageInnerHeight = 0;
   let unlisten: (() => void) | undefined;
   let rafId = 0;
 
   $: sourceExtension = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
+  $: currentVersion = versions[versionIndex] ?? null;
+  $: info = currentVersion?.info ?? null;
+  $: workingPath = currentVersion?.path ?? doc.path;
+  $: workingExtension = (workingPath.split(".").pop() || sourceExtension).toLowerCase();
+  $: currentBytes = currentVersion?.bytes ?? info?.bytes ?? 0;
   $: isVideo = info?.video ?? false;
   $: isAudio = info?.audio ?? false;
   $: minimumRange = Math.max(frameDuration(info?.fps ?? 0), 0.01);
   $: proxyProgress = proxyJob ? jobProgress[proxyJob] ?? null : null;
+  $: editProgressDisplay = editJob ? jobProgress[editJob] ?? null : null;
   $: if (mediaEl) mediaEl.muted = muted;
   $: onHistoryState({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
   $: onStatus({
-    size: doc.size,
+    size: formatBytes(currentBytes),
     duration: formatTimecode(duration),
     selection: formatTimecode(Math.max(0, outPoint - inPoint)),
     zoom: Math.round(zoom * 100),
-    saved: "Original untouched",
-    mode: previewKind === "proxy" ? "Proxy preview" : "Original preview",
+    saved:
+      versionIndex > 0
+        ? `Working copy · ${versionIndex} edit${versionIndex === 1 ? "" : "s"}`
+        : "Original untouched",
+    mode:
+      versionIndex > 0
+        ? "Working copy"
+        : previewKind === "proxy"
+          ? "Proxy preview"
+          : "Original preview",
   });
+
+  $: if (stageInner && !stageObserver) {
+    stageObserver = new ResizeObserver((entries) => {
+      stageInnerWidth = entries[0]?.contentRect.width ?? stageInner?.clientWidth ?? 0;
+      stageInnerHeight = entries[0]?.contentRect.height ?? stageInner?.clientHeight ?? 0;
+    });
+    stageObserver.observe(stageInner);
+    stageInnerWidth = stageInner.clientWidth;
+    stageInnerHeight = stageInner.clientHeight;
+  }
+
+  $: frameSize = computeFrameSize(info, stageInnerWidth, stageInnerHeight, previewScale);
 
   onMount(() => {
     void start();
@@ -136,12 +232,13 @@
         // Nothing to pause.
       }
       unlisten?.();
-      void cancelAllJobs();
+      void cleanupSession();
     };
   });
 
   onDestroy(() => {
     stopRaf();
+    stageObserver?.disconnect();
   });
 
   async function start() {
@@ -167,12 +264,30 @@
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const data = await invoke<MediaInfo>("inspect_media", { path: doc.path });
-      info = data;
+      const direct = canPlayDirect(data, sourceExtension);
+      const original: SessionVersion = {
+        path: doc.path,
+        info: data,
+        bytes: data.bytes,
+        label: "Original",
+        peaks: null,
+        filmstripUrl: "",
+        filmstripFrames: 0,
+        proxyPath: null,
+        previewKind: direct ? "direct" : "proxy",
+      };
+      versions = [original];
+      versionIndex = 0;
       duration = Number.isFinite(data.duration) ? Math.max(0, data.duration) : 0;
       inPoint = 0;
       outPoint = duration;
       playhead = 0;
-      recordingHistory(`Opened · ${formatTimecode(duration)}`);
+      cropRect = { x: 0, y: 0, width: 1, height: 1 };
+      cropAspect = null;
+      resizeWidth = data.width;
+      resizeHeight = data.height;
+      resizePercent = 100;
+      compressMaxHeight = "source";
       settings = {
         mode: "accurate",
         format: data.video ? "mp4" : "m4a",
@@ -180,14 +295,12 @@
         quality: "balanced",
         audio: data.audio ? "aac" : "remove",
       };
-      if (canPlayDirect(data, sourceExtension)) {
-        previewKind = "direct";
-        previewUrl = convertFileSrc(doc.path);
-      } else {
-        previewKind = "proxy";
-        previewUrl = "";
-        void loadProxy();
-      }
+      previewKind = original.previewKind;
+      previewUrl = direct ? convertFileSrc(doc.path) : "";
+      proxyState = "idle";
+      recordingHistory(`Opened · ${formatTimecode(duration)}`);
+      await tick();
+      if (!direct) void loadProxy();
       if (data.audio && duration > 0) void loadWaveform();
       if (data.video && duration > 0) void loadFilmstrip();
       void cleanCache();
@@ -210,20 +323,92 @@
     }
   }
 
-  async function loadProxy(force = false) {
-    if (proxyState === "loading" && !force) return;
-    proxyState = "loading";
-    proxyError = "";
+  function updateVersion(index: number, patch: Partial<SessionVersion>) {
+    versions = versions.map((version, position) =>
+      position === index ? { ...version, ...patch } : version,
+    );
+  }
+
+  function restoreVersion(index: number, keepRange = false) {
+    const version = versions[index];
+    if (!version) return;
+    try {
+      mediaEl?.pause();
+    } catch {
+      // Nothing to pause.
+    }
+    if (proxyJob) void cancelJob(proxyJob);
+    if (waveformJob) void cancelJob(waveformJob);
+    if (filmstripJob) void cancelJob(filmstripJob);
+    versionIndex = index;
+    duration = version.info.duration;
+    if (keepRange) {
+      inPoint = clamp(inPoint, 0, duration);
+      outPoint = clamp(outPoint, 0, duration);
+      playhead = clamp(playhead, 0, duration);
+    } else {
+      inPoint = 0;
+      outPoint = duration;
+      playhead = 0;
+    }
+    previewKind = version.previewKind;
     previewError = "";
+    proxyError = "";
+    editError = "";
+    proxyArtifact = null;
+    directProxyTried = false;
+    proxyState = version.previewKind === "proxy" && version.proxyPath ? "ready" : "idle";
+    previewUrl =
+      version.previewKind === "proxy"
+        ? version.proxyPath
+          ? convertFileSrc(version.proxyPath)
+          : ""
+        : convertFileSrc(version.path);
+    peaks = version.peaks;
+    waveformState = version.peaks
+      ? "ready"
+      : version.info.audio
+        ? "idle"
+        : "ready";
+    waveformError = "";
+    waveformProgress = null;
+    filmstripUrl = version.filmstripUrl;
+    filmstripState = version.filmstripUrl
+      ? "ready"
+      : version.info.video
+        ? "idle"
+        : "ready";
+    filmstripError = "";
+    filmstripProgress = null;
+    resizeWidth = version.info.width;
+    resizeHeight = version.info.height;
+    cropRect = { x: 0, y: 0, width: 1, height: 1 };
+    if (version.info.audio && !version.peaks) void loadWaveform(index);
+    if (version.info.video && !version.filmstripUrl) void loadFilmstrip(index);
+    if (version.previewKind === "proxy" && !version.proxyPath) void loadProxy(true, index);
+  }
+
+  async function loadProxy(force = false, index = versionIndex) {
+    if (proxyState === "loading" && !force) return;
+    const version = versions[index];
+    if (!version) return;
+    if (index === versionIndex) {
+      proxyState = "loading";
+      proxyError = "";
+      previewError = "";
+    }
     const job = newJob("proxy");
     proxyJob = job;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<MediaArtifact>("media_proxy", {
-        source: doc.path,
+        source: version.path,
         job,
       });
       if (proxyJob !== job) return;
+      if (versions[index]?.path !== version.path) return;
+      updateVersion(index, { proxyPath: result.path, previewKind: "proxy" });
+      if (index !== versionIndex) return;
       proxyArtifact = result;
       previewKind = "proxy";
       previewUrl = convertFileSrc(result.path);
@@ -236,6 +421,7 @@
       }
     } catch (error) {
       if (proxyJob !== job) return;
+      if (index !== versionIndex) return;
       proxyState = "error";
       proxyError = isCanceled(error)
         ? "Canceled."
@@ -248,24 +434,31 @@
     }
   }
 
-  async function loadWaveform() {
-    if (!info?.audio || waveformState === "loading") return;
-    waveformState = "loading";
-    waveformError = "";
-    waveformProgress = 0;
+  async function loadWaveform(index = versionIndex) {
+    const version = versions[index];
+    if (!version?.info.audio) return;
+    if (index === versionIndex) {
+      waveformState = "loading";
+      waveformError = "";
+      waveformProgress = 0;
+    }
     const job = newJob("waveform");
     waveformJob = job;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<MediaPeaks>("media_waveform", {
-        source: doc.path,
+        source: version.path,
         job,
       });
       if (waveformJob !== job) return;
+      if (versions[index]?.path !== version.path) return;
+      updateVersion(index, { peaks: result.buckets });
+      if (index !== versionIndex) return;
       peaks = result.buckets;
       waveformState = "ready";
     } catch (error) {
       if (waveformJob !== job) return;
+      if (index !== versionIndex) return;
       waveformState = "error";
       waveformError = isCanceled(error)
         ? "Canceled."
@@ -281,24 +474,35 @@
     }
   }
 
-  async function loadFilmstrip() {
-    if (!info?.video || filmstripState === "loading") return;
-    filmstripState = "loading";
-    filmstripError = "";
-    filmstripProgress = 0;
+  async function loadFilmstrip(index = versionIndex) {
+    const version = versions[index];
+    if (!version?.info.video) return;
+    if (index === versionIndex) {
+      filmstripState = "loading";
+      filmstripError = "";
+      filmstripProgress = 0;
+    }
     const job = newJob("filmstrip");
     filmstripJob = job;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<MediaArtifact>("media_filmstrip", {
-        source: doc.path,
+        source: version.path,
         job,
       });
       if (filmstripJob !== job) return;
-      filmstripUrl = convertFileSrc(result.path);
+      if (versions[index]?.path !== version.path) return;
+      const url = convertFileSrc(result.path);
+      updateVersion(index, {
+        filmstripUrl: url,
+        filmstripFrames: result.frames,
+      });
+      if (index !== versionIndex) return;
+      filmstripUrl = url;
       filmstripState = "ready";
     } catch (error) {
       if (filmstripJob !== job) return;
+      if (index !== versionIndex) return;
       filmstripState = "error";
       filmstripError = isCanceled(error)
         ? "Canceled."
@@ -311,6 +515,121 @@
         filmstripJob = "";
         filmstripProgress = null;
       }
+    }
+  }
+
+  function labelForEdit(edit: MediaEdit, result: MediaEditResult): string {
+    switch (edit.kind) {
+      case "crop":
+        return `Cropped to ${result.info.width} × ${result.info.height}`;
+      case "resize":
+        return `Resized to ${result.info.width} × ${result.info.height}`;
+      case "rotate":
+        return `Rotated to ${result.info.width} × ${result.info.height}`;
+      case "speed":
+        return `Speed ${edit.factor}× · ${formatTimecode(result.info.duration)}`;
+      case "compress":
+        return `Compressed to ${formatBytes(result.bytes)}`;
+    }
+  }
+
+  async function applyEdit(edit: MediaEdit) {
+    const version = versions[versionIndex];
+    if (!version || editBusy || exportBusy || actionBusy) return;
+    const previous = {
+      versionIndex,
+      inPoint,
+      outPoint,
+    };
+    const previousDuration = duration;
+    const previousBytes = version.bytes;
+    const previousPlayhead = playhead;
+    editBusy = true;
+    editError = "";
+    const job = newJob("edit");
+    editJob = job;
+    editProgress = 0;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke<MediaEditResult>("media_apply_edit", {
+        job,
+        session,
+        source: version.path,
+        edit,
+      });
+      if (editJob !== job) return;
+      versions = versions.slice(0, versionIndex + 1);
+      const next: SessionVersion = {
+        path: result.path,
+        info: result.info,
+        bytes: result.bytes,
+        label: labelForEdit(edit, result),
+        peaks: null,
+        filmstripUrl: "",
+        filmstripFrames: 0,
+        proxyPath: null,
+        previewKind: "direct",
+      };
+      versions = [...versions, next];
+      versionIndex = versions.length - 1;
+      pushUndo(previous);
+      redoStack = [];
+      restoreVersion(versionIndex, true);
+      duration = result.info.duration;
+      if (edit.kind === "speed" && previousDuration > 0) {
+        const scale = result.info.duration / previousDuration;
+        inPoint = clamp(previous.inPoint * scale, 0, duration);
+        outPoint = clamp(previous.outPoint * scale, 0, duration);
+        playhead = clamp(previousPlayhead * scale, 0, duration);
+      } else {
+        inPoint = clamp(previous.inPoint, 0, duration);
+        outPoint = clamp(previous.outPoint, 0, duration);
+        playhead = clamp(previousPlayhead, 0, duration);
+      }
+      if (edit.kind === "compress") {
+        lastCompress = { before: previousBytes, after: result.bytes };
+      }
+      recordingHistory(next.label);
+      onNotify(`${next.label}. The original is untouched.`);
+    } catch (error) {
+      if (editJob !== job) return;
+      editError = isCanceled(error)
+        ? "Canceled."
+        : typeof error === "string"
+          ? error
+          : "The edit could not be applied.";
+      if (!isCanceled(error)) onNotify(editError);
+    } finally {
+      finishJob(job);
+      if (editJob === job) {
+        editJob = "";
+        editProgress = null;
+      }
+      editBusy = false;
+    }
+  }
+
+  function cancelEdit() {
+    if (editJob) void cancelJob(editJob);
+  }
+
+  function resetToOriginal() {
+    if (versionIndex === 0) return;
+    pushUndo({ versionIndex, inPoint, outPoint });
+    redoStack = [];
+    restoreVersion(0);
+    lastCompress = null;
+    recordingHistory("Reset to original");
+    onNotify("Reset to the original. The file on disk was never changed.");
+  }
+
+  async function cleanupSession() {
+    await cancelAllJobs();
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("clear_media_session", { session });
+    } catch {
+      // The cache is best-effort.
     }
   }
 
@@ -500,7 +819,7 @@
     history = [...history, { id: historyId++, label }];
   }
 
-  function pushUndo(snapshot: RangeSnapshot) {
+  function pushUndo(snapshot: SessionSnapshot) {
     undoStack = [...undoStack, snapshot];
     redoStack = [];
   }
@@ -511,14 +830,14 @@
   }
 
   function previewIn(value: number) {
-    if (!rangeDragStart) rangeDragStart = { inPoint, outPoint };
+    if (!rangeDragStart) rangeDragStart = { versionIndex, inPoint, outPoint };
     const next = clamp(normalizeRange(value), 0, Math.max(0, outPoint - minimumRange));
     inPoint = next;
     seekTo(next);
   }
 
   function commitIn(value: number) {
-    const previous = rangeDragStart ?? { inPoint, outPoint };
+    const previous = rangeDragStart ?? { versionIndex, inPoint, outPoint };
     const next = clamp(normalizeRange(value), 0, Math.max(0, outPoint - minimumRange));
     inPoint = next;
     rangeDragStart = null;
@@ -530,14 +849,14 @@
   }
 
   function previewOut(value: number) {
-    if (!rangeDragStart) rangeDragStart = { inPoint, outPoint };
+    if (!rangeDragStart) rangeDragStart = { versionIndex, inPoint, outPoint };
     const next = clamp(normalizeRange(value), Math.min(duration, inPoint + minimumRange), duration);
     outPoint = next;
     seekTo(next);
   }
 
   function commitOut(value: number) {
-    const previous = rangeDragStart ?? { inPoint, outPoint };
+    const previous = rangeDragStart ?? { versionIndex, inPoint, outPoint };
     const next = clamp(normalizeRange(value), Math.min(duration, inPoint + minimumRange), duration);
     outPoint = next;
     rangeDragStart = null;
@@ -561,7 +880,7 @@
 
   function resetRange() {
     if (duration <= 0) return;
-    const previous = { inPoint, outPoint };
+    const previous = { versionIndex, inPoint, outPoint };
     if (Math.abs(inPoint) < 1e-6 && Math.abs(outPoint - duration) < 1e-6) return;
     pushUndo(previous);
     inPoint = 0;
@@ -578,10 +897,21 @@
     activeTool = tool;
     inspectorOpen = true;
     actionError = "";
+    if (tool === "crop") {
+      try {
+        mediaEl?.pause();
+      } catch {
+        // Nothing to pause.
+      }
+    }
   }
 
   function closeInspector() {
     inspectorOpen = false;
+  }
+
+  function handleCropRect(next: CropRect) {
+    cropRect = next;
   }
 
   function buildRequest(destination: string): TrimRequest {
@@ -589,7 +919,7 @@
     const height =
       settings.height === "source" ? null : Number(settings.height);
     return {
-      source: doc.path,
+      source: workingPath,
       destination,
       start: Math.max(0, inPoint),
       end: Math.min(duration, outPoint),
@@ -607,13 +937,13 @@
   }
 
   async function exportTrim() {
-    if (!info || exportBusy || actionBusy || duration <= 0) return;
+    if (!info || exportBusy || actionBusy || editBusy || duration <= 0) return;
     if (outPoint - inPoint <= 0.001) {
       exportError = "Choose a range longer than zero.";
       return;
     }
     const format = settings.mode === "copy" ? "source" : settings.format;
-    const extension = extensionForFormat(format, sourceExtension);
+    const extension = extensionForFormat(format, workingExtension);
     if (!extension) {
       exportError = "The output extension could not be determined.";
       return;
@@ -670,7 +1000,7 @@
   }
 
   async function extractFrame() {
-    if (actionBusy || exportBusy) return;
+    if (actionBusy || exportBusy || editBusy) return;
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
@@ -682,7 +1012,7 @@
       actionError = "";
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<{ bytes: number }>("extract_frame", {
-        source: doc.path,
+        source: workingPath,
         destination,
         time: playhead,
       });
@@ -700,7 +1030,7 @@
   }
 
   async function extractAudio(format: string) {
-    if (actionBusy || exportBusy) return;
+    if (actionBusy || exportBusy || editBusy) return;
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
@@ -712,7 +1042,7 @@
       actionError = "";
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<{ bytes: number }>("extract_audio", {
-        source: doc.path,
+        source: workingPath,
         destination,
       });
       recordingHistory(`Extracted ${format.toUpperCase()} audio`);
@@ -729,7 +1059,7 @@
   }
 
   async function convertCopy(format: string) {
-    if (actionBusy || exportBusy) return;
+    if (actionBusy || exportBusy || editBusy) return;
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
@@ -741,7 +1071,7 @@
       actionError = "";
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<{ bytes: number }>("convert_media", {
-        source: doc.path,
+        source: workingPath,
         destination,
         format,
       });
@@ -761,7 +1091,7 @@
   }
 
   async function makeGif() {
-    if (actionBusy || exportBusy) return;
+    if (actionBusy || exportBusy || editBusy) return;
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
@@ -773,7 +1103,7 @@
       actionError = "";
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<{ bytes: number }>("convert_media", {
-        source: doc.path,
+        source: workingPath,
         destination,
         format: "gif",
       });
@@ -791,13 +1121,13 @@
   }
 
   async function saveCopy() {
-    if (actionBusy || exportBusy) return;
+    if (actionBusy || exportBusy || editBusy) return;
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
-        defaultPath: `${fileStem(doc.name)}-copy.${sourceExtension || "media"}`,
-        filters: sourceExtension
-          ? [{ name: sourceExtension.toUpperCase(), extensions: [sourceExtension] }]
+        defaultPath: `${fileStem(doc.name)}-copy.${workingExtension || "media"}`,
+        filters: workingExtension
+          ? [{ name: workingExtension.toUpperCase(), extensions: [workingExtension] }]
           : undefined,
       });
       if (typeof destination !== "string") return;
@@ -805,7 +1135,7 @@
       actionError = "";
       const { invoke } = await import("@tauri-apps/api/core");
       const bytes = await invoke<number>("copy_file", {
-        source: doc.path,
+        source: workingPath,
         destination,
       });
       recordingHistory("Saved an exact copy");
@@ -842,25 +1172,29 @@
     // Separate name avoids a self-reference inside the exported function.
     const previous = undoStack[undoStack.length - 1];
     if (!previous) return;
-    redoStack = [...redoStack, { inPoint, outPoint }];
+    redoStack = [...redoStack, { versionIndex, inPoint, outPoint }];
     undoStack = undoStack.slice(0, -1);
+    restoreVersion(previous.versionIndex, true);
     inPoint = previous.inPoint;
     outPoint = previous.outPoint;
     playhead = clamp(playhead, inPoint, outPoint);
     seekTo(playhead);
-    recordingHistory(`Undo · ${formatTimecode(outPoint - inPoint)}`);
+    lastCompress = null;
+    recordingHistory("Undo");
   }
 
   function redoRange() {
     const next = redoStack[redoStack.length - 1];
     if (!next) return;
-    undoStack = [...undoStack, { inPoint, outPoint }];
+    undoStack = [...undoStack, { versionIndex, inPoint, outPoint }];
     redoStack = redoStack.slice(0, -1);
+    restoreVersion(next.versionIndex, true);
     inPoint = next.inPoint;
     outPoint = next.outPoint;
     playhead = clamp(playhead, inPoint, outPoint);
     seekTo(playhead);
-    recordingHistory(`Redo · ${formatTimecode(outPoint - inPoint)}`);
+    lastCompress = null;
+    recordingHistory("Redo");
   }
 </script>
 
@@ -899,7 +1233,7 @@
     {#if info}
       <div class="filemeta">
         <b title={doc.name}>{doc.name}</b>
-        <span>{formatTimecode(duration)} · {doc.size}</span>
+        <span>{formatTimecode(duration)} · {formatBytes(currentBytes)}</span>
         {#if info.video}
           <span>{info.format}{info.width ? ` · ${info.width} × ${info.height}` : ""}</span>
           {#if info.videoCodec || info.audioCodec}
@@ -916,6 +1250,7 @@
           {#if info.video}<span class="chip">Video</span>{/if}
           {#if info.audio}<span class="chip">Audio</span>{/if}
           <span class="chip">Local</span>
+          {#if versionIndex > 0}<span class="chip">Working copy</span>{/if}
           {#if previewKind === "proxy"}<span class="chip proxy">Proxy</span>{/if}
         </div>
       </div>
@@ -930,19 +1265,19 @@
       <button class="rail-tool" class:active={activeTool === "trim"} type="button" onclick={() => selectTool("trim")}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-scissors" /></svg>Trim
       </button>
-      <button class="rail-tool" type="button" disabled title="Engine next">
+      <button class="rail-tool" class:active={activeTool === "crop"} type="button" onclick={() => selectTool("crop")} disabled={!info?.video}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-crop" /></svg>Crop
       </button>
-      <button class="rail-tool" type="button" disabled title="Engine next">
+      <button class="rail-tool" class:active={activeTool === "resize"} type="button" onclick={() => selectTool("resize")} disabled={!info?.video}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-resize" /></svg>Resize
       </button>
-      <button class="rail-tool" type="button" disabled title="Engine next">
+      <button class="rail-tool" class:active={activeTool === "rotate"} type="button" onclick={() => selectTool("rotate")} disabled={!info?.video}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-rotate" /></svg>Rotate
       </button>
-      <button class="rail-tool" type="button" disabled title="Engine next">
+      <button class="rail-tool" class:active={activeTool === "speed"} type="button" onclick={() => selectTool("speed")}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-speed" /></svg>Speed
       </button>
-      <button class="rail-tool" type="button" disabled title="Engine next">
+      <button class="rail-tool" class:active={activeTool === "compress"} type="button" onclick={() => selectTool("compress")}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
       </button>
     </div>
@@ -965,17 +1300,23 @@
       <button class="rail-tool" class:active={activeTool === "format"} type="button" onclick={() => selectTool("format")}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-convert" /></svg>Format
       </button>
-      <button class="rail-tool" type="button" disabled title="Engine next">
+      <button class="rail-tool" type="button" onclick={() => (batchOpen = true)} disabled={!info}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Batch
       </button>
     </div>
 
-    <button class="rail-copy" type="button" onclick={saveCopy} disabled={actionBusy || exportBusy || !info}>
+    <button class="rail-copy" type="button" onclick={saveCopy} disabled={actionBusy || exportBusy || editBusy || !info}>
       <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Save an exact copy
     </button>
 
+    {#if versionIndex > 0}
+      <button class="rail-reset" type="button" onclick={resetToOriginal}>
+        Reset to original
+      </button>
+    {/if}
+
     <div class="rail-foot">
-      <div class="working"><span class="dot"></span>Original untouched</div>
+      <div class="working"><span class="dot"></span>{versionIndex > 0 ? `Working copy · ${versionIndex} edit${versionIndex === 1 ? "" : "s"}` : "Original untouched"}</div>
       Every export writes a new file where you choose.
     </div>
   </aside>
@@ -985,7 +1326,9 @@
       <div class="preview-top">
         <span class="preview-label">Preview</span>
         <div class="preview-controls">
-          {#if previewKind === "proxy"}
+          {#if versionIndex > 0}
+            <span class="badge" title="The original stays untouched; this is a cached working copy">Working copy</span>
+          {:else if previewKind === "proxy"}
             <span
               class="badge proxy"
               title={proxyArtifact
@@ -1003,89 +1346,115 @@
       </div>
 
       <div class="stage" class:actual={previewScale === "actual"} class:audio={!isVideo}>
-        {#if loading}
-          <div class="preview-state">
-            <span class="pulse"></span>
-            <b>Reading media…</b>
-          </div>
-        {:else if infoError}
-          <div class="preview-state error">
-            <b>This media could not be opened</b>
-            <span>{infoError}</span>
-            <span class="muted">The original file is untouched.</span>
-          </div>
-        {:else if !previewUrl && proxyState === "loading"}
-          <div class="preview-state">
-            <span class="pulse"></span>
-            <b>Building a preview…</b>
-            <span>{proxyProgress === null ? "Preparing the proxy" : `${Math.round(proxyProgress)}%`}</span>
-            <button type="button" class="state-cancel" onclick={cancelProxyJob}>Cancel</button>
-          </div>
-        {:else if proxyState === "error"}
-          <div class="preview-state error">
-            <b>This codec could not be previewed</b>
-            <span>{proxyError}</span>
-            <button type="button" class="state-retry" onclick={() => loadProxy(true)}>Try again</button>
-          </div>
-        {:else if previewError}
-          <div class="preview-state error">
-            <b>Preview unavailable</b>
-            <span>{previewError}</span>
-            <button
-              type="button"
-              class="state-retry"
-              onclick={() => (previewKind === "proxy" ? loadProxy(true) : handleMediaError())}
-            >Try a proxy</button>
-          </div>
-        {:else if isVideo}
-          <video
-            bind:this={mediaEl}
-            src={previewUrl || undefined}
-            playsinline
-            preload="auto"
-            onloadedmetadata={handleLoadedMetadata}
-            ontimeupdate={handleTimeUpdate}
-            onplay={handlePlay}
-            onpause={handlePause}
-            onended={handleEnded}
-            onerror={handleMediaError}
-          >
-            <track kind="captions" />
-          </video>
-        {:else}
-          <div class="audio-stage">
-            <div class="audio-wave">
-              {#if waveformState === "ready" && peaks}
-                <Waveform {peaks} />
-              {:else if waveformState === "loading"}
-                <div class="audio-wait">Reading audio…</div>
-              {:else}
-                <div class="audio-wait">No waveform yet</div>
+        <div class="stage-inner" bind:this={stageInner}>
+          {#if loading}
+            <div class="preview-state">
+              <span class="pulse"></span>
+              <b>Reading media…</b>
+            </div>
+          {:else if infoError}
+            <div class="preview-state error">
+              <b>This media could not be opened</b>
+              <span>{infoError}</span>
+              <span class="muted">The original file is untouched.</span>
+            </div>
+          {:else if !previewUrl && proxyState === "loading"}
+            <div class="preview-state">
+              <span class="pulse"></span>
+              <b>Building a preview…</b>
+              <span>{proxyProgress === null ? "Preparing the proxy" : `${Math.round(proxyProgress)}%`}</span>
+              <button type="button" class="state-cancel" onclick={cancelProxyJob}>Cancel</button>
+            </div>
+          {:else if proxyState === "error"}
+            <div class="preview-state error">
+              <b>This codec could not be previewed</b>
+              <span>{proxyError}</span>
+              <button type="button" class="state-retry" onclick={() => loadProxy(true)}>Try again</button>
+            </div>
+          {:else if previewError}
+            <div class="preview-state error">
+              <b>Preview unavailable</b>
+              <span>{previewError}</span>
+              <button
+                type="button"
+                class="state-retry"
+                onclick={() => (previewKind === "proxy" ? loadProxy(true) : handleMediaError())}
+              >Try a proxy</button>
+            </div>
+          {:else if isVideo}
+            <div
+              class="video-frame"
+              style:width={`${frameSize.width}px`}
+              style:height={`${frameSize.height}px`}
+            >
+              <video
+                bind:this={mediaEl}
+                src={previewUrl || undefined}
+                playsinline
+                preload="auto"
+                onloadedmetadata={handleLoadedMetadata}
+                ontimeupdate={handleTimeUpdate}
+                onplay={handlePlay}
+                onpause={handlePause}
+                onended={handleEnded}
+                onerror={handleMediaError}
+              >
+                <track kind="captions" />
+              </video>
+              {#if activeTool === "crop" && info}
+                <MediaCropOverlay
+                  rect={cropRect}
+                  aspect={cropAspect}
+                  onchange={handleCropRect}
+                />
               {/if}
             </div>
-            <div class="audio-facts">
-              <b>{info?.format ?? "Audio"}</b>
-              <span>{info?.audioCodec?.toUpperCase() ?? ""}{info?.audioRate ? ` · ${info.audioRate} Hz` : ""}{info?.audioChannels ? ` · ${info.audioChannels === 1 ? "mono" : info.audioChannels === 2 ? "stereo" : `${info.audioChannels} channels`}` : ""}</span>
+          {:else}
+            <div class="audio-stage">
+              <div class="audio-wave">
+                {#if waveformState === "ready" && peaks}
+                  <Waveform {peaks} />
+                {:else if waveformState === "loading"}
+                  <div class="audio-wait">Reading audio…</div>
+                {:else}
+                  <div class="audio-wait">No waveform yet</div>
+                {/if}
+              </div>
+              <div class="audio-facts">
+                <b>{info?.format ?? "Audio"}</b>
+                <span>{info?.audioCodec?.toUpperCase() ?? ""}{info?.audioRate ? ` · ${info.audioRate} Hz` : ""}{info?.audioChannels ? ` · ${info.audioChannels === 1 ? "mono" : info.audioChannels === 2 ? "stereo" : `${info.audioChannels} channels`}` : ""}</span>
+              </div>
             </div>
-          </div>
-          <audio
-            bind:this={mediaEl}
-            src={previewUrl || undefined}
-            preload="auto"
-            onloadedmetadata={handleLoadedMetadata}
-            ontimeupdate={handleTimeUpdate}
-            onplay={handlePlay}
-            onpause={handlePause}
-            onended={handleEnded}
-            onerror={handleMediaError}
-          ></audio>
-        {/if}
+            <audio
+              bind:this={mediaEl}
+              src={previewUrl || undefined}
+              preload="auto"
+              onloadedmetadata={handleLoadedMetadata}
+              ontimeupdate={handleTimeUpdate}
+              onplay={handlePlay}
+              onpause={handlePause}
+              onended={handleEnded}
+              onerror={handleMediaError}
+            ></audio>
+          {/if}
 
-        {#if previewUrl && !playing && !loading && !infoError}
-          <button class="play-overlay" type="button" aria-label="Play preview" onclick={togglePlay}>
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play" /></svg>
-          </button>
-        {/if}
+          {#if previewUrl && !playing && !loading && !infoError && activeTool !== "crop"}
+            <button class="play-overlay" type="button" aria-label="Play preview" onclick={togglePlay}>
+              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play" /></svg>
+            </button>
+          {/if}
+
+          {#if editBusy}
+            <div class="edit-overlay" role="status" aria-live="polite">
+              <div class="edit-card">
+                <b>Applying edit…</b>
+                <span>{editProgressDisplay === null ? "Working" : `${Math.round(editProgressDisplay)}%`}</span>
+                <div class="edit-bar"><i style:width={`${editProgressDisplay ?? 8}%`}></i></div>
+                <button type="button" onclick={cancelEdit}>Cancel</button>
+              </div>
+            </div>
+          {/if}
+        </div>
       </div>
 
       <div class="transport">
@@ -1153,31 +1522,49 @@
     <MediaInspector
       {info}
       {activeTool}
+      {cropRect}
+      {cropAspect}
+      {lastCompress}
       {playhead}
       {inPoint}
       {outPoint}
       {duration}
       {settings}
-      busy={exportBusy || actionBusy}
-      progress={exportProgress}
-      error={exportError || actionError}
+      busy={exportBusy || actionBusy || editBusy}
+      progress={editBusy ? editProgressDisplay : exportProgress}
+      error={editError || exportError || actionError}
       {lastExport}
       {history}
       canUndo={undoStack.length > 0}
       canRedo={redoStack.length > 0}
       onSettings={updateSettings}
       onRange={handleRange}
+      onEdit={applyEdit}
+      onCropRect={handleCropRect}
+      onCropAspect={(aspect) => (cropAspect = aspect)}
       onExport={exportTrim}
       onFrame={extractFrame}
       onGif={makeGif}
       onExtractAudio={extractAudio}
       onConvert={convertCopy}
       onSaveCopy={saveCopy}
-      onCancel={() => void cancelJob(exportJob)}
+      onCancel={() => {
+        if (editJob) cancelEdit();
+        else if (exportJob) void cancelJob(exportJob);
+      }}
       onUndo={undoRange}
       onRedo={redoRange}
       onResetRange={resetRange}
       onClose={closeInspector}
+    />
+  {/if}
+
+  {#if batchOpen}
+    <MediaBatchDialog
+      currentPath={doc.path}
+      currentName={doc.name}
+      onClose={() => (batchOpen = false)}
+      onNotify={onNotify}
     />
   {/if}
 </section>
@@ -1292,6 +1679,22 @@
   .rail-copy:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
   .rail-copy:disabled { opacity: 0.45; cursor: default; }
   .rail-copy .ico { width: 14px; height: 14px; }
+  .rail-reset {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 28px;
+    margin-top: 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-2xs);
+    cursor: pointer;
+  }
+  .rail-reset:hover { background: var(--bg-subtle); color: var(--text-primary); }
   .rail-foot {
     margin: 16px 6px 0;
     padding-top: 10px;
@@ -1372,15 +1775,33 @@
   }
   .stage.actual { align-items: flex-start; justify-content: flex-start; overflow: auto; padding: 4px 20px 12px; }
   .stage.audio { padding: 12px 28px; }
-  .stage video {
+  .stage-inner {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .stage.actual .stage-inner {
+    width: max-content;
+    height: max-content;
+    min-width: 100%;
+    min-height: 100%;
+    align-items: flex-start;
+    justify-content: flex-start;
+  }
+  .video-frame { position: relative; flex: none; overflow: hidden; }
+  .video-frame video {
     display: block;
-    max-width: 100%;
-    max-height: 100%;
+    width: 100%;
+    height: 100%;
     border: 1px solid var(--media-preview-border);
     background: #050708;
     box-shadow: var(--media-stage-shadow);
   }
-  .stage.actual video { max-width: none; max-height: none; width: auto; height: auto; }
   .stage audio { display: none; }
   .audio-stage {
     width: min(720px, 100%);
@@ -1437,6 +1858,9 @@
   .state-retry:hover { background: var(--media-preview-panel); }
   .play-overlay {
     position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
     z-index: 2;
     width: 58px;
     height: 58px;
@@ -1452,6 +1876,41 @@
   }
   .play-overlay:hover { background: rgb(47 116 189 / 85%); border-color: var(--action-primary); }
   .play-overlay .ico { width: 22px; height: 22px; margin-left: 2px; }
+  .edit-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    display: grid;
+    place-items: center;
+    background: rgb(8 11 13 / 58%);
+    backdrop-filter: blur(2px);
+  }
+  .edit-card {
+    width: min(300px, 84%);
+    padding: 14px 16px;
+    border: 1px solid var(--media-preview-border);
+    border-radius: var(--radius-panel);
+    background: var(--media-preview-panel);
+    color: var(--media-preview-text);
+    box-shadow: var(--media-stage-shadow);
+    font-size: var(--text-2xs);
+  }
+  .edit-card b { display: block; font-size: var(--text-sm); font-weight: 500; }
+  .edit-card > span { display: block; margin-top: 2px; color: var(--media-preview-muted); font-variant-numeric: tabular-nums; }
+  .edit-bar { height: 4px; margin-top: 8px; overflow: hidden; border-radius: 2px; background: var(--media-preview-border); }
+  .edit-bar i { display: block; height: 100%; background: var(--action-primary); transition: width 120ms linear; }
+  .edit-card button {
+    margin-top: 9px;
+    padding: 4px 9px;
+    border: 1px solid var(--media-preview-border);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--media-preview-text);
+    font: inherit;
+    font-size: var(--text-2xs);
+    cursor: pointer;
+  }
+  .edit-card button:hover { background: var(--media-preview-border); }
   .transport {
     flex: none;
     height: 44px;
