@@ -16,6 +16,18 @@
     size: string;
     pages: number;
     modified: string;
+    path?: string;
+    sample?: boolean;
+  };
+  type BootDoc =
+    | { kind: "sample"; id: string }
+    | { kind: "file"; path: string; name: string; size: number; pages: number };
+  type RecentDoc = {
+    path: string;
+    name: string;
+    size: number;
+    pages: number;
+    opened_at: number;
   };
 
   const docs: Doc[] = [
@@ -26,6 +38,7 @@
       size: "84 KB",
       pages: 3,
       modified: "Today, 12:03",
+      sample: true,
     },
     {
       id: "signed-contract",
@@ -34,8 +47,27 @@
       size: "46 KB",
       pages: 1,
       modified: "Mar 8",
+      sample: true,
     },
   ];
+
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function docFromFile(info: { path: string; name: string; size: number; pages: number }): Doc {
+    return {
+      id: info.path,
+      name: info.name,
+      kind: "pdf",
+      size: formatBytes(info.size),
+      pages: info.pages,
+      modified: "Opened just now",
+      path: info.path,
+    };
+  }
 
   function presetsFor(target: Doc | null) {
     if (target?.id === "signed-contract") {
@@ -54,8 +86,21 @@
 
   function bootDoc(): Doc | null {
     if (typeof window === "undefined") return null;
-    const injected = (window as { __EF_DOC?: string }).__EF_DOC;
-    const requested = injected ?? new URLSearchParams(window.location.search).get("doc");
+    const injected = (window as { __EF_DOC?: unknown }).__EF_DOC;
+
+    if (injected && typeof injected === "object") {
+      const boot = injected as BootDoc;
+      if (boot.kind === "file") return docFromFile(boot);
+      if (boot.kind === "sample") {
+        return docs.find((item) => item.id === boot.id) ?? null;
+      }
+    }
+
+    if (typeof injected === "string") {
+      return docs.find((item) => item.id === injected) ?? null;
+    }
+
+    const requested = new URLSearchParams(window.location.search).get("doc");
     return docs.find((item) => item.id === requested) ?? null;
   }
 
@@ -70,13 +115,14 @@
   let exportPanelOpen = false;
   let signatureVisible = false;
   let fileSize = initialDoc?.size ?? "84 KB";
-  let saved = "Saved 12:03";
+  let saved = initialDoc?.path ? "Opened just now" : "Saved 12:03";
   let ops: Op[] = [];
   let redoOps: Op[] = [];
   let compressPresets = presetsFor(initialDoc);
   let compressPreset = compressPresets[1].size;
   let quality = 72;
   let exportSelection = "pdf";
+  let recents: RecentDoc[] = [];
   let theme: "light" | "dark" = "light";
   let toastMsg = "";
   let toastShow = false;
@@ -86,6 +132,7 @@
   $: history = [{ type: "open" }, ...ops];
   $: activeSection = (filePanelOpen ? "file" : mode === "pdf" ? tab : "home") as Section;
   $: pageCount = doc?.pages ?? 3;
+  $: isRealDoc = !!doc?.path;
   $: exportOptions = [
     { id: "pdf", format: "PDF", size: fileSize, desc: "Same as the working file" },
     { id: "png", format: "PNG", size: "420 KB", desc: "Page images, lossless" },
@@ -104,6 +151,7 @@
           : "light";
     applyTheme();
     updateTitle();
+    loadRecents();
 
     const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
     const onSystemTheme = () => {
@@ -129,8 +177,13 @@
       try {
         const { listen } = await import("@tauri-apps/api/event");
         const unlisten = await listen<string>("shell-menu", (event) => handleMenu(event.payload));
-        if (cancelled) unlisten();
-        else unlisteners.push(unlisten);
+        const unlistenRecents = await listen("recents-updated", () => loadRecents());
+        if (cancelled) {
+          unlisten();
+          unlistenRecents();
+        } else {
+          unlisteners.push(unlisten, unlistenRecents);
+        }
       } catch {
         // Browser preview.
       }
@@ -172,6 +225,56 @@
     toastTimer = setTimeout(() => (toastShow = false), 2600);
   }
 
+  async function loadRecents() {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      recents = await invoke<RecentDoc[]>("list_recents");
+    } catch (error) {
+      console.warn("Could not load recent files", error);
+    }
+  }
+
+  function formatRecentDate(openedAt: number): string {
+    const date = new Date(openedAt);
+    const now = new Date();
+    if (date.toDateString() === now.toDateString()) {
+      return `Today, ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
+    }
+    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
+  async function openPath(path: string) {
+    if (!("__TAURI_INTERNALS__" in window)) {
+      showToast("Open real files from the desktop app.");
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_document", { path });
+    } catch (error) {
+      showToast(typeof error === "string" ? error : "Could not open this PDF.");
+    }
+  }
+
+  async function openFileDialog() {
+    if (!("__TAURI_INTERNALS__" in window)) {
+      showToast("Open real files from the desktop app.");
+      return;
+    }
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const selected = await open({
+        multiple: false,
+        directory: false,
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (typeof selected === "string") await openPath(selected);
+    } catch {
+      showToast("The file dialog could not open.");
+    }
+  }
+
   function searchStub() {
     showToast("The search palette is the next build.");
   }
@@ -193,7 +296,7 @@
   function handleMenu(id: string) {
     switch (id) {
       case "open":
-        openDocument("invoice-march");
+        openFileDialog();
         break;
       case "save":
         saveNow();
@@ -258,7 +361,7 @@
       searchStub();
     } else if (key === "o") {
       event.preventDefault();
-      openDocument("invoice-march");
+      openFileDialog();
     } else if (key === "s") {
       event.preventDefault();
       saveNow();
@@ -372,6 +475,10 @@
   }
 
   function compress() {
+    if (isRealDoc) {
+      showToast("Real compression is the next phase. The original is untouched.");
+      return;
+    }
     const from = fileSize;
     const to = compressPreset;
     ops = [...ops, { type: "compress", from, to }];
@@ -382,7 +489,20 @@
     showToast(`Working copy compressed to ${to}. The original is untouched.`);
   }
 
+  function openCompress() {
+    if (isRealDoc) {
+      showToast("Real compression is the next phase. The original is untouched.");
+      return;
+    }
+    pdfPanelOpen = true;
+    exportPanelOpen = false;
+  }
+
   function sign() {
+    if (isRealDoc) {
+      showToast("Real signing is the next phase. The original is untouched.");
+      return;
+    }
     if (ops.some((op) => op.type === "sign")) {
       showToast("This page is already signed.");
       return;
@@ -396,6 +516,10 @@
   }
 
   function openExport() {
+    if (isRealDoc) {
+      showToast("Real export is the next phase. The original is untouched.");
+      return;
+    }
     exportPanelOpen = true;
     pdfPanelOpen = false;
   }
@@ -457,6 +581,11 @@
       showToast("Open a file first.");
       return;
     }
+    if (isRealDoc) {
+      saved = "Opened just now";
+      showToast("This window works in memory. Export writes a copy; the original stays untouched.");
+      return;
+    }
     saved = "Saved just now";
     showToast("Saved on this computer.");
   }
@@ -499,13 +628,13 @@
           <h1>What do you want to do?</h1>
           <p class="lede">Open a file to work on it, or start with one of the everyday jobs below. Everything stays on this computer.</p>
 
-          <div class="dropcard" onclick={() => openDocument("invoice-march")} role="button" tabindex="0" onkeydown={(e) => e.key === "Enter" && openDocument("invoice-march")}>
+          <div class="dropcard" onclick={openFileDialog} role="button" tabindex="0" onkeydown={(e) => e.key === "Enter" && openFileDialog()}>
             <span class="dz-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg></span>
             <span class="dztext">
               <b>Open a file</b>
               <span>…or drag it here. PDF, photo, Word, Excel, CSV, ZIP.</span>
             </span>
-            <button class="btn-primary" onclick={(e) => { e.stopPropagation(); openDocument("invoice-march"); }}>
+            <button class="btn-primary" onclick={(e) => { e.stopPropagation(); openFileDialog(); }}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open a file…
             </button>
           </div>
@@ -517,25 +646,42 @@
 
           <div class="section">
             <div class="section-head">
-              <h2>Recent files</h2>
+              <h2>{recents.length ? "Recent files" : "Sample files"}</h2>
               <button class="linkbtn" onclick={openFilePanel}>All recent files</button>
             </div>
             <div class="filelist">
-              <button class="file-row" onclick={() => openDocument("invoice-march")}>
-                <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-                <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>PDF</span><span>84 KB</span><span>3 pages</span></span></span>
-                <span class="file-date">Today, 12:03</span>
-              </button>
-              <button class="file-row" onclick={() => showToast("The Canvas workspace is the next build.")}>
-                <span class="file-ico img"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-image" /></svg></span>
-                <span class="file-main"><b>Team-photo.jpg</b><span class="meta"><span>JPEG</span><span>2.4 MB</span><span>4032 × 3024</span></span></span>
-                <span class="file-date">Yesterday, 9:40</span>
-              </button>
-              <button class="file-row" onclick={() => openDocument("signed-contract")}>
-                <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-                <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>PDF</span><span>46 KB</span><span>1 page</span></span></span>
-                <span class="file-date">Mar 8</span>
-              </button>
+              {#if recents.length}
+                {#each recents as recent}
+                  <button class="file-row" onclick={() => openPath(recent.path)}>
+                    <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                    <span class="file-main">
+                      <b>{recent.name}</b>
+                      <span class="meta">
+                        <span>PDF</span>
+                        <span>{formatBytes(recent.size)}</span>
+                        <span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>
+                      </span>
+                    </span>
+                    <span class="file-date">{formatRecentDate(recent.opened_at)}</span>
+                  </button>
+                {/each}
+              {:else}
+                <button class="file-row" onclick={() => openDocument("invoice-march")}>
+                  <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                  <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>PDF</span><span>84 KB</span><span>3 pages</span></span></span>
+                  <span class="file-date">Today, 12:03</span>
+                </button>
+                <button class="file-row" onclick={() => showToast("The Canvas workspace is the next build.")}>
+                  <span class="file-ico img"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-image" /></svg></span>
+                  <span class="file-main"><b>Team-photo.jpg</b><span class="meta"><span>JPEG</span><span>2.4 MB</span><span>4032 × 3024</span></span></span>
+                  <span class="file-date">Yesterday, 9:40</span>
+                </button>
+                <button class="file-row" onclick={() => openDocument("signed-contract")}>
+                  <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                  <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>PDF</span><span>46 KB</span><span>1 page</span></span></span>
+                  <span class="file-date">Mar 8</span>
+                </button>
+              {/if}
             </div>
           </div>
 
@@ -583,7 +729,7 @@
             <button class="rail-tool" onclick={() => showToast("Split opens the page picker in the next build.")}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-split" /></svg>Split
             </button>
-            <button class="rail-tool" class:active={pdfPanelOpen} onclick={() => { pdfPanelOpen = true; exportPanelOpen = false; }}>
+            <button class="rail-tool" class:active={pdfPanelOpen} onclick={openCompress}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
             </button>
             <button class="rail-tool" onclick={() => showToast("Rotate is the next page operation.")}>
@@ -626,7 +772,25 @@
               </ol>
             </div>
 
-            {#if doc?.id === "signed-contract"}
+            {#if doc?.path}
+              <article class="page realdoc">
+                <div class="realdoc-head">
+                  <span>PDF opened</span>
+                  <span>{fileSize} · {pageCount} {pageCount === 1 ? "page" : "pages"}</span>
+                </div>
+                <div class="realdoc-rule"></div>
+                <svg class="realdoc-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file-pdf" /></svg>
+                <h1>{doc.name}</h1>
+                <p class="inv-sub">Page {page} of {pageCount}</p>
+                <p class="realdoc-note">The file is open and its metadata is real. Page rendering is the next phase.</p>
+                <dl class="realdoc-facts">
+                  <div><dt>File</dt><dd>{doc.name}</dd></div>
+                  <div><dt>Size</dt><dd>{fileSize}</dd></div>
+                  <div><dt>Pages</dt><dd>{pageCount}</dd></div>
+                  <div><dt>Source</dt><dd>Local file. The original is untouched.</dd></div>
+                </dl>
+              </article>
+            {:else if doc?.id === "signed-contract"}
               <article class="page contract">
                 <div class="inv-top">
                   <div class="inv-brand">NORTHWIND<span>STUDIO</span></div>
@@ -831,7 +995,7 @@
           <h1>Open</h1>
           <p class="sub">Open a file from this computer, or start with a sample.</p>
           <div class="fp-tiles">
-            <button class="fp-tile" onclick={() => openDocument("invoice-march")}>
+            <button class="fp-tile" onclick={openFileDialog}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-folder" /></svg>
               <span><b>This computer</b><span>Browse your files</span></span>
             </button>
@@ -842,21 +1006,38 @@
           </div>
           <h2 class="fp-h2">Recent</h2>
           <div class="filelist">
-            <button class="file-row" onclick={() => openDocument("invoice-march")}>
-              <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-              <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>PDF</span><span>84 KB</span></span></span>
-              <span class="file-date">Today, 12:03</span>
-            </button>
-            <button class="file-row" onclick={() => openDocument("signed-contract")}>
-              <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-              <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>PDF</span><span>46 KB</span></span></span>
-              <span class="file-date">Mar 8</span>
-            </button>
-            <button class="file-row" onclick={() => showToast("The Canvas workspace is the next build.")}>
-              <span class="file-ico img"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-image" /></svg></span>
-              <span class="file-main"><b>Team-photo.jpg</b><span class="meta"><span>JPEG</span><span>2.4 MB</span></span></span>
-              <span class="file-date">Yesterday, 9:40</span>
-            </button>
+            {#if recents.length}
+              {#each recents as recent}
+                <button class="file-row" onclick={() => openPath(recent.path)}>
+                  <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                  <span class="file-main">
+                    <b>{recent.name}</b>
+                    <span class="meta">
+                      <span>PDF</span>
+                      <span>{formatBytes(recent.size)}</span>
+                      <span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>
+                    </span>
+                  </span>
+                  <span class="file-date">{formatRecentDate(recent.opened_at)}</span>
+                </button>
+              {/each}
+            {:else}
+              <button class="file-row" onclick={() => openDocument("invoice-march")}>
+                <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>PDF</span><span>84 KB</span></span></span>
+                <span class="file-date">Today, 12:03</span>
+              </button>
+              <button class="file-row" onclick={() => openDocument("signed-contract")}>
+                <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>PDF</span><span>46 KB</span></span></span>
+                <span class="file-date">Mar 8</span>
+              </button>
+              <button class="file-row" onclick={() => showToast("The Canvas workspace is the next build.")}>
+                <span class="file-ico img"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-image" /></svg></span>
+                <span class="file-main"><b>Team-photo.jpg</b><span class="meta"><span>JPEG</span><span>2.4 MB</span></span></span>
+                <span class="file-date">Yesterday, 9:40</span>
+              </button>
+            {/if}
           </div>
           <div class="fp-note">
             <svg class="ico" viewBox="0 0 24 24"><use href="#i-shield" /></svg>

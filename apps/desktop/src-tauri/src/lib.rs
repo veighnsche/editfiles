@@ -1,3 +1,11 @@
+mod documents;
+mod recents;
+
+use documents::{inspect_pdf, label_for_path, PdfInfo};
+use recents::AppState;
+use std::path::Path;
+use std::sync::Mutex;
+
 #[tauri::command]
 fn os_name() -> &'static str {
     std::env::consts::OS
@@ -6,6 +14,7 @@ fn os_name() -> &'static str {
 fn document_window_config(
     app: &tauri::AppHandle,
     label: String,
+    title: String,
 ) -> Result<tauri::utils::config::WindowConfig, String> {
     let mut config = app
         .config()
@@ -18,37 +27,28 @@ fn document_window_config(
         .ok_or_else(|| "Missing main window configuration".to_string())?;
 
     config.label = label;
+    config.title = title;
     config.center = false;
     config.x = None;
     config.y = None;
     Ok(config)
 }
 
-#[tauri::command]
-fn open_document(app: tauri::AppHandle, doc: String) -> Result<(), String> {
-    use tauri::{Manager, WebviewWindowBuilder};
+fn focus_existing(app: &tauri::AppHandle, label: &str) -> bool {
+    use tauri::Manager;
 
-    if doc.is_empty()
-        || doc.len() > 64
-        || !doc
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-    {
-        return Err("Invalid document id".into());
-    }
-
-    let label = format!("doc-{doc}");
-    if let Some(window) = app.get_webview_window(&label) {
+    if let Some(window) = app.get_webview_window(label) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
-        return Ok(());
+        true
+    } else {
+        false
     }
+}
 
-    let script = format!(
-        "window.__EF_DOC = {};",
-        serde_json::to_string(&doc).map_err(|error| error.to_string())?
-    );
+fn position_document_window(app: &tauri::AppHandle, config: &mut tauri::utils::config::WindowConfig) {
+    use tauri::Manager;
 
     let anchor = app
         .webview_windows()
@@ -56,14 +56,13 @@ fn open_document(app: tauri::AppHandle, doc: String) -> Result<(), String> {
         .find(|window| window.is_focused().unwrap_or(false))
         .or_else(|| app.get_webview_window("main"));
 
-    let mut config = document_window_config(&app, label)?;
-
     if let Some(anchor) = anchor {
         if let (Ok(position), Ok(scale)) = (anchor.outer_position(), anchor.scale_factor()) {
             let mut x = position.x as f64 / scale + 28.0;
             let mut y = position.y as f64 / scale + 28.0;
             if let Ok(Some(monitor)) = anchor.current_monitor() {
-                let monitor_position = monitor.position().to_logical::<f64>(monitor.scale_factor());
+                let monitor_position =
+                    monitor.position().to_logical::<f64>(monitor.scale_factor());
                 let monitor_size = monitor.size().to_logical::<f64>(monitor.scale_factor());
                 let max_x = (monitor_position.x + monitor_size.width - config.width - 16.0)
                     .max(monitor_position.x + 16.0);
@@ -76,13 +75,96 @@ fn open_document(app: tauri::AppHandle, doc: String) -> Result<(), String> {
             config.y = Some(y);
         }
     }
+}
 
-    WebviewWindowBuilder::from_config(&app, &config)
+fn build_document_window(
+    app: &tauri::AppHandle,
+    label: String,
+    title: String,
+    script: String,
+) -> Result<(), String> {
+    let mut config = document_window_config(app, label, title)?;
+    position_document_window(app, &mut config);
+
+    tauri::WebviewWindowBuilder::from_config(app, &config)
         .map_err(|error| error.to_string())?
         .initialization_script(script)
         .build()
         .map_err(|error| error.to_string())?;
+
     Ok(())
+}
+
+fn open_sample(app: &tauri::AppHandle, doc: &str) -> Result<(), String> {
+    if doc.is_empty()
+        || doc.len() > 64
+        || !doc
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err("Invalid document id".into());
+    }
+
+    let label = format!("doc-{doc}");
+    if focus_existing(app, &label) {
+        return Ok(());
+    }
+
+    let payload = serde_json::json!({ "kind": "sample", "id": doc });
+    let script = format!("window.__EF_DOC = {payload};");
+    build_document_window(app, label, format!("EditFiles: {doc}"), script)
+}
+
+fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<(), String> {
+    use tauri::Emitter;
+
+    let info: PdfInfo = inspect_pdf(path)?;
+    let label = label_for_path(&info.path);
+    if focus_existing(app, &label) {
+        return Ok(());
+    }
+
+    let payload = serde_json::json!({
+        "kind": "file",
+        "path": info.path,
+        "name": info.name,
+        "size": info.size,
+        "pages": info.pages
+    });
+    let script = format!("window.__EF_DOC = {payload};");
+
+    build_document_window(app, label, format!("EditFiles: {}", info.name), script)?;
+
+    if let Ok(mut connection) = state.db.lock() {
+        let _ = recents::record(&mut connection, &info);
+    }
+    let _ = app.emit("recents-updated", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn open_document(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    doc: Option<String>,
+    path: Option<String>,
+) -> Result<(), String> {
+    if let Some(path) = path {
+        open_file(&app, state.inner(), Path::new(&path))
+    } else if let Some(doc) = doc {
+        open_sample(&app, &doc)
+    } else {
+        Err("No document specified.".into())
+    }
+}
+
+#[tauri::command]
+fn list_recents(state: tauri::State<'_, AppState>) -> Result<Vec<recents::RecentDoc>, String> {
+    let connection = state
+        .db
+        .lock()
+        .map_err(|_| "Recent files are unavailable.".to_string())?;
+    recents::list(&connection).map_err(|error| error.to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -187,14 +269,45 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![os_name, open_document])
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![os_name, open_document, list_recents])
         .setup(|app| {
+            use tauri::Manager;
+
+            let db_path = app
+                .path()
+                .app_data_dir()
+                .ok()
+                .map(|directory| directory.join("editfiles.sqlite"));
+
+            let connection = db_path
+                .as_ref()
+                .and_then(|path| {
+                    if let Some(parent) = path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    recents::open_db(path).ok()
+                })
+                .unwrap_or_else(|| {
+                    recents::open_memory_db().expect("in-memory recents database")
+                });
+
+            app.manage(AppState {
+                db: Mutex::new(connection),
+            });
+
             #[cfg(target_os = "macos")]
             install_menu(app.handle())?;
 
             #[cfg(debug_assertions)]
             if let Ok(doc) = std::env::var("EF_OPEN_DOC") {
-                let _ = open_document(app.handle().clone(), doc);
+                let _ = open_sample(app.handle(), &doc);
+            }
+
+            #[cfg(debug_assertions)]
+            if let Ok(path) = std::env::var("EF_OPEN_PDF") {
+                let state = app.state::<AppState>();
+                let _ = open_file(app.handle(), state.inner(), Path::new(&path));
             }
 
             Ok(())

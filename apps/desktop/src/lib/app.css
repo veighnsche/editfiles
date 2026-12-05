@@ -261,6 +261,16 @@ b,strong{font-weight:500}
 .contract-sign span{display:block;font-size:9px;color:var(--paper-muted)}
 .contract-sign b{display:block;min-height:22px;margin-top:12px;font:500 16px/1.2 var(--font-doc);font-style:italic;color:var(--paper-ink)}
 .contract-sign small{display:block;padding-top:4px;border-top:1px solid var(--paper-line);font-size:9px;color:var(--paper-muted)}
+.realdoc{display:flex;flex-direction:column;justify-content:center;min-height:600px}
+.realdoc-head{display:flex;justify-content:space-between;gap:16px;font-size:10px;color:var(--paper-muted)}
+.realdoc-rule{height:1px;margin:10px 0 28px;background:var(--paper-line)}
+.realdoc-glyph{width:34px;height:34px;margin-bottom:12px;color:var(--file-pdf)}
+.realdoc h1{font-size:var(--text-2xl);word-break:break-word}
+.realdoc-note{max-width:44ch;margin-top:12px;font-size:10px;line-height:1.6;color:var(--paper-muted)}
+.realdoc-facts{display:grid;grid-template-columns:1fr 1fr;gap:14px 28px;margin:32px 0 0;padding-top:16px;border-top:1px solid var(--paper-line)}
+.realdoc-facts div{min-width:0}
+.realdoc-facts dt{font-size:9px;color:var(--paper-muted)}
+.realdoc-facts dd{margin:2px 0 0;font-size:10px;color:var(--paper-ink);overflow-wrap:anywhere}
 .inv-foot{margin-top:32px;padding-top:8px;border-top:1px solid var(--paper-line);font-size:9px;color:var(--paper-muted)}
 .docpage p{margin:0 0 10px;font-size:11px;color:var(--paper-ink)}
 .docpage h2{margin:18px 0 6px;font-size:11px;font-weight:500;color:var(--paper-ink)}

@@ -21,3 +21,33 @@ Design is frozen. No shell/divider/workspace changes.
 - Originals are never overwritten.
 - PDFium primary; PDF.js fallback at the 4:30 gate.
 - Test fixture only.
+
+### Phase 1 — real open, metadata, per-file windows, recents
+Done:
+- Native dialog plugin added; Open uses the plugin in the Tauri app.
+- `open_document` accepts a real path; validates, canonicalizes, reads size/page count with lopdf.
+- Stable window label from SHA-256 of the canonical path; same path focuses its window.
+- Document windows derive their chrome config from the main window (`from_config`), so all
+  windows share the same native traffic-light setup.
+- Recents stored in SQLite at `~/Library/Application Support/site.editfiles.app/editfiles.sqlite`.
+- Start and File panel show real recents; sample rows remain only as fallback samples.
+- Real docs show honest metadata and a render placeholder; Compress, Sign and Export are
+  explicitly disabled for real docs until their engines exist. No fake sizes.
+- Debug hooks: `EF_OPEN_DOC` opens a sample; `EF_OPEN_PDF=/path/file.pdf` opens a real one.
+
+Verified:
+- `cargo test` 4 passed.
+- `pnpm check` clean.
+- `EF_OPEN_PDF=fixtures/sample-3-page.pdf` opened a second window with 27 KB, 3 pages.
+- SQLite row matches: sample-3-page.pdf | 28035 | 3.
+- Fixture only; no personal files used.
+
+Incident:
+- A stale `target/debug/bundle/macos/EditFiles.app` built at 03:03 relaunched and showed the
+  old four-layer shell. It was deleted. Only `target/debug/editfiles` is the current app.
+- Before handoff, delete stale bundles and rebuild the release.
+
+Still fake:
+- Page content is a metadata placeholder until Phase 2.
+- Sample thumbnails are skeleton art; real thumbnails come in Phase 2.
+- Sample docs still use simulated compress/sign/export.
