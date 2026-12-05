@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <clipPath id="frame">
+      <path clip-rule="evenodd" fill-rule="evenodd" d="M128 80H384A48 48 0 0 1 432 128V384A48 48 0 0 1 384 432H128A48 48 0 0 1 80 384V128A48 48 0 0 1 128 80ZM208 176H336A24 24 0 0 1 360 200V336A24 24 0 0 1 336 360H208A24 24 0 0 1 184 336V200A24 24 0 0 1 208 176Z"/>
+    </clipPath>
+    <clipPath id="hole">
+      <rect x="184" y="176" width="176" height="184" rx="24"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#frame)">
+    <rect x="80" y="80" width="352" height="352" fill="#f5f2ec"/>
+    <path d="M320 80H432V192Z" fill="#f8d184"/>
+    <path d="M320 80L432 192" fill="none" stroke="#b96b22" stroke-width="5"/>
+  </g>
+  <g clip-path="url(#hole)">
+    <path d="M176 168L300 292" fill="none" stroke="#2f74bd" stroke-width="36"/>
+    <path d="M300 292L368 360" fill="none" stroke="#e8a23a" stroke-width="36"/>
+  </g>
+  <path clip-rule="evenodd" fill-rule="evenodd" d="M128 80H384A48 48 0 0 1 432 128V384A48 48 0 0 1 384 432H128A48 48 0 0 1 80 384V128A48 48 0 0 1 128 80ZM208 176H336A24 24 0 0 1 360 200V336A24 24 0 0 1 336 360H208A24 24 0 0 1 184 336V200A24 24 0 0 1 208 176Z" fill="none" stroke="#1c1c1e" stroke-width="10"/>
+</svg>

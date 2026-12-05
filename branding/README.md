@@ -22,6 +22,25 @@ Open **[`folded-window-2026/contact-sheet.png`](folded-window-2026/contact-sheet
 for the four 2026 studies and the vector. The **Continuous Fold** in that sheet is the
 more differentiated alternate if the window still feels too close to Office.
 
+## Continuous fold — iteration 02
+
+The continuous-fold idea got a second round. The goal was to stop it reading as an O.
+
+- **Diagonal Mullion** — one paper frame, one diagonal mullion, blue above and amber
+  below. It reads as a window, not a ring. **Recommended.**
+- **Architectural Frame** — wide blue jamb, amber jamb, paper lintel and sill. The
+  calmer alternate; it edges toward a folder icon.
+- **Lap Joint** — elegant, but still ring-adjacent.
+- **Peeled End** — tactile, but the detail disappears below 32px.
+- **Four-Pane Fold** — strong, but too close to Office.
+
+Open **[`continuous-fold/contact-sheet.png`](continuous-fold/contact-sheet.png)** for
+the five studies, both app-icon tests and the notes.
+
+Vector status: the first flat SVG ring lost the fold, so the AI studies are the master
+for now. The next pass needs one controlled paper shadow and a dedicated 16px cut, not
+a flat outline. Do not ship the flat vector sketches yet.
+
 ## Alternate: Edited Page
 
 ![Edited Page](recommendation.png)

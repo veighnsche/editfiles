@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EditFiles — continuous fold, iteration 02</title>
+    <style>
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("fonts/source-sans-3-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("fonts/source-sans-3-500.woff2") format("woff2");
+        font-weight: 500;
+      }
+      @font-face {
+        font-family: "Source Serif 4";
+        src: url("fonts/source-serif-4-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      :root {
+        --paper: #f5f2ec;
+        --card: #ffffff;
+        --ink: #1c1c1e;
+        --muted: #6e6e73;
+        --line: #ddd9d0;
+        --blue: #2f74bd;
+        --amber: #e8a23a;
+        --graphite: #14181b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: "Source Sans 3", -apple-system, sans-serif;
+      }
+      .page { width: 1600px; margin: 0 auto; padding: 56px 64px 64px; }
+      header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 32px;
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--line);
+      }
+      .kicker {
+        margin: 0 0 10px;
+        font-size: 12px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      h1 {
+        margin: 0;
+        font-family: "Source Serif 4", Georgia, serif;
+        font-size: 56px;
+        line-height: 1;
+        font-weight: 400;
+        letter-spacing: -0.02em;
+      }
+      header p {
+        max-width: 520px;
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      .cuebar {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin: 28px 0 8px;
+      }
+      .cue {
+        padding: 16px 18px;
+        background: #fffaf0;
+        border: 1px solid #eadfc8;
+        border-radius: 12px;
+      }
+      .cue b { display: block; margin-bottom: 3px; font-size: 13px; font-weight: 500; }
+      .cue span { display: block; font-size: 12px; line-height: 1.5; color: var(--muted); }
+      h2 {
+        margin: 44px 0 6px;
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .note { margin: 0 0 18px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        overflow: hidden;
+      }
+      .card img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+      .caption { padding: 18px 20px 20px; border-top: 1px solid var(--line); }
+      .caption b { display: block; margin-bottom: 5px; font-size: 18px; font-weight: 500; }
+      .caption p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+      .tag {
+        display: inline-block;
+        margin-bottom: 9px;
+        padding: 3px 8px;
+        border: 1px solid var(--line);
+        border-radius: 99px;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .tag.pick { border-color: #b9d3e8; background: #eef7ff; color: #245f99; }
+      .tag.alt { border-color: #c9dfc9; background: #f1faf1; color: #356b35; }
+      .tag.warn { border-color: #e9c7b6; background: #fff4ee; color: #a3421a; }
+      .wide { grid-column: span 2; }
+      .wide img { aspect-ratio: 2 / 1; object-fit: contain; background: var(--paper); }
+      .icons { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 18px; }
+      .icons .card img { object-fit: cover; }
+      .icons .card.dark { background: var(--graphite); }
+      .icons .caption { border-top: 0; }
+      .icons .card.dark .caption b { color: var(--paper); }
+      .icons .card.dark .caption p { color: #a7abb0; }
+      .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 18px; }
+      .panel {
+        padding: 22px 24px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .panel h3 { margin: 0 0 10px; font-size: 14px; font-weight: 500; }
+      .panel ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; color: var(--muted); }
+      .panel li b { color: var(--ink); font-weight: 500; }
+      .palette { display: flex; gap: 10px; margin-top: 12px; }
+      .swatch {
+        flex: 1;
+        padding: 14px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        font-size: 11px;
+        line-height: 1.5;
+      }
+      .swatch b { display: block; font-weight: 500; }
+      .swatch code { opacity: 0.65; }
+      footer {
+        margin-top: 40px;
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <div>
+          <p class="kicker">Continuous fold · iteration 02</p>
+          <h1>A window,<br />not an O.</h1>
+        </div>
+        <p>
+          The first continuous fold had one weakness: at small sizes it could read as
+          a letter O. This round adds a lap joint, a diagonal mullion, a peeled end and
+          an architectural frame. All still one ribbon, all still matte paper.
+        </p>
+      </header>
+
+      <div class="cuebar">
+        <div class="cue"><b>Diagonal mullion</b><span>Breaks the ring and turns it into a window.</span></div>
+        <div class="cue"><b>Lap joint</b><span>One end passes over the other, so the loop is deliberately open.</span></div>
+        <div class="cue"><b>Peeled end</b><span>A tab escapes the square and breaks the silhouette.</span></div>
+        <div class="cue"><b>Architectural frame</b><span>Wide blue jamb, amber jamb, paper lintel and sill.</span></div>
+      </div>
+
+      <h2>01 · Five iterations</h2>
+      <p class="note">Generated studies. The diagonal and architectural directions are the shortlist; the others are language tests.</p>
+      <div class="grid">
+        <article class="card">
+          <img src="01-diagonal-mullion.jpg" alt="Continuous fold with a diagonal blue and amber mullion" />
+          <div class="caption">
+            <span class="tag pick">Primary</span>
+            <b>Diagonal Mullion</b>
+            <p>A paper frame with one diagonal mullion, blue on the upper half and amber
+            below. It reads as a window immediately, never as an O. The risk is a “no”
+            sign at very small sizes, so the mullion needs a bold 16px version.</p>
+          </div>
+        </article>
+        <article class="card">
+          <img src="05-architectural-frame.jpg" alt="Continuous fold as an asymmetric architectural window frame" />
+          <div class="caption">
+            <span class="tag alt">Alternate</span>
+            <b>Architectural Frame</b>
+            <p>Wide sapphire jamb, amber jamb, paper lintel and sill. The clearest
+            window read and the safest at 16px, though it edges toward a folder icon.</p>
+          </div>
+        </article>
+        <article class="card">
+          <img src="02-lap-joint.jpg" alt="Continuous fold with a lap joint at the top-right" />
+          <div class="caption">
+            <span class="tag warn">O-adjacent</span>
+            <b>Lap Joint</b>
+            <p>Elegant, with the ribbon visibly passing over itself. Still the most
+            ring-like of the set, and the lap disappears at small sizes.</p>
+          </div>
+        </article>
+        <article class="card">
+          <img src="03-peeled-end.jpg" alt="Continuous fold with a peeled paper end at the bottom-left" />
+          <div class="caption">
+            <span class="tag warn">Detail loss</span>
+            <b>Peeled End</b>
+            <p>The most tactile and paper-like. The peeled tab is also the first thing
+            lost below 32px, so it becomes a plain frame again.</p>
+          </div>
+        </article>
+        <article class="card wide">
+          <img src="04-four-pane-fold.jpg" alt="Continuous ribbon folded into four window panes" />
+          <div class="caption">
+            <span class="tag warn">Too Office</span>
+            <b>Four-Pane Fold</b>
+            <p>The clearest four-pane reading and the strongest color story, but it
+            brings back the Office 2010 four-square association. Keep as a study, not
+            the final mark.</p>
+          </div>
+        </article>
+      </div>
+
+      <h2>02 · App icon tests</h2>
+      <p class="note">The two shortlisted directions on the graphite tile, with 64px previews.</p>
+      <div class="icons">
+        <article class="card dark">
+          <img src="07-diagonal-app-icon.jpg" alt="Diagonal Mullion app icon" />
+          <div class="caption">
+            <span class="tag pick">Primary</span>
+            <b>Diagonal Mullion, icon</b>
+            <p>The diagonal carries the eye and the two colors; the paper frame keeps it
+            a window. At 16px the bar is still visible, but a vector version needs a
+            thicker single-color variant.</p>
+          </div>
+        </article>
+        <article class="card dark">
+          <img src="06-arch-app-icon.jpg" alt="Architectural Frame app icon" />
+          <div class="caption">
+            <span class="tag alt">Alternate</span>
+            <b>Architectural Frame, icon</b>
+            <p>Warm, stable and clear at 64px. At 16px it becomes a colored frame; the
+            folder association is the thing to watch.</p>
+          </div>
+        </article>
+      </div>
+
+      <div class="split">
+        <div class="panel">
+          <h3>What this round fixed</h3>
+          <ul>
+            <li><b>The O problem</b> — the diagonal and the architectural frame both
+              read as windows first.</li>
+            <li><b>The Office problem</b> — no separate tiles, no four-square grid, no
+              gloss.</li>
+            <li><b>The paper problem</b> — every variant is still one folded ribbon,
+              with matte creases.</li>
+            <li><b>A system</b> — the lap, the mullion and the frame can all share one
+              construction grid.</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>What still needs work</h3>
+          <ul>
+            <li><b>16px mullion</b> — the diagonal needs a thicker, simpler small-size
+              cut.</li>
+            <li><b>Vector depth</b> — the first flat SVG ring lost the fold. The final
+              vector needs one controlled paper shadow, not a flat ring.</li>
+            <li><b>“No” sign risk</b> — test the diagonal in context, not on a blank
+              square.</li>
+            <li><b>Wordmark</b> — set “EditFiles” beside the chosen window, not inside
+              it.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h2>03 · Palette</h2>
+      <div class="palette">
+        <div class="swatch" style="background:#f5f2ec"><b>Paper</b><code>#F5F2EC</code></div>
+        <div class="swatch" style="background:#e8a23a;color:#3a2100"><b>Amber</b><code>#E8A23A</code></div>
+        <div class="swatch" style="background:#f8d184;color:#3a2100"><b>Fold light</b><code>#F8D184</code></div>
+        <div class="swatch" style="background:#2f74bd;color:#fff"><b>Sapphire</b><code>#2F74BD</code></div>
+        <div class="swatch" style="background:#1c1c1e;color:#f5f2ec"><b>Ink</b><code>#1C1C1E</code></div>
+        <div class="swatch" style="background:#14181b;color:#f5f2ec"><b>Graphite</b><code>#14181B</code></div>
+      </div>
+
+      <footer>
+        Recommendation: <b>Diagonal Mullion</b> as the primary continuous-fold mark;
+        <b>Architectural Frame</b> as the quieter alternate. The flat vector pass is not
+        final — the next step is a controlled vector with one paper shadow and a 16px
+        optical cut. No Microsoft artwork is stored in this repository.
+      </footer>
+    </div>
+  </body>
+</html>
