@@ -15,7 +15,7 @@ Goal: all seven workspaces and all 57 file types, with real local engines.
 - [x] B02 Table/Office
 - [x] B03 Archive
 - [x] B04 Media
-- [ ] B05 PDF advanced
+- [x] B05 PDF advanced
 - [ ] B06 Generator
 - [ ] B07 Windows
 - [ ] B08 Tool parity
@@ -91,3 +91,26 @@ Limits:
 - ffmpeg/ffprobe are resolved from the system for now; bundling and licensing are B09.
   Without the engine the workspace says so and does not simulate output.
 - Transcoding presets, subtitles, GIF creation and multi-track editing come later.
+
+
+## B05 PDF advanced
+
+Implemented:
+- Combine two or more PDFs in the order chosen, with move up/down in the panel.
+- Split every page into its own PDF in a chosen folder; existing output names get a
+  numeric suffix instead of being overwritten.
+- Extract selected pages/ranges (for example 1-3, 5) into one new PDF in the order given.
+- Rotate the current page or every page by 90/180/270 degrees into a copy.
+- All operations copy page objects and resources through lopdf and write a new file.
+  A source can never be chosen as the destination.
+
+Verified:
+- 3-page fixture: extract [2, 1] produced a 2-page PDF.
+- Combining the fixture with itself produced a valid 6-page PDF.
+- Rotating page 1 wrote Rotate 90; splitting produced 3 one-page PDFs.
+- 20 Rust tests pass; pnpm check clean; Split, Combine and Rotate panels screenshotted.
+
+Limits:
+- Form fields, annotations, digital signatures and text editing still need PDFium.
+  Sign remains an honest "next phase" boundary; nothing is simulated.
+- Password-protected PDFs stay read-only until unlocked.

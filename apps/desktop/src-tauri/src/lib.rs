@@ -102,6 +102,18 @@ fn build_document_window(
     Ok(())
 }
 
+fn document_script(payload: &serde_json::Value) -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(tool) = std::env::var("EF_PDF_TOOL") {
+        if matches!(tool.as_str(), "combine" | "split" | "rotate") {
+            return format!(
+                "window.__EF_DOC = {payload}; window.__EF_PDF_TOOL = {tool:?};"
+            );
+        }
+    }
+    format!("window.__EF_DOC = {payload};")
+}
+
 fn open_sample(app: &tauri::AppHandle, doc: &str) -> Result<(), String> {
     if doc.is_empty()
         || doc.len() > 64
@@ -118,7 +130,7 @@ fn open_sample(app: &tauri::AppHandle, doc: &str) -> Result<(), String> {
     }
 
     let payload = serde_json::json!({ "kind": "sample", "id": doc });
-    let script = format!("window.__EF_DOC = {payload};");
+    let script = document_script(&payload);
     build_document_window(app, label, format!("EditFiles: {doc}"), script)
 }
 
@@ -142,7 +154,7 @@ fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<()
         "entries": info.entries,
         "detail": info.detail
     });
-    let script = format!("window.__EF_DOC = {payload};");
+    let script = document_script(&payload);
 
     build_document_window(app, label, format!("EditFiles: {}", info.name), script)?;
 
@@ -220,6 +232,60 @@ fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), Strin
         .len();
 
     Ok((before, after))
+}
+
+#[tauri::command]
+fn merge_pdfs(sources: Vec<String>, destination: String) -> Result<(usize, u64), String> {
+    let destination_path = Path::new(&destination);
+    let canonical_destination = std::fs::canonicalize(destination_path).ok();
+    let mut canonical_sources = Vec::with_capacity(sources.len());
+    for source in &sources {
+        let canonical = documents::canonical_pdf(Path::new(source))?;
+        if canonical_destination.as_ref() == Some(&canonical) {
+            return Err("Choose a new file. Originals are never overwritten.".into());
+        }
+        canonical_sources.push(canonical.to_string_lossy().to_string());
+    }
+    documents::merge_pdfs(&canonical_sources, destination_path)
+}
+
+#[tauri::command]
+fn extract_pdf_pages(
+    source: String,
+    destination: String,
+    pages: Vec<u32>,
+) -> Result<u64, String> {
+    let source_path = documents::canonical_pdf(Path::new(&source))?;
+    let destination_path = Path::new(&destination);
+    if let Ok(canonical_destination) = std::fs::canonicalize(destination_path) {
+        if canonical_destination == source_path {
+            return Err("Choose a new file. The original is never overwritten.".into());
+        }
+    }
+    documents::extract_pdf_pages(&source_path, destination_path, &pages)
+}
+
+#[tauri::command]
+fn rotate_pdf(
+    source: String,
+    destination: String,
+    pages: Vec<u32>,
+    degrees: i64,
+) -> Result<u64, String> {
+    let source_path = documents::canonical_pdf(Path::new(&source))?;
+    let destination_path = Path::new(&destination);
+    if let Ok(canonical_destination) = std::fs::canonicalize(destination_path) {
+        if canonical_destination == source_path {
+            return Err("Choose a new file. The original is never overwritten.".into());
+        }
+    }
+    documents::rotate_pdf_pages(&source_path, destination_path, &pages, degrees)
+}
+
+#[tauri::command]
+fn split_pdf(source: String, destination: String) -> Result<(usize, u64), String> {
+    let source_path = documents::canonical_pdf(Path::new(&source))?;
+    documents::split_pdf(&source_path, Path::new(&destination))
 }
 
 #[tauri::command]
@@ -427,6 +493,10 @@ pub fn run() {
             read_document_text,
             copy_pdf,
             compress_pdf,
+            merge_pdfs,
+            extract_pdf_pages,
+            rotate_pdf,
+            split_pdf,
             write_base64_file
         ])
         .setup(|app| {

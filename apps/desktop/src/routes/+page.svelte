@@ -210,6 +210,12 @@
 
   const initialDoc = bootDoc();
 
+  function bootPdfTool(): "combine" | "split" | "rotate" | null {
+    if (typeof window === "undefined") return null;
+    const tool = (window as { __EF_PDF_TOOL?: unknown }).__EF_PDF_TOOL;
+    return tool === "combine" || tool === "split" || tool === "rotate" ? tool : null;
+  }
+
   let mode: "start" | "pdf" = initialDoc ? "pdf" : "start";
   let doc: Doc | null = initialDoc;
   let tab: "pdf" | "view" | "help" = "pdf";
@@ -217,6 +223,12 @@
   let filePanelOpen = false;
   let pdfPanelOpen = false;
   let exportPanelOpen = false;
+  let pdfTool = bootPdfTool();
+  let combinePaths: string[] = [];
+  let splitMode: "each" | "range" = "each";
+  let splitRange = "1";
+  let rotateAngle = 90;
+  let rotateAllPages = false;
   let signatureVisible = false;
   let fileSize = initialDoc?.size ?? "84 KB";
   let saved = initialDoc?.path ? "Opened just now" : "Saved 12:03";
@@ -678,6 +690,7 @@
         if (filePanelOpen) filePanelOpen = false;
         else if (pdfPanelOpen) pdfPanelOpen = false;
         else if (exportPanelOpen) exportPanelOpen = false;
+        else if (pdfTool) pdfTool = null;
       }
       return;
     }
@@ -752,6 +765,12 @@
     filePanelOpen = false;
     pdfPanelOpen = false;
     exportPanelOpen = false;
+    pdfTool = null;
+    combinePaths = [];
+    splitMode = "each";
+    splitRange = "1";
+    rotateAngle = 90;
+    rotateAllPages = false;
     signatureVisible = false;
     fileSize = target.size;
     saved = "Saved 12:03";
@@ -772,6 +791,8 @@
     filePanelOpen = false;
     pdfPanelOpen = false;
     exportPanelOpen = false;
+    pdfTool = null;
+    combinePaths = [];
     signatureVisible = false;
     fileSize = "84 KB";
     saved = "Saved 12:03";
@@ -797,6 +818,7 @@
     filePanelOpen = true;
     pdfPanelOpen = false;
     exportPanelOpen = false;
+    pdfTool = null;
   }
 
   function toggleFilePanel() {
@@ -822,6 +844,7 @@
   function openCompress() {
     pdfPanelOpen = true;
     exportPanelOpen = false;
+    pdfTool = null;
   }
 
   async function compressReal() {
@@ -883,9 +906,174 @@
     showToast("Signature applied to page 1.");
   }
 
+  function openPdfTool(tool: "combine" | "split" | "rotate") {
+    pdfTool = tool;
+    pdfPanelOpen = false;
+    exportPanelOpen = false;
+  }
+
+  function basename(path: string): string {
+    return path.split(/[\\/]/).pop() ?? path;
+  }
+
+  async function chooseCombineFiles() {
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const selected = await open({
+        multiple: true,
+        directory: false,
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (!selected) return;
+      const paths = Array.isArray(selected) ? selected : [selected];
+      combinePaths = [...combinePaths, ...paths];
+    } catch {
+      showToast("The file dialog could not open.");
+    }
+  }
+
+  function moveCombine(index: number, direction: -1 | 1) {
+    const target = index + direction;
+    if (target < 0 || target >= combinePaths.length) return;
+    const next = [...combinePaths];
+    [next[index], next[target]] = [next[target], next[index]];
+    combinePaths = next;
+  }
+
+  function removeCombine(index: number) {
+    combinePaths = combinePaths.filter((_, position) => position !== index);
+  }
+
+  async function combinePdfs() {
+    if (combinePaths.length < 2) return;
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const destination = await save({
+        defaultPath: "Combined.pdf",
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (typeof destination !== "string") return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const [pages, bytes] = await invoke<[number, number]>("merge_pdfs", {
+        sources: combinePaths,
+        destination,
+      });
+      ops = [...ops, { type: "export", format: "Combined PDF", size: formatBytes(bytes) }];
+      redoOps = [];
+      pdfTool = null;
+      saved = "Copy saved";
+      showToast(
+        `Combined ${pages} pages (${formatBytes(bytes)}). Every original is untouched.`,
+      );
+    } catch (error) {
+      showToast(
+        typeof error === "string" ? error : "The combined copy could not be written.",
+      );
+    }
+  }
+
+  function parsePageRange(input: string, maximum: number): number[] {
+    const wanted = new Set<number>();
+    for (const part of input.split(",")) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(trimmed);
+      if (!match) throw new Error(`"${trimmed}" is not a page or range.`);
+      const start = Number(match[1]);
+      const end = match[2] ? Number(match[2]) : start;
+      if (start < 1 || end < start || end > maximum) {
+        throw new Error(`Pages must be between 1 and ${maximum}.`);
+      }
+      for (let number = start; number <= end; number += 1) wanted.add(number);
+    }
+    if (!wanted.size) throw new Error("Choose at least one page.");
+    return [...wanted];
+  }
+
+  async function splitPdf() {
+    if (!doc?.path) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const stem = doc.name.replace(/\.pdf$/i, "");
+      if (splitMode === "each") {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const destination = await open({ directory: true });
+        if (typeof destination !== "string") return;
+        const [files, bytes] = await invoke<[number, number]>("split_pdf", {
+          source: doc.path,
+          destination,
+        });
+        ops = [...ops, { type: "export", format: "Split PDFs", size: formatBytes(bytes) }];
+        redoOps = [];
+        pdfTool = null;
+        saved = "Copy saved";
+        showToast(
+          `Wrote ${files} single-page PDFs (${formatBytes(bytes)}). The original is untouched.`,
+        );
+      } else {
+        const pages = parsePageRange(splitRange, pageCount);
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        const destination = await save({
+          defaultPath: `${stem}-pages.pdf`,
+          filters: [{ name: "PDF", extensions: ["pdf"] }],
+        });
+        if (typeof destination !== "string") return;
+        const bytes = await invoke<number>("extract_pdf_pages", {
+          source: doc.path,
+          destination,
+          pages,
+        });
+        ops = [...ops, { type: "export", format: "PDF pages", size: formatBytes(bytes) }];
+        redoOps = [];
+        pdfTool = null;
+        saved = "Copy saved";
+        showToast(
+          `Wrote ${pages.length} ${pages.length === 1 ? "page" : "pages"} (${formatBytes(bytes)}). The original is untouched.`,
+        );
+      }
+    } catch (error) {
+      showToast(
+        typeof error === "string" ? error : "The split copy could not be written.",
+      );
+    }
+  }
+
+  async function rotatePdf() {
+    if (!doc?.path) return;
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const stem = doc.name.replace(/\.pdf$/i, "");
+      const destination = await save({
+        defaultPath: `${stem}-rotated.pdf`,
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (typeof destination !== "string") return;
+      const pages = rotateAllPages ? [] : [page];
+      const { invoke } = await import("@tauri-apps/api/core");
+      const bytes = await invoke<number>("rotate_pdf", {
+        source: doc.path,
+        destination,
+        pages,
+        degrees: Number(rotateAngle),
+      });
+      ops = [...ops, { type: "export", format: "Rotated PDF", size: formatBytes(bytes) }];
+      redoOps = [];
+      pdfTool = null;
+      saved = "Copy saved";
+      showToast(
+        `Rotated ${rotateAllPages ? "every page" : `page ${page}`} by ${rotateAngle}° (${formatBytes(bytes)}). The original is untouched.`,
+      );
+    } catch (error) {
+      showToast(
+        typeof error === "string" ? error : "The rotated copy could not be written.",
+      );
+    }
+  }
+
   function openExport() {
     exportPanelOpen = true;
     pdfPanelOpen = false;
+    pdfTool = null;
   }
 
   async function renderPageExport(format: "png" | "jpg"): Promise<string | null> {
@@ -1216,16 +1404,16 @@
 
           <p class="rail-title tools">Tools</p>
           {#if tab === "pdf"}
-            <button class="rail-tool" onclick={() => showToast("Combine opens the two-step wizard in the next build.")}>
+            <button class="rail-tool" class:active={pdfTool === "combine"} onclick={() => openPdfTool("combine")}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>Combine
             </button>
-            <button class="rail-tool" onclick={() => showToast("Split opens the page picker in the next build.")}>
+            <button class="rail-tool" class:active={pdfTool === "split"} onclick={() => openPdfTool("split")}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-split" /></svg>Split
             </button>
             <button class="rail-tool" class:active={pdfPanelOpen} onclick={openCompress}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
             </button>
-            <button class="rail-tool" onclick={() => showToast("Rotate is the next page operation.")}>
+            <button class="rail-tool" class:active={pdfTool === "rotate"} onclick={() => openPdfTool("rotate")}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-rotate" /></svg>Rotate
             </button>
             <button class="rail-tool" onclick={sign}>
@@ -1446,6 +1634,89 @@
                   <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
                 </button>
                 <p class="note">The original PDF stays untouched. Compression applies to the working copy.</p>
+              {/if}
+            </div>
+          </aside>
+        {/if}
+
+        {#if pdfTool}
+          <aside class="sidepanel">
+            <div class="panel-head">
+              <h2>{pdfTool === "combine" ? "Combine PDFs" : pdfTool === "split" ? "Split PDF" : "Rotate pages"}</h2>
+              <button class="panel-close" onclick={() => (pdfTool = null)} aria-label="Close panel">
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <div class="panel-body">
+              {#if pdfTool === "combine"}
+                <p class="note">Add two or more PDFs. They are combined in the order listed, top to bottom. Writes a new file; every original stays untouched.</p>
+                <button class="addfiles" onclick={chooseCombineFiles}>Choose PDFs…</button>
+                {#if combinePaths.length}
+                  <ul class="combine-list">
+                    {#each combinePaths as path, index}
+                      <li class="ordrow">
+                        <span class="num">{index + 1}</span>
+                        <span class="combine-name">{basename(path)}</span>
+                        <span class="moves">
+                          <button onclick={() => moveCombine(index, -1)} disabled={index === 0} aria-label="Move up">↑</button>
+                          <button onclick={() => moveCombine(index, 1)} disabled={index === combinePaths.length - 1} aria-label="Move down">↓</button>
+                          <button onclick={() => removeCombine(index)} aria-label="Remove">×</button>
+                        </span>
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+                <div class="estimate">
+                  <span><b>{combinePaths.length}</b> PDFs</span>
+                  <span>{combinePaths.length < 2 ? "Add one more" : "Ready"}</span>
+                </div>
+                <button class="btn-primary btn-block" onclick={combinePdfs} disabled={combinePaths.length < 2}>
+                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>Combine a copy
+                </button>
+              {:else if pdfTool === "split"}
+                <h3>How to split</h3>
+                <button class="preset" class:selected={splitMode === "each"} onclick={() => (splitMode = "each")}>
+                  <span class="radio"></span>
+                  <span><b>Every page</b><span>One PDF per page, written to a folder</span></span>
+                </button>
+                <button class="preset" class:selected={splitMode === "range"} onclick={() => (splitMode = "range")}>
+                  <span class="radio"></span>
+                  <span><b>Selected pages</b><span>One PDF with the pages you choose</span></span>
+                </button>
+                {#if splitMode === "range"}
+                  <div class="field">
+                    <label for="split-range">Pages</label>
+                    <input id="split-range" bind:value={splitRange} placeholder="1-3, 5" />
+                  </div>
+                {/if}
+                <div class="estimate">
+                  <span>Source <b>{pageCount} {pageCount === 1 ? "page" : "pages"}</b></span>
+                  <span>{splitMode === "each" ? "Folder" : "One PDF"}</span>
+                </div>
+                <button class="btn-primary btn-block" onclick={splitPdf}>
+                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-split" /></svg>Split a copy
+                </button>
+                <p class="note">Writes new files where you choose. The original PDF stays untouched.</p>
+              {:else}
+                <h3>Angle</h3>
+                {#each [90, 180, 270] as angle}
+                  <button class="preset" class:selected={rotateAngle === angle} onclick={() => (rotateAngle = angle)}>
+                    <span class="radio"></span>
+                    <span><b>{angle}°</b><span>{angle === 180 ? "Upside down" : "Clockwise"}</span></span>
+                  </button>
+                {/each}
+                <label class="checkline">
+                  <input type="checkbox" bind:checked={rotateAllPages} />
+                  All pages (otherwise page {page})
+                </label>
+                <div class="estimate">
+                  <span><b>{rotateAllPages ? pageCount : 1}</b> {rotateAllPages && pageCount !== 1 ? "pages" : "page"}</span>
+                  <span>{rotateAngle}° clockwise</span>
+                </div>
+                <button class="btn-primary btn-block" onclick={rotatePdf}>
+                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-rotate" /></svg>Rotate a copy
+                </button>
+                <p class="note">Writes a new file. The original PDF stays untouched.</p>
               {/if}
             </div>
           </aside>

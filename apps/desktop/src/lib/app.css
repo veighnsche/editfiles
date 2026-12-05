@@ -661,3 +661,16 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
 }
+
+/* ---------------- PDF page tools ---------------- */
+.combine-list{
+  list-style:none;margin:8px 0 0;padding:4px;
+  border:1px solid var(--border-subtle);border-radius:var(--radius-control);
+  max-height:220px;overflow:auto;
+}
+.combine-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ordrow .moves button:disabled{opacity:.35;cursor:default}
+.btn-primary:disabled{
+  background:var(--bg-subtle);border-color:var(--border-subtle);
+  color:var(--text-secondary);cursor:default;
+}
