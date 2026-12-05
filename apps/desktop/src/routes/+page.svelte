@@ -3,6 +3,8 @@
   import ShellBar from "../lib/ShellBar.svelte";
   import FileWorkspace from "../lib/FileWorkspace.svelte";
   import Generator from "../lib/Generator.svelte";
+  import FormatsDialog from "../lib/FormatsDialog.svelte";
+  import HelpDialog from "../lib/HelpDialog.svelte";
   import MediaWorkspace from "../lib/media/MediaWorkspace.svelte";
   import type { MediaStatus } from "../lib/media/media";
 
@@ -101,8 +103,8 @@
     "ico", "psd",
     "mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma",
     "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg",
-    "json", "xml", "yaml", "yml", "sql", "html", "htm", "css", "js", "ts", "py", "rs",
-    "zip", "rar", "7z", "tar", "gz", "ttf", "otf", "woff", "woff2",
+    "json", "xml", "yaml", "yml", "sql", "html", "htm", "css", "js", "ts", "py", "rs", "sh",
+    "zip", "rar", "7z", "tar", "gz", "tgz", "ttf", "otf", "woff", "woff2",
   ];
 
   function extensionOf(name: string): string {
@@ -114,10 +116,10 @@
     const ext = extension.toLowerCase();
     if (ext === "pdf") return "pdf";
     if (["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tiff", "tif", "bmp", "svg", "ico", "psd"].includes(ext)) return "image";
-    if (["csv", "tsv"].includes(ext)) return "table";
-    if (["docx", "doc", "odt", "rtf", "epub", "xlsx", "xls", "ods", "pptx", "ppt", "odp"].includes(ext)) return "document";
+    if (["csv", "tsv", "xlsx", "xls", "ods"].includes(ext)) return "table";
+    if (["docx", "doc", "odt", "rtf", "epub", "pptx", "ppt", "odp"].includes(ext)) return "document";
     if (["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma", "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg"].includes(ext)) return "media";
-    if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "archive";
+    if (["zip", "rar", "7z", "tar", "gz", "tgz"].includes(ext)) return "archive";
     if (["ttf", "otf", "woff", "woff2"].includes(ext)) return "font";
     if (SUPPORTED_EXTENSIONS.includes(ext)) return "text";
     return "other";
@@ -218,10 +220,10 @@
     typeof window !== "undefined" &&
     (window as { __EF_GENERATOR?: unknown }).__EF_GENERATOR === true;
 
-  function bootPdfTool(): "combine" | "split" | "rotate" | null {
+  function bootPdfTool(): "combine" | "split" | "rotate" | "sign" | null {
     if (typeof window === "undefined") return null;
     const tool = (window as { __EF_PDF_TOOL?: unknown }).__EF_PDF_TOOL;
-    return tool === "combine" || tool === "split" || tool === "rotate" ? tool : null;
+    return tool === "combine" || tool === "split" || tool === "rotate" || tool === "sign" ? tool : null;
   }
 
   let mode: "start" | "pdf" | "media" = initialDoc
@@ -233,6 +235,10 @@
   let tab: "pdf" | "view" | "help" = "pdf";
   let page = 1;
   let filePanelOpen = false;
+  let fileTab: "open" | "recent" | "info" = "open";
+  let formatsOpen = false;
+  let helpOpen = false;
+  let helpSection: "guide" | "shortcuts" | "limits" = "guide";
   let pdfPanelOpen = false;
   let exportPanelOpen = false;
   let pdfTool = bootPdfTool();
@@ -241,9 +247,8 @@
   let splitRange = "1";
   let rotateAngle = 90;
   let rotateAllPages = false;
-  let signatureVisible = false;
   let fileSize = initialDoc?.size ?? "84 KB";
-  let saved = initialDoc?.path ? "Opened just now" : "Saved 12:03";
+  let saved = initialDoc?.path ? "Opened just now" : "Sample";
   let ops: Op[] = [];
   let redoOps: Op[] = [];
   let compressPresets = presetsFor(initialDoc);
@@ -257,10 +262,15 @@
   let toastTimer: number | undefined;
   let history: Entry[] = [{ type: "open" }];
   let pdfDoc: PdfDocumentProxy | null = null;
+  let pdfjsLib: typeof import("pdfjs-dist") | null = null;
   let renderedPages: Record<number, string> = {};
   let thumbnails: Record<number, string> = {};
   let renderError = "";
   let zoom = 1;
+  let renderPageEl: HTMLElement | undefined;
+  let textLayerEl: HTMLDivElement | undefined;
+  let activeTextLayer: { cancel: () => void } | null = null;
+  let textLayerSeq = 0;
   let paletteOpen = false;
   let paletteQuery = "";
   let paletteIndex = 0;
@@ -302,15 +312,23 @@
   }
 
   $: isMac = (typeof document !== "undefined" ? document.documentElement.dataset.os : "macos") === "macos";
+  $: isPrintable =
+    generatorMode ||
+    (!!doc &&
+      (doc.kind === "pdf" ||
+        doc.kind === "image" ||
+        doc.kind === "table" ||
+        doc.kind === "text" ||
+        doc.kind === "document"));
   $: paletteActions = [
     {
       id: "open",
       label: "Open a file…",
-      detail: "Choose a PDF from this computer",
+      detail: "Choose any supported file from this computer",
       shortcut: isMac ? "⌘O" : "Ctrl+O",
-      run: openFileDialog,
+      run: () => openFileDialog(),
     },
-    ...(!generatorMode && mode === "start"
+    ...(!generatorMode
       ? [
           {
             id: "generator",
@@ -320,7 +338,18 @@
           },
         ]
       : []),
-    ...(mode === "pdf"
+    ...(isPrintable
+      ? [
+          {
+            id: "print",
+            label: "Print…",
+            detail: "Open the system print dialog",
+            shortcut: isMac ? "⌘P" : "Ctrl+P",
+            run: printCurrent,
+          },
+        ]
+      : []),
+    ...(mode === "pdf" && doc?.kind === "pdf"
       ? [
           {
             id: "export",
@@ -367,12 +396,23 @@
             : []),
         ]
       : []),
+    ...(mode === "pdf" && doc && doc.kind !== "pdf"
+      ? [
+          {
+            id: "close",
+            label: "Close this window",
+            detail: "The original stays untouched",
+            shortcut: isMac ? "⌘W" : "Ctrl+W",
+            run: closeFile,
+          },
+        ]
+      : []),
     ...(mode === "media"
       ? [
           {
             id: "export",
             label: "Export a trimmed copy…",
-            detail: "Writes a new file from the current in/out range",
+            detail: "Writes a new file from the current working copy and range",
             shortcut: isMac ? "⇧⌘E" : "Ctrl+Shift+E",
             run: openExport,
           },
@@ -384,13 +424,19 @@
             run: closeFile,
           },
           ...(mediaCanUndo
-            ? [{ id: "undo", label: "Undo range change", run: handleMediaUndo }]
+            ? [{ id: "undo", label: "Undo last step", run: handleMediaUndo }]
             : []),
           ...(mediaCanRedo
-            ? [{ id: "redo", label: "Redo range change", run: handleMediaRedo }]
+            ? [{ id: "redo", label: "Redo last step", run: handleMediaRedo }]
             : []),
         ]
       : []),
+    {
+      id: "formats",
+      label: "Supported file types",
+      detail: "View all 57 formats and current engine status",
+      run: openFormats,
+    },
     {
       id: "theme",
       label: "Switch appearance",
@@ -412,13 +458,15 @@
   }
 
   $: history = [{ type: "open" }, ...ops];
-  $: activeSection = (filePanelOpen
-    ? "file"
-    : mode === "pdf"
-      ? tab
-      : mode === "media"
-        ? "media"
-        : "home") as Section;
+  $: activeSection = (helpOpen
+    ? "help"
+    : filePanelOpen
+      ? "file"
+      : mode === "pdf"
+        ? tab
+        : mode === "media"
+          ? "media"
+          : "home") as Section;
   $: pageCount = doc?.pages ?? 3;
   $: isRealDoc = !!doc?.path;
   $: exportOptions = (isRealDoc
@@ -466,6 +514,14 @@
     };
     window.addEventListener("storage", onStorage);
 
+    let resizeTimer: number | undefined;
+    const onResize = () => {
+      if (!pdfDoc || !renderedPages[page]) return;
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => void renderTextLayer(page), 120);
+    };
+    window.addEventListener("resize", onResize);
+
     let cancelled = false;
     const unlisteners: Array<() => void> = [];
 
@@ -500,6 +556,9 @@
       unlisteners.forEach((fn) => fn());
       systemTheme.removeEventListener("change", onSystemTheme);
       window.removeEventListener("storage", onStorage);
+      window.removeEventListener("resize", onResize);
+      window.clearTimeout(resizeTimer);
+      activeTextLayer?.cancel();
       void pdfDoc?.cleanup().catch(() => {});
     };
   });
@@ -580,27 +639,36 @@
     }
   }
 
-  async function openFileDialog() {
+  async function openFileDialog(prefer?: "pdf" | "images" | "media") {
     if (!("__TAURI_INTERNALS__" in window)) {
       showToast("Open real files from the desktop app.");
       return;
     }
     try {
       const { open } = await import("@tauri-apps/plugin-dialog");
+      const allFilters = [
+        { name: "Supported files", extensions: SUPPORTED_EXTENSIONS },
+        { name: "PDF", extensions: ["pdf"] },
+        { name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tiff", "tif", "bmp", "svg", "ico"] },
+        { name: "Tables", extensions: ["csv", "tsv", "xlsx", "xls", "ods"] },
+        { name: "Text", extensions: ["txt", "md", "json", "xml", "yaml", "yml", "html", "css", "js", "ts", "py", "rs", "sql", "sh"] },
+        { name: "Media", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma", "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg"] },
+        { name: "Archives", extensions: ["zip", "tar", "gz", "tgz", "7z", "rar"] },
+        { name: "Fonts", extensions: ["ttf", "otf", "woff", "woff2"] },
+        { name: "Documents", extensions: ["docx", "doc", "odt", "rtf", "epub", "pptx", "ppt", "odp"] },
+      ];
+      const preferredName =
+        prefer === "pdf" ? "PDF" : prefer === "images" ? "Images" : prefer === "media" ? "Media" : null;
+      const filters = preferredName
+        ? [
+            ...allFilters.filter((entry) => entry.name === preferredName),
+            ...allFilters.filter((entry) => entry.name !== preferredName),
+          ]
+        : allFilters;
       const selected = await open({
         multiple: false,
         directory: false,
-        filters: [
-          { name: "Supported files", extensions: SUPPORTED_EXTENSIONS },
-          { name: "PDF", extensions: ["pdf"] },
-          { name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "tiff", "bmp", "svg", "ico"] },
-          { name: "Tables", extensions: ["csv", "tsv"] },
-          { name: "Text", extensions: ["txt", "md", "json", "xml", "yaml", "yml", "html", "css", "js", "ts", "py", "rs", "sql"] },
-          { name: "Media", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma", "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg"] },
-          { name: "Archives", extensions: ["zip", "tar", "gz", "7z", "rar"] },
-          { name: "Fonts", extensions: ["ttf", "otf", "woff", "woff2"] },
-          { name: "Documents", extensions: ["docx", "doc", "odt", "rtf", "epub", "xlsx", "xls", "ods", "pptx", "ppt", "odp"] },
-        ],
+        filters,
       });
       if (typeof selected === "string") await openPath(selected);
     } catch {
@@ -615,6 +683,7 @@
       const pdfjs = await import("pdfjs-dist");
       const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
       pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      pdfjsLib = pdfjs;
 
       const { invoke } = await import("@tauri-apps/api/core");
       const data = await invoke<ArrayBuffer>("read_pdf_bytes", { path: doc.path });
@@ -633,28 +702,59 @@
     }
   }
 
-  async function renderPage(pageNumber: number) {
-    if (!pdfDoc || renderedPages[pageNumber]) return;
+  async function renderTextLayer(pageNumber: number) {
+    if (!pdfDoc || !pdfjsLib || !textLayerEl || !renderPageEl) return;
+    const seq = ++textLayerSeq;
+    activeTextLayer?.cancel();
+    activeTextLayer = null;
+    textLayerEl.replaceChildren();
     try {
       const pdfPage = await pdfDoc.getPage(pageNumber);
+      if (seq !== textLayerSeq || !textLayerEl || !renderPageEl) return;
       const base = pdfPage.getViewport({ scale: 1 });
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const scale = (760 / base.width) * dpr;
+      const displayedWidth = renderPageEl.clientWidth || Math.round(520 * zoom);
+      const scale = displayedWidth / base.width;
       const viewport = pdfPage.getViewport({ scale });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Canvas rendering is unavailable.");
-      await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
-      renderedPages = {
-        ...renderedPages,
-        [pageNumber]: canvas.toDataURL("image/png"),
-      };
-    } catch (error) {
-      renderError =
-        error instanceof Error ? error.message : "This page could not be rendered.";
+      textLayerEl.style.setProperty("--total-scale-factor", String(scale));
+      const textLayer = new pdfjsLib.TextLayer({
+        textContentSource: pdfPage.streamTextContent(),
+        container: textLayerEl,
+        viewport,
+      });
+      activeTextLayer = textLayer;
+      await textLayer.render();
+    } catch {
+      // Canceled or superseded by a newer page/zoom render.
     }
+  }
+
+  async function renderPage(pageNumber: number) {
+    if (!pdfDoc) return;
+    if (!renderedPages[pageNumber]) {
+      try {
+        const pdfPage = await pdfDoc.getPage(pageNumber);
+        const base = pdfPage.getViewport({ scale: 1 });
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const scale = (760 / base.width) * dpr;
+        const viewport = pdfPage.getViewport({ scale });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("Canvas rendering is unavailable.");
+        await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
+        renderedPages = {
+          ...renderedPages,
+          [pageNumber]: canvas.toDataURL("image/png"),
+        };
+      } catch (error) {
+        renderError =
+          error instanceof Error ? error.message : "This page could not be rendered.";
+        return;
+      }
+    }
+    await tick();
+    void renderTextLayer(pageNumber);
   }
 
   async function renderThumbnails() {
@@ -718,20 +818,38 @@
     }
   }
 
+  function openFormats() {
+    helpOpen = false;
+    formatsOpen = true;
+  }
+
   function openHelp() {
-    if (mode === "pdf") {
-      setTab("help");
-    } else if (mode === "media") {
-      showToast("Media help topics are the next build.");
-    } else {
-      showToast("Help topics are the next build.");
-    }
+    formatsOpen = false;
+    helpSection = "guide";
+    helpOpen = true;
   }
 
   function openShortcuts() {
-    if (mode === "pdf") setTab("help");
-    const modKey = (document.documentElement.dataset.os ?? "macos") === "macos" ? "⌘" : "Ctrl";
-    showToast(`${modKey}O open, ${modKey}S save, ${modKey}Z undo, ${modKey}K search.`);
+    formatsOpen = false;
+    helpSection = "shortcuts";
+    helpOpen = true;
+  }
+
+  async function printCurrent() {
+    if (!isPrintable) {
+      showToast("Printing is available for PDF, image, table, text, document and Generator windows.");
+      return;
+    }
+    filePanelOpen = false;
+    formatsOpen = false;
+    helpOpen = false;
+    paletteOpen = false;
+    await tick();
+    try {
+      window.print();
+    } catch {
+      showToast("The system print dialog could not open.");
+    }
   }
 
   function handleMenu(id: string) {
@@ -796,18 +914,54 @@
     const mod = event.metaKey || event.ctrlKey;
     if (!mod) {
       if (event.key === "Escape") {
-        if (filePanelOpen) filePanelOpen = false;
+        if (formatsOpen) formatsOpen = false;
+        else if (helpOpen) helpOpen = false;
+        else if (filePanelOpen) filePanelOpen = false;
         else if (pdfPanelOpen) pdfPanelOpen = false;
         else if (exportPanelOpen) exportPanelOpen = false;
         else if (pdfTool) pdfTool = null;
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const typing =
+        !!target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (
+        !typing &&
+        !filePanelOpen &&
+        !formatsOpen &&
+        !helpOpen &&
+        mode === "pdf" &&
+        doc?.kind === "pdf"
+      ) {
+        if (event.key === "ArrowLeft" || event.key === "PageUp") {
+          if (page > 1) {
+            event.preventDefault();
+            selectPage(page - 1);
+          }
+        } else if (event.key === "ArrowRight" || event.key === "PageDown") {
+          if (page < pageCount) {
+            event.preventDefault();
+            selectPage(page + 1);
+          }
+        }
       }
       return;
     }
 
-    // macOS gets these from the real menu bar, with the native shortcuts.
+    const key = event.key.toLowerCase();
+    if (key === "p") {
+      event.preventDefault();
+      void printCurrent();
+      return;
+    }
+
+    // macOS gets the remaining shortcuts from the real menu bar.
     if ((document.documentElement.dataset.os ?? "macos") === "macos") return;
 
-    const key = event.key.toLowerCase();
     if (key === "k") {
       event.preventDefault();
       openSearch();
@@ -834,7 +988,7 @@
       else showToast("Open a file first.");
     } else if (key === "w") {
       event.preventDefault();
-      if (mode === "pdf") closeFile();
+      if (mode === "pdf" || mode === "media") closeFile();
       else closeWindow();
     }
   }
@@ -887,9 +1041,8 @@
     splitRange = "1";
     rotateAngle = 90;
     rotateAllPages = false;
-    signatureVisible = false;
     fileSize = target.size;
-    saved = "Saved 12:03";
+    saved = "Sample";
     ops = [];
     redoOps = [];
     compressPresets = presetsFor(target);
@@ -909,9 +1062,8 @@
     exportPanelOpen = false;
     pdfTool = null;
     combinePaths = [];
-    signatureVisible = false;
     fileSize = "84 KB";
-    saved = "Saved 12:03";
+    saved = "Sample";
     ops = [];
     redoOps = [];
     compressPresets = presetsFor(null);
@@ -922,20 +1074,22 @@
   }
 
   function setTab(next: "pdf" | "media" | "view" | "help") {
+    if (next === "help") {
+      openHelp();
+      return;
+    }
     if (mode === "media") {
       filePanelOpen = false;
       if (next === "media") mediaWorkspace?.focusTrim();
       return;
     }
-    if (mode !== "pdf") {
-      showToast("The PDF workspace is the first build. Open a PDF to use it.");
-      return;
-    }
+    if (mode !== "pdf") return;
     filePanelOpen = false;
     tab = next === "media" ? "pdf" : next;
   }
 
-  function openFilePanel() {
+  function openFilePanel(initialTab: "open" | "recent" | "info" = "open") {
+    fileTab = initialTab;
     filePanelOpen = true;
     pdfPanelOpen = false;
     exportPanelOpen = false;
@@ -944,12 +1098,12 @@
 
   function toggleFilePanel() {
     if (filePanelOpen) filePanelOpen = false;
-    else openFilePanel();
+    else openFilePanel("open");
   }
 
   function compress() {
     if (isRealDoc) {
-      showToast("Real compression is the next phase. The original is untouched.");
+      void compressReal();
       return;
     }
     const from = fileSize;
@@ -958,8 +1112,8 @@
     redoOps = [];
     fileSize = to;
     pdfPanelOpen = false;
-    saved = "Saved just now";
-    showToast(`Working copy compressed to ${to}. The original is untouched.`);
+    saved = "Sample updated";
+    showToast(`Sample preview compressed to ${to}. Open a real PDF to write a compressed copy.`);
   }
 
   function openCompress() {
@@ -1011,23 +1165,10 @@
   }
 
   function sign() {
-    if (isRealDoc) {
-      showToast("Real signing is the next phase. The original is untouched.");
-      return;
-    }
-    if (ops.some((op) => op.type === "sign")) {
-      showToast("This page is already signed.");
-      return;
-    }
-    ops = [...ops, { type: "sign" }];
-    redoOps = [];
-    signatureVisible = true;
-    page = 1;
-    saved = "Saved just now";
-    showToast("Signature applied to page 1.");
+    openPdfTool("sign");
   }
 
-  function openPdfTool(tool: "combine" | "split" | "rotate") {
+  function openPdfTool(tool: "combine" | "split" | "rotate" | "sign") {
     pdfTool = tool;
     pdfPanelOpen = false;
     exportPanelOpen = false;
@@ -1317,8 +1458,7 @@
     ops = ops.slice(0, -1);
     redoOps = [...redoOps, op];
     if (op.type === "compress") fileSize = op.from;
-    if (op.type === "sign") signatureVisible = false;
-    saved = "Saved just now";
+    saved = isRealDoc ? "Opened just now" : "Sample";
     showToast("Last step undone.");
   }
 
@@ -1331,18 +1471,14 @@
     redoOps = redoOps.slice(0, -1);
     ops = [...ops, op];
     if (op.type === "compress") fileSize = op.to;
-    if (op.type === "sign") {
-      signatureVisible = true;
-      page = 1;
-    }
-    saved = "Saved just now";
+    saved = isRealDoc ? "Opened just now" : "Sample";
     showToast("Step reapplied.");
   }
 
   function historyLabel(op: Entry) {
     if (op.type === "open") return "Opened";
     if (op.type === "compress") return `Compressed ${op.from} to ${op.to}`;
-    if (op.type === "sign") return "Signed page 1";
+    if (op.type === "sign") return "Sign (read-only)";
     if (op.type === "export") return `Exported ${op.format}`;
     return "";
   }
@@ -1352,16 +1488,25 @@
     if (doc?.path) void renderPage(n);
   }
 
+  async function refreshTextLayerAfterZoom() {
+    if (!pdfDoc || !renderedPages[page]) return;
+    await tick();
+    void renderTextLayer(page);
+  }
+
   function zoomIn() {
     zoom = Math.min(2, zoom + 0.25);
+    void refreshTextLayerAfterZoom();
   }
 
   function zoomOut() {
     zoom = Math.max(0.5, zoom - 0.25);
+    void refreshTextLayerAfterZoom();
   }
 
   function fitPage() {
     zoom = 1;
+    void refreshTextLayerAfterZoom();
   }
 
   function saveNow() {
@@ -1432,7 +1577,7 @@
           <h1>What do you want to do?</h1>
           <p class="lede">Open a file to work on it, or start with one of the everyday jobs below. Everything stays on this computer.</p>
 
-          <div class="dropcard" onclick={openFileDialog} role="button" tabindex="0" onkeydown={(e) => e.key === "Enter" && openFileDialog()}>
+          <div class="dropcard" onclick={() => openFileDialog()} role="button" tabindex="0" onkeydown={(e) => e.key === "Enter" && openFileDialog()}>
             <span class="dz-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg></span>
             <span class="dztext">
               <b>Open a file</b>
@@ -1445,13 +1590,13 @@
 
           <p class="formats-link">
             Works with PDF, JPG, MP4, MP3, DOCX, XLSX, CSV and ZIP.
-            <button class="linkbtn" onclick={() => showToast("The formats sheet is the next build.")}>See all 57 file types</button>.
+            <button class="linkbtn" onclick={openFormats}>See all 57 file types</button>.
           </p>
 
           <div class="section">
             <div class="section-head">
-              <h2>{recents.length ? "Recent files" : "Sample files"}</h2>
-              <button class="linkbtn" onclick={openFilePanel}>All recent files</button>
+              <h2>{recents.length ? "Recent files" : "Recent files"}</h2>
+              <button class="linkbtn" onclick={() => openFilePanel("recent")}>All recent files</button>
             </div>
             <div class="filelist">
               {#if recents.length}
@@ -1472,20 +1617,18 @@
                   </button>
                 {/each}
               {:else}
+                <div class="filelist-empty">
+                  <p>No recent files yet. Open any file from this computer, drag one here, or explore a sample PDF below.</p>
+                </div>
                 <button class="file-row" onclick={() => openDocument("invoice-march")}>
                   <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-                  <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>PDF</span><span>84 KB</span><span>3 pages</span></span></span>
-                  <span class="file-date">Today, 12:03</span>
-                </button>
-                <button class="file-row" onclick={() => showToast("The Canvas workspace is the next build.")}>
-                  <span class="file-ico img"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-image" /></svg></span>
-                  <span class="file-main"><b>Team-photo.jpg</b><span class="meta"><span>JPEG</span><span>2.4 MB</span><span>4032 × 3024</span></span></span>
-                  <span class="file-date">Yesterday, 9:40</span>
+                  <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>Sample PDF</span><span>84 KB</span><span>3 pages</span></span></span>
+                  <span class="file-date">Sample</span>
                 </button>
                 <button class="file-row" onclick={() => openDocument("signed-contract")}>
                   <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-                  <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>PDF</span><span>46 KB</span><span>1 page</span></span></span>
-                  <span class="file-date">Mar 8</span>
+                  <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>Sample PDF</span><span>46 KB</span><span>1 page</span></span></span>
+                  <span class="file-date">Sample</span>
                 </button>
               {/if}
             </div>
@@ -1494,21 +1637,21 @@
           <div class="section">
             <div class="section-head"><h2>Common tasks</h2></div>
             <div class="tasks">
-              <button class="task" onclick={() => openDocument("invoice-march")}>
+              <button class="task" onclick={() => openFileDialog("pdf")}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>
-                <span><b>Combine PDFs</b><span>Two or more into one</span></span>
+                <span><b>Open or combine PDFs</b><span>Render, select text, compress, split, combine or rotate</span></span>
               </button>
-              <button class="task" onclick={() => showToast("The Canvas workspace is the next build.")}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>
-                <span><b>Make a photo smaller</b><span>For email or the web</span></span>
+              <button class="task" onclick={() => openFileDialog("images")}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg>
+                <span><b>Resize or compress a photo</b><span>Open an image in Canvas for resize, crop, convert or batch</span></span>
               </button>
               <button class="task" onclick={openGenerator}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-file" /></svg>
-                <span><b>Create a document</b><span>Invoice, quote, résumé or QR</span></span>
+                <span><b>Create a document</b><span>Invoice, receipt, quote, résumé, QR code or contact card</span></span>
               </button>
-              <button class="task" onclick={() => openDocument("signed-contract")}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-sign" /></svg>
-                <span><b>Sign a document</b><span>Draw or type a signature</span></span>
+              <button class="task" onclick={() => openFileDialog("media")}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-waveform" /></svg>
+                <span><b>Trim or compress media</b><span>Open audio or video for timeline trim, crop, resize, speed or batch</span></span>
               </button>
             </div>
           </div>
@@ -1561,8 +1704,11 @@
             <button class="rail-tool" class:active={pdfTool === "rotate"} onclick={() => openPdfTool("rotate")}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-rotate" /></svg>Rotate
             </button>
-            <button class="rail-tool" onclick={sign}>
+            <button class="rail-tool" class:active={pdfTool === "sign"} onclick={sign}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-sign" /></svg>Sign
+            </button>
+            <button class="rail-tool" onclick={printCurrent}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>Print
             </button>
             <button class="rail-tool" class:active={exportPanelOpen} onclick={openExport}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Export
@@ -1578,10 +1724,10 @@
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-fit" /></svg>Fit page
             </button>
           {:else}
-            <button class="rail-tool" onclick={() => showToast("Help topics are written as questions.")}>
+            <button class="rail-tool" onclick={openHelp}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-help" /></svg>Help topics
             </button>
-            <button class="rail-tool" onclick={() => showToast("Ctrl+O opens, Ctrl+S saves, Ctrl+K searches.")}>
+            <button class="rail-tool" onclick={openShortcuts}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-info" /></svg>Shortcuts
             </button>
           {/if}
@@ -1612,8 +1758,9 @@
                   <p class="realdoc-note">The file is still open. The original is untouched.</p>
                 </article>
               {:else if renderedPages[page]}
-                <article class="page renderpage">
-                  <img src={renderedPages[page]} alt={`Page ${page} of ${doc.name}`} />
+                <article class="page renderpage" bind:this={renderPageEl}>
+                  <img src={renderedPages[page]} alt={`Page ${page} of ${doc.name}`} draggable="false" />
+                  <div class="textLayer" bind:this={textLayerEl} aria-label={`Selectable text on page ${page}`}></div>
                 </article>
               {:else}
                 <article class="page realdoc">
@@ -1659,8 +1806,8 @@
                   </div>
                   <div>
                     <span>For Acme Corporation</span>
-                    <b>{signatureVisible ? "J. Reed" : ""}</b>
-                    <small>{signatureVisible ? "March 14, 2026" : "Awaiting signature"}</small>
+                    <b></b>
+                    <small>Read-only sample</small>
                   </div>
                 </div>
                 <div class="inv-foot">Signed copies stay on this computer. Nothing is uploaded.</div>
@@ -1688,13 +1835,6 @@
                   </tbody>
                 </table>
                 <div class="inv-total"><span>Total due</span><b>$4,280.00</b></div>
-                {#if signatureVisible}
-                  <div class="signature">
-                    <span>Signed</span>
-                    <b>A. Morgan</b>
-                    <small>March 14, 2026</small>
-                  </div>
-                {/if}
                 <div class="inv-foot">Thank you for your business. Payment by bank transfer within 30 days.</div>
               </article>
             {:else if page === 2}
@@ -1753,11 +1893,11 @@
             </div>
             <div class="panel-body">
               {#if isRealDoc}
-                <p class="note">Re-saves the PDF with compressed streams. It never touches the original. Image-heavy PDFs may not shrink.</p>
+                <p class="note">Re-saves the PDF with lopdf stream compression. Embedded images are not downsampled, so image-heavy PDFs may not shrink.</p>
                 <button class="btn-primary btn-block" onclick={compressReal}>
                   <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress a copy
                 </button>
-                <p class="note">You choose where to write the copy. The actual before and after sizes are reported.</p>
+                <p class="note">You choose where to write the copy. The original is never overwritten, and actual before and after bytes are reported.</p>
               {:else}
                 <h3>Choose a size</h3>
                 {#each compressPresets as preset}
@@ -1787,13 +1927,18 @@
         {#if pdfTool}
           <aside class="sidepanel">
             <div class="panel-head">
-              <h2>{pdfTool === "combine" ? "Combine PDFs" : pdfTool === "split" ? "Split PDF" : "Rotate pages"}</h2>
+              <h2>{pdfTool === "combine" ? "Combine PDFs" : pdfTool === "split" ? "Split PDF" : pdfTool === "rotate" ? "Rotate pages" : "Digital signatures"}</h2>
               <button class="panel-close" onclick={() => (pdfTool = null)} aria-label="Close panel">
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
               </button>
             </div>
             <div class="panel-body">
-              {#if pdfTool === "combine"}
+              {#if pdfTool === "sign"}
+                <h3>Read-only boundary</h3>
+                <p class="note">Cryptographic PDF signing is not implemented in this release.</p>
+                <p class="note">A drawn image on top of a page is not a cryptographic signature. Real PDF signing requires a user certificate flow and a PDF signing engine, so EditFiles does not fake a signed PDF.</p>
+                <p class="note">The original PDF stays untouched.</p>
+              {:else if pdfTool === "combine"}
                 <p class="note">Add two or more PDFs. They are combined in the order listed, top to bottom. Writes a new file; every original stays untouched.</p>
                 <button class="addfiles" onclick={chooseCombineFiles}>Choose PDFs…</button>
                 {#if combinePaths.length}
@@ -1922,78 +2067,141 @@
     <div class="filepanel">
       <aside class="fpanel-rail">
         <button class="fpanel-back" onclick={() => (filePanelOpen = false)}>
-          <svg class="ico" viewBox="0 0 24 24"><use href="#i-back" /></svg>Back to file
+          <svg class="ico" viewBox="0 0 24 24"><use href="#i-back" /></svg>{doc ? "Back to file" : "Back to start"}
         </button>
         <nav aria-label="File">
-          <button class="fnav active"><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open</button>
-          <button class="fnav" onclick={() => showToast("Recent files are on the start screen.")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-recent" /></svg>Recent</button>
+          <button class="fnav" class:active={fileTab === "open"} onclick={() => (fileTab = "open")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open</button>
+          <button class="fnav" class:active={fileTab === "recent"} onclick={() => (fileTab = "recent")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-recent" /></svg>Recent</button>
           <button class="fnav" onclick={saveNow}><svg class="ico" viewBox="0 0 24 24"><use href="#i-save" /></svg>Save</button>
-          <button class="fnav" onclick={() => showToast("The print dialog is the next build.")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>Print</button>
-          <button class="fnav" onclick={() => showToast("EditFiles 0.1, offline build.")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-info" /></svg>Info</button>
-          {#if mode === "pdf"}
+          <button class="fnav" onclick={printCurrent}><svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>Print</button>
+          <button class="fnav" class:active={fileTab === "info"} onclick={() => (fileTab = "info")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-info" /></svg>Info</button>
+          {#if mode === "pdf" || mode === "media"}
             <button class="fnav" onclick={closeFile}><svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>Close file</button>
           {/if}
         </nav>
-        <div class="fpanel-bottom">No uploads. Works offline.</div>
+        <div class="fpanel-bottom">Local only. Originals stay untouched.</div>
       </aside>
       <section class="fpanel-content">
         <div class="fpanel">
-          <h1>Open</h1>
-          <p class="sub">Open a file from this computer, or start with a sample.</p>
-          <div class="fp-tiles">
-            <button class="fp-tile" onclick={openFileDialog}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-folder" /></svg>
-              <span><b>This computer</b><span>Browse your files</span></span>
-            </button>
-            <button class="fp-tile" onclick={() => openDocument("invoice-march")}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-sample" /></svg>
-              <span><b>Sample files</b><span>Try a PDF</span></span>
-            </button>
-          </div>
-          <h2 class="fp-h2">Recent</h2>
-          <div class="filelist">
-            {#if recents.length}
-              {#each recents as recent}
-                {@const recentExt = extensionOf(recent.name)}
-                {@const recentKind = kindForExtension(recentExt)}
-                <button class="file-row" onclick={() => openPath(recent.path)}>
-                  <span class="file-ico {recentKind}"><svg class="ico" viewBox="0 0 24 24"><use href={iconForKind(recentKind, recentExt)} /></svg></span>
-                  <span class="file-main">
-                    <b>{recent.name}</b>
-                    <span class="meta">
-                      <span>{kindLabel(recentKind)}</span>
-                      <span>{formatBytes(recent.size)}</span>
-                      {#if recent.pages}<span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>{/if}
+          {#if fileTab === "open"}
+            <h1>Open</h1>
+            <p class="sub">Open a file from this computer, create a document, or inspect a sample PDF.</p>
+            <div class="fp-tiles">
+              <button class="fp-tile" onclick={() => openFileDialog()}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-folder" /></svg>
+                <span><b>This computer</b><span>Browse any of the 57 supported file types</span></span>
+              </button>
+              <button class="fp-tile" onclick={openGenerator}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-file" /></svg>
+                <span><b>Create a document</b><span>Invoice, receipt, quote, résumé, QR code or vCard</span></span>
+              </button>
+              <button class="fp-tile" onclick={() => openDocument("invoice-march")}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-sample" /></svg>
+                <span><b>Sample PDF</b><span>Open the built-in 3-page invoice sample</span></span>
+              </button>
+            </div>
+            <h2 class="fp-h2">Recent</h2>
+            <div class="filelist">
+              {#if recents.length}
+                {#each recents.slice(0, 6) as recent}
+                  {@const recentExt = extensionOf(recent.name)}
+                  {@const recentKind = kindForExtension(recentExt)}
+                  <button class="file-row" onclick={() => openPath(recent.path)}>
+                    <span class="file-ico {recentKind}"><svg class="ico" viewBox="0 0 24 24"><use href={iconForKind(recentKind, recentExt)} /></svg></span>
+                    <span class="file-main">
+                      <b>{recent.name}</b>
+                      <span class="meta">
+                        <span>{kindLabel(recentKind)}</span>
+                        <span>{formatBytes(recent.size)}</span>
+                        {#if recent.pages}<span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>{/if}
+                      </span>
                     </span>
-                  </span>
-                  <span class="file-date">{formatRecentDate(recent.opened_at)}</span>
-                </button>
-              {/each}
-            {:else}
-              <button class="file-row" onclick={() => openDocument("invoice-march")}>
-                <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-                <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>PDF</span><span>84 KB</span></span></span>
-                <span class="file-date">Today, 12:03</span>
+                    <span class="file-date">{formatRecentDate(recent.opened_at)}</span>
+                  </button>
+                {/each}
+              {:else}
+                <div class="filelist-empty">
+                  <p>No recent files yet. Files you open from this computer appear here.</p>
+                </div>
+              {/if}
+            </div>
+            <div class="fp-note">
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-shield" /></svg>
+              <span><b>Nothing is uploaded.</b> EditFiles works locally and keeps your files on this computer.</span>
+            </div>
+          {:else if fileTab === "recent"}
+            <h1>Recent files</h1>
+            <p class="sub">The last 20 local files opened in EditFiles.</p>
+            <div class="filelist">
+              {#if recents.length}
+                {#each recents as recent}
+                  {@const recentExt = extensionOf(recent.name)}
+                  {@const recentKind = kindForExtension(recentExt)}
+                  <button class="file-row" onclick={() => openPath(recent.path)}>
+                    <span class="file-ico {recentKind}"><svg class="ico" viewBox="0 0 24 24"><use href={iconForKind(recentKind, recentExt)} /></svg></span>
+                    <span class="file-main">
+                      <b>{recent.name}</b>
+                      <span class="meta">
+                        <span>{kindLabel(recentKind)}</span>
+                        <span>{formatBytes(recent.size)}</span>
+                        {#if recent.pages}<span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>{/if}
+                      </span>
+                    </span>
+                    <span class="file-date">{formatRecentDate(recent.opened_at)}</span>
+                  </button>
+                {/each}
+              {:else}
+                <div class="filelist-empty">
+                  <p>No recent files recorded yet. Open a file from this computer to populate this list.</p>
+                </div>
+              {/if}
+            </div>
+          {:else}
+            <h1>Info</h1>
+            <p class="sub">{doc ? "Details for this window and local build." : "Local desktop suite information."}</p>
+            <dl class="propgrid">
+              {#if doc}
+                <dt>File</dt><dd>{doc.name}</dd>
+                <dt>Workspace</dt><dd>{kindLabel(doc.kind)}</dd>
+                <dt>Format</dt><dd>{doc.ext.toUpperCase()}</dd>
+                <dt>Size</dt><dd>{doc.size}</dd>
+                {#if doc.kind === "pdf"}
+                  <dt>Pages</dt><dd>{pageCount}</dd>
+                {/if}
+                <dt>Location</dt><dd>{doc.path ?? "Built-in sample"}</dd>
+              {/if}
+              <dt>Version</dt><dd>EditFiles 0.1.0</dd>
+              <dt>Network</dt><dd>Local only — no account, upload or telemetry</dd>
+              <dt>Bundled engines</dt><dd>Typst (documents) and FFmpeg (media)</dd>
+              <dt>Write safety</dt><dd>Originals are never overwritten</dd>
+            </dl>
+            <div class="fp-tiles">
+              <button class="fp-tile" onclick={openFormats}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-list" /></svg>
+                <span><b>Supported file types</b><span>Search all 57 formats and current engine boundaries</span></span>
               </button>
-              <button class="file-row" onclick={() => openDocument("signed-contract")}>
-                <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-                <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>PDF</span><span>46 KB</span></span></span>
-                <span class="file-date">Mar 8</span>
+              <button class="fp-tile" onclick={openHelp}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-help" /></svg>
+                <span><b>Help and shortcuts</b><span>Workspaces, keyboard shortcuts and known limits</span></span>
               </button>
-              <button class="file-row" onclick={() => showToast("The Canvas workspace is the next build.")}>
-                <span class="file-ico img"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-image" /></svg></span>
-                <span class="file-main"><b>Team-photo.jpg</b><span class="meta"><span>JPEG</span><span>2.4 MB</span></span></span>
-                <span class="file-date">Yesterday, 9:40</span>
-              </button>
-            {/if}
-          </div>
-          <div class="fp-note">
-            <svg class="ico" viewBox="0 0 24 24"><use href="#i-shield" /></svg>
-            <span><b>Nothing is uploaded.</b> EditFiles works offline and keeps your files on this computer.</span>
-          </div>
+            </div>
+          {/if}
         </div>
       </section>
     </div>
+  {/if}
+
+  {#if formatsOpen}
+    <FormatsDialog onClose={() => (formatsOpen = false)} />
+  {/if}
+
+  {#if helpOpen}
+    <HelpDialog
+      initialSection={helpSection}
+      {isMac}
+      onClose={() => (helpOpen = false)}
+      onOpenFormats={openFormats}
+    />
   {/if}
 
   {#if paletteOpen}

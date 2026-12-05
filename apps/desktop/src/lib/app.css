@@ -289,8 +289,31 @@ b,strong{font-weight:500}
 .realdoc-facts div{min-width:0}
 .realdoc-facts dt{font-size:9px;color:var(--paper-muted)}
 .realdoc-facts dd{margin:2px 0 0;font-size:10px;color:var(--paper-ink);overflow-wrap:anywhere}
-.renderpage{min-height:0;padding:0;border:1px solid var(--border-strong);background:var(--paper);line-height:0}
-.renderpage img{display:block;width:100%;height:auto}
+.renderpage{position:relative;min-height:0;padding:0;border:1px solid var(--border-strong);background:var(--paper);line-height:0}
+.renderpage img{display:block;width:100%;height:auto;user-select:none;pointer-events:none}
+.renderpage .textLayer{
+  position:absolute;inset:0;overflow:clip;line-height:1;letter-spacing:normal;word-spacing:normal;
+  transform-origin:0 0;z-index:2;
+  --min-font-size:1;
+  --text-scale-factor:calc(var(--total-scale-factor,1) * var(--min-font-size));
+  --min-font-size-inv:calc(1 / var(--min-font-size));
+}
+.renderpage .textLayer :is(span,br){
+  color:transparent;position:absolute;white-space:pre;cursor:text;transform-origin:0% 0%;
+  -webkit-user-select:text;user-select:text;
+}
+.renderpage .textLayer > :not(.markedContent),
+.renderpage .textLayer .markedContent span:not(.markedContent){
+  z-index:1;
+  --font-height:0;
+  font-size:calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x:1;
+  --rotate:0deg;
+  transform:rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.renderpage .textLayer .markedContent{display:contents}
+.renderpage .textLayer ::selection{background:var(--bg-hover);color:transparent}
+.filelist-empty{padding:14px;font-size:var(--text-sm);color:var(--text-secondary)}
 .inv-foot{margin-top:32px;padding-top:8px;border-top:1px solid var(--paper-line);font-size:9px;color:var(--paper-muted)}
 .docpage p{margin:0 0 10px;font-size:11px;color:var(--paper-ink)}
 .docpage h2{margin:18px 0 6px;font-size:11px;font-weight:500;color:var(--paper-ink)}
@@ -674,4 +697,18 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
 .btn-primary:disabled{
   background:var(--bg-subtle);border-color:var(--border-subtle);
   color:var(--text-secondary);cursor:default;
+}
+
+/* ---------------- print ---------------- */
+@media print{
+  body{background:var(--paper);color:var(--paper-ink)}
+  .app{height:auto;min-height:0;overflow:visible;background:var(--paper)}
+  .shell,.rail,.filerail,.sidepanel,.imagepanel,.docbar,.footer,.toast,.filepanel,.palette-scrim,.gen-form,.gen-export,.gen-bar,.sheet-tabs,.status{display:none!important}
+  .main,.workspace,.canvas,.fileworkspace,.filecanvas,.generator,.gen-stage,.paper-stage{
+    display:block!important;overflow:visible!important;padding:0!important;margin:0!important;background:var(--paper)!important;
+  }
+  .docview{width:100%!important}
+  .page,.renderpage{border:0!important;margin:0!important;width:100%!important}
+  .texteditor{border:0!important;padding:0!important;height:auto!important;overflow:visible!important}
+  .documenttext{border:0!important;padding:0!important;max-width:none!important}
 }

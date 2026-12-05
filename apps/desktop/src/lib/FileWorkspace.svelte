@@ -339,7 +339,7 @@
       const selected = await open({
         multiple: true,
         filters: [
-          { name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "tiff"] },
+          { name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "tif", "tiff", "svg", "ico", "heic", "heif"] },
         ],
       });
       if (!selected) return;
@@ -839,7 +839,7 @@
         <p class="status">Reading the document…</p>
       {:else if documentText}
         <pre class="documenttext">{documentText}</pre>
-        <p class="status">Read-only text preview. Layout, editing and conversion come with the document engine.</p>
+        <p class="status">Read-only text preview. Layout editing and Office → PDF conversion need a document engine.</p>
       {:else}
         <div class="empty inspector">
           <p class="empty-title">{doc.name}</p>
@@ -861,7 +861,7 @@
           <div><dt>Size</dt><dd>{doc.size}</dd></div>
           <div><dt>Source</dt><dd>Local file. The original is untouched.</dd></div>
         </dl>
-        <p class="status">A real editing/conversion engine for this format is still a later milestone.</p>
+        <p class="status">This format does not have an editing engine yet. The original is untouched.</p>
       </div>
     {/if}
   </div>
