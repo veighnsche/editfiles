@@ -1,7 +1,9 @@
 mod documents;
 mod files;
 mod images;
+mod office;
 mod recents;
+mod tables;
 
 use files::FileInfo;
 use documents::label_for_path;
@@ -257,6 +259,21 @@ fn read_pdf_bytes(path: String) -> Result<tauri::ipc::Response, String> {
 }
 
 #[tauri::command]
+fn read_table(path: String) -> Result<tables::TableData, String> {
+    tables::read_table(Path::new(&path))
+}
+
+#[tauri::command]
+fn write_table_csv(destination: String, rows: Vec<Vec<String>>) -> Result<u64, String> {
+    tables::write_table_csv(Path::new(&destination), &rows)
+}
+
+#[tauri::command]
+fn read_document_text(path: String) -> Result<String, String> {
+    office::read_document_text(Path::new(&path))
+}
+
+#[tauri::command]
 fn list_recents(state: tauri::State<'_, AppState>) -> Result<Vec<recents::RecentDoc>, String> {
     let connection = state
         .db
@@ -381,6 +398,9 @@ pub fn run() {
             images::rotate_image,
             images::encode_image,
             images::batch_resize_images,
+            read_table,
+            write_table_csv,
+            read_document_text,
             copy_pdf,
             compress_pdf,
             write_base64_file

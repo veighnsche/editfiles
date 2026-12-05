@@ -56,12 +56,23 @@
   let cropH = 0;
   let outputFormat = "png";
   let outputQuality = 82;
+  type TableSheet = { name: string; rows: string[][]; truncated: boolean };
+  type TableData = { format: string; sheets: TableSheet[] };
+
   let textContent = "";
   let textError = "";
   let tableRows: string[][] = [];
   let tableColumns = 0;
   let tableTruncated = false;
+  let tableSheets: TableSheet[] = [];
+  let activeSheet = 0;
+  let tableFormat = "";
+  let tableLoading = false;
+  let tableError = "";
   let loading = true;
+  let documentText = "";
+  let documentError = "";
+  let documentLoading = false;
   let mediaError = "";
   let fontLoaded = false;
   let fontError = "";
@@ -81,7 +92,9 @@
               ? "Archive"
               : doc.kind === "font"
                 ? "Font"
-                : "Inspector";
+                : doc.kind === "document"
+                  ? "Document"
+                  : "Inspector";
 
   onMount(() => {
     assetUrl = convertFileSrc(doc.path);
@@ -90,8 +103,14 @@
     if (doc.kind === "image") {
       void loadImageInfo();
     }
-    if (doc.kind === "text" || doc.kind === "table") {
+    if (doc.kind === "text") {
       void loadText();
+    }
+    if (doc.kind === "table") {
+      void loadTable();
+    }
+    if (doc.kind === "document") {
+      void loadDocumentText();
     }
     if (doc.kind === "font") {
       void loadFont();
@@ -353,6 +372,86 @@
     }
   }
 
+  async function loadTable() {
+    tableLoading = true;
+    tableError = "";
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const data = await invoke<TableData>("read_table", { path: doc.path });
+      tableSheets = data.sheets;
+      tableFormat = data.format;
+      selectSheet(0);
+    } catch (error) {
+      tableError =
+        typeof error === "string" ? error : "This table could not be read.";
+    } finally {
+      tableLoading = false;
+    }
+  }
+
+  function selectSheet(index: number) {
+    activeSheet = index;
+    const sheet = tableSheets[index];
+    if (!sheet) return;
+    tableRows = sheet.rows;
+    tableColumns = sheet.rows.reduce(
+      (maximum, row) => Math.max(maximum, row.length),
+      0,
+    );
+    tableTruncated = sheet.truncated;
+  }
+
+  function updateTableCell(rowIndex: number, cellIndex: number, value: string) {
+    const next = tableRows.map((row, rowPosition) =>
+      rowPosition === rowIndex
+        ? row.map((cell, cellPosition) =>
+            cellPosition === cellIndex ? value : cell,
+          )
+        : row,
+    );
+    tableRows = next;
+    tableSheets = tableSheets.map((sheet, index) =>
+      index === activeSheet ? { ...sheet, rows: next } : sheet,
+    );
+  }
+
+  async function saveTableCsv() {
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const dot = doc.name.lastIndexOf(".");
+      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
+      const destination = await save({
+        defaultPath: `${stem}-sheet.csv`,
+        filters: [{ name: "CSV", extensions: ["csv"] }],
+      });
+      if (!destination) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const bytes = await invoke<number>("write_table_csv", {
+        destination,
+        rows: tableRows,
+      });
+      onNotify(`Saved the active sheet as CSV (${formatBytes(bytes)}). The original is untouched.`);
+    } catch (error) {
+      onNotify(typeof error === "string" ? error : "The CSV copy could not be written.");
+    }
+  }
+
+  async function loadDocumentText() {
+    documentLoading = true;
+    documentError = "";
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      documentText = await invoke<string>("read_document_text", {
+        path: doc.path,
+      });
+    } catch (error) {
+      documentError =
+        typeof error === "string" ? error : "This document could not be read.";
+    } finally {
+      documentLoading = false;
+    }
+  }
+
   function parseCsv(text: string, delimiter: string): string[][] {
     const rows: string[][] = [];
     let row: string[] = [];
@@ -507,6 +606,9 @@
         <button class="rail-tool" onclick={redoImage} disabled={!imageFuture.length}>Redo</button>
         <button class="rail-tool" onclick={resetImage}>Reset to original</button>
         <button class="rail-tool" onclick={saveImageCopy}>Save a copy</button>
+      {:else if doc.kind === "table"}
+        <button class="rail-tool" onclick={saveTableCsv}>Save sheet as CSV</button>
+        <button class="rail-tool" onclick={copyFile}>Save a copy</button>
       {:else if doc.kind === "text"}
         <button class="rail-tool" onclick={saveText}>Save an edited copy</button>
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
@@ -545,26 +647,41 @@
         {/if}
       </div>
     {:else if doc.kind === "table"}
-      {#if loading}
+      {#if tableLoading}
         <p class="status">Reading the table…</p>
-      {:else if textError}
-        <div class="empty"><p class="empty-title">Could not read this table</p><p>{textError}</p></div>
+      {:else if tableError}
+        <div class="empty"><p class="empty-title">Could not read this table</p><p>{tableError}</p></div>
       {:else}
+        {#if tableSheets.length > 1}
+          <div class="sheet-tabs" role="tablist" aria-label="Sheets">
+            {#each tableSheets as sheet, index}
+              <button class="sheet-tab" class:active={index === activeSheet} role="tab" aria-selected={index === activeSheet} onclick={() => selectSheet(index)}>{sheet.name}</button>
+            {/each}
+          </div>
+        {/if}
         <div class="tablewrap">
           <table class="data-table">
             {#if tableRows.length}
               <thead>
-                <tr>{#each tableRows[0] as cell}<th>{cell}</th>{/each}</tr>
+                <tr>
+                  {#each tableRows[0] as cell, cellIndex}
+                    <th><input class="cell-input header" value={cell} aria-label={`Header ${cellIndex + 1}`} oninput={(event) => updateTableCell(0, cellIndex, event.currentTarget.value)} /></th>
+                  {/each}
+                </tr>
               </thead>
               <tbody>
-                {#each tableRows.slice(1) as row}
-                  <tr>{#each row as cell}<td>{cell}</td>{/each}</tr>
+                {#each tableRows.slice(1) as row, rowIndex}
+                  <tr>
+                    {#each row as cell, cellIndex}
+                      <td><input class="cell-input" value={cell} aria-label={`Row ${rowIndex + 2} column ${cellIndex + 1}`} oninput={(event) => updateTableCell(rowIndex + 1, cellIndex, event.currentTarget.value)} /></td>
+                    {/each}
+                  </tr>
                 {/each}
               </tbody>
             {/if}
           </table>
         </div>
-        <p class="status">{tableRows.length} rows · {tableColumns} columns{#if tableTruncated} · preview truncated{/if}</p>
+        <p class="status">{tableRows.length} rows · {tableColumns} columns · {tableFormat}{#if tableTruncated} · preview truncated at the import limit{/if}</p>
       {/if}
     {:else if doc.kind === "text"}
       {#if loading}
@@ -610,6 +727,24 @@
           <p class="status">{fontLoaded ? "Rendered locally from the font file." : "Loading the font…"}</p>
         {/if}
       </div>
+    {:else if doc.kind === "document"}
+      {#if documentLoading}
+        <p class="status">Reading the document…</p>
+      {:else if documentText}
+        <pre class="documenttext">{documentText}</pre>
+        <p class="status">Read-only text preview. Layout, editing and conversion come with the document engine.</p>
+      {:else}
+        <div class="empty inspector">
+          <p class="empty-title">{doc.name}</p>
+          <p>{doc.detail || "Document"}</p>
+          <dl>
+            <div><dt>Format</dt><dd>{ext.toUpperCase()}</dd></div>
+            <div><dt>Size</dt><dd>{doc.size}</dd></div>
+            <div><dt>Source</dt><dd>Local file. The original is untouched.</dd></div>
+          </dl>
+          <p class="status">{documentError || "No readable text was found."}</p>
+        </div>
+      {/if}
     {:else}
       <div class="empty inspector">
         <p class="empty-title">{doc.name}</p>
@@ -715,7 +850,26 @@
   .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px}
   .imagewrap{display:flex;justify-content:center;align-items:flex-start;min-height:100%}
   .imagewrap img{display:block;max-width:none;height:auto;border:1px solid var(--border-strong);background:var(--paper)}
+  .sheet-tabs{display:flex;flex-wrap:wrap;gap:2px;margin:0 0 10px}
+  .sheet-tab{
+    height:30px;padding:0 10px;border:1px solid transparent;border-radius:var(--radius-control);
+    background:transparent;font:inherit;font-size:var(--text-xs);color:var(--text-secondary);cursor:pointer;
+  }
+  .sheet-tab:hover{color:var(--text-primary);background:var(--bg-subtle)}
+  .sheet-tab.active{background:var(--bg-surface);border-color:var(--border-subtle);color:var(--text-primary);font-weight:500}
   .tablewrap{overflow:auto;background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-panel)}
+  .cell-input{
+    width:100%;min-width:120px;padding:0;border:0;background:transparent;
+    font:inherit;color:inherit;outline:none;
+  }
+  .cell-input.header{font-weight:500;color:var(--text-secondary)}
+  .cell-input:focus{outline:2px solid var(--focus-ring);outline-offset:2px}
+  .documenttext{
+    max-width:760px;margin:0;padding:28px 32px;background:var(--bg-surface);
+    border:1px solid var(--border-subtle);border-radius:var(--radius-panel);
+    font:400 var(--text-sm)/1.75 var(--font-doc);color:var(--text-primary);
+    white-space:pre-wrap;overflow-wrap:anywhere;
+  }
   .data-table{border-collapse:collapse;width:100%;font-size:var(--text-xs);font-variant-numeric:tabular-nums}
   .data-table th{
     position:sticky;top:0;padding:9px 12px;background:var(--bg-subtle);

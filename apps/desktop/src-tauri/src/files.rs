@@ -31,9 +31,10 @@ const VIDEO_EXTENSIONS: &[&str] = &[
 const ARCHIVE_EXTENSIONS: &[&str] = &["zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "zst"];
 const FONT_EXTENSIONS: &[&str] = &["ttf", "otf", "woff", "woff2"];
 const DOCUMENT_EXTENSIONS: &[&str] = &[
-    "docx", "doc", "odt", "rtf", "epub", "xlsx", "xls", "ods", "pptx", "ppt", "odp", "numbers",
-    "pages", "key", "keynote",
+    "docx", "doc", "odt", "rtf", "epub", "pptx", "ppt", "odp", "numbers", "pages", "key",
+    "keynote",
 ];
+const SPREADSHEET_EXTENSIONS: &[&str] = &["xlsx", "xls", "ods"];
 
 fn extension(path: &Path) -> String {
     path.extension()
@@ -111,6 +112,8 @@ pub fn inspect_file(path: &Path) -> Result<FileInfo, String> {
         ("table", "Comma-separated values".to_string())
     } else if extension == "tsv" {
         ("table", "Tab-separated values".to_string())
+    } else if SPREADSHEET_EXTENSIONS.contains(&extension.as_str()) {
+        ("table", format!("{} workbook", extension.to_uppercase()))
     } else if TEXT_EXTENSIONS.contains(&extension.as_str()) {
         ("text", format!("{} text", extension.to_uppercase()))
     } else if ARCHIVE_EXTENSIONS.contains(&extension.as_str()) {
