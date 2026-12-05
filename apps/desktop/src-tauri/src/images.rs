@@ -107,7 +107,68 @@ fn image_name(path: &Path) -> String {
         .to_string()
 }
 
-fn load(path: &Path) -> Result<DynamicImage, String> {
+fn rasterize_svg(path: &Path) -> Result<DynamicImage, String> {
+    let data = fs::read(path)
+        .map_err(|_| "This SVG could not be read.".to_string())?;
+    let mut options = resvg::usvg::Options::default();
+    options.fontdb_mut().load_system_fonts();
+    let tree = resvg::usvg::Tree::from_data(&data, &options)
+        .map_err(|_| "This SVG could not be parsed.".to_string())?;
+    let size = tree.size();
+    let max = 4096.0_f32;
+    let scale = (max / size.width()).min(max / size.height()).min(1.0);
+    let width = (size.width() * scale).round().max(1.0) as u32;
+    let height = (size.height() * scale).round().max(1.0) as u32;
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(width, height)
+        .ok_or_else(|| "This SVG is too large to rasterize.".to_string())?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+    let buffer = image::RgbaImage::from_raw(width, height, pixmap.data().to_vec())
+        .ok_or_else(|| "This SVG could not be rasterized.".to_string())?;
+    Ok(DynamicImage::ImageRgba8(buffer))
+}
+
+#[cfg(target_os = "macos")]
+fn convert_heic(app: &AppHandle, path: &Path) -> Result<PathBuf, String> {
+    let output = cache_path(app, "png")?;
+    let result = std::process::Command::new("/usr/bin/sips")
+        .arg("-s")
+        .arg("format")
+        .arg("png")
+        .arg(path)
+        .arg("--out")
+        .arg(&output)
+        .output()
+        .map_err(|_| "The HEIC image could not be decoded.".to_string())?;
+    if !result.status.success() || !output.is_file() {
+        return Err("The HEIC image could not be decoded.".to_string());
+    }
+    Ok(output)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn convert_heic(_app: &AppHandle, _path: &Path) -> Result<PathBuf, String> {
+    Err("HEIC decoding needs the HEIC engine on this platform.".into())
+}
+
+fn load(app: Option<&AppHandle>, path: &Path) -> Result<DynamicImage, String> {
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if extension == "svg" {
+        return rasterize_svg(path);
+    }
+    if extension == "heic" || extension == "heif" {
+        let app = app.ok_or_else(|| "HEIC preview needs the desktop app.".to_string())?;
+        let converted = convert_heic(app, path)?;
+        return image::open(&converted)
+            .map_err(|_| "The HEIC image could not be decoded.".to_string());
+    }
     image::open(path).map_err(|_| {
         "This image could not be decoded. The format may need an optional codec.".to_string()
     })
@@ -215,21 +276,55 @@ fn finish(
     })
 }
 
-#[tauri::command]
-pub fn inspect_image(path: String) -> Result<ImageInfo, String> {
-    let canonical = canonical_file(Path::new(&path))?;
-    let image = load(&canonical)?;
+fn inspect_image_core(app: Option<&AppHandle>, path: &Path) -> Result<ImageInfo, String> {
+    let canonical = canonical_file(path)?;
+    let extension = canonical
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let format = match extension.as_str() {
+        "svg" => "SVG".to_string(),
+        "heic" | "heif" => "HEIC".to_string(),
+        _ => source_format(&canonical)
+            .map(format_name)
+            .unwrap_or("Image")
+            .to_string(),
+    };
+
+    let (image, renderable) = if extension == "svg" {
+        let image = rasterize_svg(&canonical)?;
+        let renderable = match app {
+            Some(app) => {
+                let path = cache_path(app, "png")?;
+                image
+                    .save_with_format(&path, ImageFormat::Png)
+                    .map_err(|_| "The SVG preview could not be written.".to_string())?;
+                path
+            }
+            None => canonical.clone(),
+        };
+        (image, renderable)
+    } else if extension == "heic" || extension == "heif" {
+        let app = app.ok_or_else(|| "HEIC preview needs the desktop app.".to_string())?;
+        let converted = convert_heic(app, &canonical)?;
+        let image = image::open(&converted)
+            .map_err(|_| "The HEIC image could not be decoded.".to_string())?;
+        (image, converted)
+    } else {
+        let image = image::open(&canonical).map_err(|_| {
+            "This image could not be decoded. The format may need an optional codec.".to_string()
+        })?;
+        (image, canonical.clone())
+    };
+
     let (width, height) = image.dimensions();
-    let format = source_format(&canonical)
-        .map(format_name)
-        .unwrap_or("Image")
-        .to_string();
     let bytes = fs::metadata(&canonical)
         .map_err(|_| "The image size could not be read.".to_string())?
         .len();
 
     Ok(ImageInfo {
-        path: canonical.to_string_lossy().to_string(),
+        path: renderable.to_string_lossy().to_string(),
         name: image_name(&canonical),
         format,
         width,
@@ -237,6 +332,11 @@ pub fn inspect_image(path: String) -> Result<ImageInfo, String> {
         bytes,
         alpha: image.color().has_alpha(),
     })
+}
+
+#[tauri::command]
+pub fn inspect_image(app: AppHandle, path: String) -> Result<ImageInfo, String> {
+    inspect_image_core(Some(&app), Path::new(&path))
 }
 
 #[tauri::command]
@@ -252,7 +352,7 @@ pub fn resize_image(
     quality: Option<u8>,
 ) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
-    let mut image = load(&source_path)?;
+    let mut image = load(Some(&app), &source_path)?;
     let (original_width, original_height) = image.dimensions();
 
     let (target_width, target_height) = if let Some(percent) = percent {
@@ -312,7 +412,7 @@ pub fn crop_image(
     quality: Option<u8>,
 ) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
-    let image = load(&source_path)?;
+    let image = load(Some(&app), &source_path)?;
     let (image_width, image_height) = image.dimensions();
     if width == 0 || height == 0 || x >= image_width || y >= image_height {
         return Err("That crop rectangle is outside the image.".into());
@@ -336,7 +436,7 @@ pub fn rotate_image(
     quality: Option<u8>,
 ) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
-    let mut image = load(&source_path)?;
+    let mut image = load(Some(&app), &source_path)?;
     image = match quarter_turns % 4 {
         1 => image.rotate90(),
         2 => image.rotate180(),
@@ -361,7 +461,7 @@ pub fn encode_image(
     quality: Option<u8>,
 ) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
-    let image = load(&source_path)?;
+    let image = load(Some(&app), &source_path)?;
     finish(
         &app,
         image,
@@ -374,6 +474,7 @@ pub fn encode_image(
 
 #[tauri::command]
 pub fn batch_resize_images(
+    app: AppHandle,
     sources: Vec<String>,
     destination_directory: String,
     width: Option<u32>,
@@ -394,7 +495,7 @@ pub fn batch_resize_images(
     for (index, source) in sources.iter().enumerate() {
         let result = (|| -> Result<ImageResult, String> {
             let source_path = canonical_file(Path::new(source))?;
-            let mut image = load(&source_path)?;
+            let mut image = load(Some(&app), &source_path)?;
             let (original_width, original_height) = image.dimensions();
             let (target_width, target_height) = if let Some(percent) = percent {
                 let factor = (percent / 100.0).clamp(0.01, 10.0);
@@ -496,8 +597,17 @@ mod tests {
     }
 
     #[test]
+    fn rasterizes_the_svg_fixture() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/sample.svg");
+        let image = rasterize_svg(&fixture).expect("svg");
+        assert!(image.width() > 0);
+        assert!(image.height() > 0);
+    }
+
+    #[test]
     fn inspects_the_image_fixture() {
-        let info = inspect_image(fixture().to_string_lossy().to_string()).expect("fixture");
+        let info = inspect_image_core(None, &fixture()).expect("fixture");
         assert_eq!(info.width, 1200);
         assert_eq!(info.height, 800);
         assert_eq!(info.format, "PNG");

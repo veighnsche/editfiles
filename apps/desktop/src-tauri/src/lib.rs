@@ -407,6 +407,25 @@ fn create_zip(sources: Vec<String>, destination: String) -> Result<u64, String> 
 }
 
 #[tauri::command]
+fn create_7z(sources: Vec<String>, destination: String) -> Result<u64, String> {
+    archives::create_7z(&sources, Path::new(&destination))
+}
+
+#[tauri::command]
+fn create_tar(
+    sources: Vec<String>,
+    destination: String,
+    gzip: bool,
+) -> Result<u64, String> {
+    archives::create_tar(&sources, Path::new(&destination), gzip)
+}
+
+#[tauri::command]
+fn compress_gz(source: String, destination: String) -> Result<u64, String> {
+    archives::compress_gz(Path::new(&source), Path::new(&destination))
+}
+
+#[tauri::command]
 fn read_table(path: String) -> Result<tables::TableData, String> {
     tables::read_table(Path::new(&path))
 }
@@ -568,9 +587,13 @@ pub fn run() {
             media::trim_media,
             media::extract_audio,
             media::extract_frame,
+            media::convert_media,
             list_archive,
             extract_archive,
             create_zip,
+            create_7z,
+            create_tar,
+            compress_gz,
             read_table,
             write_table_csv,
             read_document_text,
@@ -661,10 +684,23 @@ pub fn run() {
                 );
                 let _ = media::extract_frame(
                     handle.clone(),
-                    source,
+                    source.clone(),
                     output.join("frame.png").to_string_lossy().to_string(),
                     0.5,
                 );
+                let gif = media::convert_media(
+                    handle.clone(),
+                    source.clone(),
+                    output.join("clip.gif").to_string_lossy().to_string(),
+                    "gif".into(),
+                );
+                let audio = media::convert_media(
+                    handle.clone(),
+                    source,
+                    output.join("audio.mp3").to_string_lossy().to_string(),
+                    "mp3".into(),
+                );
+                eprintln!("EF_MEDIA_CONVERT: {:?} {:?}", gif, audio);
                 eprintln!("EF_MEDIA_TEST complete: {}", output.display());
             }
 
@@ -719,6 +755,7 @@ pub fn run() {
                 );
                 let batch_dir = output.join("batch");
                 let batch_results = images::batch_resize_images(
+                    handle.clone(),
                     vec![source.to_string_lossy().to_string()],
                     batch_dir.to_string_lossy().to_string(),
                     Some(320),

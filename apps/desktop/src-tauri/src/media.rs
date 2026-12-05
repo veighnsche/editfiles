@@ -265,6 +265,94 @@ pub fn extract_frame(
     })
 }
 
+#[tauri::command]
+pub fn convert_media(
+    app: AppHandle,
+    source: String,
+    destination: String,
+    format: String,
+) -> Result<MediaResult, String> {
+    let source_path = canonical_file(Path::new(&source))?;
+    let destination_path = PathBuf::from(&destination);
+    check_destination(&source_path, &destination_path)?;
+    let source_text = source_path.to_string_lossy().to_string();
+    let destination_text = destination_path.to_string_lossy().to_string();
+
+    let arguments: Vec<String> = match format.as_str() {
+        "mp4" => vec![
+            "-y".into(),
+            "-i".into(),
+            source_text,
+            "-c:v".into(),
+            "libx264".into(),
+            "-preset".into(),
+            "medium".into(),
+            "-crf".into(),
+            "20".into(),
+            "-c:a".into(),
+            "aac".into(),
+            "-b:a".into(),
+            "192k".into(),
+            "-movflags".into(),
+            "+faststart".into(),
+            destination_text,
+        ],
+        "webm" => vec![
+            "-y".into(),
+            "-i".into(),
+            source_text,
+            "-c:v".into(),
+            "libvpx-vp9".into(),
+            "-crf".into(),
+            "30".into(),
+            "-b:v".into(),
+            "0".into(),
+            "-c:a".into(),
+            "libopus".into(),
+            "-b:a".into(),
+            "128k".into(),
+            destination_text,
+        ],
+        "mp3" => vec![
+            "-y".into(),
+            "-i".into(),
+            source_text,
+            "-vn".into(),
+            "-codec:a".into(),
+            "libmp3lame".into(),
+            "-q:a".into(),
+            "2".into(),
+            destination_text,
+        ],
+        "wav" => vec![
+            "-y".into(),
+            "-i".into(),
+            source_text,
+            "-vn".into(),
+            "-c:a".into(),
+            "pcm_s16le".into(),
+            destination_text,
+        ],
+        "gif" => vec![
+            "-y".into(),
+            "-i".into(),
+            source_text,
+            "-vf".into(),
+            "fps=12,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse".into(),
+            "-loop".into(),
+            "0".into(),
+            destination_text,
+        ],
+        _ => return Err("Choose MP4, WebM, MP3, WAV or GIF.".into()),
+    };
+
+    run_engine(&app, "ffmpeg", arguments)?;
+    Ok(MediaResult {
+        path: destination.clone(),
+        bytes: file_bytes(&destination_path)?,
+    })
+}
+
 #[allow(dead_code)]
 fn media_kind(path: &Path) -> &'static str {
     if ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma"]

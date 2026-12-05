@@ -107,6 +107,65 @@ fn list_tar(reader: impl Read) -> Result<Vec<ArchiveEntry>, String> {
     Ok(entries)
 }
 
+fn list_7z(path: &Path) -> Result<Vec<ArchiveEntry>, String> {
+    let reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
+        .map_err(|error| {
+            let message = error.to_string().to_lowercase();
+            if message.contains("password") {
+                "This 7Z is password-protected. Unlock it first.".to_string()
+            } else {
+                "The 7Z could not be read.".to_string()
+            }
+        })?;
+    Ok(reader
+        .archive()
+        .files
+        .iter()
+        .take(MAX_ENTRIES)
+        .map(|entry| ArchiveEntry {
+            name: entry.name().to_string(),
+            size: entry.size(),
+            is_dir: entry.is_directory(),
+        })
+        .collect())
+}
+
+fn extract_7z(path: &Path, destination: &Path) -> Result<ExtractResult, String> {
+    let mut reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
+        .map_err(|_| "The 7Z could not be read.".to_string())?;
+    fs::create_dir_all(destination)
+        .map_err(|_| "The output folder could not be created.".to_string())?;
+    let mut files = 0usize;
+    let mut bytes = 0u64;
+
+    reader
+        .for_each_entries(|entry, input| {
+            let relative = Path::new(entry.name());
+            let Some(target) = safe_destination(destination, relative) else {
+                return Ok(true);
+            };
+            if entry.is_directory() {
+                let _ = fs::create_dir_all(&target);
+                return Ok(true);
+            }
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)?;
+            }
+            let mut output = File::create(&target)?;
+            let copied = std::io::copy(input, &mut output)?;
+            files += 1;
+            bytes += copied;
+            Ok(true)
+        })
+        .map_err(|_| "The 7Z could not be extracted.".to_string())?;
+
+    Ok(ExtractResult {
+        destination: destination.to_string_lossy().to_string(),
+        files,
+        bytes,
+    })
+}
+
 pub fn list_archive(path: &Path) -> Result<ArchiveData, String> {
     let canonical = canonical_file(path)?;
     let extension = extension(&canonical);
@@ -135,7 +194,7 @@ pub fn list_archive(path: &Path) -> Result<ArchiveData, String> {
                 is_dir: false,
             }]
         }
-        "7z" => return Err("7Z listing needs the optional 7Z engine.".into()),
+        "7z" => list_7z(&canonical)?,
         "rar" => {
             return Err(
                 "RAR needs the optional unrar engine because of its license.".into(),
@@ -275,7 +334,7 @@ pub fn extract_archive(path: &Path, destination: &Path) -> Result<ExtractResult,
                 bytes,
             })
         }
-        "7z" => Err("7Z extraction needs the optional 7Z engine.".into()),
+        "7z" => extract_7z(&canonical, destination),
         "rar" => Err("RAR extraction needs the optional unrar engine and its license.".into()),
         _ => Err("This archive format is not supported yet.".into()),
     }
@@ -308,6 +367,137 @@ fn add_zip_path(
             .map_err(|_| "The ZIP entry could not be written.".to_string())?;
     }
     Ok(())
+}
+
+fn add_7z_path(
+    writer: &mut sevenz_rust::SevenZWriter<File>,
+    source: &Path,
+    name: &Path,
+) -> Result<(), String> {
+    let entry_name = name.to_string_lossy().replace('\\', "/");
+    let entry = sevenz_rust::SevenZArchiveEntry::from_path(source, entry_name);
+    if source.is_dir() {
+        let _ = writer
+            .push_archive_entry::<File>(entry, None)
+            .map_err(|_| "The 7Z folder could not be written.".to_string())?;
+        let entries = fs::read_dir(source)
+            .map_err(|_| "A folder could not be read for 7Z creation.".to_string())?;
+        for child in entries {
+            let child = child.map_err(|_| "A folder entry could not be read.".to_string())?;
+            add_7z_path(writer, &child.path(), &name.join(child.file_name()))?;
+        }
+    } else {
+        let file = File::open(source)
+            .map_err(|_| "A file could not be read for 7Z creation.".to_string())?;
+        let _ = writer
+            .push_archive_entry(entry, Some(file))
+            .map_err(|_| "The 7Z entry could not be written.".to_string())?;
+    }
+    Ok(())
+}
+
+pub fn create_7z(sources: &[String], destination: &Path) -> Result<u64, String> {
+    let mut writer = sevenz_rust::SevenZWriter::create(destination)
+        .map_err(|_| "The 7Z could not be created.".to_string())?;
+    let destination_canonical = fs::canonicalize(destination).ok();
+
+    for source in sources {
+        let source_path = canonical_file(Path::new(source))?;
+        if destination_canonical.as_ref() == Some(&source_path) {
+            continue;
+        }
+        let name = source_path
+            .file_name()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("file"));
+        add_7z_path(&mut writer, &source_path, &name)?;
+    }
+
+    writer
+        .finish()
+        .map_err(|_| "The 7Z could not be finalized.".to_string())?;
+    fs::metadata(destination)
+        .map_err(|_| "The 7Z size could not be read.".to_string())
+        .map(|metadata| metadata.len())
+}
+
+pub fn create_tar(
+    sources: &[String],
+    destination: &Path,
+    gzip: bool,
+) -> Result<u64, String> {
+    let file = File::create(destination)
+        .map_err(|_| "The TAR could not be created.".to_string())?;
+    if gzip {
+        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+        let mut builder = tar::Builder::new(encoder);
+        add_tar_sources(&mut builder, sources, destination)?;
+        let encoder = builder
+            .into_inner()
+            .map_err(|_| "The TAR could not be finalized.".to_string())?;
+        encoder
+            .finish()
+            .map_err(|_| "The TAR.GZ could not be finalized.".to_string())?;
+    } else {
+        let mut builder = tar::Builder::new(file);
+        add_tar_sources(&mut builder, sources, destination)?;
+        builder
+            .finish()
+            .map_err(|_| "The TAR could not be finalized.".to_string())?;
+    }
+    fs::metadata(destination)
+        .map_err(|_| "The TAR size could not be read.".to_string())
+        .map(|metadata| metadata.len())
+}
+
+fn add_tar_sources<W: Write>(
+    builder: &mut tar::Builder<W>,
+    sources: &[String],
+    destination: &Path,
+) -> Result<(), String> {
+    let destination_canonical = fs::canonicalize(destination).ok();
+    for source in sources {
+        let source_path = canonical_file(Path::new(source))?;
+        if destination_canonical.as_ref() == Some(&source_path) {
+            continue;
+        }
+        let name = source_path
+            .file_name()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("file"));
+        if source_path.is_dir() {
+            builder
+                .append_dir_all(&name, &source_path)
+                .map_err(|_| "A TAR folder could not be written.".to_string())?;
+        } else {
+            builder
+                .append_path_with_name(&source_path, &name)
+                .map_err(|_| "A TAR file could not be written.".to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn compress_gz(source: &Path, destination: &Path) -> Result<u64, String> {
+    let source_path = canonical_file(source)?;
+    if let Ok(destination_canonical) = fs::canonicalize(destination) {
+        if destination_canonical == source_path {
+            return Err("Choose a new file. The original is never overwritten.".into());
+        }
+    }
+    let mut input = File::open(&source_path)
+        .map_err(|_| "The source file could not be read.".to_string())?;
+    let output = File::create(destination)
+        .map_err(|_| "The GZ could not be created.".to_string())?;
+    let mut encoder = flate2::write::GzEncoder::new(output, flate2::Compression::default());
+    std::io::copy(&mut input, &mut encoder)
+        .map_err(|_| "The GZ could not be written.".to_string())?;
+    encoder
+        .finish()
+        .map_err(|_| "The GZ could not be finalized.".to_string())?;
+    fs::metadata(destination)
+        .map_err(|_| "The GZ size could not be read.".to_string())
+        .map(|metadata| metadata.len())
 }
 
 pub fn create_zip(sources: &[String], destination: &Path) -> Result<u64, String> {
@@ -376,6 +566,51 @@ mod tests {
         assert!(result.files >= 3);
         assert!(destination.join("sample.md").exists());
         let _ = fs::remove_dir_all(destination);
+    }
+
+    #[test]
+    fn creates_and_extracts_7z() {
+        let directory = temp_dir();
+        let destination = directory.join("created.7z");
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/sample.md")
+            .to_string_lossy()
+            .to_string();
+        let bytes = create_7z(&[source], &destination).expect("create 7z");
+        assert!(bytes > 0);
+        let data = list_archive(&destination).expect("list 7z");
+        assert!(data.entries.iter().any(|entry| entry.name.ends_with("sample.md")));
+        let extracted = directory.join("extracted");
+        let result = extract_archive(&destination, &extracted).expect("extract 7z");
+        assert_eq!(result.files, 1);
+        assert!(extracted.join("sample.md").is_file());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn creates_tar_and_gz() {
+        let directory = temp_dir();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/sample.md")
+            .to_string_lossy()
+            .to_string();
+
+        let tar_path = directory.join("created.tar");
+        assert!(create_tar(&[source.clone()], &tar_path, false).expect("tar") > 0);
+        assert!(list_archive(&tar_path).expect("list tar").entries.len() == 1);
+
+        let tgz_path = directory.join("created.tgz");
+        assert!(create_tar(&[source.clone()], &tgz_path, true).expect("tgz") > 0);
+        assert!(list_archive(&tgz_path).expect("list tgz").entries.len() == 1);
+
+        let gz_path = directory.join("sample.md.gz");
+        assert!(compress_gz(Path::new(&source), &gz_path).expect("gz") > 0);
+        let extracted = directory.join("gz-out");
+        let result = extract_archive(&gz_path, &extracted).expect("extract gz");
+        assert_eq!(result.files, 1);
+        assert!(extracted.join("sample.md").is_file());
+
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]

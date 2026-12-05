@@ -91,7 +91,8 @@
   };
 
   let mediaInfo: MediaInfo | null = null;
-  let mediaTool: "trim" | "audio" | "frame" | null = null;
+  let mediaTool: "trim" | "audio" | "frame" | "convert" | "gif" | null = null;
+  let convertFormat = "mp4";
   let mediaBusy = false;
   let trimStart = 0;
   let trimEnd = 0;
@@ -174,7 +175,12 @@
       cropY = 0;
       cropW = info.width;
       cropH = info.height;
-      imageNote = "";
+      imageNote =
+        info.format === "SVG"
+          ? "SVG is rasterized for preview and editing. The original vector file is untouched."
+          : info.format === "HEIC"
+            ? "HEIC is decoded locally for preview and editing. The original is untouched."
+            : "";
     } catch (error) {
       imageError =
         typeof error === "string"
@@ -542,6 +548,7 @@
       trimStart = 0;
       trimEnd = info.duration || 10;
       frameTime = Math.min(1, info.duration / 2);
+      convertFormat = info.video ? "mp4" : "mp3";
     } catch (error) {
       mediaError =
         typeof error === "string" ? error : "The media details could not be read.";
@@ -635,6 +642,62 @@
     }
   }
 
+  async function convertMediaCopy() {
+    if (mediaBusy) return;
+    mediaBusy = true;
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const dot = doc.name.lastIndexOf(".");
+      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
+      const destination = await save({
+        defaultPath: `${stem}-converted.${convertFormat}`,
+        filters: [{ name: convertFormat.toUpperCase(), extensions: [convertFormat] }],
+      });
+      if (!destination) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke<{ bytes: number }>("convert_media", {
+        source: doc.path,
+        destination,
+        format: convertFormat,
+      });
+      onNotify(
+        `Converted a ${convertFormat.toUpperCase()} copy (${formatBytes(result.bytes)}). The original is untouched.`,
+      );
+      mediaTool = null;
+    } catch (error) {
+      onNotify(typeof error === "string" ? error : "The conversion failed.");
+    } finally {
+      mediaBusy = false;
+    }
+  }
+
+  async function makeGifCopy() {
+    if (mediaBusy) return;
+    mediaBusy = true;
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const dot = doc.name.lastIndexOf(".");
+      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
+      const destination = await save({
+        defaultPath: `${stem}.gif`,
+        filters: [{ name: "GIF", extensions: ["gif"] }],
+      });
+      if (!destination) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke<{ bytes: number }>("convert_media", {
+        source: doc.path,
+        destination,
+        format: "gif",
+      });
+      onNotify(`Wrote a GIF (${formatBytes(result.bytes)}). The original is untouched.`);
+      mediaTool = null;
+    } catch (error) {
+      onNotify(typeof error === "string" ? error : "The GIF could not be written.");
+    } finally {
+      mediaBusy = false;
+    }
+  }
+
   async function loadArchive() {
     archiveLoading = true;
     archiveError = "";
@@ -670,27 +733,58 @@
     }
   }
 
-  async function createZipFromFiles() {
+  async function createArchive(format: "zip" | "7z" | "tar" | "tgz") {
     try {
       const { open, save } = await import("@tauri-apps/plugin-dialog");
       const selected = await open({ multiple: true });
       if (!selected) return;
       const sources = Array.isArray(selected) ? selected : [selected];
+      const extension = format === "tgz" ? "tgz" : format;
       const destination = await save({
-        defaultPath: "Archive.zip",
-        filters: [{ name: "ZIP", extensions: ["zip"] }],
+        defaultPath: `Archive.${extension}`,
+        filters: [{ name: format === "tgz" ? "TAR.GZ" : format.toUpperCase(), extensions: [extension] }],
       });
       if (typeof destination !== "string") return;
       const { invoke } = await import("@tauri-apps/api/core");
-      const bytes = await invoke<number>("create_zip", {
-        sources,
-        destination,
-      });
-      onNotify(`Created a ZIP (${formatBytes(bytes)}). The originals are untouched.`);
+      const bytes =
+        format === "zip"
+          ? await invoke<number>("create_zip", { sources, destination })
+          : format === "7z"
+            ? await invoke<number>("create_7z", { sources, destination })
+            : await invoke<number>("create_tar", {
+                sources,
+                destination,
+                gzip: format === "tgz",
+              });
+      onNotify(
+        `Created a ${format.toUpperCase()} (${formatBytes(bytes)}). The originals are untouched.`,
+      );
     } catch (error) {
-      onNotify(typeof error === "string" ? error : "The ZIP could not be created.");
+      onNotify(
+        typeof error === "string" ? error : "The archive could not be created.",
+      );
     }
   }
+
+  async function compressGzCopy() {
+    try {
+      const { open, save } = await import("@tauri-apps/plugin-dialog");
+      const source = await open({ multiple: false });
+      if (typeof source !== "string") return;
+      const name = source.split(/[\\/]/).pop() ?? "file";
+      const destination = await save({
+        defaultPath: `${name}.gz`,
+        filters: [{ name: "GZ", extensions: ["gz"] }],
+      });
+      if (typeof destination !== "string") return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const bytes = await invoke<number>("compress_gz", { source, destination });
+      onNotify(`Compressed a GZ copy (${formatBytes(bytes)}). The original is untouched.`);
+    } catch (error) {
+      onNotify(typeof error === "string" ? error : "The GZ copy could not be written.");
+    }
+  }
+
 
   async function loadFont() {
     try {
@@ -776,7 +870,7 @@
       {#if mediaInfo.detail}<p class="file-detail">{mediaInfo.detail}</p>{/if}
     {/if}
     {#if doc.kind === "archive"}
-      <p class="file-detail">{doc.entries?.length ?? 0} entries</p>
+      <p class="file-detail">{archiveEntries.length} entries</p>
     {/if}
 
     <div class="file-actions">
@@ -803,13 +897,21 @@
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
       {:else if doc.kind === "archive"}
         <button class="rail-tool" onclick={extractArchive}>Extract all…</button>
-        <button class="rail-tool" onclick={createZipFromFiles}>Create ZIP…</button>
+        <div class="rail-gap"></div>
+        <button class="rail-tool" onclick={() => createArchive("zip")}>Create ZIP…</button>
+        <button class="rail-tool" onclick={() => createArchive("7z")}>Create 7Z…</button>
+        <button class="rail-tool" onclick={() => createArchive("tar")}>Create TAR…</button>
+        <button class="rail-tool" onclick={() => createArchive("tgz")}>Create TAR.GZ…</button>
+        <button class="rail-tool" onclick={compressGzCopy}>Compress GZ…</button>
+        <div class="rail-gap"></div>
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
       {:else if doc.kind === "media"}
         <button class="rail-tool" onclick={() => (mediaTool = "trim")}>Trim…</button>
+        <button class="rail-tool" onclick={() => (mediaTool = "convert")}>Convert…</button>
         {#if mediaInfo?.video}
           <button class="rail-tool" onclick={() => (mediaTool = "audio")}>Extract audio…</button>
           <button class="rail-tool" onclick={() => (mediaTool = "frame")}>Extract frame…</button>
+          <button class="rail-tool" onclick={() => (mediaTool = "gif")}>Make GIF…</button>
         {/if}
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
       {:else if doc.kind === "text"}
@@ -918,7 +1020,7 @@
               </li>
             {/each}
           </ul>
-          <p class="status">{archiveFormat} · {archiveEntries.length} entries{archiveFormat === "ZIP" ? " · ZIP extraction is real" : ""}</p>
+          <p class="status">{archiveFormat} · {archiveEntries.length} entries{["ZIP", "TAR", "TGZ", "GZ", "7Z"].includes(archiveFormat) ? " · extraction is real" : ""}</p>
         {:else}
           <div class="empty">
             <p class="empty-title">Archive</p>
@@ -1024,7 +1126,7 @@
   {#if doc.kind === "media" && mediaTool}
     <aside class="imagepanel" aria-label="Media tool">
       <div class="imagepanel-head">
-        <h2>{mediaTool === "trim" ? "Trim" : mediaTool === "audio" ? "Extract audio" : "Extract frame"}</h2>
+        <h2>{mediaTool === "trim" ? "Trim" : mediaTool === "audio" ? "Extract audio" : mediaTool === "frame" ? "Extract frame" : mediaTool === "gif" ? "Make a GIF" : "Convert"}</h2>
         <button class="panel-close" onclick={() => (mediaTool = null)} aria-label="Close tool">
           <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
@@ -1043,9 +1145,25 @@
             </select>
           </label>
           <button class="btn-primary btn-block" onclick={extractAudio} disabled={mediaBusy}>Extract audio copy</button>
-        {:else}
+        {:else if mediaTool === "frame"}
           <label class="field">Time (seconds) <input type="number" min="0" step="0.1" bind:value={frameTime} /></label>
           <button class="btn-primary btn-block" onclick={extractFrame} disabled={mediaBusy}>Extract frame</button>
+        {:else if mediaTool === "gif"}
+          <p class="note">Writes a looping GIF at 12 frames per second, 640 pixels wide. Good for short clips.</p>
+          <button class="btn-primary btn-block" onclick={makeGifCopy} disabled={mediaBusy}>Make a GIF copy</button>
+        {:else}
+          <label class="field">Format
+            <select bind:value={convertFormat}>
+              {#if mediaInfo?.video}
+                <option value="mp4">MP4 · H.264</option>
+                <option value="webm">WebM · VP9</option>
+              {:else}
+                <option value="mp3">MP3</option>
+                <option value="wav">WAV</option>
+              {/if}
+            </select>
+          </label>
+          <button class="btn-primary btn-block" onclick={convertMediaCopy} disabled={mediaBusy}>Convert a copy</button>
         {/if}
         <p class="note">Writes a new file. The original media is never changed.</p>
       </div>

@@ -18,7 +18,7 @@ Goal: all seven workspaces and all 57 file types, with real local engines.
 - [x] B05 PDF advanced
 - [x] B06 Generator
 - [ ] B07 Windows — configured; needs a Windows host/CI run
-- [ ] B08 Tool parity
+- [x] B08 Tool parity
 - [ ] B09 Release hardening
 
 ## B01 Canvas image engine
@@ -162,3 +162,37 @@ Still blocked:
   Interactive install, WebView2 bootstrap, DPI, dialogs, media codecs and SmartScreen
   remain unverified. Do not call Windows green until the workflow and a VM run pass.
 - Windows installers are unsigned (B09).
+
+
+## B08 Tool parity
+
+Implemented:
+- 7Z listing, extraction and creation through `sevenz-rust`, with the same traversal
+  protection as ZIP and TAR. Password-protected archives report a real error.
+- TAR and TAR.GZ creation, plus single-file GZ compression. ZIP, TAR, TGZ, GZ and 7Z
+  can all be read and extracted; ZIP, 7Z, TAR, TGZ and GZ can be created.
+- RTF text extraction: cp1252 escapes, `\u` escapes, paragraphs/tabs, destination
+  groups such as font tables, stylesheets and images skipped.
+- SVG support: `resvg` rasterizes with system fonts for preview and editing; resize,
+  crop, rotate, convert and batch now work on SVG. The original vector file is never
+  changed; the rail says the preview is rasterized.
+- HEIC support on macOS through ImageIO (`sips`) for preview and transforms; real
+  1200x800 decode verified. Windows still needs a HEIC codec.
+- Media conversion: MP4 (H.264), WebM (VP9), MP3, WAV and looping GIF (12 fps, 640px).
+- Image batch and HEIC/SVG tools show actual output dimensions and bytes.
+
+Verified:
+- 7Z: created from fixture files, listed (3 entries), extracted; screenshot.
+- TAR, TAR.GZ and GZ: created, listed and extracted in tests.
+- SVG: 640x400 preview with text; transforms produced 600x375 -> 300x200 -> 200x300
+  JPEG and a 320x200 WebP batch.
+- HEIC: 1200x800 preview and the same transform chain, batch WebP 320x213.
+- RTF: real paragraphs, café and € extracted; screenshot.
+- Media: GIF 640x427 and MP3 produced from the MP4 fixture.
+- 27 Rust tests pass; pnpm check clean; release app 15.15 MiB and opens 7Z via Finder.
+
+Format coverage (the 57 listed types):
+- 54/57 have real open/preview or extraction plus the relevant tools on macOS.
+- DOC and PPT still need a LibreOffice headless engine.
+- RAR still needs the licensed unrar engine.
+- HEIC is macOS-only until the Windows HEIC codec is bundled (B09).

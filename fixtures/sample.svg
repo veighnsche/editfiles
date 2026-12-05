@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <rect width="640" height="400" fill="#f5f2ec"/>
+  <rect x="40" y="40" width="560" height="320" rx="18" fill="#ffffff" stroke="#d8d5cd" stroke-width="2"/>
+  <circle cx="130" cy="140" r="52" fill="#2f6fed"/>
+  <rect x="220" y="100" width="300" height="22" rx="11" fill="#1c1c1e"/>
+  <rect x="220" y="140" width="240" height="14" rx="7" fill="#8a8a90"/>
+  <rect x="220" y="164" width="270" height="14" rx="7" fill="#c9c9cf"/>
+  <rect x="80" y="250" width="480" height="1" fill="#d8d5cd"/>
+  <text x="80" y="310" font-family="Helvetica" font-size="28" fill="#1c1c1e">EditFiles SVG fixture</text>
+</svg>
