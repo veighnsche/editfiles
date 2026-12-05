@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EditFiles — Diamond Fold</title>
+    <style>
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("fonts/source-sans-3-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("fonts/source-sans-3-500.woff2") format("woff2");
+        font-weight: 500;
+      }
+      @font-face {
+        font-family: "Source Serif 4";
+        src: url("fonts/source-serif-4-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      :root {
+        --paper: #f5f2ec;
+        --card: #ffffff;
+        --ink: #1c1c1e;
+        --muted: #6e6e73;
+        --line: #ddd9d0;
+        --blue: #2f74bd;
+        --amber: #e8a23a;
+        --graphite: #14181b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: "Source Sans 3", -apple-system, sans-serif;
+      }
+      .page { width: 1600px; margin: 0 auto; padding: 56px 64px 64px; }
+      header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 32px;
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--line);
+      }
+      .kicker {
+        margin: 0 0 10px;
+        font-size: 12px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      h1 {
+        margin: 0;
+        font-family: "Source Serif 4", Georgia, serif;
+        font-size: 56px;
+        line-height: 1;
+        font-weight: 400;
+        letter-spacing: -0.02em;
+      }
+      header p {
+        max-width: 500px;
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      .chips { display: flex; gap: 8px; margin-top: 18px; flex-wrap: wrap; }
+      .chip {
+        padding: 5px 10px;
+        border: 1px solid var(--line);
+        border-radius: 99px;
+        background: var(--card);
+        font-size: 11px;
+        color: var(--muted);
+      }
+      .hero { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 30px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        overflow: hidden;
+      }
+      .card img { display: block; width: 100%; aspect-ratio: 1; object-fit: contain; }
+      .caption { padding: 18px 20px 20px; border-top: 1px solid var(--line); }
+      .caption b { display: block; margin-bottom: 5px; font-size: 18px; font-weight: 500; }
+      .caption p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+      .tag {
+        display: inline-block;
+        margin-bottom: 9px;
+        padding: 3px 8px;
+        border: 1px solid #b9d3e8;
+        border-radius: 99px;
+        background: #eef7ff;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #245f99;
+      }
+      h2 {
+        margin: 44px 0 6px;
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .note { margin: 0 0 18px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+      .sizes {
+        display: flex;
+        align-items: flex-end;
+        gap: 28px;
+        padding: 26px 30px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .sizes figure { margin: 0; text-align: center; }
+      .sizes img { display: block; margin: 0 auto; }
+      .sizes figcaption { margin-top: 9px; font-size: 11px; color: var(--muted); }
+      .sizes .ink { background: var(--graphite); padding: 14px; border-radius: 10px; }
+      .anatomy { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
+      .part {
+        padding: 20px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+      }
+      .part b { display: block; margin-bottom: 5px; font-size: 15px; font-weight: 500; }
+      .part p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+      .part .swatchline { display: flex; gap: 5px; margin-top: 12px; }
+      .part .swatchline span { width: 22px; height: 22px; border-radius: 5px; border: 1px solid var(--line); }
+      .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 18px; }
+      .panel {
+        padding: 22px 24px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .panel h3 { margin: 0 0 10px; font-size: 14px; font-weight: 500; }
+      .panel ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; color: var(--muted); }
+      .panel li b { color: var(--ink); font-weight: 500; }
+      .panel code { font-size: 11px; color: #4b4b4f; }
+      .palette { display: flex; gap: 10px; margin-top: 12px; }
+      .swatch {
+        flex: 1;
+        padding: 14px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        font-size: 11px;
+        line-height: 1.5;
+      }
+      .swatch b { display: block; font-weight: 500; }
+      .swatch code { opacity: 0.65; }
+      footer {
+        margin-top: 40px;
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <div>
+          <p class="kicker">Selected mark · folds intact</p>
+          <h1>Diamond Fold</h1>
+          <div class="chips">
+            <span class="chip">Folds preserved</span>
+            <span class="chip">No letterform</span>
+            <span class="chip">No Office grid</span>
+            <span class="chip">16px folded cut</span>
+          </div>
+        </div>
+        <p>
+          One sheet folded into a diamond window. The large curls, visible undersides
+          and cast shadows are the mark. Blue and amber live on the folded planes, not
+          on a flat frame.
+        </p>
+      </header>
+
+      <div class="hero">
+        <article class="card">
+          <img src="mark-paper-1024.png" alt="Diamond Fold on paper" />
+          <div class="caption">
+            <span class="tag">Primary mark</span>
+            <b>Paper sculpture</b>
+            <p>The warm paper version: four curled corners, a central diamond opening,
+            blue on the left, amber on the right. The fold render is the master.</p>
+          </div>
+        </article>
+        <article class="card">
+          <img src="app-icon-macos-preview-paper.png" alt="Diamond Fold app icon" />
+          <div class="caption">
+            <span class="tag">App icon</span>
+            <b>Graphite tile</b>
+            <p>The same folded object on the app's graphite tile, with the macOS safe
+            margin. Nothing is flattened; the dark opening is the tile.</p>
+          </div>
+        </article>
+      </div>
+
+      <h2>01 · App icon sizes</h2>
+      <p class="note">16/32/48px use the folded-plane cut; 64px and above use the render.</p>
+      <div class="sizes">
+        <figure class="ink"><img src="app-icon-small-16.png" width="16" height="16" alt="" /><figcaption>16</figcaption></figure>
+        <figure class="ink"><img src="app-icon-small-32.png" width="32" height="32" alt="" /><figcaption>32</figcaption></figure>
+        <figure class="ink"><img src="app-icon-small-48.png" width="48" height="48" alt="" /><figcaption>48</figcaption></figure>
+        <figure class="ink"><img src="app-icon-macos-64.png" width="64" height="64" alt="" /><figcaption>64</figcaption></figure>
+        <figure class="ink"><img src="app-icon-macos-128.png" width="96" height="96" alt="" /><figcaption>128</figcaption></figure>
+        <figure class="ink"><img src="app-icon-macos-256.png" width="128" height="128" alt="" /><figcaption>256</figcaption></figure>
+      </div>
+
+      <h2>02 · What carries the fold</h2>
+      <div class="anatomy">
+        <div class="part">
+          <b>Curls</b>
+          <p>Four thick corner curls catch the light and cast shadows. They are the
+          first thing the eye reads, so they stay in every size above 64px.</p>
+          <div class="swatchline"><span style="background:#c9b49a"></span><span style="background:#e9ddcb"></span></div>
+        </div>
+        <div class="part">
+          <b>Undersides</b>
+          <p>The blue and amber are the inside faces of the paper, revealed by the
+          folds. They are not decorative panels and not a four-tile grid.</p>
+          <div class="swatchline"><span style="background:#2f74bd"></span><span style="background:#d9781f"></span></div>
+        </div>
+        <div class="part">
+          <b>Small cut</b>
+          <p>Below 64px the curls cannot survive. The 16/32/48px cut keeps the four
+          folded planes and the diamond opening; it is a pixel translation, not a
+          different logo.</p>
+          <div class="swatchline"><span style="background:#f5f2ec"></span><span style="background:#2f74bd"></span><span style="background:#e8a23a"></span></div>
+        </div>
+      </div>
+
+      <div class="split">
+        <div class="panel">
+          <h3>Why this direction</h3>
+          <ul>
+            <li><b>The fold is the identity</b> — no frame, no line, no flat paper.</li>
+            <li><b>Diamond breaks the grid</b> — it keeps the folded-window feeling
+              without the Office four-square composition.</li>
+            <li><b>One object</b> — a single sheet, not four separate app tiles.</li>
+            <li><b>Works on both grounds</b> — paper for brand, graphite for the app.</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>Production files</h3>
+          <ul>
+            <li><b>Master render:</b> <code>diamond-fold/mark-paper-1024.png</code></li>
+            <li><b>App icon:</b> <code>diamond-fold/app-icon-macos-1024.png</code></li>
+            <li><b>Small cut:</b> <code>vector/app-icon-diamond-fold-small.svg</code></li>
+            <li><b>macOS:</b> <code>app-icons/DiamondFold.icns</code></li>
+            <li><b>Windows:</b> <code>app-icons/DiamondFold.ico</code></li>
+          </ul>
+        </div>
+      </div>
+
+      <h2>03 · Palette</h2>
+      <div class="palette">
+        <div class="swatch" style="background:#f5f2ec"><b>Paper</b><code>#F5F2EC</code></div>
+        <div class="swatch" style="background:#e8a23a;color:#3a2100"><b>Amber</b><code>#E8A23A</code></div>
+        <div class="swatch" style="background:#d9781f;color:#fff"><b>Amber shadow</b><code>#D9781F</code></div>
+        <div class="swatch" style="background:#2f74bd;color:#fff"><b>Sapphire</b><code>#2F74BD</code></div>
+        <div class="swatch" style="background:#1c1c1e;color:#f5f2ec"><b>Ink</b><code>#1C1C1E</code></div>
+        <div class="swatch" style="background:#14181b;color:#f5f2ec"><b>Graphite</b><code>#14181B</code></div>
+      </div>
+
+      <footer>
+        Selected direction: Diamond Fold. The fold render is the master; the 16/32/48px
+        cut is the only simplification. The wordmark is still to be set. No Microsoft
+        artwork is stored in this repository.
+      </footer>
+    </div>
+  </body>
+</html>
