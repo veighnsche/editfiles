@@ -29,6 +29,15 @@ pub struct ImageResult {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StripMetadataResult {
+    pub path: String,
+    pub before_bytes: u64,
+    pub after_bytes: u64,
+    pub removed_chunks: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
 pub struct BatchResult {
     pub source: String,
     pub path: Option<String>,
@@ -884,6 +893,103 @@ pub async fn batch_images(
         .map_err(|_| "The image batch stopped unexpectedly.".to_string())?
 }
 
+pub fn strip_image_metadata_core(
+    source: &Path,
+    destination: &Path,
+) -> Result<StripMetadataResult, String> {
+    let source_path = canonical_file(source)?;
+    refuse_same_path(&source_path, destination)?;
+    let bytes = fs::read(&source_path)
+        .map_err(|_| "The image could not be read.".to_string())?;
+    let before_bytes = bytes.len() as u64;
+    let ext = crate::files::extension(&source_path);
+
+    let (output_bytes, removed_chunks): (Vec<u8>, usize) = match ext.as_str() {
+        "jpg" | "jpeg" => {
+            let mut jpeg = img_parts::jpeg::Jpeg::from_bytes(bytes.into())
+                .map_err(|_| "The JPEG could not be parsed.".to_string())?;
+            let segments = jpeg.segments_mut();
+            let before = segments.len();
+            // Remove EXIF/XMP (APP1 = 0xE1), IPTC (APP13 = 0xED), and JPEG comments (COM = 0xFE),
+            // while preserving ICC color profiles (APP2) and image data.
+            segments.retain(|seg| !matches!(seg.marker(), 0xE1 | 0xED | 0xFE));
+            let removed = before.saturating_sub(segments.len());
+            let mut out = Vec::new();
+            jpeg.encoder()
+                .write_to(&mut out)
+                .map_err(|_| "The JPEG could not be written.".to_string())?;
+            (out, removed)
+        }
+        "png" => {
+            let mut png = img_parts::png::Png::from_bytes(bytes.into())
+                .map_err(|_| "The PNG could not be parsed.".to_string())?;
+            let chunks = png.chunks_mut();
+            let before = chunks.len();
+            // Remove eXIf and text metadata chunks while preserving color profile & pixel chunks.
+            chunks.retain(|chunk| {
+                !matches!(
+                    chunk.kind(),
+                    [b'e', b'X', b'I', b'f']
+                        | [b't', b'E', b'X', b't']
+                        | [b'i', b'T', b'X', b't']
+                        | [b'z', b'T', b'X', b't']
+                )
+            });
+            let removed = before.saturating_sub(chunks.len());
+            let mut out = Vec::new();
+            png.encoder()
+                .write_to(&mut out)
+                .map_err(|_| "The PNG could not be written.".to_string())?;
+            (out, removed)
+        }
+        "webp" => {
+            let mut webp = img_parts::webp::WebP::from_bytes(bytes.into())
+                .map_err(|_| "The WebP could not be parsed.".to_string())?;
+            let mut removed = 0usize;
+            if webp.chunk_by_id(*b"EXIF").is_some() {
+                webp.remove_chunks_by_id(*b"EXIF");
+                removed += 1;
+            }
+            if webp.chunk_by_id(*b"XMP ").is_some() {
+                webp.remove_chunks_by_id(*b"XMP ");
+                removed += 1;
+            }
+            let mut out = Vec::new();
+            webp.encoder()
+                .write_to(&mut out)
+                .map_err(|_| "The WebP could not be written.".to_string())?;
+            (out, removed)
+        }
+        _ => {
+            return Err(
+                "Lossless metadata stripping supports JPEG, PNG, and WebP files.".into(),
+            );
+        }
+    };
+
+    let temp = temp_sibling_with_ext(destination, &ext)?;
+    if fs::write(&temp, &output_bytes).is_err() {
+        let _ = fs::remove_file(&temp);
+        return Err("The cleaned image could not be written.".into());
+    }
+    let after_bytes = finish_atomic(&temp, destination)?;
+
+    Ok(StripMetadataResult {
+        path: destination.to_string_lossy().to_string(),
+        before_bytes,
+        after_bytes,
+        removed_chunks,
+    })
+}
+
+#[tauri::command]
+pub fn strip_image_metadata(
+    source: String,
+    destination: String,
+) -> Result<StripMetadataResult, String> {
+    strip_image_metadata_core(Path::new(&source), Path::new(&destination))
+}
+
 #[tauri::command]
 pub fn batch_resize_images(
     app: AppHandle,
@@ -1206,6 +1312,60 @@ mod tests {
         fs::write(directory.join("clip-resized.png"), b"one").expect("one");
         let next = unique_batch_destination(&directory, "clip", "resized", "png");
         assert!(next.ends_with("clip-resized-2.png"));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn strips_jpeg_exif_metadata_losslessly() {
+        let directory = std::env::temp_dir().join(format!(
+            "editfiles-exif-strip-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).expect("dir");
+        let jpg_with_exif = directory.join("with-exif.jpg");
+        let cleaned = directory.join("cleaned.jpg");
+
+        let source_img = image::open(fixture()).expect("open png");
+        save_image(&source_img, &jpg_with_exif, ImageFormat::Jpeg, 85).expect("save jpg");
+
+        // Inject a synthetic EXIF APP1 (0xE1) and COM (0xFE) segment.
+        let raw = fs::read(&jpg_with_exif).expect("read jpg");
+        let mut jpeg = img_parts::jpeg::Jpeg::from_bytes(raw.into()).expect("parse jpg");
+        jpeg.segments_mut().insert(
+            1,
+            img_parts::jpeg::JpegSegment::new_with_contents(
+                0xE1,
+                b"Exif\0\0SyntheticCameraGPSMetadata".to_vec().into(),
+            ),
+        );
+        jpeg.segments_mut().insert(
+            2,
+            img_parts::jpeg::JpegSegment::new_with_contents(
+                0xFE,
+                b"Private comment".to_vec().into(),
+            ),
+        );
+        let mut tagged = Vec::new();
+        jpeg.encoder().write_to(&mut tagged).expect("write tagged");
+        fs::write(&jpg_with_exif, &tagged).expect("save tagged");
+
+        let result = strip_image_metadata_core(&jpg_with_exif, &cleaned).expect("strip exif");
+        assert_eq!(result.removed_chunks, 2);
+        assert!(result.after_bytes < result.before_bytes);
+
+        let cleaned_bytes = fs::read(&cleaned).expect("read cleaned");
+        assert!(
+            !cleaned_bytes
+                .windows(15)
+                .any(|w| w == b"SyntheticCamera"),
+            "EXIF payload must be stripped"
+        );
+        let decoded = image::open(&cleaned).expect("decode cleaned jpg");
+        assert_eq!(decoded.dimensions(), (1200, 800));
         let _ = fs::remove_dir_all(directory);
     }
 }

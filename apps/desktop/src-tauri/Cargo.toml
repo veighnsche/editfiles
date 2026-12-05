@@ -42,6 +42,9 @@ flate2 = "1.1.11"
 qrcode = "0.15.0"
 sevenz-rust2 = "0.26.0"
 resvg = "0.50.0"
+encoding_rs = "0.8"
+chardetng = "0.1"
+img-parts = "0.4"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

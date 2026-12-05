@@ -159,6 +159,24 @@ pub fn inspect_file(path: &Path) -> Result<FileInfo, String> {
     })
 }
 
+fn decode_text_bytes(bytes: &[u8]) -> Result<String, String> {
+    if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
+        let (decoded, _, _) = encoding.decode(&bytes[bom_len..]);
+        return Ok(decoded.into_owned());
+    }
+    if bytes.iter().take(8192).any(|byte| *byte == 0) {
+        return Err("This looks like a binary file, not text.".into());
+    }
+    if let Ok(utf8) = std::str::from_utf8(bytes) {
+        return Ok(utf8.to_string());
+    }
+    let mut detector = chardetng::EncodingDetector::new();
+    detector.feed(bytes, true);
+    let encoding = detector.guess(None, true);
+    let (decoded, _, _) = encoding.decode(bytes);
+    Ok(decoded.into_owned())
+}
+
 pub fn read_text_file(path: &Path) -> Result<String, String> {
     let canonical = canonical_file(path)?;
     let metadata = fs::metadata(&canonical)
@@ -167,10 +185,7 @@ pub fn read_text_file(path: &Path) -> Result<String, String> {
         return Err("This text file is larger than the 8 MB preview limit.".into());
     }
     let bytes = fs::read(&canonical).map_err(|_| "This file could not be read.".to_string())?;
-    if bytes.iter().take(8192).any(|byte| *byte == 0) {
-        return Err("This looks like a binary file, not text.".into());
-    }
-    Ok(String::from_utf8_lossy(&bytes).to_string())
+    decode_text_bytes(&bytes)
 }
 
 pub fn refuse_same_path(source: &Path, destination: &Path) -> Result<(), String> {
@@ -286,5 +301,21 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).expect("read"), "local-first");
         assert!(refuse_same_path(&target, &target).is_err());
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decodes_utf16_and_windows1252_text() {
+        // UTF-16LE with BOM ("Hi")
+        let utf16 = [0xFF, 0xFE, b'H', 0x00, b'i', 0x00];
+        assert_eq!(decode_text_bytes(&utf16).expect("utf16"), "Hi");
+
+        // Windows-1252 ("café — 12€")
+        let win1252 = b"caf\xe9 \x97 12\x80";
+        let decoded = decode_text_bytes(win1252).expect("win1252");
+        assert!(decoded.contains("café"), "got: {decoded}");
+        assert!(decoded.contains('€'), "got: {decoded}");
+
+        // Binary with NUL byte and no UTF-16 BOM must still be rejected
+        assert!(decode_text_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00").is_err());
     }
 }

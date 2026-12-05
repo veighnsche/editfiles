@@ -52,7 +52,7 @@
         { ext: "PNG", name: "Lossless image", icon: "#i-file-png", color: "var(--file-image)", workspace: "Canvas", detail: "View, resize, crop, rotate, convert, compress; Batch workspace", status: "full" },
         { ext: "GIF", name: "Animated image", icon: "#i-file-image", color: "var(--file-image)", workspace: "Canvas", detail: "View first frame, transform, convert", status: "full" },
         { ext: "WebP", name: "Web image", icon: "#i-file-image", color: "var(--file-image)", workspace: "Canvas", detail: "View, resize, crop, rotate, convert, compress; Batch workspace", status: "full" },
-        { ext: "AVIF", name: "Next-gen image", icon: "#i-file-image", color: "var(--file-image)", workspace: "Canvas", detail: "AVIF output; opening AVIF needs the optional decoder", status: "blocked" },
+        { ext: "AVIF", name: "Next-gen image", icon: "#i-file-image", color: "var(--file-image)", workspace: "Canvas", detail: "View, resize, crop, rotate, convert, compress; Batch workspace", status: "full" },
         { ext: "HEIC", name: "Apple photo", icon: "#i-file-image", color: "var(--file-image)", workspace: "Canvas", detail: "macOS only via ImageIO; unsupported on Windows", status: "macos" },
         { ext: "TIFF", name: "Print image", icon: "#i-file-image", color: "var(--file-image)", workspace: "Canvas", detail: "View, resize, crop, rotate, convert", status: "full" },
         { ext: "BMP", name: "Bitmap", icon: "#i-file-image", color: "var(--file-image)", workspace: "Canvas", detail: "View, resize, crop, rotate, convert", status: "full" },
@@ -96,7 +96,7 @@
       group: "Archives and fonts",
       items: [
         { ext: "ZIP", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "List, extract safely, create", status: "full" },
-        { ext: "RAR", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "Blocked — needs licensed unrar", status: "blocked" },
+        { ext: "RAR", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "List and extract safely (read-only via libarchive)", status: "text" },
         { ext: "7Z", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "List, extract safely, create", status: "full" },
         { ext: "TAR", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "List, extract safely, create", status: "full" },
         { ext: "GZ", name: "Compressed", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "Decompress and compress copy", status: "full" },
@@ -211,7 +211,7 @@
 
       <p class="sheet-extra">
         Also recognized in Media and Archives: OPUS, AIFF, WMA, M4V, WMV, FLV, MPEG, MPG and TGZ.
-        DOC, PPT and RAR open with an honest read-only notice because their engines are not bundled.
+        DOC and PPT open with an honest read-only notice because their engines are not bundled. RAR extraction is read-only via bundled libarchive.
       </p>
     </div>
 

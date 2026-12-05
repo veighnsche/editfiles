@@ -582,6 +582,45 @@
     }
   }
 
+  async function stripImageMetadata() {
+    if (!doc.path) return;
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const stem = doc.name.replace(/\.[^.]+$/, "");
+      const extension = ext === "jpeg" ? "jpg" : ext;
+      const destination = await save({
+        defaultPath: `${stem}-clean.${extension}`,
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+      });
+      if (typeof destination !== "string") return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke<{
+        path: string;
+        beforeBytes: number;
+        afterBytes: number;
+        removedChunks: number;
+      }>("strip_image_metadata", {
+        source: workPath || doc.path,
+        destination,
+      });
+      if (result.removedChunks > 0) {
+        onNotify(
+          `Stripped ${result.removedChunks} metadata ${result.removedChunks === 1 ? "block" : "blocks"} (${formatBytes(result.beforeBytes)} → ${formatBytes(result.afterBytes)}). The original is untouched.`,
+        );
+      } else {
+        onNotify(
+          `No EXIF or text metadata found; wrote a clean copy (${formatBytes(result.afterBytes)}).`,
+        );
+      }
+    } catch (error) {
+      onNotify(
+        typeof error === "string"
+          ? error
+          : "Metadata could not be stripped from this image.",
+      );
+    }
+  }
+
   async function copyFile() {
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
@@ -667,6 +706,9 @@
         <button class="rail-tool" onclick={() => rotateWorkingImage(0, false, true)}>Flip vertical</button>
         <button class="rail-tool" onclick={() => (imageTool = "encode")}>Convert</button>
         <button class="rail-tool" onclick={() => (imageTool = "compress")}>Compress</button>
+        {#if ext === "jpg" || ext === "jpeg" || ext === "png" || ext === "webp"}
+          <button class="rail-tool" onclick={stripImageMetadata}>Strip metadata…</button>
+        {/if}
         <div class="rail-gap"></div>
         <button class="rail-tool" onclick={undoImage} disabled={!imageHistory.length}>Undo</button>
         <button class="rail-tool" onclick={redoImage} disabled={!imageFuture.length}>Redo</button>

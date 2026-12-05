@@ -382,13 +382,17 @@ fn read_pdf_bytes(path: String) -> Result<tauri::ipc::Response, String> {
 }
 
 #[tauri::command]
-fn list_archive(path: String) -> Result<archives::ArchiveData, String> {
-    archives::list_archive(Path::new(&path))
+fn list_archive(app: tauri::AppHandle, path: String) -> Result<archives::ArchiveData, String> {
+    archives::list_archive_with(Some(&app), Path::new(&path))
 }
 
 #[tauri::command]
-fn extract_archive(path: String, destination: String) -> Result<archives::ExtractResult, String> {
-    archives::extract_archive(Path::new(&path), Path::new(&destination))
+fn extract_archive(
+    app: tauri::AppHandle,
+    path: String,
+    destination: String,
+) -> Result<archives::ExtractResult, String> {
+    archives::extract_archive_with(Some(&app), Path::new(&path), Path::new(&destination))
 }
 
 #[tauri::command]
@@ -580,6 +584,7 @@ pub fn run() {
             images::crop_image,
             images::rotate_image,
             images::encode_image,
+            images::strip_image_metadata,
             images::batch_images,
             images::batch_resize_images,
             batch_files::batch_files_info,

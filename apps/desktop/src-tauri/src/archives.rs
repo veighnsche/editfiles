@@ -4,6 +4,9 @@ use serde::Serialize;
 use std::fs::{self, File};
 use std::io::{BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::AppHandle;
 
 const MAX_ENTRIES: usize = 1000;
 
@@ -166,7 +169,222 @@ fn extract_7z(path: &Path, destination: &Path) -> Result<ExtractResult, String> 
     })
 }
 
+fn bsdtar_command(app: Option<&AppHandle>) -> Result<Command, String> {
+    if let Some(app) = app {
+        return crate::media::engine_command(app, "bsdtar");
+    }
+    #[cfg(debug_assertions)]
+    {
+        if let Ok(path) = std::env::var("EDITFILES_BSDTAR") {
+            return Ok(Command::new(path));
+        }
+        return Ok(Command::new("bsdtar"));
+    }
+    #[cfg(not(debug_assertions))]
+    Err("The bundled libarchive engine is missing from this installation.".into())
+}
+
+#[derive(Debug, Clone)]
+struct RarListedEntry {
+    name: String,
+    size: u64,
+    is_dir: bool,
+    is_unsafe_type: bool,
+}
+
+fn parse_bsdtar_verbose_lines(verbose: &str, plain: &str) -> Vec<RarListedEntry> {
+    let verbose_lines: Vec<&str> = verbose.lines().filter(|l| !l.trim().is_empty()).collect();
+    let plain_lines: Vec<&str> = plain.lines().filter(|l| !l.trim().is_empty()).collect();
+    let mut entries = Vec::new();
+    for (idx, vline) in verbose_lines.iter().enumerate() {
+        let mode = vline.chars().next().unwrap_or('-');
+        let is_dir = mode == 'd';
+        let is_unsafe_type = !matches!(mode, '-' | 'd');
+        let tokens: Vec<&str> = vline.split_whitespace().collect();
+        // Standard bsdtar -tvf columns: perms links owner group size month day time/year name...
+        let size = tokens
+            .get(4)
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let name = plain_lines
+            .get(idx)
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| {
+                if tokens.len() >= 9 {
+                    tokens[8..].join(" ")
+                } else {
+                    String::new()
+                }
+            });
+        if !name.is_empty() {
+            entries.push(RarListedEntry {
+                name,
+                size,
+                is_dir,
+                is_unsafe_type,
+            });
+        }
+    }
+    entries
+}
+
+fn inspect_rar_entries(app: Option<&AppHandle>, path: &Path) -> Result<Vec<RarListedEntry>, String> {
+    let verbose_out = bsdtar_command(app)?
+        .args(["-tvf"])
+        .arg(path)
+        .output()
+        .map_err(|_| "The libarchive engine is not available on this computer.".to_string())?;
+    if !verbose_out.status.success() {
+        let stderr = String::from_utf8_lossy(&verbose_out.stderr).to_lowercase();
+        if stderr.contains("encrypt") || stderr.contains("passphrase") || stderr.contains("password") {
+            return Err("This RAR is password-protected. Unlock it first.".into());
+        }
+        return Err("This RAR could not be read or uses an unsupported RAR feature.".into());
+    }
+    let plain_out = bsdtar_command(app)?
+        .args(["-tf"])
+        .arg(path)
+        .output()
+        .map_err(|_| "The libarchive engine is not available on this computer.".to_string())?;
+    if !plain_out.status.success() {
+        return Err("This RAR could not be read.".into());
+    }
+    Ok(parse_bsdtar_verbose_lines(
+        &String::from_utf8_lossy(&verbose_out.stdout),
+        &String::from_utf8_lossy(&plain_out.stdout),
+    ))
+}
+
+fn list_rar_with(app: Option<&AppHandle>, path: &Path) -> Result<Vec<ArchiveEntry>, String> {
+    let listed = inspect_rar_entries(app, path)?;
+    Ok(listed
+        .into_iter()
+        .take(MAX_ENTRIES)
+        .map(|entry| ArchiveEntry {
+            name: entry.name,
+            size: entry.size,
+            is_dir: entry.is_dir,
+        })
+        .collect())
+}
+
+fn move_verified_staging(
+    staging_root: &Path,
+    current: &Path,
+    destination: &Path,
+    files: &mut usize,
+    bytes: &mut u64,
+) -> Result<(), String> {
+    let entries = fs::read_dir(current)
+        .map_err(|_| "The extracted archive contents could not be read.".to_string())?;
+    for entry in entries {
+        let entry = entry.map_err(|_| "An extracted entry could not be read.".to_string())?;
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path)
+            .map_err(|_| "An extracted entry could not be inspected.".to_string())?;
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(staging_root)
+            .map_err(|_| "An extracted path was invalid.".to_string())?;
+        let Some(target) = safe_destination(destination, relative) else {
+            continue;
+        };
+        if meta.is_dir() {
+            fs::create_dir_all(&target)
+                .map_err(|_| "An archive folder could not be created.".to_string())?;
+            move_verified_staging(staging_root, &path, destination, files, bytes)?;
+        } else if meta.is_file() {
+            if let Some(parent) = target.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|_| "An archive folder could not be created.".to_string())?;
+            }
+            if fs::rename(&path, &target).is_err() {
+                fs::copy(&path, &target)
+                    .map_err(|_| "An archive file could not be written.".to_string())?;
+            }
+            *files += 1;
+            *bytes += meta.len();
+        }
+    }
+    Ok(())
+}
+
+fn extract_rar_with(
+    app: Option<&AppHandle>,
+    path: &Path,
+    destination: &Path,
+) -> Result<ExtractResult, String> {
+    let listed = inspect_rar_entries(app, path)?;
+    let safe_entries: Vec<String> = listed
+        .into_iter()
+        .filter(|entry| !entry.is_unsafe_type && safe_relative(Path::new(&entry.name)).is_some())
+        .map(|entry| entry.name)
+        .collect();
+
+    fs::create_dir_all(destination)
+        .map_err(|_| "The output folder could not be created.".to_string())?;
+    if safe_entries.is_empty() {
+        return Ok(ExtractResult {
+            destination: destination.to_string_lossy().to_string(),
+            files: 0,
+            bytes: 0,
+        });
+    }
+
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let staging = std::env::temp_dir().join(format!(
+        "editfiles-rar-stage-{}-{stamp}",
+        std::process::id()
+    ));
+    fs::create_dir_all(&staging)
+        .map_err(|_| "The temporary extraction folder could not be created.".to_string())?;
+
+    let mut cmd = bsdtar_command(app)?;
+    cmd.args(["--no-same-owner", "--no-same-permissions", "-xf"])
+        .arg(path)
+        .arg("-C")
+        .arg(&staging)
+        .arg("--")
+        .args(&safe_entries);
+
+    let output = cmd.output();
+    let result = (|| -> Result<ExtractResult, String> {
+        let output = output
+            .map_err(|_| "The libarchive engine is not available on this computer.".to_string())?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).to_lowercase();
+            if stderr.contains("encrypt")
+                || stderr.contains("passphrase")
+                || stderr.contains("password")
+            {
+                return Err("This RAR is password-protected. Unlock it first.".into());
+            }
+            return Err("This RAR could not be extracted or uses an unsupported RAR feature.".into());
+        }
+        let mut files = 0usize;
+        let mut bytes = 0u64;
+        move_verified_staging(&staging, &staging, destination, &mut files, &mut bytes)?;
+        Ok(ExtractResult {
+            destination: destination.to_string_lossy().to_string(),
+            files,
+            bytes,
+        })
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    result
+}
+
+#[cfg(test)]
 pub fn list_archive(path: &Path) -> Result<ArchiveData, String> {
+    list_archive_with(None, path)
+}
+
+pub fn list_archive_with(app: Option<&AppHandle>, path: &Path) -> Result<ArchiveData, String> {
     let canonical = canonical_file(path)?;
     let extension = extension(&canonical);
 
@@ -195,11 +413,7 @@ pub fn list_archive(path: &Path) -> Result<ArchiveData, String> {
             }]
         }
         "7z" => list_7z(&canonical)?,
-        "rar" => {
-            return Err(
-                "RAR needs the optional unrar engine because of its license.".into(),
-            )
-        }
+        "rar" => list_rar_with(app, &canonical)?,
         _ => return Err("This archive format is not supported yet.".into()),
     };
 
@@ -297,7 +511,16 @@ fn extract_tar(reader: impl Read, destination: &Path) -> Result<ExtractResult, S
     })
 }
 
+#[cfg(test)]
 pub fn extract_archive(path: &Path, destination: &Path) -> Result<ExtractResult, String> {
+    extract_archive_with(None, path, destination)
+}
+
+pub fn extract_archive_with(
+    app: Option<&AppHandle>,
+    path: &Path,
+    destination: &Path,
+) -> Result<ExtractResult, String> {
     let canonical = canonical_file(path)?;
     let extension = extension(&canonical);
 
@@ -335,7 +558,7 @@ pub fn extract_archive(path: &Path, destination: &Path) -> Result<ExtractResult,
             })
         }
         "7z" => extract_7z(&canonical, destination),
-        "rar" => Err("RAR extraction needs the optional unrar engine and its license.".into()),
+        "rar" => extract_rar_with(app, &canonical, destination),
         _ => Err("This archive format is not supported yet.".into()),
     }
 }
@@ -652,5 +875,36 @@ mod tests {
         assert!(create_7z(&[source_str.clone()], &source).is_err());
         assert!(create_tar(&[source_str], &source, false).is_err());
         assert!(compress_gz(&source, &source).is_err());
+    }
+
+    #[test]
+    fn bsdtar_parser_flags_symlinks_and_safe_paths_reject_traversal() {
+        let verbose = "\
+-rw-r--r--  0 0 0 128 Jan  1 00:00 docs/hello world.txt\n\
+drwxr-xr-x  0 0 0   0 Jan  1 00:00 docs/\n\
+lrwxr-xr-x  0 0 0   0 Jan  1 00:00 evil-link -> /etc/passwd\n\
+-rw-r--r--  0 0 0  42 Jan  1 00:00 ../escape.txt\n";
+        let plain = "docs/hello world.txt\ndocs/\nevil-link\n../escape.txt\n";
+        let parsed = parse_bsdtar_verbose_lines(verbose, plain);
+        assert_eq!(parsed.len(), 4);
+        assert_eq!(parsed[0].name, "docs/hello world.txt");
+        assert_eq!(parsed[0].size, 128);
+        assert!(!parsed[0].is_unsafe_type);
+        assert!(parsed[1].is_dir);
+        assert!(parsed[2].is_unsafe_type);
+        assert!(safe_relative(Path::new(&parsed[0].name)).is_some());
+        assert!(safe_relative(Path::new(&parsed[3].name)).is_none());
+    }
+
+    #[test]
+    fn bsdtar_sidecar_lists_and_extracts_cleanly() {
+        let listed = list_rar_with(None, &fixture()).expect("bsdtar lists zip fixture");
+        assert!(listed.iter().any(|e| e.name.ends_with("sample.md")));
+        let destination = temp_dir();
+        let extracted =
+            extract_rar_with(None, &fixture(), &destination).expect("bsdtar extracts fixture");
+        assert!(extracted.files >= 3);
+        assert!(destination.join("sample.md").is_file());
+        let _ = fs::remove_dir_all(destination);
     }
 }
