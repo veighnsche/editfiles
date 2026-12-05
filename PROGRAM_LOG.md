@@ -87,10 +87,11 @@ Verified:
 - Trim 0.2–0.8s produced a 0.8s MP4; audio produced M4A; frame produced a real 1200x800 PNG.
 - 16 Rust tests pass; pnpm check clean.
 
-Limits:
-- ffmpeg/ffprobe are resolved from the system for now; bundling and licensing are B09.
-  Without the engine the workspace says so and does not simulate output.
-- Transcoding presets, subtitles, GIF creation and multi-track editing come later.
+Limits (historical — at B04):
+- ffmpeg/ffprobe were resolved from the system at B04; bundling moved to arm64 `ffmpeg`
+  in `Contents/Resources/bin` in B09 and ffprobe was removed after the Apple silicon audit.
+- Transcoding presets, GIF creation, timeline, waveform/filmstrip and core edits were
+  added in B08 and the post-release Media blocks below.
 
 
 ## B05 PDF advanced
@@ -136,9 +137,10 @@ Verified:
 - QR PNG and SVG outputs are non-empty; vCard text preview matches the form.
 - 22 Rust tests pass; pnpm check clean; five generator screenshots.
 
-Limits:
-- Typst is resolved from the system for now; bundling and licensing are B09.
-  Without the engine the preview shows the error instead of a fake document.
+Limits (historical — at B06):
+- Typst was resolved from the system at B06; bundling moved to arm64 `typst` in
+  `Contents/Resources/bin` in B09. Without the engine the preview shows the error
+  instead of a fake document.
 - There is one US Letter layout per document type; custom themes and barcodes are later.
 
 
@@ -286,10 +288,9 @@ Verified:
 - 40 Rust tests pass; `pnpm check` clean; release app 102.92 MiB; arm64 audit passes
   (app, ffmpeg, Typst; no ffprobe).
 
-Limits:
-- Crop, resize, rotate, speed, compress and batch media are still disabled with an
-  honest tooltip. Applied working-copy edits beyond the pending in/out range are
-  next; the history model is ready for them.
+Limits (historical — superseded by "Media core edits" below):
+- At the shell-only milestone, crop, resize, rotate, speed, compress and batch media
+  were disabled with a tooltip; all six were implemented in the next block below.
 - Audio/Frame/GIF/Format panels operate on the whole file and say so. Trim is the
   range-aware tool.
 - Windows media preview remains unverified on a Windows host.
@@ -332,4 +333,67 @@ Limits:
 - Working copies are re-encoded intermediates; repeated edits can compound
   generation loss. Long media can use cache space until the window closes.
 - Windows media editing is still unverified on a Windows host.
-- Batch crop is intentionally omitted; framing is per-file.
+- Batch crop is intentionally omitted; framing is per file.
+
+
+## Loose-ends closure
+
+Implemented:
+- Removed remaining stale `"next build"` / `"next phase"` product surfaces:
+  - Start screen tasks open real actions and Canvas/Media flows directly; removed
+    hardcoded `Team-photo.jpg` rows and stale Canvas placeholders.
+  - Added a searchable `FormatsDialog` covering all 57 listed file types across 6
+    families with workspace routing and honest status (`Full`, `Read-only text
+    preview`, `macOS only`, `Blocked`).
+  - Added a local `HelpDialog` covering all 7 workspaces plus the Inspector,
+    platform-aware keyboard shortcuts, and known limits.
+  - Built real File-panel `Open`, `Recent`, and `Info` tabs, and a real `Print`
+    path (`window.print()` with `@media print` rules for printable workspaces and
+    an honest boundary message for Media/Archive/Start).
+- PDF workspace honesty and selection:
+  - Added a real PDF.js `TextLayer` overlay (`renderTextLayer`) synced with page,
+    zoom, and viewport resize for selecting and copying PDF text, plus keyboard
+    page navigation (`ArrowLeft`/`ArrowRight`/`PageUp`/`PageDown`).
+  - Replaced the sample-only PDF Sign flow with an explicit read-only boundary
+    panel stating that cryptographic signing is not implemented.
+  - Documented directly in the Compress panel that lopdf re-saves PDF streams
+    without image downsampling.
+- Legacy XLS verification:
+  - Added a generated BIFF8 `.xls` fixture (`fixtures/sample.xls`) and added
+    `tables/projects.xls` to `scripts/make-test-kit.py` (77 generated files total).
+  - Verified `calamine` reads `.xls` cleanly in Rust unit tests and live UI.
+- Atomic writes and overwrite protection:
+  - Added shared `refuse_same_path`, `temp_sibling`, `finish_atomic`, and
+    `write_atomic` helpers in `files.rs` and applied them across PDF, Canvas,
+    Table, Archive, Text, Generator, and Media outputs.
+- Security and hygiene hardening:
+  - Replaced `csp: null` with an explicit local-only Content Security Policy in
+    `tauri.conf.json` (no remote origins; allows bundled assets, PDF.js worker,
+    and local media/image previews).
+  - Narrowed `assetProtocol.scope` from `["**"]` to `["$APPCACHE/**"]` and added
+    per-file `asset_protocol_scope().allow_file(...)` grants on open/inspect.
+  - Added `"generator"` to `capabilities/default.json`, `heic`/`heif`/`tgz` to
+    `fileAssociations`, and Windows `CREATE_NO_WINDOW` to `typst` invocations.
+  - Added startup image cache pruning and app-exit active media session cleanup.
+- Media and release verification:
+  - Added real-ffmpeg Rust tests for speed factors (`0.25×`, `0.5×`, `2×`, `4×`)
+    and batch mixed-type errors, collision-safe `-2` naming, and mid-encode cancel
+    cleanup (zero `.part.*` files left behind).
+  - Added frontend unit tests (`pnpm test`, Node built-in test runner) for batch
+    start/summary and media working-copy history transitions.
+  - Surfaced working-copy cache size/count and reset control in `MediaInspector`
+    and clarified `Approx. duration` in the Speed panel.
+  - Added repeatable macOS packaging (`scripts/package-macos-release.py`), smoke
+    verification (`scripts/smoke-macos-release.py`), signing prep
+    (`apps/desktop/src-tauri/Entitlements.plist`, `scripts/sign-macos-release.sh`),
+    macOS CI (`.github/workflows/macos.yml`), and sidecar verification in
+    `.github/workflows/windows.yml`.
+
+Still externally blocked / deferred product decisions:
+- macOS Developer ID signing & notarization (no certificate/account on host).
+- Windows CI execution, Windows 10/11 VM verification, and Windows Authenticode
+  signing (no GitHub remote configured and no Windows host/cert available).
+- Large-scope engine decisions requiring founder approval: headless LibreOffice
+  for DOC/PPT/Office layout, licensed `unrar` for RAR, PDFium for PDF forms/
+  annotations, Tesseract for OCR, cryptographic PDF signing, Windows HEIC codec,
+  and signed auto-updater. See `RELEASE.md` for the single source of truth.

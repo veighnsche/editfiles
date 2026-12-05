@@ -15,8 +15,9 @@ Windows 10/11 machine or VM and a successful CI run. Do not claim it green befor
   running app through `tauri-plugin-single-instance`, so double-clicking a file while
   EditFiles is open focuses the existing process.
 - The NSIS installer uses the WebView2 download bootstrapper and a per-user install.
-- `.github/workflows/windows.yml` runs type-check, Rust tests, the NSIS build, and
-  uploads the installer and portable executable.
+- `.github/workflows/windows.yml` runs type-check, frontend unit tests, Rust tests, the NSIS build, verifies the bundled `ffmpeg.exe` and `typst.exe` sidecars, and uploads the installer and portable executable.
+- `apps/desktop/scripts/fetch-engines.mjs` runs as `beforeBuildCommand` and bundles x64 `ffmpeg.exe` and `typst.exe` into `src-tauri/resources/bin` (no separate `ffprobe.exe`). Both ffmpeg and Typst invocations set `CREATE_NO_WINDOW` on Windows.
+- `capabilities/default.json` includes `main`, `doc-*` and `generator`.
 
 ## Local build on Windows
 
@@ -47,13 +48,19 @@ not treat a passing cross-check as an installer test.
 
 ## Still to verify on Windows
 
-- Install, first launch, WebView2 bootstrap on a clean machine.
-- Real dialogs, drag/drop, file associations, single-instance forwarding.
-- PDF.js rendering, media playback codecs, and the custom title bar at 100% and 150% DPI.
-- SmartScreen and code signing. Signing is B09 and is not done yet.
+Status: **externally blocked** — no git remote is configured on this host to trigger GitHub Actions, and no Windows 10/11 host or VM is available here. Do not call Windows green until a CI run and an interactive Windows 10/11 VM run are recorded below:
+
+- Clean install, WebView2 bootstrap, first launch and uninstall.
+- Custom title bar at 100% and 150% DPI, minimize/maximize/close.
+- File associations, drag/drop, second-instance forwarding and startup arguments.
+- Native dialogs, PDF.js rendering + text selection, Canvas, Table (including XLS), Archive and Generator.
+- Media direct playback and proxy fallback; trim, crop, resize, rotate, speed, compress, working-copy undo/reset, export and batch.
+- Paths with spaces, Unicode and long paths.
+- Verification that bundled `ffmpeg.exe` and `typst.exe` are x64 and resolved from the installed resources folder.
+- SmartScreen and code signing (see `SIGNING.md`).
 
 ## Known platform gaps
 
-- The native Windows menu bar is not used; File and Help live in the shell tabs.
-- ffmpeg and Typst are resolved from the system until B09 bundles sidecars.
-- Windows installers are unsigned. SmartScreen will warn until signing is added.
+- The native Windows menu bar is not used; File, workspace tabs and Help live in the 44px shell.
+- HEIC decoding uses macOS ImageIO (`/usr/bin/sips`) and is currently unsupported on Windows; opening a HEIC on Windows returns an honest platform error.
+- Windows installers and executables are unsigned. SmartScreen will warn until Authenticode or Azure Trusted Signing is configured in CI.

@@ -3,15 +3,17 @@
 ## Setup
 
 - [ ] App launches from `Launch EditFiles.command`
-- [ ] App says Offline / no account / no network prompt
+- [ ] App says Local only / no account / no network prompt
 - [ ] Drag a file from Finder onto the app opens it
 - [ ] Right-click → Open With → EditFiles works
 
 ## Documents — `documents/`
 
-- [ ] `sample-3-page.pdf` renders, thumbnails, page navigation
+- [ ] `sample-3-page.pdf` renders, thumbnails, selectable text layer, page navigation (including arrow keys)
 - [ ] Export PDF / PNG / JPG / TXT produces real files
-- [ ] Compress a copy reports real before/after sizes
+- [ ] Compress a copy reports real before/after sizes (lopdf stream compression; no image downsampling)
+- [ ] Sign panel shows honest read-only boundary (no fake signature)
+- [ ] Print opens the system print dialog
 - [ ] Combine two PDFs (use `sample-3-page.pdf` twice) produces 6 pages
 - [ ] Split every page produces 3 files
 - [ ] Extract pages `2,1` produces a 2-page PDF in that order
@@ -31,8 +33,8 @@ Notes:
 - [ ] `people.tsv` opens with the right columns
 - [ ] `projects.xlsx` shows sheet tabs and real cells
 - [ ] Save the active sheet as CSV
+- [ ] `projects.xls` opens via `calamine` and displays the `People` sheet
 - [ ] `projects.ods` opens (or record the failure)
-- [ ] XLS is not in the kit; legacy XLS is still a gap
 
 Notes:
 
@@ -176,12 +178,14 @@ Notes:
 
 ## Known limits to expect
 
-- Windows is configured but not verified on this machine.
-- DOC/PPT need LibreOffice; RAR needs unrar.
-- PDF forms, annotations, signatures and OCR are not implemented.
+- Windows is configured in CI but not yet verified on a Windows host or completed CI run.
+- DOC/PPT need LibreOffice; RAR needs a licensed unrar engine.
+- HEIC editing is macOS-only (ImageIO) until a Windows codec is bundled.
+- PDF forms, annotations, cryptographic signatures and OCR are not implemented.
+- PDF compression re-saves streams via lopdf and does not downsample embedded images.
 - Office layout editing and Office → PDF are not implemented.
-- Media working copies are cached H.264/AAC intermediates; export writes the final
-  copy. Very long files can take time and cache space until the window is closed.
+- Media working copies are cached H.264/AAC intermediates; repeated edits can compound
+  generation loss and long files use cache space until the window is closed.
 - The build is unsigned; Gatekeeper will warn.
 
 ## Results log

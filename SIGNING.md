@@ -1,8 +1,6 @@
 # Signing and notarization
 
-Status: **not signed**. The current macOS release is an unsigned local build. Windows
-artifacts are unsigned too. Signing needs certificates and accounts that are not on
-this machine.
+Status: **externally blocked (not signed)**. The current macOS release is an unsigned local build. Windows artifacts are unsigned too. No `Developer ID Application` certificate, App Store Connect notarization credentials or Windows signing certificate are present on this machine.
 
 ## macOS
 
@@ -10,47 +8,39 @@ Prerequisites:
 
 - Apple Developer Program membership.
 - A `Developer ID Application` certificate in the login keychain.
-- An app-specific password or App Store Connect API key for notarization.
+- A `notarytool` keychain profile (`xcrun notarytool store-credentials`).
 
-Sign the app after the Tauri build (Tauri can also do this through
-`bundle.macOS.signingIdentity`):
+Repeatable signing and notarization scripts are checked in:
+
+- Entitlements: `apps/desktop/src-tauri/Entitlements.plist` (hardened runtime, no network entitlements).
+- Packaging: `python3 scripts/package-macos-release.py` builds the DMG via `hdiutil` (bypassing the Tauri Finder AppleScript timeout), the `.zip`, the manual test kit archive and `dist/SHA256SUMS`.
+- Signing & notarization:
 
 ```bash
-codesign --force --deep --options runtime \
-  --sign "Developer ID Application: Your Name (TEAMID)" \
-  "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
-
-ditto -c -k --keepParent \
-  "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app" \
-  "EditFiles.zip"
-
-xcrun notarytool submit "EditFiles.zip" \
-  --apple-id "you@example.com" --team-id TEAMID \
-  --password "@keychain:AC_PASSWORD" --wait
-
-xcrun stapler staple "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
-spctl --assess --type execute --verbose=4 \
-  "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
+APPLE_SIGNING_IDENTITY="Developer ID Application: Your Org (TEAMID)" \
+APPLE_NOTARY_PROFILE="editfiles-notary" \
+./scripts/sign-macos-release.sh
 ```
 
-For the DMG, sign and notarize the disk image as well, then staple it.
+The script signs the bundled `ffmpeg` and `typst` sidecars first with `--options runtime --timestamp`, signs `EditFiles.app` with `Entitlements.plist`, notarizes and staples the app, rebuilds the DMG, signs/notarizes/staples the DMG, verifies both with `spctl --assess`, and refreshes `dist/SHA256SUMS`.
 
-Until then, macOS Gatekeeper will warn on first open. Use right-click → Open, or
-System Settings → Privacy & Security → Open Anyway.
+Until a Developer ID build is produced, macOS Gatekeeper will warn on first open. Use right-click → Open, or System Settings → Privacy & Security → Open Anyway.
 
 ## Windows
 
-Sign the NSIS installer and the portable `editfiles.exe` with Azure Trusted Signing
-or an EV certificate in CI. Tauri supports `signCommand` and certificate thumbprints
-in `bundle.windows`. Never commit a certificate or password; use CI secrets.
+Sign the NSIS installer and the portable `editfiles.exe` with Azure Trusted Signing or an EV certificate in CI with RFC 3161 timestamping. Tauri supports `signCommand` and certificate thumbprints in `bundle.windows`. Never commit a certificate or password; use CI secrets.
 
 Unsigned installers trigger SmartScreen. That is expected until signing is configured.
 
+## Updater decision
+
+`STACK.md` lists a signed updater as a later packaging option. It is **not implemented** in 0.1.0 because EditFiles currently maintains a strict zero-network runtime and has no signing keys or release host configured. Revisit only after code signing and a founder decision to permit opt-in update checks.
+
 ## Checklist before calling a release public
 
-- [ ] macOS Developer ID signature and notarization pass `spctl`.
+- [ ] macOS Developer ID signature and notarization pass `spctl --assess`.
 - [ ] DMG is signed, notarized and stapled.
 - [ ] Windows installer and portable executable are signed and timestamped.
-- [ ] SHA-256 checksums are published next to the artifacts.
+- [x] SHA-256 checksums (`dist/SHA256SUMS`) are generated next to artifacts.
 - [ ] A clean-machine install is tested offline with the bundled engines.
 - [ ] The Windows CI workflow and a Windows VM run are green.
