@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Repeatable macOS release packager: DMG (via hdiutil), ZIP, Manual Test Kit ZIP, and SHA256SUMS."""
+from __future__ import annotations
+
+import hashlib
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+APP = ROOT / "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
+DIST = ROOT / "dist"
+VERSION = "0.1.0"
+DMG = DIST / f"EditFiles-{VERSION}-aarch64.dmg"
+ZIP = DIST / f"EditFiles-{VERSION}-aarch64.zip"
+KIT_ZIP = DIST / "EditFiles-Manual-Test-Kit.zip"
+KIT_DIR = ROOT / "manual-test-kit"
+SUMS = DIST / "SHA256SUMS"
+
+
+def run(*args: str, cwd: Path | None = None) -> None:
+    print("+", " ".join(args))
+    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    if result.returncode != 0:
+        raise SystemExit(f"Command failed: {' '.join(args)}\n{result.stdout}\n{result.stderr}")
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def dir_size(path: Path) -> int:
+    return sum(entry.stat().st_size for entry in path.rglob("*") if entry.is_file() and not entry.is_symlink())
+
+
+def main() -> None:
+    if not APP.is_dir():
+        raise SystemExit(f"App bundle not found: {APP}. Build with `pnpm tauri build --bundles app` first.")
+
+    run("python3", str(ROOT / "scripts/audit-macos-release.py"), str(APP))
+    run("python3", str(ROOT / "scripts/make-test-kit.py"))
+
+    DIST.mkdir(parents=True, exist_ok=True)
+    for target in (DMG, ZIP, KIT_ZIP):
+        if target.exists():
+            target.unlink()
+
+    # Build ZIP with ditto to preserve bundle structure and permissions.
+    run("ditto", "-c", "-k", "--keepParent", str(APP), str(ZIP))
+
+    # Build DMG with hdiutil directly (avoids Tauri Finder AppleScript DMG timeout).
+    with tempfile.TemporaryDirectory(prefix="editfiles-dmg-") as stage_raw:
+        stage = Path(stage_raw)
+        run("ditto", str(APP), str(stage / "EditFiles.app"))
+        (stage / "Applications").symlink_to("/Applications")
+        run(
+            "hdiutil",
+            "create",
+            "-volname",
+            "EditFiles",
+            "-srcfolder",
+            str(stage),
+            "-ov",
+            "-format",
+            "UDZO",
+            str(DMG),
+        )
+
+    # Package manual test kit ZIP.
+    run("ditto", "-c", "-k", "--keepParent", str(KIT_DIR), str(KIT_ZIP))
+
+    lines = []
+    for artifact in (DMG, ZIP, KIT_ZIP):
+        lines.append(f"{sha256(artifact)}  {artifact.name}")
+    SUMS.write_text("\n".join(lines) + "\n")
+
+    app_mib = dir_size(APP) / (1024 * 1024)
+    print(f"\nApp bundle: {app_mib:.2f} MiB")
+    for artifact in (DMG, ZIP, KIT_ZIP):
+        mb = artifact.stat().st_size / 1_000_000
+        print(f"  {artifact.name:32} {mb:6.2f} MB  {sha256(artifact)}")
+
+
+if __name__ == "__main__":
+    main()

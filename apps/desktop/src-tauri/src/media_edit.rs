@@ -229,7 +229,17 @@ pub(crate) fn build_edit_command(
     destination: &Path,
     edit: &MediaEdit,
 ) -> Result<(Command, f64, bool), String> {
-    let mut command = engine_command(app, "ffmpeg")?;
+    let command = engine_command(app, "ffmpeg")?;
+    build_edit_command_from(command, info, source, destination, edit)
+}
+
+pub(crate) fn build_edit_command_from(
+    mut command: Command,
+    info: &MediaInfo,
+    source: &Path,
+    destination: &Path,
+    edit: &MediaEdit,
+) -> Result<(Command, f64, bool), String> {
     command
         .args([
             "-y",
@@ -677,5 +687,86 @@ mod tests {
         assert!(validate_session("abc-123_ok").is_ok());
         assert!(validate_session("../escape").is_err());
         assert!(validate_session("").is_err());
+    }
+
+    fn ffmpeg_for_test() -> Option<PathBuf> {
+        for candidate in [
+            "/opt/homebrew/bin/ffmpeg",
+            "/usr/local/bin/ffmpeg",
+            "/usr/bin/ffmpeg",
+        ] {
+            let path = PathBuf::from(candidate);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn verifies_speed_factors_and_reports_actual_durations() {
+        let Some(ffmpeg) = ffmpeg_for_test() else {
+            return;
+        };
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/sample-video.mp4");
+        let probe_raw = Command::new(&ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-i"])
+            .arg(&fixture)
+            .output()
+            .expect("probe");
+        let source_info = crate::media::parse_media_info_for_test(
+            &String::from_utf8_lossy(&probe_raw.stderr),
+            "mp4",
+        )
+        .expect("parse source");
+
+        let dir = std::env::temp_dir().join(format!(
+            "editfiles-speed-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+
+        for factor in [0.25_f64, 0.5, 2.0, 4.0] {
+            let out = dir.join(format!("speed-{factor}.mp4"));
+            let (mut cmd, expected_duration, _) = build_edit_command_from(
+                Command::new(&ffmpeg),
+                &source_info,
+                &fixture,
+                &out,
+                &MediaEdit::Speed { factor },
+            )
+            .expect("build speed cmd");
+            let status = cmd.output().expect("run ffmpeg speed");
+            assert!(
+                status.status.success(),
+                "speed {factor}x failed: {}",
+                String::from_utf8_lossy(&status.stderr)
+            );
+            let out_probe = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-nostdin", "-i"])
+                .arg(&out)
+                .output()
+                .expect("probe out");
+            let out_info = crate::media::parse_media_info_for_test(
+                &String::from_utf8_lossy(&out_probe.stderr),
+                "mp4",
+            )
+            .expect("parse out");
+            assert!(
+                out_info.duration > 0.0,
+                "speed {factor}x produced zero duration"
+            );
+            // Frame boundaries can shift duration slightly from exact fraction.
+            let tolerance = (expected_duration * 0.35).max(0.25);
+            assert!(
+                (out_info.duration - expected_duration).abs() <= tolerance,
+                "speed {factor}x: expected ~{expected_duration:.2}s, got {:.2}s",
+                out_info.duration
+            );
+        }
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

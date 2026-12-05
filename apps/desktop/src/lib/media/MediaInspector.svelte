@@ -31,6 +31,9 @@
   export let history: HistoryEntry[] = [];
   export let canUndo = false;
   export let canRedo = false;
+  export let workingCopyCount = 0;
+  export let workingCacheBytes = 0;
+  export let onResetOriginal: () => void = () => {};
 
   export let onSettings: (patch: Partial<TrimSettings>) => void = () => {};
   export let onRange: (which: "in" | "out", value: number, commit: boolean) => void = () => {};
@@ -503,8 +506,8 @@
           </select>
         </label>
         <div class="summary"><span>Current duration</span><b>{formatTimecode(duration)}</b></div>
-        <div class="summary"><span>After applying</span><b>{formatTimecode(speedDuration)}</b></div>
-        <p class="hint">Audio pitch is preserved. The in/out selection scales with the new duration.</p>
+        <div class="summary"><span>Approx. duration</span><b>{formatTimecode(speedDuration)}</b></div>
+        <p class="hint">Audio pitch is preserved. Encoded duration can land on frame boundaries; the actual duration is measured after applying, and the in/out selection scales with it.</p>
       </section>
 
     {:else if activeTool === "compress"}
@@ -591,9 +594,17 @@
     {/if}
 
     {#if ["crop", "resize", "rotate", "speed", "compress"].includes(activeTool)}
-      <p class="note">Changes are stored as a cached working copy. The original file stays untouched.</p>
+      <p class="note">Changes are stored as cached H.264/AAC intermediates. Repeated re-encodes can compound generation loss; the original file stays untouched.</p>
     {:else}
       <p class="note">A new file is written where you choose. The original file stays untouched.</p>
+    {/if}
+
+    {#if workingCopyCount > 0}
+      <div class="summary">
+        <span>Working cache ({workingCopyCount})</span>
+        <b>{formatBytes(workingCacheBytes)}</b>
+      </div>
+      <button class="textbtn" type="button" disabled={busy} onclick={onResetOriginal}>Reset to original</button>
     {/if}
 
     <div class="history">

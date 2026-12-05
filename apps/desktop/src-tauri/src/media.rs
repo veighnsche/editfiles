@@ -876,6 +876,11 @@ fn media_kind(path: &Path) -> &'static str {
 }
 
 #[cfg(test)]
+pub(crate) fn parse_media_info_for_test(text: &str, extension: &str) -> Result<MediaInfo, String> {
+    parse_media_info(text, extension)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

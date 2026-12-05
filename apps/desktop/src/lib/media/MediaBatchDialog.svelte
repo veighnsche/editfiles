@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import {
+    canStartBatch,
+    formatBatchSummary,
     formatBytes,
     formatTimecode,
     type BatchItemResult,
@@ -175,12 +177,7 @@
       });
       results = result.items;
       canceled = result.canceled;
-      const written = result.items.filter((item) => !item.error).length;
-      onNotify(
-        result.canceled
-          ? `Batch canceled after ${written} of ${result.items.length} files.`
-          : `Batch finished: ${written} of ${result.items.length} files written.`,
-      );
+      onNotify(formatBatchSummary(result.items, result.canceled));
     } catch (caught) {
       error =
         typeof caught === "string"
@@ -214,7 +211,7 @@
   }
 
   function canStart(): boolean {
-    return !busy && files.length > 0 && !!destination;
+    return canStartBatch(busy, files.length, destination);
   }
 </script>
 

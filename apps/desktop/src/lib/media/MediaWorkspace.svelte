@@ -186,6 +186,8 @@
   $: workingPath = currentVersion?.path ?? doc.path;
   $: workingExtension = (workingPath.split(".").pop() || sourceExtension).toLowerCase();
   $: currentBytes = currentVersion?.bytes ?? info?.bytes ?? 0;
+  $: workingCopyCount = Math.max(0, versions.length - 1);
+  $: workingCacheBytes = versions.slice(1).reduce((total, item) => total + item.bytes, 0);
   $: isVideo = info?.video ?? false;
   $: isAudio = info?.audio ?? false;
   $: minimumRange = Math.max(frameDuration(info?.fps ?? 0), 0.01);
@@ -1555,6 +1557,9 @@
       onUndo={undoRange}
       onRedo={redoRange}
       onResetRange={resetRange}
+      {workingCopyCount}
+      {workingCacheBytes}
+      onResetOriginal={resetToOriginal}
       onClose={closeInspector}
     />
   {/if}

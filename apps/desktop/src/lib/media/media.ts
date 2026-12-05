@@ -321,3 +321,87 @@ export function stageLabel(stage: string): string {
   };
   return labels[stage] ?? "Working";
 }
+
+export function canStartBatch(
+  busy: boolean,
+  fileCount: number,
+  destination: string,
+): boolean {
+  return !busy && fileCount > 0 && destination.trim().length > 0;
+}
+
+export function formatBatchSummary(
+  items: BatchItemResult[],
+  canceled: boolean,
+): string {
+  const written = items.filter((item) => !item.error).length;
+  return canceled
+    ? `Batch canceled after ${written} of ${items.length} files.`
+    : `Batch finished: ${written} of ${items.length} files written.`;
+}
+
+export type HistoryState = {
+  versionIndex: number;
+  inPoint: number;
+  outPoint: number;
+  undoStack: SessionSnapshot[];
+  redoStack: SessionSnapshot[];
+};
+
+export function recordHistoryTransition(
+  state: HistoryState,
+  next: SessionSnapshot,
+): HistoryState {
+  return {
+    versionIndex: next.versionIndex,
+    inPoint: next.inPoint,
+    outPoint: next.outPoint,
+    undoStack: [
+      ...state.undoStack,
+      {
+        versionIndex: state.versionIndex,
+        inPoint: state.inPoint,
+        outPoint: state.outPoint,
+      },
+    ],
+    redoStack: [],
+  };
+}
+
+export function applyHistoryUndo(state: HistoryState): HistoryState | null {
+  const previous = state.undoStack[state.undoStack.length - 1];
+  if (!previous) return null;
+  return {
+    versionIndex: previous.versionIndex,
+    inPoint: previous.inPoint,
+    outPoint: previous.outPoint,
+    undoStack: state.undoStack.slice(0, -1),
+    redoStack: [
+      ...state.redoStack,
+      {
+        versionIndex: state.versionIndex,
+        inPoint: state.inPoint,
+        outPoint: state.outPoint,
+      },
+    ],
+  };
+}
+
+export function applyHistoryRedo(state: HistoryState): HistoryState | null {
+  const next = state.redoStack[state.redoStack.length - 1];
+  if (!next) return null;
+  return {
+    versionIndex: next.versionIndex,
+    inPoint: next.inPoint,
+    outPoint: next.outPoint,
+    undoStack: [
+      ...state.undoStack,
+      {
+        versionIndex: state.versionIndex,
+        inPoint: state.inPoint,
+        outPoint: state.outPoint,
+      },
+    ],
+    redoStack: state.redoStack.slice(0, -1),
+  };
+}

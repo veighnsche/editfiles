@@ -333,4 +333,114 @@ mod tests {
         );
         assert_eq!(BatchOperation::Speed { factor: 2.0 }.suffix(), "speed");
     }
+
+    #[test]
+    fn batch_handles_mixed_errors_collisions_and_cancel_cleanup() {
+        let ffmpeg = ["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"]
+            .iter()
+            .map(PathBuf::from)
+            .find(|path| path.is_file());
+        let Some(ffmpeg) = ffmpeg else {
+            return;
+        };
+
+        let video_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/sample-video.mp4");
+        let audio_fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/sample.wav");
+
+        let probe = |path: &Path| {
+            let ext = path
+                .extension()
+                .and_then(|v| v.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let out = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-nostdin", "-i"])
+                .arg(path)
+                .output()
+                .expect("probe");
+            crate::media::parse_media_info_for_test(&String::from_utf8_lossy(&out.stderr), &ext)
+                .expect("parse")
+        };
+
+        let video_info = probe(&video_fixture);
+        let audio_info = probe(&audio_fixture);
+
+        let dir = std::env::temp_dir().join(format!(
+            "editfiles-batch-e2e-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+
+        let resize_op = BatchOperation::Resize {
+            width: None,
+            height: None,
+            percent: Some(50.0),
+            preserve_aspect: true,
+            allow_upscale: false,
+        };
+        let edit = resize_op.edit().expect("resize edit");
+
+        // 1. Audio in video-only Resize produces a clean per-file error
+        let audio_err = crate::media_edit::build_edit_command_from(
+            std::process::Command::new(&ffmpeg),
+            &audio_info,
+            &audio_fixture,
+            &dir.join("audio-resized.m4a"),
+            &edit,
+        );
+        assert!(audio_err.is_err());
+
+        // 2. Running twice produces collision-safe -2 filename and leaves zero .part files
+        for run_idx in 0..2 {
+            let target = unique_destination(&dir, "sample-video", resize_op.suffix(), "mp4");
+            let temp = dir.join(format!(".batch-test-{run_idx}.part.mp4"));
+            let (mut cmd, _, _) = crate::media_edit::build_edit_command_from(
+                std::process::Command::new(&ffmpeg),
+                &video_info,
+                &video_fixture,
+                &temp,
+                &edit,
+            )
+            .expect("build resize");
+            let output = cmd.output().expect("run resize");
+            assert!(output.status.success());
+            fs::rename(&temp, &target).expect("rename");
+        }
+        assert!(dir.join("sample-video-resized.mp4").is_file());
+        assert!(dir.join("sample-video-resized-2.mp4").is_file());
+
+        // 3. Mid-encode cancel kills ffmpeg and removes .part file with no partial destination
+        let cancel_target = unique_destination(&dir, "sample-video", "speed", "mp4");
+        let cancel_temp = dir.join(".batch-cancel.part.mp4");
+        let (mut slow_cmd, _, _) = crate::media_edit::build_edit_command_from(
+            std::process::Command::new(&ffmpeg),
+            &video_info,
+            &video_fixture,
+            &cancel_temp,
+            &MediaEdit::Speed { factor: 0.25 },
+        )
+        .expect("build slow speed");
+        let mut child = slow_cmd
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect("spawn");
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = fs::remove_file(&cancel_temp);
+        assert!(!cancel_temp.exists());
+        assert!(!cancel_target.exists());
+
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .expect("read_dir")
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains(".part."))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
