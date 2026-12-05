@@ -38,6 +38,8 @@ archives, text and fonts, a launch script and a checklist. Unzip it and double-c
 - File associations and Finder cold-start open of a PDF, 7Z and HEIC.
 - 30 Rust tests and `pnpm check` on the final tree.
 - All bundled binaries are arm64: the app, ffmpeg and Typst. Rosetta is not required.
+- `python3 scripts/audit-macos-release.py` passes: three Mach-O files, all arm64, no
+  non-system libraries, no ffprobe.
 - PDF, Canvas, Table, Text, Timeline, Archive, Generator and Inspector flows from
   earlier blocks; see `PROGRAM_LOG.md`.
 

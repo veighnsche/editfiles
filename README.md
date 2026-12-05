@@ -41,6 +41,8 @@ cd apps/desktop
 pnpm check
 cd src-tauri
 cargo test
+cd ../..
+python3 scripts/audit-macos-release.py
 ```
 
 ## Docs

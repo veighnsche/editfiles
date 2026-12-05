@@ -243,3 +243,6 @@ Not verified / blocked:
   use the video player instead of the audio player.
 - 30 Rust tests pass; the manual test kit was used to verify WMV and MKV inspection
   and the honest unsupported-playback message.
+- `scripts/audit-macos-release.py` now audits every Mach-O in the app, requires arm64,
+  rejects Homebrew-linked binaries and stray ffprobe. `fetch-engines.mjs` refuses a
+  macOS build that is not Apple silicon and checks the sidecar architectures.

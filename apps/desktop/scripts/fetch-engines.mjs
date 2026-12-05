@@ -55,6 +55,18 @@ if (process.platform !== "win32") {
   await chmod(typstTarget, 0o755);
 }
 
+if (process.platform === "darwin") {
+  if (process.arch !== "arm64") {
+    throw new Error("EditFiles macOS release builds must run on Apple silicon.");
+  }
+  for (const file of [path.join(targetDir, "ffmpeg"), typstTarget]) {
+    const arches = execFileSync("lipo", ["-archs", file], { encoding: "utf8" }).trim();
+    if (!arches.split(/\s+/).includes("arm64")) {
+      throw new Error(`${path.basename(file)} is not arm64 (${arches}). Reinstall the engine.`);
+    }
+  }
+}
+
 console.log(`Engines ready in ${targetDir}`);
 
 async function downloadTypst(destination) {
