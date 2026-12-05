@@ -203,16 +203,13 @@
     })();
   }
 
-  function overallLabel(): string {
-    if (!progressTotal) return progressLabel;
-    return progressLabel
+  $: overallProgressLabel = !progressTotal
+    ? progressLabel
+    : progressLabel
       ? `${progressIndex + 1} of ${progressTotal} · ${progressLabel}`
       : `${progressIndex + 1} of ${progressTotal}`;
-  }
 
-  function canStart(): boolean {
-    return canStartBatch(busy, files.length, destination);
-  }
+  $: startEnabled = canStartBatch(busy, files.length, destination);
 </script>
 
 <div class="batch-scrim" role="presentation">
@@ -365,7 +362,7 @@
     {#if busy}
       <div class="batch-progress" role="status" aria-live="polite">
         <div class="batch-progress-line">
-          <span>{overallLabel()}</span>
+          <span>{overallProgressLabel}</span>
           <b>{progress === null ? "" : `${Math.round(progress)}%`}</b>
           <button type="button" class="linkbtn" onclick={cancelBatch}>Cancel</button>
         </div>
@@ -404,7 +401,7 @@
       <span>{files.length} file{files.length === 1 ? "" : "s"}</span>
       <span class="spacer"></span>
       <button type="button" class="btn2" onclick={onClose} disabled={busy}>Close</button>
-      <button type="button" class="btn2 primary" onclick={startBatch} disabled={!canStart()}>
+      <button type="button" class="btn2 primary" onclick={startBatch} disabled={!startEnabled}>
         {busy ? "Working…" : "Start batch"}
       </button>
     </footer>
