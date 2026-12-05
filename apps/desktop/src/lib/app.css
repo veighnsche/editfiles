@@ -59,6 +59,7 @@ b,strong{font-weight:500}
   font-size:var(--text-sm);color:var(--text-secondary);cursor:pointer;white-space:nowrap;
 }
 .tab:hover{color:var(--text-primary)}
+.tab.static{cursor:default}
 .tab.active{color:var(--text-primary);font-weight:500}
 .tab.active::after{
   content:"";position:absolute;left:9px;right:9px;bottom:0;height:2px;
@@ -155,6 +156,7 @@ b,strong{font-weight:500}
 .section{margin-top:32px}
 .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:0 0 8px}
 .section-head h2{font-size:var(--text-lg);font-weight:500}
+.section-note{font-size:var(--text-xs);color:var(--text-secondary)}
 .linkbtn{
   padding:0;border:0;background:none;color:var(--action-primary);
   font-size:var(--text-sm);cursor:pointer;text-decoration:underline;text-underline-offset:2px;
@@ -185,6 +187,12 @@ b,strong{font-weight:500}
 .chev{display:none}
 
 .tasks{display:flex;flex-direction:column;gap:2px}
+.batch-tasks{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.batch-tasks .task{
+  min-height:74px;padding:14px;border:1px solid var(--border-subtle);
+  border-radius:var(--radius-panel);background:var(--bg-surface);
+}
+.batch-tasks .task:hover{border-color:var(--border-strong)}
 .task{
   display:flex;align-items:center;gap:12px;width:100%;padding:10px 8px;
   border:0;border-radius:var(--radius-control);
@@ -665,6 +673,7 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
   .fp-tiles{width:100%}
   .fp-tile{width:100%}
   .tasks{width:100%}
+  .batch-tasks{grid-template-columns:1fr}
 }
 @media (max-width:560px){
   .shell-traffic,.shell-docname{display:none}

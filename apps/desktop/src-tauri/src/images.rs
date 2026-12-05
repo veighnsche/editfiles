@@ -1,6 +1,7 @@
 use crate::files::{canonical_file, finish_atomic, refuse_same_path, temp_sibling_with_ext};
-use image::{DynamicImage, GenericImageView, ImageFormat, imageops::FilterType};
-use serde::Serialize;
+use crate::media_jobs::{JobHandle, emit_batch_progress, validate_job};
+use image::{DynamicImage, GenericImageView, ImageEncoder, ImageFormat, imageops::FilterType};
+use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
@@ -35,6 +36,27 @@ pub struct BatchResult {
     pub bytes: u64,
     pub width: u32,
     pub height: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageBatchRequest {
+    pub sources: Vec<String>,
+    pub destination_directory: String,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub percent: Option<f64>,
+    pub preserve_aspect: bool,
+    pub allow_upscale: bool,
+    pub format: String,
+    pub quality: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageBatchOutcome {
+    pub items: Vec<BatchResult>,
+    pub canceled: bool,
 }
 
 fn parse_format(value: &str) -> Option<ImageFormat> {
@@ -220,6 +242,25 @@ fn save_image(
             fs::write(&temp, &*memory)
                 .map_err(|_| "The WebP could not be written.".to_string())
         }
+        ImageFormat::Avif => (|| -> Result<(), String> {
+            let file =
+                File::create(&temp).map_err(|_| "The image could not be written.".to_string())?;
+            let mut writer = BufWriter::new(file);
+            let encoder = image::codecs::avif::AvifEncoder::new_with_speed_quality(
+                &mut writer,
+                4,
+                quality.clamp(1, 100),
+            );
+            encoder
+                .write_image(
+                    image.as_bytes(),
+                    image.width(),
+                    image.height(),
+                    image.color().into(),
+                )
+                .map_err(|_| "The AVIF could not be encoded.".to_string())?;
+            Ok(())
+        })(),
         _ => image
             .save_with_format(&temp, format)
             .map_err(|_| "The image could not be encoded.".to_string()),
@@ -497,6 +538,246 @@ pub fn encode_image(
     )
 }
 
+fn batch_target_dimensions(
+    original_width: u32,
+    original_height: u32,
+    width: Option<u32>,
+    height: Option<u32>,
+    percent: Option<f64>,
+    preserve_aspect: bool,
+    allow_upscale: bool,
+) -> Result<(u32, u32), String> {
+    if width.is_none() && height.is_none() && percent.is_none() {
+        return Ok((original_width, original_height));
+    }
+
+    let (mut target_width, mut target_height) = if let Some(percent) = percent {
+        let factor = (percent / 100.0).clamp(0.01, 10.0);
+        (
+            ((original_width as f64 * factor).round() as u32).max(1),
+            ((original_height as f64 * factor).round() as u32).max(1),
+        )
+    } else if let (Some(width), Some(height)) = (width, height) {
+        if preserve_aspect {
+            let scale = (width as f64 / original_width as f64)
+                .min(height as f64 / original_height as f64);
+            (
+                ((original_width as f64 * scale).round() as u32).max(1),
+                ((original_height as f64 * scale).round() as u32).max(1),
+            )
+        } else {
+            (width.max(1), height.max(1))
+        }
+    } else if let Some(width) = width {
+        (
+            width.max(1),
+            ((original_height as f64 * width as f64 / original_width as f64).round() as u32)
+                .max(1),
+        )
+    } else if let Some(height) = height {
+        (
+            ((original_width as f64 * height as f64 / original_height as f64).round() as u32)
+                .max(1),
+            height.max(1),
+        )
+    } else {
+        return Err("Choose a width, a height or a percentage.".into());
+    };
+
+    if !allow_upscale {
+        let scale = (original_width as f64 / target_width as f64)
+            .min(original_height as f64 / target_height as f64);
+        if scale < 1.0 {
+            target_width = ((target_width as f64 * scale).round() as u32).max(1);
+            target_height = ((target_height as f64 * scale).round() as u32).max(1);
+        }
+    }
+
+    Ok((target_width, target_height))
+}
+
+fn unique_batch_destination(
+    directory: &Path,
+    stem: &str,
+    suffix: &str,
+    extension: &str,
+) -> PathBuf {
+    let base = format!("{stem}-{suffix}");
+    let mut candidate = directory.join(format!("{base}.{extension}"));
+    let mut counter = 2;
+    while candidate.exists() {
+        candidate = directory.join(format!("{base}-{counter}.{extension}"));
+        counter += 1;
+    }
+    candidate
+}
+
+fn process_image_batch_item(
+    app: Option<&AppHandle>,
+    source: &str,
+    request: &ImageBatchRequest,
+    directory: &Path,
+    keep_source: bool,
+) -> Result<BatchResult, String> {
+    let source_path = canonical_file(Path::new(source))?;
+    let mut image = load(app, &source_path)?;
+    let (original_width, original_height) = image.dimensions();
+    let (target_width, target_height) = batch_target_dimensions(
+        original_width,
+        original_height,
+        request.width,
+        request.height,
+        request.percent,
+        request.preserve_aspect,
+        request.allow_upscale,
+    )?;
+
+    if target_width != original_width || target_height != original_height {
+        image = image.resize_exact(target_width, target_height, FilterType::Lanczos3);
+    }
+
+    let stem = source_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("image");
+    let source_extension = crate::files::extension(&source_path);
+    let requested_format = if keep_source {
+        source_format(&source_path).unwrap_or(ImageFormat::Png)
+    } else {
+        parse_format(&request.format)
+            .ok_or_else(|| "That output format is not supported.".to_string())?
+    };
+    let extension = format_extension(requested_format);
+    let suffix = if request.percent.is_some()
+        || request.width.is_some()
+        || request.height.is_some()
+    {
+        "resized"
+    } else if source_extension == extension {
+        "compressed"
+    } else {
+        "converted"
+    };
+    let target = unique_batch_destination(directory, stem, suffix, extension);
+    save_image(
+        &image,
+        &target,
+        requested_format,
+        request.quality.unwrap_or(84),
+    )?;
+    let bytes = fs::metadata(&target)
+        .map_err(|_| "The output size could not be read.".to_string())?
+        .len();
+    Ok(BatchResult {
+        source: source.to_string(),
+        path: Some(target.to_string_lossy().to_string()),
+        error: None,
+        bytes,
+        width: target_width,
+        height: target_height,
+    })
+}
+
+fn run_image_batch(
+    app: &AppHandle,
+    job: &str,
+    request: &ImageBatchRequest,
+) -> Result<ImageBatchOutcome, String> {
+    validate_job(job)?;
+    if request.sources.is_empty() {
+        return Err("Add at least one image.".into());
+    }
+
+    let directory = PathBuf::from(&request.destination_directory);
+    fs::create_dir_all(&directory)
+        .map_err(|_| "The output folder could not be created.".to_string())?;
+    if !directory.is_dir() {
+        return Err("Choose a folder for the batch output.".into());
+    }
+
+    let keep_source = request.format.is_empty() || request.format.eq_ignore_ascii_case("source");
+    if !keep_source && parse_format(&request.format).is_none() {
+        return Err("That output format is not supported.".into());
+    }
+    let handle = JobHandle::start(app, job)?;
+    let total = request.sources.len() as u32;
+    let mut items = Vec::new();
+    let mut canceled = false;
+
+    for (index, source) in request.sources.iter().enumerate() {
+        if handle.is_cancelled() {
+            canceled = true;
+            break;
+        }
+
+        let label = Path::new(source)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("image")
+            .to_string();
+        let index_u32 = index as u32;
+        emit_batch_progress(
+            app,
+            job,
+            Some(index as f64 / total as f64 * 100.0),
+            index_u32,
+            total,
+            label.clone(),
+        );
+
+        let result = process_image_batch_item(
+            Some(app),
+            source,
+            request,
+            &directory,
+            keep_source,
+        );
+
+        match result {
+            Ok(item) => items.push(item),
+            Err(error) => {
+                if !handle.is_cancelled() {
+                    items.push(BatchResult {
+                        source: source.clone(),
+                        path: None,
+                        error: Some(error),
+                        bytes: 0,
+                        width: 0,
+                        height: 0,
+                    });
+                }
+            }
+        }
+
+        if handle.is_cancelled() {
+            canceled = true;
+            break;
+        }
+
+        emit_batch_progress(
+            app,
+            job,
+            Some((index + 1) as f64 / total as f64 * 100.0),
+            index_u32,
+            total,
+            label,
+        );
+    }
+
+    Ok(ImageBatchOutcome { items, canceled })
+}
+
+#[tauri::command]
+pub async fn batch_images(
+    app: AppHandle,
+    job: String,
+    request: ImageBatchRequest,
+) -> Result<ImageBatchOutcome, String> {
+    tauri::async_runtime::spawn_blocking(move || run_image_batch(&app, &job, &request))
+        .await
+        .map_err(|_| "The image batch stopped unexpectedly.".to_string())?
+}
+
 #[tauri::command]
 pub fn batch_resize_images(
     app: AppHandle,
@@ -648,4 +929,82 @@ mod tests {
         let _ = fs::remove_file(destination);
     }
 
+    #[test]
+    fn batch_target_keeps_aspect_and_respects_upscale_guard() {
+        assert_eq!(
+            batch_target_dimensions(1200, 800, None, None, None, true, false)
+                .expect("original"),
+            (1200, 800)
+        );
+
+        let (width, height) =
+            batch_target_dimensions(1200, 800, Some(600), Some(600), None, true, false)
+                .expect("target");
+        assert_eq!((width, height), (600, 400));
+
+        let (width, height) =
+            batch_target_dimensions(1200, 800, Some(2400), None, None, true, false)
+                .expect("target");
+        assert_eq!((width, height), (1200, 800));
+
+        let (width, height) =
+            batch_target_dimensions(1200, 800, Some(2400), None, None, true, true)
+                .expect("target");
+        assert_eq!((width, height), (2400, 1600));
+    }
+
+    #[test]
+    fn processes_one_batch_image_and_writes_the_output() {
+        let directory = std::env::temp_dir().join(format!(
+            "editfiles-image-batch-output-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).expect("dir");
+        let request = ImageBatchRequest {
+            sources: vec![fixture().to_string_lossy().to_string()],
+            destination_directory: directory.to_string_lossy().to_string(),
+            width: Some(320),
+            height: None,
+            percent: None,
+            preserve_aspect: true,
+            allow_upscale: false,
+            format: "webp".into(),
+            quality: Some(75),
+        };
+        let result = process_image_batch_item(
+            None,
+            &request.sources[0],
+            &request,
+            &directory,
+            false,
+        )
+        .expect("batch image");
+        assert!(result.error.is_none());
+        assert_eq!((result.width, result.height), (320, 213));
+        let output = PathBuf::from(result.path.expect("path"));
+        assert!(output.is_file());
+        assert!(fs::metadata(&output).expect("meta").len() > 0);
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn batch_destinations_do_not_collide() {
+        let directory = std::env::temp_dir().join(format!(
+            "editfiles-image-batch-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).expect("dir");
+        fs::write(directory.join("clip-resized.png"), b"one").expect("one");
+        let next = unique_batch_destination(&directory, "clip", "resized", "png");
+        assert!(next.ends_with("clip-resized-2.png"));
+        let _ = fs::remove_dir_all(directory);
+    }
 }

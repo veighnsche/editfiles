@@ -6,13 +6,13 @@ Built for Apple Silicon (arm64). Unsigned and not notarized.
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-0.1.0-aarch64.dmg` | 54.79 MB | `20c121acdf71e6cfd4eda5e9b6c2e6d0e35d0a044e844d12d590d5899aa92c2d` |
-| `EditFiles-0.1.0-aarch64.zip` | 50.33 MB | `5b4f70c440f05450f27d25571b23d3df862f9766fccffc8a7cad384e6123cfab` |
-| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `b5b224554f4344cdcc06058e1afcf238eb1117ad201cc5c97e6c13a1543a9ee8` |
+| `EditFiles-0.1.0-aarch64.dmg` | 54.90 MB | `0309cb9c2887330ad42ac2b7e9a76c1db053daeb75de7cbe1c129153d73fb038` |
+| `EditFiles-0.1.0-aarch64.zip` | 50.36 MB | `e6d7447cd7acb12848a5a2028f08ed2590fb5d40b19412fef540d38450215656` |
+| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `fd8331ac8de5b50c9820a50ec46dbfc458407640ff939109d199ee9362506482` |
 
 `dist/SHA256SUMS` is generated alongside these artifacts by `python3 scripts/package-macos-release.py`.
 
-The app bundle itself is **103.06 MiB** because it carries bundled arm64 `typst` and `ffmpeg` sidecars under `Contents/Resources/bin`. No Intel slices or `ffprobe` binary are included.
+The app bundle itself is **103.11 MiB** because it carries bundled arm64 `typst` and `ffmpeg` sidecars under `Contents/Resources/bin`. No Intel slices or `ffprobe` binary are included.
 
 ## Install
 
@@ -42,7 +42,7 @@ generated; no personal documents are included.
 - **Release smoke tests**: `python3 scripts/smoke-macos-release.py` verified both
   the release `.app` (PDF + XLS + MP4) and the app inside the mounted read-only
   DMG (`--generator` + PDF), plus bundled `typst` and `ffmpeg` sidecar execution.
-- **Automated tests**: 53 Rust tests (`cargo test`), 4 frontend unit tests
+- **Automated tests**: 58 Rust tests (`cargo test`), 6 frontend unit tests
   (`pnpm test`), and `pnpm check` (0 errors, 0 warnings).
 - **Real UI surfaces**: Start screen (real common tasks, `Local only`), searchable
   Formats sheet (all 57 listed types with workspace routing and honest status),
@@ -55,13 +55,20 @@ generated; no personal documents are included.
 - **Table & legacy XLS**: Generated BIFF8 `.xls` fixture (`fixtures/sample.xls`
   and `manual-test-kit/tables/projects.xls`) verified in `calamine` unit tests and
   live Table workspace alongside CSV/TSV/XLSX/ODS.
-- **Media workspace & batch UI**: Direct MP4/MP3 preview, real waveform and
-  filmstrip, proxy preview for WMV/MKV/HEVC/AVI/FLV/MPEG/Ogg/Opus/WMA, accurate
-  and fast trim, working-copy crop/resize/rotate/speed/compress with undo/redo/
-  reset and visible cache count/size, real-ffmpeg speed factor tests
-  (`0.25×`/`0.5×`/`2×`/`4×`), and end-to-end Batch UI Start/Cancel verification
-  (mixed MP4 + WAV Resize reporting per-file error, collision-safe `-2` naming,
-  and mid-encode Cancel on Speed `0.25×` leaving zero `.part.*` files).
+- **Media workspace**: Direct MP4/MP3 preview, real waveform and filmstrip, proxy
+  preview for WMV/MKV/HEVC/AVI/FLV/MPEG/Ogg/Opus/WMA, accurate and fast trim,
+  working-copy crop/resize/rotate/speed/compress with undo/redo/reset and visible
+  cache count/size, and real-ffmpeg speed factor tests (`0.25×`/`0.5×`/`2×`/`4×`).
+- **Batch workspace**: A top-level job surface reached from Home, the command
+  palette or a multi-file/folder drop, with Images and Media queues, mixed-drop
+  type choice, real folder scanning, image resize/convert and media
+  compress/resize/rotate/speed/convert, per-file progress, cancel, actual
+  bytes/dimensions/duration, failures and retry. The old file-first Batch modal
+  and the image “Batch resize” rail action are removed.
+  Verified in development with 3-image and 3-media queues, destination gating,
+  results/retry, light and dark themes, and a real `batch_images` run producing a
+  320×213 WebP at 1,830 bytes. The release installer still needs this flow
+  exercised once by hand.
 - **Safety & hardening**: Explicit local-only CSP (no remote origins), narrowed
   `assetProtocol.scope` (`$APPCACHE/**`) with dynamic per-file `allow_file` grants,
   atomic temp-file + rename writes with `destination == source` refusal across
@@ -85,6 +92,8 @@ generated; no personal documents are included.
   read-only boundary.
 - **HEIC** editing is macOS-only (ImageIO/`sips`); Windows needs a bundled HEIC
   codec or stays read-only/unsupported.
+- **AVIF output** is supported with an explicit quality; opening AVIF input still
+  needs the optional AVIF decoder and reports an honest per-file error until then.
 - **PDF forms, annotations, digital signatures, and OCR** are not implemented.
   Cryptographic PDF signing requires a certificate flow and PDF signing engine
   (drawn images are not faked as signatures); forms/annotations remain planned for
@@ -96,5 +105,7 @@ generated; no personal documents are included.
 - **Media working copies** are re-encoded H.264/AAC intermediates; repeated edits
   can compound generation loss and long files use cache space until reset or
   window/app close. Batch crop is intentionally omitted (framing is per file).
+  Image-batch cancellation stops between files; an image already being encoded
+  may finish before the job reports canceled.
 - **Auto-updater** is not implemented (deferred pending signed macOS and Windows
   releases and founder approval; see `SIGNING.md`).

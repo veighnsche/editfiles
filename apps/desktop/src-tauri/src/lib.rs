@@ -1,4 +1,5 @@
 mod archives;
+mod batch_files;
 mod documents;
 mod files;
 mod generator;
@@ -567,7 +568,10 @@ pub fn run() {
             images::crop_image,
             images::rotate_image,
             images::encode_image,
+            images::batch_images,
             images::batch_resize_images,
+            batch_files::batch_files_info,
+            batch_files::scan_batch_folder,
             open_generator,
             generator::generate_preview,
             generator::generate_qr,
@@ -666,6 +670,49 @@ pub fn run() {
                     }
                 });
             }
+            #[cfg(debug_assertions)]
+            if let Ok(paths) = std::env::var("EF_BATCH_UI_SMOKE") {
+                let handle = app.handle().clone();
+                let paths: Vec<String> = std::env::split_paths(&paths)
+                    .map(|path| path.to_string_lossy().to_string())
+                    .collect();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(3));
+                    if let Some(window) = handle.get_webview_window("main") {
+                        let payload = serde_json::to_string(&paths).unwrap_or_else(|_| "[]".into());
+                        let _ = window.eval(&format!(
+                            "window.__EF_OPEN_BATCH && window.__EF_OPEN_BATCH('images', {payload});"
+                        ));
+                    }
+                });
+            }
+
+            #[cfg(debug_assertions)]
+            if let Ok(destination) = std::env::var("EF_IMAGE_BATCH_SMOKE") {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../../fixtures/sample-image.png");
+                    let request = images::ImageBatchRequest {
+                        sources: vec![source.to_string_lossy().to_string()],
+                        destination_directory: destination,
+                        width: Some(320),
+                        height: None,
+                        percent: None,
+                        preserve_aspect: true,
+                        allow_upscale: false,
+                        format: "webp".into(),
+                        quality: Some(75),
+                    };
+                    let result = tauri::async_runtime::block_on(images::batch_images(
+                        handle,
+                        "batch-smoke".into(),
+                        request,
+                    ));
+                    eprintln!("EF_IMAGE_BATCH_SMOKE: {result:?}");
+                });
+            }
+
             #[cfg(debug_assertions)]
             if let Ok(doc) = std::env::var("EF_OPEN_DOC") {
                 let _ = open_sample(app.handle(), &doc);

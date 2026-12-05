@@ -18,7 +18,7 @@
     },
     {
       name: "Canvas (Images)",
-      summary: "Inspect and transform PNG, JPEG, WebP, AVIF, BMP, TIFF, GIF, ICO, SVG (rasterized) and HEIC (macOS). Supports resize, crop, rotate, flip, convert, compress, undo/redo, reset and batch resize.",
+      summary: "Inspect and transform PNG, JPEG, WebP, BMP, TIFF, GIF, ICO, SVG (rasterized) and HEIC (macOS); AVIF output is supported but opening AVIF needs the optional decoder. Supports resize, crop, rotate, flip, convert, compress, undo/redo and reset. Use the Batch workspace for many files.",
     },
     {
       name: "Table",
@@ -30,7 +30,11 @@
     },
     {
       name: "Media",
-      summary: "Inspect audio and video with bundled ffmpeg, generate real waveforms, filmstrips and proxy previews, trim (fast copy or accurate), crop, resize, rotate, change speed, compress, extract audio/frames, make GIFs, convert and run batch operations.",
+      summary: "Inspect audio and video with bundled ffmpeg, generate real waveforms, filmstrips and proxy previews, trim (fast copy or accurate), crop, resize, rotate, change speed, compress, extract audio/frames, make GIFs and convert. Use the Batch workspace for many files.",
+    },
+    {
+      name: "Batch",
+      summary: "Start a batch before opening a file. Queue images or media, choose one operation, pick an output folder, and run with per-file progress, cancel and results. Crop stays per file.",
     },
     {
       name: "Archive",

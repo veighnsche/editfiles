@@ -87,8 +87,8 @@ resources/
 - `apps/desktop` is scaffolded with Tauri v2, Svelte 5, Vite and TypeScript.
 - The first release app is built at `apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app`.
 - Shell: one 44px window shell. macOS keeps native traffic lights and the system menu bar; Windows/Linux use custom caption buttons. No in-app brand row, no command bar.
-- Current UI: seven workspaces with real engines; one window per file; command palette,
-  file drag/drop and theme toggle.
+- Current UI: seven file workspaces with real engines, a separate Batch job surface,
+  one window per file; command palette, multi-file drag/drop and theme toggle.
 - Bundled sidecars: Typst for the Generator; static ffmpeg for media. Media inspection
   uses ffmpeg probe output; no separate ffprobe binary is bundled. Fetched at
   build time by `apps/desktop/scripts/fetch-engines.mjs`; not committed.

@@ -1,0 +1,1200 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import {
+    formatBatchSummary,
+    formatBytes,
+    formatTimecode,
+    type BatchOperation as MediaBatchOperation,
+    type BatchResult as MediaBatchResult,
+    type MediaProgress,
+    type TrimQuality,
+  } from "../media/media";
+  import {
+    IMAGE_EXTENSIONS,
+    MEDIA_EXTENSIONS,
+    batchEntryFromInfo,
+    batchKindForPath,
+    nameForPath,
+    type BatchEntry,
+    type BatchFileInfo,
+    type BatchKind,
+    type BatchOutcomeItem,
+    type BatchScan,
+    type ImageBatchOutcome,
+  } from "./batch";
+
+  export let kind: BatchKind | null = null;
+  export let seedPaths: string[] = [];
+  export let onHome: () => void = () => {};
+  export let onNotify: (message: string) => void = () => {};
+  export let onBusyChange: (busy: boolean) => void = () => {};
+
+  type Stage = "setup" | "running" | "results";
+  type ImageOperation = "resize" | "convert";
+  type MediaOperation = "compress" | "resize" | "rotate" | "speed" | "convert";
+
+  let activeKind: BatchKind | null = kind;
+  let files: BatchEntry[] = [];
+  let destination = "";
+  let stage: Stage = "setup";
+  let busy = false;
+  let canceling = false;
+  let job = "";
+  let progress: number | null = null;
+  let progressLabel = "";
+  let progressIndex = 0;
+  let progressTotal = 0;
+  let error = "";
+  let results: BatchOutcomeItem[] = [];
+  let canceled = false;
+  let unlisten: (() => void) | undefined;
+  let unlistenClose: (() => void) | undefined;
+
+  let imageOperation: ImageOperation = "resize";
+  let imageResizeMode: "pixels" | "percent" = "pixels";
+  let imageWidth = 1920;
+  let imageHeight = 1080;
+  let imagePercent = 50;
+  let imagePreserve = true;
+  let imageAllowUpscale = false;
+  let imageFormat = "source";
+  let imageQuality = 82;
+
+  let mediaOperation: MediaOperation = "compress";
+  let compressQuality: TrimQuality = "balanced";
+  let compressMaxHeight: "source" | "1080" | "720" | "480" = "source";
+  let compressAudioBitrate = 160;
+  let mediaResizeMode: "pixels" | "percent" = "percent";
+  let mediaResizeWidth = 1280;
+  let mediaResizeHeight = 720;
+  let mediaResizePercent = 50;
+  let mediaResizePreserve = true;
+  let mediaResizeAllowUpscale = false;
+  let rotateQuarterTurns = 1;
+  let rotateFlipH = false;
+  let rotateFlipV = false;
+  let speedFactor = 2;
+  let convertFormat = "mp4";
+
+  $: imageCount = files.filter((file) => file.kind === "image").length;
+  $: mediaCount = files.filter((file) => file.kind === "media").length;
+  $: visibleFiles = activeKind
+    ? files.filter((file) =>
+        activeKind === "images" ? file.kind === "image" : file.kind === "media",
+      )
+    : files;
+  $: sourceBytes = visibleFiles.reduce((total, file) => total + file.bytes, 0);
+  $: imageValid =
+    imageOperation === "resize"
+      ? imageResizeMode === "percent"
+        ? imagePercent > 0
+        : imageWidth > 0 || imageHeight > 0
+      : imageFormat.length > 0;
+  $: mediaValid =
+    mediaOperation === "resize"
+      ? mediaResizeMode === "percent"
+        ? mediaResizePercent > 0
+        : mediaResizeWidth > 0 || mediaResizeHeight > 0
+      : mediaOperation === "speed"
+        ? speedFactor > 0
+        : true;
+  $: validOperation = activeKind === "images" ? imageValid : mediaValid;
+  $: startEnabled =
+    !busy &&
+    stage === "setup" &&
+    !!activeKind &&
+    visibleFiles.length > 0 &&
+    destination.trim().length > 0 &&
+    validOperation;
+  $: startReason = busy
+    ? "A batch is running."
+    : !activeKind
+      ? "Choose images or media."
+      : !visibleFiles.length
+        ? "Add at least one file."
+        : !destination.trim()
+          ? "Choose an output folder."
+          : !validOperation
+            ? "Finish the operation settings."
+            : "";
+  $: overallProgressLabel = !progressTotal
+    ? progressLabel
+    : progressLabel
+      ? `${progressIndex + 1} of ${progressTotal} · ${progressLabel}`
+      : `${progressIndex + 1} of ${progressTotal}`;
+  $: written = results.filter((item) => !item.error).length;
+  $: failed = results.length - written;
+  $: resultTitle = canceled
+    ? "Batch canceled"
+    : failed
+      ? "Batch finished with errors"
+      : "Batch complete";
+  $: resultSummary = `${written} of ${results.length} files written${failed ? ` · ${failed} failed` : ""}${canceled ? " · canceled" : ""}.`;
+
+  onMount(() => {
+    void initialize();
+    void listenForProgress();
+    void listenForClose();
+  });
+
+  onDestroy(() => {
+    unlisten?.();
+    unlistenClose?.();
+  });
+
+  async function initialize() {
+    if (seedPaths.length) {
+      await addPaths(seedPaths);
+    }
+    if (!activeKind && files.length) {
+      const kinds = new Set(files.map((file) => file.kind));
+      if (kinds.size === 1) {
+        activeKind = kinds.has("image") ? "images" : "media";
+      }
+    }
+  }
+
+  async function listenForProgress() {
+    try {
+      const { listen } = await import("@tauri-apps/api/event");
+      unlisten = await listen<MediaProgress>("media-progress", (event) => {
+        if (!job || event.payload.job !== job) return;
+        progress = event.payload.percent;
+        progressLabel = event.payload.label ?? "";
+        progressIndex = event.payload.index ?? 0;
+        progressTotal = event.payload.total ?? 0;
+      });
+    } catch {
+      // Progress events are optional.
+    }
+  }
+
+  async function listenForClose() {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      unlistenClose = await getCurrentWindow().onCloseRequested((event) => {
+        if (busy) {
+          event.preventDefault();
+          onNotify("Cancel the batch before closing this window.");
+        }
+      });
+    } catch {
+      // Browser preview, or the window API is not available.
+    }
+  }
+
+  function addInfos(infos: BatchFileInfo[]) {
+    const existing = new Set(files.map((file) => file.path));
+    const incoming = infos
+      .map(batchEntryFromInfo)
+      .filter((file) => !existing.has(file.path));
+    const accepted = activeKind
+      ? incoming.filter((file) =>
+          activeKind === "images" ? file.kind === "image" : file.kind === "media",
+        )
+      : incoming;
+    const skipped = incoming.length - accepted.length;
+    files = [...files, ...accepted];
+    if (skipped > 0) {
+      onNotify(
+        `${skipped} file${skipped === 1 ? "" : "s"} skipped because it is not ${activeKind === "images" ? "an image" : "media"}.`,
+      );
+    }
+  }
+
+  /** Called by the parent window when files are dropped while this workspace is open. */
+  export async function addPaths(paths: string[]) {
+    if (!paths.length) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const infos = await invoke<BatchFileInfo[]>("batch_files_info", { paths });
+      addInfos(infos);
+      if (infos.length < paths.length) {
+        const skipped = paths.length - infos.length;
+        onNotify(
+          `${skipped} file${skipped === 1 ? "" : "s"} skipped because the format is not supported in a batch.`,
+        );
+      }
+      if (!activeKind) {
+        const kinds = new Set(files.map((file) => file.kind));
+        if (kinds.size === 1) {
+          activeKind = kinds.has("image") ? "images" : "media";
+        }
+      }
+    } catch {
+      onNotify("Those files could not be read.");
+    }
+  }
+
+  async function addFiles() {
+    if (busy) return;
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const extensions =
+        activeKind === "media"
+          ? [...MEDIA_EXTENSIONS]
+          : activeKind === "images"
+            ? [...IMAGE_EXTENSIONS]
+            : [...IMAGE_EXTENSIONS, ...MEDIA_EXTENSIONS];
+      const selected = await open({
+        multiple: true,
+        filters: [{ name: activeKind === "media" ? "Media" : activeKind === "images" ? "Images" : "Images and media", extensions }],
+      });
+      if (!selected) return;
+      await addPaths(Array.isArray(selected) ? selected : [selected]);
+    } catch {
+      onNotify("The file dialog could not open.");
+    }
+  }
+
+  async function addFolder() {
+    if (busy) return;
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const directory = await open({ directory: true });
+      if (typeof directory !== "string") return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const scan = await invoke<BatchScan>("scan_batch_folder", { directory });
+      if (!scan.files.length) {
+        onNotify("No images or media were found in that folder.");
+        return;
+      }
+      addInfos(scan.files);
+      if (scan.truncated) {
+        onNotify("The folder was too large; only the first 2,000 files were added.");
+      }
+      if (scan.skipped > 0) {
+        onNotify(
+          `${scan.skipped} unsupported file${scan.skipped === 1 ? "" : "s"} skipped.`,
+        );
+      }
+      if (!activeKind) {
+        const kinds = new Set(files.map((file) => file.kind));
+        if (kinds.size === 1) {
+          activeKind = kinds.has("image") ? "images" : "media";
+        }
+      }
+    } catch {
+      onNotify("That folder could not be read.");
+    }
+  }
+
+  function chooseKind(next: BatchKind) {
+    if (busy) return;
+    if (files.length && activeKind && next !== activeKind) {
+      onNotify("Clear the queue before switching between images and media.");
+      return;
+    }
+    activeKind = next;
+    if (files.length) {
+      const filtered = files.filter((file) =>
+        next === "images" ? file.kind === "image" : file.kind === "media",
+      );
+      if (filtered.length !== files.length) {
+        onNotify(
+          `${files.length - filtered.length} file${files.length - filtered.length === 1 ? "" : "s"} removed for this batch type.`,
+        );
+      }
+      files = filtered;
+    }
+  }
+
+  function removeFile(path: string) {
+    if (busy) return;
+    files = files.filter((file) => file.path !== path);
+  }
+
+  function clearFiles() {
+    if (busy) return;
+    files = [];
+    results = [];
+    canceled = false;
+    error = "";
+    stage = "setup";
+  }
+
+  async function chooseDestination() {
+    if (busy) return;
+    try {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const selected = await open({ directory: true });
+      if (typeof selected === "string") destination = selected;
+    } catch {
+      onNotify("The folder dialog could not open.");
+    }
+  }
+
+  function buildImageRequest() {
+    if (imageOperation === "convert") {
+      return {
+        sources: visibleFiles.map((file) => file.path),
+        destinationDirectory: destination,
+        width: null,
+        height: null,
+        percent: null,
+        preserveAspect: true,
+        allowUpscale: false,
+        format: imageFormat,
+        quality: ["source", "jpg", "jpeg", "webp", "avif"].includes(imageFormat)
+          ? imageQuality
+          : null,
+      };
+    }
+    return {
+      sources: visibleFiles.map((file) => file.path),
+      destinationDirectory: destination,
+      width:
+        imageResizeMode === "pixels" && imageWidth > 0 ? imageWidth : null,
+      height:
+        imageResizeMode === "pixels" && imageHeight > 0 ? imageHeight : null,
+      percent: imageResizeMode === "percent" ? imagePercent : null,
+      preserveAspect: imagePreserve,
+      allowUpscale: imageAllowUpscale,
+      format: imageFormat,
+      quality: ["source", "jpg", "jpeg", "webp", "avif"].includes(imageFormat)
+        ? imageQuality
+        : null,
+    };
+  }
+
+  function buildMediaOperation(): MediaBatchOperation {
+    switch (mediaOperation) {
+      case "compress":
+        return {
+          kind: "compress",
+          quality: compressQuality,
+          maxHeight:
+            compressMaxHeight === "source" ? null : Number(compressMaxHeight),
+          audioBitrate: compressAudioBitrate,
+        };
+      case "resize":
+        return {
+          kind: "resize",
+          width:
+            mediaResizeMode === "pixels" && mediaResizeWidth > 0
+              ? mediaResizeWidth
+              : null,
+          height:
+            mediaResizeMode === "pixels" && mediaResizeHeight > 0
+              ? mediaResizeHeight
+              : null,
+          percent: mediaResizeMode === "percent" ? mediaResizePercent : null,
+          preserveAspect: mediaResizePreserve,
+          allowUpscale: mediaResizeAllowUpscale,
+        };
+      case "rotate":
+        return {
+          kind: "rotate",
+          quarterTurns: rotateQuarterTurns,
+          flipHorizontal: rotateFlipH,
+          flipVertical: rotateFlipV,
+        };
+      case "speed":
+        return { kind: "speed", factor: speedFactor };
+      default:
+        return { kind: "convert", format: convertFormat };
+    }
+  }
+
+  async function startBatch() {
+    if (!startEnabled || !activeKind || busy) return;
+    busy = true;
+    canceling = false;
+    stage = "running";
+    results = [];
+    error = "";
+    canceled = false;
+    progress = 0;
+    progressLabel = "";
+    progressIndex = 0;
+    progressTotal = visibleFiles.length;
+    job =
+      globalThis.crypto?.randomUUID?.() ??
+      `batch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    onBusyChange(true);
+    if (!unlisten) await listenForProgress();
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      if (activeKind === "images") {
+        const outcome = await invoke<ImageBatchOutcome>("batch_images", {
+          job,
+          request: buildImageRequest(),
+        });
+        results = outcome.items.map((item) => ({
+          source: item.source,
+          destination: item.path,
+          bytes: item.bytes,
+          width: item.width,
+          height: item.height,
+          duration: 0,
+          error: item.error,
+        }));
+        canceled = outcome.canceled;
+      } else {
+        const outcome = await invoke<MediaBatchResult>("batch_media", {
+          job,
+          request: {
+            sources: visibleFiles.map((file) => file.path),
+            destination,
+            operation: buildMediaOperation(),
+          },
+        });
+        results = outcome.items.map((item) => ({ ...item }));
+        canceled = outcome.canceled;
+      }
+      stage = "results";
+      onNotify(formatBatchSummary(results, canceled));
+    } catch (caught) {
+      error =
+        typeof caught === "string"
+          ? caught
+          : "The batch could not be completed.";
+      stage = "setup";
+      onNotify(error);
+    } finally {
+      busy = false;
+      canceling = false;
+      onBusyChange(false);
+      job = "";
+      progress = null;
+      unlisten?.();
+      unlisten = undefined;
+    }
+  }
+
+  function cancelBatch() {
+    if (!job || canceling) return;
+    canceling = true;
+    void (async () => {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("cancel_media_job", { job });
+        onNotify("Canceling the batch…");
+      } catch {
+        canceling = false;
+      }
+    })();
+  }
+
+  function retryFailed() {
+    if (busy) return;
+    const failedSources = new Set(
+      results.filter((item) => item.error).map((item) => item.source),
+    );
+    files = files.filter((file) => failedSources.has(file.path));
+    results = [];
+    canceled = false;
+    error = "";
+    stage = "setup";
+  }
+
+  function startAnother() {
+    results = [];
+    canceled = false;
+    error = "";
+    stage = "setup";
+  }
+</script>
+
+<section class="batchworkspace">
+  <header class="batchhead">
+    <div class="batchhead-main">
+      <button
+        class="batchback"
+        type="button"
+        aria-label="Back to Home"
+        disabled={busy}
+        onclick={onHome}
+      >
+        <svg class="ico" viewBox="0 0 24 24"><use href="#i-back" /></svg>
+      </button>
+      <div>
+        <h1>Batch</h1>
+        <p>One setting, many files. Originals stay untouched.</p>
+      </div>
+    </div>
+    <div class="batchtabs" role="tablist" aria-label="Batch type">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeKind === "images"}
+        class:active={activeKind === "images"}
+        disabled={busy}
+        onclick={() => chooseKind("images")}
+      >
+        Images <span>{imageCount}</span>
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeKind === "media"}
+        class:active={activeKind === "media"}
+        disabled={busy}
+        onclick={() => chooseKind("media")}
+      >
+        Media <span>{mediaCount}</span>
+      </button>
+    </div>
+  </header>
+
+  {#if !activeKind}
+    <div class="batchchooser">
+      <div class="batchchooser-head">
+        <h2>What do you want to batch?</h2>
+        <p>Choose a type, then add files or a folder. No file needs to be open first.</p>
+      </div>
+      <div class="batchchoices">
+        <button class="batchchoice" type="button" onclick={() => chooseKind("images")}>
+          <span class="batchchoice-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg></span>
+          <span class="batchchoice-main">
+            <b>Images</b>
+            <span>Resize or convert photos and graphics. {imageCount ? `${imageCount} in the queue.` : "Nothing added yet."}</span>
+          </span>
+          <svg class="ico" viewBox="0 0 24 24"><use href="#i-arrow-right" /></svg>
+        </button>
+        <button class="batchchoice" type="button" onclick={() => chooseKind("media")}>
+          <span class="batchchoice-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-waveform" /></svg></span>
+          <span class="batchchoice-main">
+            <b>Media</b>
+            <span>Compress, resize, rotate, change speed or convert audio and video. {mediaCount ? `${mediaCount} in the queue.` : "Nothing added yet."}</span>
+          </span>
+          <svg class="ico" viewBox="0 0 24 24"><use href="#i-arrow-right" /></svg>
+        </button>
+      </div>
+      <div class="batchchooser-foot">
+        <button class="batchlink" type="button" onclick={addFiles} disabled={busy}>Add files…</button>
+        <button class="batchlink" type="button" onclick={addFolder} disabled={busy}>Add folder…</button>
+      </div>
+    </div>
+  {:else if stage === "results"}
+    <div class="batchresults">
+      <div class="batchresults-head">
+        <div>
+          <h2>{resultTitle}</h2>
+          <p>{resultSummary}</p>
+        </div>
+        <div class="batchresults-actions">
+          {#if failed}
+            <button class="batchbtn" type="button" onclick={retryFailed}>Retry failed</button>
+          {/if}
+          <button class="batchbtn" type="button" onclick={startAnother}>Back to setup</button>
+          <button class="batchbtn primary" type="button" onclick={onHome}>Home</button>
+        </div>
+      </div>
+      {#if results.length}
+        <div class="batchtable-wrap">
+          <table class="batchtable">
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Status</th>
+                <th>Output</th>
+                <th>Details</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each results as item}
+                <tr class:failed={!!item.error}>
+                  <td class="batchfilecell" title={item.source}>{nameForPath(item.source)}</td>
+                  <td>
+                    <span class="batchstatus" class:ok={!item.error} class:bad={!!item.error}>
+                      {item.error ? "Failed" : "Written"}
+                    </span>
+                  </td>
+                  <td class="batchoutput" title={item.error ? "" : item.destination ?? ""}>
+                    {item.destination && !item.error ? nameForPath(item.destination) : "—"}
+                  </td>
+                  <td class="batchdetail">
+                    {#if item.error}
+                      {item.error}
+                    {:else}
+                      {formatBytes(item.bytes)}
+                      {#if item.width && item.height} · {item.width} × {item.height}{/if}
+                      {#if item.duration > 0} · {formatTimecode(item.duration)}{/if}
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {:else}
+        <p class="batchempty">No files were written.</p>
+      {/if}
+    </div>
+  {:else}
+    <div class="batchbody">
+      <section class="batchleft" aria-label="Batch files">
+        <div class="batchdrop">
+          <span class="batchdrop-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-plus" /></svg></span>
+          <div class="batchdrop-copy">
+            <b>Add {activeKind === "images" ? "images" : "media"} to this batch</b>
+            <span>Drop files or a folder on the window, or choose them here.</span>
+          </div>
+          <div class="batchdrop-actions">
+            <button class="batchbtn" type="button" onclick={addFiles} disabled={busy}>Add files…</button>
+            <button class="batchbtn" type="button" onclick={addFolder} disabled={busy}>Add folder…</button>
+          </div>
+        </div>
+
+        <div class="batchqueuehead">
+          <div>
+            <h2>{activeKind === "images" ? "Images" : "Media"}</h2>
+            <span>{visibleFiles.length} file{visibleFiles.length === 1 ? "" : "s"}{sourceBytes ? ` · ${formatBytes(sourceBytes)}` : ""}</span>
+          </div>
+          <button class="batchlink" type="button" onclick={clearFiles} disabled={busy || !visibleFiles.length}>Clear</button>
+        </div>
+
+        {#if visibleFiles.length}
+          <ul class="batchlist">
+            {#each visibleFiles as file}
+              <li>
+                <span class="batchfile-icon">
+                  <svg class="ico" viewBox="0 0 24 24">
+                    <use href={file.kind === "image" ? "#i-file-image" : "#i-file-audio"} />
+                  </svg>
+                </span>
+                <span class="batchfile-name" title={file.path}>{file.name}</span>
+                <span class="batchfile-size">{file.bytes ? formatBytes(file.bytes) : ""}</span>
+                <button
+                  class="batchremove"
+                  type="button"
+                  aria-label={`Remove ${file.name}`}
+                  disabled={busy}
+                  onclick={() => removeFile(file.path)}
+                >
+                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {:else}
+          <p class="batchempty">No files yet. Add files or drop a folder anywhere on this window.</p>
+        {/if}
+      </section>
+
+      <aside class="batchright" aria-label="Batch settings">
+        <section class="batchsection">
+          <h2>Operation</h2>
+          {#if activeKind === "images"}
+            <div class="batchops" role="group" aria-label="Image operation">
+              <button
+                type="button"
+                class:active={imageOperation === "resize"}
+                disabled={busy}
+                onclick={() => (imageOperation = "resize")}
+              >Resize</button>
+              <button
+                type="button"
+                class:active={imageOperation === "convert"}
+                disabled={busy}
+                onclick={() => (imageOperation = "convert")}
+              >Convert / compress</button>
+            </div>
+
+            {#if imageOperation === "resize"}
+              <div class="batchseg" role="group" aria-label="Resize mode">
+                <button type="button" class:active={imageResizeMode === "pixels"} disabled={busy} onclick={() => (imageResizeMode = "pixels")}>Pixels</button>
+                <button type="button" class:active={imageResizeMode === "percent"} disabled={busy} onclick={() => (imageResizeMode = "percent")}>Percent</button>
+              </div>
+              {#if imageResizeMode === "pixels"}
+                <div class="batchtwo">
+                  <label class="bfield"><span>Width</span><input type="number" min="1" bind:value={imageWidth} disabled={busy} /></label>
+                  <label class="bfield"><span>Height</span><input type="number" min="1" bind:value={imageHeight} disabled={busy} /></label>
+                </div>
+              {:else}
+                <label class="bfield"><span>Scale (%)</span><input type="number" min="1" max="1000" bind:value={imagePercent} disabled={busy} /></label>
+              {/if}
+              <label class="bcheck"><input type="checkbox" bind:checked={imagePreserve} disabled={busy} />Keep proportions</label>
+              <label class="bcheck"><input type="checkbox" bind:checked={imageAllowUpscale} disabled={busy} />Allow upscaling</label>
+              <p class="batchhint">{imagePreserve ? "Images fit inside the width and height you set." : "Images are resized to the exact width and height."}</p>
+            {:else}
+              <label class="bfield"><span>Format</span>
+                <select bind:value={imageFormat} disabled={busy}>
+                  <option value="source">Keep original</option>
+                  <option value="png">PNG</option>
+                  <option value="jpeg">JPEG</option>
+                  <option value="webp">WebP</option>
+                  <option value="avif">AVIF</option>
+                  <option value="bmp">BMP</option>
+                  <option value="tiff">TIFF</option>
+                </select>
+              </label>
+              {#if ["source", "jpeg", "webp", "avif"].includes(imageFormat)}
+                <label class="bfield"><span>Quality <em>{imageQuality}%</em></span>
+                  <input type="range" min="1" max="100" bind:value={imageQuality} disabled={busy} />
+                </label>
+              {/if}
+              <p class="batchhint">Every image is re-encoded to the chosen format. Quality applies to JPEG, WebP and AVIF; PNG, TIFF and BMP stay lossless. HEIC and SVG fall back to PNG when keeping the original. The original stays untouched.</p>
+            {/if}
+          {:else}
+            <div class="batchops" role="group" aria-label="Media operation">
+              {#each [
+                ["compress", "Compress"],
+                ["resize", "Resize"],
+                ["rotate", "Rotate"],
+                ["speed", "Speed"],
+                ["convert", "Convert"],
+              ] as [value, label]}
+                <button
+                  type="button"
+                  class:active={mediaOperation === value}
+                  disabled={busy}
+                  onclick={() => (mediaOperation = value as MediaOperation)}
+                >{label}</button>
+              {/each}
+            </div>
+
+            {#if mediaOperation === "compress"}
+              <div class="batchtwo">
+                <label class="bfield"><span>Quality</span>
+                  <select bind:value={compressQuality} disabled={busy}>
+                    <option value="smaller">Smaller file</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="best">Best quality</option>
+                  </select>
+                </label>
+                <label class="bfield"><span>Max height</span>
+                  <select bind:value={compressMaxHeight} disabled={busy}>
+                    <option value="source">Keep original</option>
+                    <option value="1080">1080p box</option>
+                    <option value="720">720p box</option>
+                    <option value="480">480p box</option>
+                  </select>
+                </label>
+              </div>
+              <label class="bfield"><span>Audio bitrate</span>
+                <select bind:value={compressAudioBitrate} disabled={busy}>
+                  <option value={128}>128 kbps</option>
+                  <option value={160}>160 kbps</option>
+                  <option value={192}>192 kbps</option>
+                </select>
+              </label>
+            {:else if mediaOperation === "resize"}
+              <div class="batchseg" role="group" aria-label="Resize mode">
+                <button type="button" class:active={mediaResizeMode === "pixels"} disabled={busy} onclick={() => (mediaResizeMode = "pixels")}>Pixels</button>
+                <button type="button" class:active={mediaResizeMode === "percent"} disabled={busy} onclick={() => (mediaResizeMode = "percent")}>Percent</button>
+              </div>
+              {#if mediaResizeMode === "pixels"}
+                <div class="batchtwo">
+                  <label class="bfield"><span>Width</span><input type="number" min="2" step="2" bind:value={mediaResizeWidth} disabled={busy} /></label>
+                  <label class="bfield"><span>Height</span><input type="number" min="2" step="2" bind:value={mediaResizeHeight} disabled={busy} /></label>
+                </div>
+              {:else}
+                <label class="bfield"><span>Scale (%)</span><input type="number" min="1" max="1000" bind:value={mediaResizePercent} disabled={busy} /></label>
+              {/if}
+              <label class="bcheck"><input type="checkbox" bind:checked={mediaResizePreserve} disabled={busy} />Keep proportions</label>
+              <label class="bcheck"><input type="checkbox" bind:checked={mediaResizeAllowUpscale} disabled={busy} />Allow upscaling</label>
+              <p class="batchhint">Resize is video-only; audio files are reported as skipped.</p>
+            {:else if mediaOperation === "rotate"}
+              <label class="bfield"><span>Rotation</span>
+                <select bind:value={rotateQuarterTurns} disabled={busy}>
+                  <option value={1}>90° right</option>
+                  <option value={3}>90° left</option>
+                  <option value={2}>180°</option>
+                  <option value={0}>No quarter turn</option>
+                </select>
+              </label>
+              <label class="bcheck"><input type="checkbox" bind:checked={rotateFlipH} disabled={busy} />Flip horizontally</label>
+              <label class="bcheck"><input type="checkbox" bind:checked={rotateFlipV} disabled={busy} />Flip vertically</label>
+              <p class="batchhint">Rotate is video-only; audio files are reported as skipped.</p>
+            {:else if mediaOperation === "speed"}
+              <label class="bfield"><span>Speed</span>
+                <select bind:value={speedFactor} disabled={busy}>
+                  <option value={0.25}>0.25×</option>
+                  <option value={0.5}>0.5×</option>
+                  <option value={1}>1×</option>
+                  <option value={1.5}>1.5×</option>
+                  <option value={2}>2×</option>
+                  <option value={4}>4×</option>
+                </select>
+              </label>
+              <p class="batchhint">Pitch is preserved. Video and audio are both supported.</p>
+            {:else}
+              <label class="bfield"><span>Format</span>
+                <select bind:value={convertFormat} disabled={busy}>
+                  <option value="mp4">MP4 · H.264</option>
+                  <option value="webm">WebM · VP9</option>
+                  <option value="mp3">MP3</option>
+                  <option value="wav">WAV</option>
+                </select>
+              </label>
+              <p class="batchhint">Use MP4/WebM for video, MP3/WAV for audio. Mismatched files are reported.</p>
+            {/if}
+          {/if}
+        </section>
+
+        <section class="batchsection">
+          <h2>Output</h2>
+          <div class="batchfolder">
+            <span title={destination}>{destination || "Choose a folder for the new files"}</span>
+            <button class="batchlink" type="button" onclick={chooseDestination} disabled={busy}>Choose…</button>
+          </div>
+          <p class="batchhint">Originals are never overwritten. New files get a suffix and collision-safe names.</p>
+        </section>
+      </aside>
+    </div>
+
+    {#if stage === "running"}
+      <div class="batchprogress" role="status" aria-live="polite">
+        <div class="batchprogressline">
+          <span>{canceling ? "Canceling…" : overallProgressLabel || "Preparing…"}</span>
+          <b>{progress === null ? "" : `${Math.round(progress)}%`}</b>
+          <button class="batchlink" type="button" onclick={cancelBatch} disabled={canceling}>Cancel</button>
+        </div>
+        <div class="batchbar" role="progressbar" aria-label="Batch progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow={progress === null ? undefined : Math.round(progress)}>
+          <i style:width={`${progress ?? 4}%`}></i>
+        </div>
+      </div>
+    {/if}
+
+    {#if error}<p class="batcherror" role="alert">{error}</p>{/if}
+
+    <footer class="batchaction">
+      <div class="batchaction-summary">
+        <b>{visibleFiles.length} file{visibleFiles.length === 1 ? "" : "s"}</b>
+        <span>{visibleFiles.length ? formatBytes(sourceBytes) : "No files selected"}</span>
+        {#if startReason}<span class="batchreason">{startReason}</span>{/if}
+      </div>
+      <div class="batchaction-buttons">
+        <button class="batchbtn" type="button" onclick={onHome} disabled={busy}>Home</button>
+        <button class="batchbtn primary" type="button" onclick={startBatch} disabled={!startEnabled}>
+          {busy ? "Working…" : "Start batch"}
+        </button>
+      </div>
+    </footer>
+  {/if}
+</section>
+
+<style>
+  .batchworkspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+  }
+  .batchhead {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    padding: 18px 24px 16px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+  }
+  .batchhead-main {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .batchback {
+    width: 32px;
+    height: 32px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    border: 1px solid transparent;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .batchback:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
+  .batchback:disabled { opacity: 0.4; cursor: default; }
+  .batchhead h1 { margin: 0 0 2px; font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.2px; }
+  .batchhead p { margin: 0; font-size: var(--text-xs); color: var(--text-secondary); }
+  .batchtabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    padding: 2px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--bg-subtle);
+  }
+  .batchtabs button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: calc(var(--radius-control) - 2px);
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+  .batchtabs button:hover:not(:disabled) { color: var(--text-primary); }
+  .batchtabs button.active { background: var(--bg-surface); color: var(--text-primary); font-weight: 500; box-shadow: 0 0 0 1px var(--border-subtle); }
+  .batchtabs button:disabled { opacity: 0.55; cursor: default; }
+  .batchtabs span { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .batchchooser {
+    flex: 1;
+    overflow: auto;
+    padding: 48px 24px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    gap: 20px;
+  }
+  .batchchooser-head { width: min(760px, 100%); text-align: center; }
+  .batchchooser-head h2 { margin: 0 0 6px; font-size: var(--text-lg); font-weight: 500; }
+  .batchchooser-head p { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); }
+  .batchchoices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: min(760px, 100%); }
+  .batchchoice {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 92px;
+    padding: 16px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-panel);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+  }
+  .batchchoice:hover { border-color: var(--border-strong); background: var(--bg-subtle); }
+  .batchchoice-icon {
+    width: 38px;
+    height: 38px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    border-radius: var(--radius-control);
+    background: var(--bg-subtle);
+    color: var(--action-primary);
+  }
+  .batchchoice-icon .ico { width: 21px; height: 21px; }
+  .batchchoice-main { flex: 1; min-width: 0; }
+  .batchchoice-main b { display: block; font-size: var(--text-base); font-weight: 500; }
+  .batchchoice-main span { display: block; margin-top: 3px; color: var(--text-secondary); font-size: var(--text-xs); line-height: 1.45; }
+  .batchchoice > .ico { color: var(--text-secondary); }
+  .batchchooser-foot { display: flex; gap: 16px; }
+  .batchbody {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 360px;
+  }
+  .batchleft { min-width: 0; overflow: auto; padding: 20px 24px 24px; }
+  .batchright {
+    min-width: 0;
+    overflow: auto;
+    padding: 20px;
+    border-left: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+  }
+  .batchdrop {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    margin-bottom: 22px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-panel);
+    background: var(--bg-surface);
+  }
+  .batchdrop-icon {
+    width: 30px;
+    height: 30px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    border-radius: var(--radius-control);
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+  }
+  .batchdrop-copy { flex: 1; min-width: 0; }
+  .batchdrop-copy b { display: block; font-size: var(--text-sm); font-weight: 500; }
+  .batchdrop-copy span { display: block; margin-top: 2px; color: var(--text-secondary); font-size: var(--text-xs); }
+  .batchdrop-actions { display: flex; gap: 6px; flex: none; }
+  .batchqueuehead {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 8px;
+  }
+  .batchqueuehead h2, .batchsection h2 { margin: 0; font-size: var(--text-2xs); font-weight: 500; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-secondary); }
+  .batchqueuehead span { display: block; margin-top: 3px; color: var(--text-secondary); font-size: var(--text-xs); }
+  .batchlist {
+    list-style: none;
+    margin: 0;
+    padding: 4px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-panel);
+    background: var(--bg-surface);
+  }
+  .batchlist li { display: flex; align-items: center; gap: 9px; padding: 8px 8px; border-radius: var(--radius-control); }
+  .batchlist li:hover { background: var(--bg-subtle); }
+  .batchfile-icon { display: inline-flex; flex: none; color: var(--text-secondary); }
+  .batchfile-icon .ico { width: 16px; height: 16px; }
+  .batchfile-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); }
+  .batchfile-size { flex: none; color: var(--text-secondary); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; }
+  .batchremove {
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    flex: none;
+    border: 0;
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+  }
+  .batchremove:hover:not(:disabled) { background: var(--bg-surface); color: var(--text-primary); }
+  .batchremove .ico { width: 13px; height: 13px; }
+  .batchremove:disabled { opacity: 0.4; cursor: default; }
+  .batchempty { margin: 0; padding: 20px 8px; color: var(--text-secondary); font-size: var(--text-xs); }
+  .batchsection { margin-bottom: 24px; }
+  .batchsection h2 { margin-bottom: 8px; }
+  .batchops { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+  .batchops button, .batchseg button {
+    height: 30px;
+    padding: 0 9px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+  }
+  .batchops button:hover:not(:disabled), .batchseg button:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
+  .batchops button.active, .batchseg button.active { border-color: var(--action-primary); background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; }
+  .batchops button:disabled, .batchseg button:disabled { opacity: 0.5; cursor: default; }
+  .batchseg { display: flex; overflow: hidden; margin-bottom: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); }
+  .batchseg button { flex: 1; border: 0; border-right: 1px solid var(--border-subtle); border-radius: 0; }
+  .batchseg button:last-child { border-right: 0; }
+  .batchtwo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .bfield { display: block; margin: 8px 0; }
+  .bfield > span { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: var(--text-2xs); }
+  .bfield > span em { float: right; font-style: normal; font-variant-numeric: tabular-nums; }
+  .bfield input, .bfield select {
+    width: 100%;
+    height: 32px;
+    padding: 0 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: 400 var(--text-xs)/1.4 var(--font-ui);
+    font-variant-numeric: tabular-nums;
+  }
+  .bfield input[type="range"] { height: 20px; padding: 0; border: 0; background: transparent; }
+  .bfield input:disabled, .bfield select:disabled { background: var(--bg-subtle); color: var(--text-secondary); }
+  .bcheck { display: flex; align-items: center; gap: 7px; margin: 6px 0; color: var(--text-xs); }
+  .batchhint { margin: 8px 0 0; color: var(--text-secondary); font-size: 9px; line-height: 1.5; }
+  .batchfolder {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 34px;
+    padding: 4px 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--bg-subtle);
+  }
+  .batchfolder span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: var(--text-2xs); }
+  .batchprogress { flex: none; padding: 9px 24px 10px; border-top: 1px solid var(--border-subtle); background: var(--bg-surface); }
+  .batchprogressline { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: var(--text-xs); }
+  .batchprogressline span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .batchprogressline b { color: var(--text-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .batchbar { height: 4px; margin-top: 7px; overflow: hidden; border-radius: 2px; background: var(--border-subtle); }
+  .batchbar i { display: block; height: 100%; background: var(--action-primary); transition: width 120ms linear; }
+  .batcherror { flex: none; margin: 0; padding: 9px 24px; border-top: 1px solid var(--border-subtle); color: var(--file-pdf); background: var(--bg-surface); font-size: var(--text-xs); }
+  .batchaction {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 24px;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+  }
+  .batchaction-summary { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 8px; color: var(--text-secondary); font-size: var(--text-xs); }
+  .batchaction-summary b { color: var(--text-primary); font-weight: 500; }
+  .batchreason { color: var(--text-secondary); }
+  .batchaction-buttons { display: flex; gap: 8px; flex: none; }
+  .batchbtn {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: var(--text-xs);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .batchbtn:hover:not(:disabled) { background: var(--bg-subtle); }
+  .batchbtn.primary { border-color: var(--action-primary); background: var(--action-primary); color: var(--text-on-action); font-weight: 500; }
+  .batchbtn.primary:hover:not(:disabled) { background: var(--action-primary-hover); border-color: var(--action-primary-hover); }
+  .batchbtn:disabled { opacity: 0.45; cursor: default; }
+  .batchlink {
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--action-primary);
+    font: inherit;
+    font-size: var(--text-2xs);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+    cursor: pointer;
+  }
+  .batchlink:hover:not(:disabled) { color: var(--action-primary-hover); }
+  .batchlink:disabled { color: var(--text-secondary); cursor: default; }
+  .batchresults { flex: 1; min-height: 0; overflow: auto; padding: 22px 24px 24px; }
+  .batchresults-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+  .batchresults-head h2 { margin: 0 0 4px; font-size: var(--text-lg); font-weight: 500; }
+  .batchresults-head p { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); }
+  .batchresults-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .batchtable-wrap { border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); overflow: auto; background: var(--bg-surface); }
+  .batchtable { width: 100%; border-collapse: collapse; font-size: var(--text-xs); }
+  .batchtable th {
+    position: sticky;
+    top: 0;
+    padding: 9px 12px;
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    font-weight: 500;
+    text-align: left;
+    white-space: nowrap;
+  }
+  .batchtable td { padding: 9px 12px; border-top: 1px solid var(--border-subtle); vertical-align: top; }
+  .batchtable tr.failed td { background: color-mix(in srgb, var(--file-pdf) 4%, transparent); }
+  .batchfilecell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .batchoutput { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
+  .batchdetail { color: var(--text-secondary); }
+  .batchstatus { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; font-size: 10px; font-weight: 500; white-space: nowrap; }
+  .batchstatus.ok { background: color-mix(in srgb, var(--action-primary) 12%, transparent); color: var(--action-primary); }
+  .batchstatus.bad { background: color-mix(in srgb, var(--file-pdf) 12%, transparent); color: var(--file-pdf); }
+  @media (max-width: 980px) {
+    .batchbody { grid-template-columns: minmax(0, 1fr) 320px; }
+    .batchleft { padding: 16px 18px 20px; }
+    .batchright { padding: 16px; }
+    .batchhead { padding: 14px 18px; }
+  }
+  @media (max-width: 820px) {
+    .batchbody { grid-template-columns: 1fr; overflow: auto; }
+    .batchleft, .batchright { overflow: visible; }
+    .batchright { border-left: 0; border-top: 1px solid var(--border-subtle); }
+    .batchchoices { grid-template-columns: 1fr; }
+    .batchhead { align-items: flex-start; flex-direction: column; gap: 10px; }
+    .batchtabs { margin-left: 0; }
+    .batchaction { align-items: flex-start; flex-direction: column; }
+    .batchaction-buttons { width: 100%; justify-content: flex-end; }
+    .batchresults-head { flex-direction: column; }
+    .batchresults-actions { justify-content: flex-start; }
+  }
+</style>

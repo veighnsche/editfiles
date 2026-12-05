@@ -28,8 +28,11 @@ fonts/       Source Sans 3 and Source Serif 4 (WOFF2)
 
 - The Media workspace includes timeline scrubbing, real waveform and filmstrip,
   proxy preview for non-native containers/codecs (WMV, MKV, AVI, FLV, MPEG, HEVC,
-  OGG/Opus/WMA), accurate and fast trim, working-copy crop/resize/rotate/speed/
-  compress with undo/redo/reset, and batch Compress/Resize/Rotate/Speed/Convert.
+  OGG/Opus/WMA), accurate and fast trim, and working-copy crop/resize/rotate/
+  speed/compress with undo/redo/reset.
+- The Batch workspace is a separate job surface reached from Home, the command
+  palette or a multi-file/folder drop. It handles image resize/convert and media
+  Compress/Resize/Rotate/Speed/Convert with per-file progress, cancel and results.
 - DOC, PPT, and RAR are omitted because their engines are not bundled; opening
   those formats in EditFiles displays an honest read-only message.
 - See `RELEASE.md` in the repository for the current known limits.

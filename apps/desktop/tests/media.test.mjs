@@ -106,7 +106,7 @@ test("working-copy undo/redo state machine tracks range and applied edits", () =
   assert.equal(branched.versionIndex, 2);
 });
 
-test("batch dialog start guard and summary formatting", () => {
+test("batch start guard and summary formatting", () => {
   assert.equal(canStartBatch(false, 0, "/tmp/out"), false);
   assert.equal(canStartBatch(false, 2, ""), false);
   assert.equal(canStartBatch(true, 2, "/tmp/out"), false);

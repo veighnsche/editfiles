@@ -4,7 +4,6 @@
   import MediaTimeline from "./MediaTimeline.svelte";
   import MediaInspector from "./MediaInspector.svelte";
   import MediaCropOverlay from "./MediaCropOverlay.svelte";
-  import MediaBatchDialog from "./MediaBatchDialog.svelte";
   import Waveform from "./Waveform.svelte";
   import {
     canPlayDirect,
@@ -126,7 +125,6 @@
 
   let activeTool: MediaTool = "trim";
   let inspectorOpen = true;
-  let batchOpen = false;
   let cropRect: CropRect = { x: 0, y: 0, width: 1, height: 1 };
   let cropAspect: number | null = null;
   let resizeMode: "pixels" | "percent" = "pixels";
@@ -1302,9 +1300,6 @@
       <button class="rail-tool" class:active={activeTool === "format"} type="button" onclick={() => selectTool("format")}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-convert" /></svg>Format
       </button>
-      <button class="rail-tool" type="button" onclick={() => (batchOpen = true)} disabled={!info}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Batch
-      </button>
     </div>
 
     <button class="rail-copy" type="button" onclick={saveCopy} disabled={actionBusy || exportBusy || editBusy || !info}>
@@ -1564,14 +1559,6 @@
     />
   {/if}
 
-  {#if batchOpen}
-    <MediaBatchDialog
-      currentPath={doc.path}
-      currentName={doc.name}
-      onClose={() => (batchOpen = false)}
-      onNotify={onNotify}
-    />
-  {/if}
 </section>
 
 <style>

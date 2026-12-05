@@ -54,7 +54,11 @@ Status: **externally blocked** — no git remote is configured on this host to t
 - Custom title bar at 100% and 150% DPI, minimize/maximize/close.
 - File associations, drag/drop, second-instance forwarding and startup arguments.
 - Native dialogs, PDF.js rendering + text selection, Canvas, Table (including XLS), Archive and Generator.
-- Media direct playback and proxy fallback; trim, crop, resize, rotate, speed, compress, working-copy undo/reset, export and batch.
+- Media direct playback and proxy fallback; trim, crop, resize, rotate, speed,
+  compress, working-copy undo/reset and export.
+- Batch workspace from Home with no file open; multi-file and folder inputs,
+  image resize/convert, media compress/resize/rotate/speed/convert, destination
+  picker, progress, cancel, results and retry.
 - Paths with spaces, Unicode and long paths.
 - Verification that bundled `ffmpeg.exe` and `typst.exe` are x64 and resolved from the installed resources folder.
 - SmartScreen and code signing (see `SIGNING.md`).

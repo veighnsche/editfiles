@@ -41,7 +41,7 @@
   let workPath = doc.path;
   let imageHistory: string[] = [];
   let imageFuture: string[] = [];
-  let imageTool: "resize" | "crop" | "encode" | "compress" | "batch" | null = null;
+  let imageTool: "resize" | "crop" | "encode" | "compress" | null = null;
   let imageBusy = false;
   let imageScale: "fit" | "actual" = "fit";
   let imageNote = "";
@@ -330,40 +330,6 @@
       onNotify(`Saved the working image (${formatBytes(bytes)}). The original is untouched.`);
     } catch (error) {
       onNotify(typeof error === "string" ? error : "The image copy could not be written.");
-    }
-  }
-
-  async function batchResizeImages() {
-    try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const selected = await open({
-        multiple: true,
-        filters: [
-          { name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp", "avif", "bmp", "tif", "tiff", "svg", "ico", "heic", "heif"] },
-        ],
-      });
-      if (!selected) return;
-      const sources = Array.isArray(selected) ? selected : [selected];
-      const directory = await open({ directory: true });
-      if (typeof directory !== "string") return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const results = await invoke<Array<{ source: string; error?: string }>>(
-        "batch_resize_images",
-        {
-          sources,
-          destinationDirectory: directory,
-          width: resizeMode === "pixels" ? resizeWidth : null,
-          height: resizeMode === "pixels" ? resizeHeight : null,
-          percent: resizeMode === "percent" ? resizePercent : null,
-          format: outputFormat,
-          quality: outputQuality,
-        },
-      );
-      const successes = results.filter((result) => !result.error).length;
-      onNotify(`Batch finished: ${successes} of ${sources.length} images written.`);
-      imageTool = null;
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The batch failed.");
     }
   }
 
@@ -701,7 +667,6 @@
         <button class="rail-tool" onclick={() => rotateWorkingImage(0, false, true)}>Flip vertical</button>
         <button class="rail-tool" onclick={() => (imageTool = "encode")}>Convert</button>
         <button class="rail-tool" onclick={() => (imageTool = "compress")}>Compress</button>
-        <button class="rail-tool" onclick={batchResizeImages}>Batch resize…</button>
         <div class="rail-gap"></div>
         <button class="rail-tool" onclick={undoImage} disabled={!imageHistory.length}>Undo</button>
         <button class="rail-tool" onclick={redoImage} disabled={!imageFuture.length}>Redo</button>

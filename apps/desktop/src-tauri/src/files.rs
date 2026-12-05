@@ -40,11 +40,19 @@ const DOCUMENT_EXTENSIONS: &[&str] = &[
 ];
 const SPREADSHEET_EXTENSIONS: &[&str] = &["xlsx", "xls", "ods"];
 
-fn extension(path: &Path) -> String {
+pub(crate) fn extension(path: &Path) -> String {
     path.extension()
         .and_then(|extension| extension.to_str())
         .unwrap_or_default()
         .to_ascii_lowercase()
+}
+
+pub(crate) fn is_image_extension(extension: &str) -> bool {
+    IMAGE_EXTENSIONS.contains(&extension)
+}
+
+pub(crate) fn is_media_extension(extension: &str) -> bool {
+    AUDIO_EXTENSIONS.contains(&extension) || VIDEO_EXTENSIONS.contains(&extension)
 }
 
 pub fn canonical_file(path: &Path) -> Result<PathBuf, String> {

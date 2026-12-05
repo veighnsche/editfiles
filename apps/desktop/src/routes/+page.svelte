@@ -3,10 +3,16 @@
   import ShellBar from "../lib/ShellBar.svelte";
   import FileWorkspace from "../lib/FileWorkspace.svelte";
   import Generator from "../lib/Generator.svelte";
+  import BatchWorkspace from "../lib/batch/BatchWorkspace.svelte";
   import FormatsDialog from "../lib/FormatsDialog.svelte";
   import HelpDialog from "../lib/HelpDialog.svelte";
   import MediaWorkspace from "../lib/media/MediaWorkspace.svelte";
   import type { MediaStatus } from "../lib/media/media";
+  import {
+    batchKindForPath,
+    type BatchKind,
+    type BatchScan,
+  } from "../lib/batch/batch";
 
   type Op =
     | { type: "compress"; from: string; to: string }
@@ -14,7 +20,7 @@
     | { type: "export"; format: string; size: string };
   type Entry = Op | { type: "open" };
   type ExportOption = { id: string; format: string; size: string; desc: string };
-  type Section = "file" | "home" | "pdf" | "media" | "view" | "help";
+  type Section = "file" | "home" | "pdf" | "media" | "view" | "help" | "batch";
   type FileKind =
     | "pdf"
     | "image"
@@ -220,6 +226,14 @@
     typeof window !== "undefined" &&
     (window as { __EF_GENERATOR?: unknown }).__EF_GENERATOR === true;
 
+  let batchMode = false;
+  let batchKind: BatchKind | null = null;
+  let batchSeedPaths: string[] = [];
+  let batchBusy = false;
+  let batchWorkspace:
+    | { addPaths: (paths: string[]) => Promise<void> }
+    | undefined;
+
   function bootPdfTool(): "combine" | "split" | "rotate" | "sign" | null {
     if (typeof window === "undefined") return null;
     const tool = (window as { __EF_PDF_TOOL?: unknown }).__EF_PDF_TOOL;
@@ -335,6 +349,22 @@
             label: "Create a document…",
             detail: "Invoice, receipt, quote, résumé, QR or contact",
             run: openGenerator,
+          },
+        ]
+      : []),
+    ...(!doc && !generatorMode && !batchMode
+      ? [
+          {
+            id: "batch-images",
+            label: "Batch images…",
+            detail: "Resize or convert many images without opening one first",
+            run: () => openBatch("images"),
+          },
+          {
+            id: "batch-media",
+            label: "Batch media…",
+            detail: "Compress, resize, rotate, speed or convert many media files",
+            run: () => openBatch("media"),
           },
         ]
       : []),
@@ -460,13 +490,15 @@
   $: history = [{ type: "open" }, ...ops];
   $: activeSection = (helpOpen
     ? "help"
-    : filePanelOpen
-      ? "file"
-      : mode === "pdf"
-        ? tab
-        : mode === "media"
-          ? "media"
-          : "home") as Section;
+    : batchMode
+      ? "batch"
+      : filePanelOpen
+        ? "file"
+        : mode === "pdf"
+          ? tab
+          : mode === "media"
+            ? "media"
+            : "home") as Section;
   $: pageCount = doc?.pages ?? 3;
   $: isRealDoc = !!doc?.path;
   $: exportOptions = (isRealDoc
@@ -485,6 +517,14 @@
   $: selectedExport = exportOptions.find((o) => o.id === exportSelection) ?? exportOptions[0];
 
   onMount(() => {
+    if (import.meta.env.DEV) {
+      (
+        window as {
+          __EF_OPEN_BATCH?: (kind: BatchKind, paths: string[]) => void;
+        }
+      ).__EF_OPEN_BATCH = (kind, paths) => openBatch(kind, paths);
+    }
+
     const stored = localStorage.getItem("ef-theme");
     theme =
       stored === "light" || stored === "dark"
@@ -533,11 +573,7 @@
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const unlistenDrop = await getCurrentWindow().onDragDropEvent((event) => {
           if (event.payload.type !== "drop") return;
-          const supported = event.payload.paths.filter(isSupportedPath);
-          for (const path of supported) void openPath(path);
-          if (!supported.length && event.payload.paths.length) {
-            showToast("That format is not supported yet.");
-          }
+          void handleDrop(event.payload.paths);
         });
         if (cancelled) {
           unlisten();
@@ -574,8 +610,9 @@
   }
 
   async function updateTitle() {
-    const title =
-      (mode === "pdf" || mode === "media") && doc
+    const title = batchMode
+      ? "EditFiles: Batch"
+      : (mode === "pdf" || mode === "media") && doc
         ? `EditFiles: ${doc.name}`
         : "EditFiles";
     document.title = title;
@@ -623,6 +660,83 @@
       await invoke("open_generator");
     } catch {
       showToast("The generator window could not open.");
+    }
+  }
+
+  function openBatch(kind: BatchKind | null, paths: string[] = []) {
+    batchMode = true;
+    batchKind = kind;
+    batchSeedPaths = paths;
+    batchBusy = false;
+    filePanelOpen = false;
+    formatsOpen = false;
+    helpOpen = false;
+    paletteOpen = false;
+    mode = "start";
+    doc = null;
+    updateTitle();
+  }
+
+  function closeBatch() {
+    if (batchBusy) {
+      showToast("Cancel the batch before leaving it.");
+      return;
+    }
+    goStart();
+  }
+
+  async function handleDrop(paths: string[]) {
+    if (!paths.length) return;
+
+    const supported = paths.filter(isSupportedPath);
+    const mayBeFolders = paths.filter((path) => !isSupportedPath(path));
+    let files = [...supported];
+    let fromFolder = false;
+    let skipped = 0;
+
+    for (const path of mayBeFolders) {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const scan = await invoke<BatchScan>("scan_batch_folder", {
+          directory: path,
+        });
+        files.push(...scan.files.map((file) => file.path));
+        fromFolder = true;
+        skipped += scan.skipped;
+      } catch {
+        // Not a folder, or not readable; report it with the unsupported paths.
+      }
+    }
+
+    files = [...new Set(files)];
+    if (!files.length) {
+      showToast("That format is not supported yet.");
+      return;
+    }
+    if (skipped > 0) {
+      showToast(
+        `${skipped} unsupported file${skipped === 1 ? "" : "s"} skipped.`,
+      );
+    }
+    if (batchMode) {
+      await batchWorkspace?.addPaths(files);
+      return;
+    }
+    if (files.length === 1 && !fromFolder) {
+      await openPath(files[0]);
+      return;
+    }
+
+    const images = files.filter((path) => batchKindForPath(path) === "image");
+    const media = files.filter((path) => batchKindForPath(path) === "media");
+    if (!images.length && !media.length) {
+      showToast("Drop one file to open it, or drop images or media to start a batch.");
+      return;
+    }
+    if (images.length && media.length) {
+      openBatch(null, files);
+    } else {
+      openBatch(images.length ? "images" : "media", files);
     }
   }
 
@@ -866,7 +980,8 @@
         else showToast("Open a file first.");
         break;
       case "close-file":
-        if (mode === "pdf" || mode === "media") closeFile();
+        if (batchMode) closeBatch();
+        else if (mode === "pdf" || mode === "media") closeFile();
         else closeWindow();
         break;
       case "search":
@@ -1053,6 +1168,10 @@
   }
 
   function goStart() {
+    batchMode = false;
+    batchKind = null;
+    batchSeedPaths = [];
+    batchBusy = false;
     mode = "start";
     doc = null;
     tab = "pdf";
@@ -1542,24 +1661,26 @@
 
 <div class="app">
   <ShellBar
-    mode={generatorMode ? "generator" : mode}
+    mode={batchMode ? "batch" : generatorMode ? "generator" : mode}
     active={activeSection}
-    fileName={generatorMode ? "Generator" : doc?.name ?? "Invoice-March.pdf"}
+    fileName={batchMode ? "Batch" : generatorMode ? "Generator" : doc?.name ?? "Invoice-March.pdf"}
     fileKind={doc?.kind ?? "pdf"}
     fileIcon={iconForKind(doc?.kind ?? "pdf", doc?.ext ?? "pdf")}
-    workspaceLabel={generatorMode ? "Generator" : doc ? kindLabel(doc.kind) : "PDF"}
-    showHistory={doc?.kind === "pdf" || doc?.kind === "media"}
+    workspaceLabel={batchMode ? "Batch" : generatorMode ? "Generator" : doc ? kindLabel(doc.kind) : "PDF"}
+    showHistory={!batchMode && (doc?.kind === "pdf" || doc?.kind === "media")}
     showView={doc?.kind === "pdf"}
     canUndo={doc?.kind === "media" ? mediaCanUndo : true}
     canRedo={doc?.kind === "media" ? mediaCanRedo : true}
-    saved={generatorMode
-      ? "Live preview"
-      : doc?.kind === "media"
-        ? mediaStatus.saved
-        : saved}
+    saved={batchMode
+      ? "Local only"
+      : generatorMode
+        ? "Live preview"
+        : doc?.kind === "media"
+          ? mediaStatus.saved
+          : saved}
     {theme}
-    onStart={generatorMode ? () => {} : goStart}
-    onFile={generatorMode ? openFileDialog : toggleFilePanel}
+    onStart={batchMode ? closeBatch : generatorMode ? () => {} : goStart}
+    onFile={batchMode ? openFileDialog : generatorMode ? openFileDialog : toggleFilePanel}
     onTab={setTab}
     onUndo={doc?.kind === "media" ? handleMediaUndo : undo}
     onRedo={doc?.kind === "media" ? handleMediaRedo : redo}
@@ -1569,19 +1690,28 @@
   />
 
   <main class="main">
-    {#if generatorMode}
+    {#if batchMode}
+      <BatchWorkspace
+        bind:this={batchWorkspace}
+        kind={batchKind}
+        seedPaths={batchSeedPaths}
+        onHome={closeBatch}
+        onNotify={showToast}
+        onBusyChange={(busy) => (batchBusy = busy)}
+      />
+    {:else if generatorMode}
       <Generator onNotify={showToast} />
     {:else if mode === "start"}
       <section class="start">
         <div class="start-inner">
           <h1>What do you want to do?</h1>
-          <p class="lede">Open a file to work on it, or start with one of the everyday jobs below. Everything stays on this computer.</p>
+          <p class="lede">Open one file to work on it, or start a batch when you have many. Everything stays on this computer.</p>
 
           <div class="dropcard" onclick={() => openFileDialog()} role="button" tabindex="0" onkeydown={(e) => e.key === "Enter" && openFileDialog()}>
             <span class="dz-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg></span>
             <span class="dztext">
               <b>Open a file</b>
-              <span>…or drag it here. PDF, photo, video, audio, Word, Excel, CSV, ZIP.</span>
+              <span>Drop one file here, or drop several to start a batch. PDF, photo, video, audio, Word, Excel, CSV, ZIP.</span>
             </span>
             <button class="btn-primary" onclick={(e) => { e.stopPropagation(); openFileDialog(); }}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open a file…
@@ -1592,6 +1722,23 @@
             Works with PDF, JPG, MP4, MP3, DOCX, XLSX, CSV and ZIP.
             <button class="linkbtn" onclick={openFormats}>See all 57 file types</button>.
           </p>
+
+          <div class="section">
+            <div class="section-head">
+              <h2>Batch</h2>
+              <span class="section-note">Many files, one setting</span>
+            </div>
+            <div class="batch-tasks">
+              <button class="task" onclick={() => openBatch("images")}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg>
+                <span><b>Batch images</b><span>Resize or convert many photos and graphics</span></span>
+              </button>
+              <button class="task" onclick={() => openBatch("media")}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-waveform" /></svg>
+                <span><b>Batch media</b><span>Compress, resize, rotate, speed or convert audio and video</span></span>
+              </button>
+            </div>
+          </div>
 
           <div class="section">
             <div class="section-head">
@@ -1643,7 +1790,7 @@
               </button>
               <button class="task" onclick={() => openFileDialog("images")}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg>
-                <span><b>Resize or compress a photo</b><span>Open an image in Canvas for resize, crop, convert or batch</span></span>
+                <span><b>Resize or compress a photo</b><span>Open an image in Canvas for resize, crop, convert or compress</span></span>
               </button>
               <button class="task" onclick={openGenerator}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-file" /></svg>
@@ -1651,7 +1798,7 @@
               </button>
               <button class="task" onclick={() => openFileDialog("media")}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-waveform" /></svg>
-                <span><b>Trim or compress media</b><span>Open audio or video for timeline trim, crop, resize, speed or batch</span></span>
+                <span><b>Trim or compress media</b><span>Open audio or video for timeline trim, crop, resize or speed</span></span>
               </button>
             </div>
           </div>

@@ -4,7 +4,9 @@
 
 - [ ] App launches from `Launch EditFiles.command`
 - [ ] App says Local only / no account / no network prompt
-- [ ] Drag a file from Finder onto the app opens it
+- [ ] Drag one file from Finder onto the app opens it
+- [ ] Drag three images onto the app opens one Batch workspace with three files, not three windows
+- [ ] Drop a folder onto the app queues its images/media and reports skipped files
 - [ ] Right-click → Open With → EditFiles works
 
 ## Documents — `documents/`
@@ -49,7 +51,10 @@ Notes:
 - [ ] Crop, rotate, flip
 - [ ] Convert to PNG/JPG/WebP/AVIF
 - [ ] Compress with quality and see real bytes
-- [ ] Batch resize a selection into a folder
+- [ ] From Home → Batch images, add multiple images without opening one first
+- [ ] Batch resize to a folder; verify actual dimensions, bytes and collision-safe names
+- [ ] Batch convert/compress with “Keep original” and an explicit format
+- [ ] Cancel a long image batch; no partial output remains
 - [ ] Save a copy; original unchanged
 
 Notes:
@@ -119,9 +124,12 @@ Try each format. Record whether it plays and whether inspect reports the right s
 - [ ] Compress with Smaller/Balanced/Best; verify actual bytes
 - [ ] Reset to original, then undo the reset
 - [ ] Export from a working copy (not the original)
+- [ ] From Home → Batch media, add multiple files without opening one first
 - [ ] Batch compress/resize/rotate/speed/convert to a folder
 - [ ] Batch reports per-file errors for audio in video-only operations
 - [ ] Batch collision-safe names; cancel leaves no partial
+- [ ] Batch results show actual bytes/duration; failed items can be retried
+- [ ] No Batch modal appears inside a single-file media window
 - [ ] Extract audio to M4A/MP3/WAV
 - [ ] Extract a frame at 2 seconds
 - [ ] Convert to MP4 and WebM

@@ -20,6 +20,41 @@ Goal: all seven workspaces and all 57 file types, with real local engines.
 - [ ] B07 Windows — configured; needs a Windows host/CI run
 - [x] B08 Tool parity
 - [x] B09 Release hardening — unsigned
+- [x] B10 Batch-first workspace
+
+## B10 Batch-first workspace
+
+Implemented:
+- New top-level Batch workspace, opened from Home, the command palette or a
+  multi-file/folder drop. No document needs to be open first.
+- Separate Images and Media queues; a mixed drop opens a type chooser.
+- Image batch: resize (pixels/percent, preserve aspect, optional upscale) and
+  convert/compress with “Keep original” or an explicit format. Backed by a new
+  cancellable `batch_images` job that emits real per-file progress.
+- Media batch: compress, resize, rotate, speed and convert, using the existing
+  cancellable `batch_media` job. Crop remains per file.
+- Recursive folder scan with hidden/symlink skipping, a 2,000-file cap and an
+  explicit skipped-file count. `batch_files_info` provides real names and bytes.
+- Results view with actual output bytes/dimensions/duration, per-file failures,
+  retry failed, start another, and a Home return. No fake estimated sizes.
+- Removed the old file-first Batch modal from the media workspace and the
+  “Batch resize” action from the image workspace. No Batch action requires an
+  open file.
+
+Verified:
+- `cargo test`: 58 tests pass, including image batch output, target dimensions,
+  collision naming and folder scan.
+- `pnpm test`: 6 tests pass, including batch input classification.
+- `pnpm check`: clean.
+- Browser preview: Home batch cards, empty Image/Media setup, populated queue,
+  destination gating, results table; light and dark themes at 800px and the app
+  1280px window.
+
+Limits:
+- Batch crop is intentionally omitted (framing is per file).
+- The new workspace still needs a manual release-app run on macOS and Windows.
+- Image batch cancellation stops between files; an in-flight single image may
+  finish before the job reports canceled.
 
 ## B01 Canvas image engine
 
@@ -27,10 +62,11 @@ Implemented:
 - Rust image engine: inspect, resize (pixels/percent, preserve aspect), crop,
   rotate/flip, convert, compress, batch resize.
 - Real working copy per operation; originals untouched; cache paths in app cache.
-- PNG, JPEG, WebP, AVIF, BMP, TIFF, GIF, ICO decode/encode where the image crate supports it.
+- PNG, JPEG, WebP, BMP, TIFF, GIF and ICO decode/encode; AVIF output is enabled, while AVIF input still needs the optional decoder.
 - Lossy JPEG and WebP quality. Batch writes actual per-file results.
 - Image workspace: real preview, fit/actual size, resize/crop/rotate/flip/convert/compress,
-  batch, undo/redo, reset, save-a-copy. Actual output dimensions/bytes shown.
+  undo/redo, reset, save-a-copy. Actual output dimensions/bytes shown. Batch lives in
+  the separate B10 Batch workspace.
 
 Verified:
 - 1200x800 fixture → resize 600x400 → crop 300x200 → rotate to 200x300 → JPEG 70%.
@@ -39,7 +75,7 @@ Verified:
 
 Limits:
 - SVG transforms, animated GIF, HEIC and PSD need extra engines; preview/read-only for now.
-- AVIF encode uses the image crate default quality; explicit quality later.
+- AVIF output honors the quality setting; AVIF input remains an honest decode error until the decoder is enabled.
 
 
 ## B02 Table/Office
