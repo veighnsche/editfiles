@@ -2,28 +2,27 @@
 
 Status: committed. The product is a native desktop app, not a PWA.
 
-## The stack
+## Actual 1.0 stack (source of truth)
 
 | Layer | Choice |
 |---|---|
-| Shell | **Tauri v2** |
-| UI | **Svelte 5 + Vite + TypeScript** |
-| Core | **Rust workspace**, one crate per engine domain |
-| IPC | **specta / tauri-specta** generated TypeScript types; Zod at model-output boundaries |
-| Storage | **SQLite** in the app data directory (rusqlite/sqlx); working files in app cache; originals untouched |
-| Design | Custom token CSS, Source Sans 3 + Source Serif 4, Phosphor regular |
-| PDF | PDFium (pdfium-render) for render/forms; lopdf for page operations; Typst for generated documents |
-| Images | image, ravif, oxipng, imagequant, resvg/usvg |
-| Media | symphonia for audio; ffmpeg sidecar for transcode; native media playback in WebView2 |
-| OCR | Tesseract via leptess + traineddata |
-| Data | csv, serde_json, serde_yaml, quick-xml, rusqlite |
-| Text | pulldown-cmark, similar, regex, encoding_rs; CodeMirror 6 |
-| Archives | zip, tar, flate2, zstd, sevenz-rust; RAR later |
-| Crypto | RustCrypto / age / aes-gcm; WebCrypto not required |
-| Search | Action catalog + SQLite FTS5 + in-memory vectors; ort (ONNX Runtime) for embeddings/reranker; optional llama.cpp sidecar for the decision pack |
-| Packaging | MSI/NSIS, WebView2 bootstrapper, code signing, signed updater |
-| Target | Human-test build: macOS 13+ (Apple Silicon) first. Release: Windows 10/11 x64 next; macOS release later. |
-| CI | GitHub Actions, tauri-action, signed release artifacts |
+| License | **GPL-3.0-or-later** (`LICENSE`, enforced via `cargo-deny` and `scripts/verify-pnpm-licenses.py`) |
+| Shell | **Tauri 2.13** (`WebviewWindow::print()` for native Print, narrowed `$APPCACHE/**` asset scope, explicit local-only CSP) |
+| UI | **Svelte 5 + Vite 8 + TypeScript 6** |
+| Core | **Rust 2024** (`apps/desktop/src-tauri`) |
+| Storage | **SQLite** (`rusqlite` bundled) for recents; working copies in app cache; originals never overwritten |
+| Design | Custom token CSS, Source Sans 3 + Source Serif 4 (`OFL-1.1`), Phosphor regular (`MIT`) |
+| PDF | **PDF.js** (`pdfjs-dist@6.5.438`, render + selectable `TextLayer`) + **`lopdf`** (combine, split, extract, rotate, stream compress) |
+| Images | **`image`** + **`avif-decode`** (`rav1d`, pure-Rust AVIF decode) + **`webp`** + **`resvg`** + **`img-parts`** (lossless EXIF/metadata strip) + macOS `/usr/bin/sips` (HEIC macOS-only) |
+| Media | **Minimal GPL-3.0 FFmpeg 7.1.6** sidecar (`--enable-gpl --enable-version3 --disable-nonfree --disable-network`; `libx264`, `libvpx`, `libopus`, `libmp3lame`, native AAC) — built by `scripts/build-ffmpeg.sh`, pinned in `engines.lock.json` |
+| Tables & Office | **`calamine`** (XLS/XLSX/ODS), **`csv`**, **`quick-xml`** + **`zip`** + RTF parser (read-only DOCX/PPTX/ODT/ODP/EPUB/RTF text preview) |
+| Text | Plain editor + **`encoding_rs`** / **`chardetng`** legacy encoding detection |
+| Archives | **`zip`**, **`tar`**, **`flate2`**, **`sevenz-rust2`** (`Apache-2.0`), and bundled **`libarchive` (`bsdtar`)** sidecar (`BSD-2-Clause`) for clean-room RAR/RAR5 read-only extraction |
+| Generator | Bundled **Typst 0.15.1** (`Apache-2.0`, SHA-256 pinned in `engines.lock.json`), **`qrcode`**, vCard 3.0 |
+| Platform targets | **macOS 14.4+ arm64** (primary, `LSMinimumSystemVersion = 14.4`); **Windows 10/11 x64** (configured in CI; requires CI + VM verification) |
+| Post-1.0 roadmap (not in 1.0) | PDFium (forms/annotations/redaction), `qpdf` (PDF encryption), Tesseract OCR, LibreOffice headless (DOC/PPT/Office layout), cryptographic PDF signing, Windows HEIC codec, signed Tauri updater |
+
+### Historical architecture notes (initial scaffold plan)
 
 ## Why this stack
 
@@ -80,7 +79,7 @@ resources/
 - **Interactive Windows checks** happen in a Windows 11 VM (UTM/VMware/Parallels) and, before beta, on a cheap x64 mini PC or used office laptop. That is the only reliable way to test file dialogs, printing, file associations, SmartScreen and installer behavior.
 - **Platform code stays behind `#[cfg]`.** No browser-only APIs. Engine libraries are linked per target; CI downloads the Windows PDFium/Tesseract/ffmpeg binaries.
 - **Signing is CI work.** Use Azure Trusted Signing or an EV certificate with a cloud HSM; do not wait for release week.
-- **macOS minimum: 13.** Windows 10/11 with evergreen WebView2. Avoid WebKit-only surprises; test the web UI in Chromium via Playwright and in Tauri on macOS.
+- **macOS minimum: 14.4.** Windows 10/11 with evergreen WebView2. Avoid WebKit-only surprises; test the web UI in Chromium and in Tauri on macOS.
 
 ## Current build (macOS)
 
@@ -89,13 +88,11 @@ resources/
 - Shell: one 44px window shell. macOS keeps native traffic lights and the system menu bar; Windows/Linux use custom caption buttons. No in-app brand row, no command bar.
 - Current UI: seven file workspaces with real engines, a separate Batch job surface,
   one window per file; command palette, multi-file drag/drop and theme toggle.
-- Bundled sidecars: Typst for the Generator; static ffmpeg for media. Media inspection
-  uses ffmpeg probe output; no separate ffprobe binary is bundled. Fetched at
-  build time by `apps/desktop/scripts/fetch-engines.mjs`; not committed.
+- Bundled sidecars: minimal GPL-3.0 `ffmpeg` 7.1.6 (no `ffprobe`, no `--enable-nonfree`), `bsdtar` (`libarchive` 3.8.11, clean-room RAR read-only), and official `typst` 0.15.1. Pinned with SHA-256 in `apps/desktop/scripts/engines.lock.json` and verified by `apps/desktop/scripts/fetch-engines.mjs`; not committed.
 - Run: `pnpm tauri dev`; build: `pnpm tauri build --bundles app`. The unsigned macOS
   DMG/ZIP and checksums are in `dist/` (not committed).
-- Renderer note: PDF.js renders PDFs; PDFium remains the committed engine for
-  forms/annotations and Windows. Windows CI is configured; a successful run and VM
+- Renderer note: PDF.js renders PDFs (including selectable text); PDFium is deferred
+  to post-1.0 for forms/annotations. Windows CI is configured; a successful run and VM
   checks are still pending.
 - Shell rules: `SHELL.md`.
 

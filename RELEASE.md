@@ -1,25 +1,30 @@
 # EditFiles 0.1.0 — macOS release candidate
 
-Built for Apple Silicon (arm64). Unsigned and not notarized.
+Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later** (`LICENSE`). Unsigned and not notarized.
 
 ## Artifacts
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-0.1.0-aarch64.dmg` | 54.90 MB | `0309cb9c2887330ad42ac2b7e9a76c1db053daeb75de7cbe1c129153d73fb038` |
-| `EditFiles-0.1.0-aarch64.zip` | 50.36 MB | `e6d7447cd7acb12848a5a2028f08ed2590fb5d40b19412fef540d38450215656` |
-| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `fd8331ac8de5b50c9820a50ec46dbfc458407640ff939109d199ee9362506482` |
+| `EditFiles-0.1.0-aarch64.dmg` | 41.27 MB | `f7241b4068a7bd358596b7072e5ec1cf61cc32d2f02195393797b94d30fcb14b` |
+| `EditFiles-0.1.0-aarch64.zip` | 37.66 MB | `68d27c0693bc9af612a331fdeb4093533ce41ff05e78741901f6719b97009c77` |
+| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `99adf51c479e3f6d2e208a97ff5eaac6cb254c277f69d0c02030433be062f1e0` |
 
 `dist/SHA256SUMS` is generated alongside these artifacts by `python3 scripts/package-macos-release.py`.
 
-The app bundle itself is **103.11 MiB** because it carries bundled arm64 `typst` and `ffmpeg` sidecars under `Contents/Resources/bin`. No Intel slices or `ffprobe` binary are included.
+The app bundle itself is **72.97 MiB** (down 30.14 MiB from the 103.11 MiB nonfree baseline) because it carries:
+- Minimal GPL-3.0-or-later **FFmpeg 7.1.6** (**11 MiB**, `--enable-gpl --enable-version3 --disable-nonfree --disable-network`; no `ffprobe`, no `ffplay`),
+- Official **Typst 0.15.1** (**43 MiB**, `Apache-2.0`, SHA-256 verified),
+- Minimal **libarchive `bsdtar 3.8.11`** (**765 KB**, `BSD-2-Clause`, clean-room RAR/RAR5 read-only).
+
+No Intel slices or `ffprobe` binary are included. Every bundled sidecar is SHA-256 pinned in `apps/desktop/scripts/engines.lock.json`.
 
 ## Install
 
 1. Open the DMG and drag EditFiles to Applications.
 2. The build is unsigned. On first launch use right-click → Open, or
    System Settings → Privacy & Security → Open Anyway.
-3. macOS 13 or newer, Apple Silicon.
+3. **macOS 14.4 or newer**, Apple Silicon (`LSMinimumSystemVersion = 14.4`).
 
 No account, network connection or extra engine install is needed. All processing
 stays on this computer.
@@ -27,52 +32,52 @@ stays on this computer.
 ## Manual test kit
 
 `dist/EditFiles-Manual-Test-Kit.zip` contains **77 generated files** across
-documents, tables (including legacy `.xls`), images, audio, video (including a
-rotated-metadata fixture), archives, text and fonts, plus `Launch EditFiles.command`
-and `CHECKLIST.md` (copied from `scripts/test-kit/CHECKLIST.md`). All files are
-generated; no personal documents are included.
+documents, tables (including legacy `.xls`), images (including `.avif` and `.heic`),
+audio, video (including a rotated-metadata fixture), archives, text and fonts,
+plus `Launch EditFiles.command` and `CHECKLIST.md` (copied from
+`scripts/test-kit/CHECKLIST.md`). All files are generated; no personal documents
+are included.
 
 ## What was verified
 
-- **Build & packaging**: `pnpm tauri build --bundles app` (103.06 MiB),
+- **Build, audit & packaging**: `pnpm tauri build --bundles app` (**72.97 MiB**),
   `python3 scripts/package-macos-release.py` (repeatable DMG via `hdiutil`, ZIP,
-  manual test kit ZIP, and `dist/SHA256SUMS`), and
-  `python3 scripts/audit-macos-release.py` (3 Mach-O files — `editfiles`,
-  `ffmpeg`, `typst` — all arm64, system libraries only, no `ffprobe`).
-- **Release smoke tests**: `python3 scripts/smoke-macos-release.py` verified both
-  the release `.app` (PDF + XLS + MP4) and the app inside the mounted read-only
-  DMG (`--generator` + PDF), plus bundled `typst` and `ffmpeg` sidecar execution.
-- **Automated tests**: 58 Rust tests (`cargo test`), 6 frontend unit tests
-  (`pnpm test`), and `pnpm check` (0 errors, 0 warnings).
-- **Real UI surfaces**: Start screen (real common tasks, `Local only`), searchable
-  Formats sheet (all 57 listed types with workspace routing and honest status),
-  local Help sheet (Workspaces, Keyboard shortcuts, Known limits), File panel
-  (`Open`, `Recent`, `Info`), and `Print` path (`window.print()` with print styles
-  for printable workspaces and honest boundary for Media/Archive/Start).
-- **PDF workspace**: PDF.js rendering + selectable `TextLayer` overlay verified
-  with live text selection, keyboard page navigation, thumbnails, Combine/Split/
-  Extract/Rotate/Compress, and explicit read-only Digital Signatures boundary panel.
-- **Table & legacy XLS**: Generated BIFF8 `.xls` fixture (`fixtures/sample.xls`
-  and `manual-test-kit/tables/projects.xls`) verified in `calamine` unit tests and
-  live Table workspace alongside CSV/TSV/XLSX/ODS.
-- **Media workspace**: Direct MP4/MP3 preview, real waveform and filmstrip, proxy
-  preview for WMV/MKV/HEVC/AVI/FLV/MPEG/Ogg/Opus/WMA, accurate and fast trim,
-  working-copy crop/resize/rotate/speed/compress with undo/redo/reset and visible
-  cache count/size, and real-ffmpeg speed factor tests (`0.25×`/`0.5×`/`2×`/`4×`).
-- **Batch workspace**: A top-level job surface reached from Home, the command
-  palette or a multi-file/folder drop, with Images and Media queues, mixed-drop
-  type choice, real folder scanning, image resize/convert and media
-  compress/resize/rotate/speed/convert, per-file progress, cancel, actual
-  bytes/dimensions/duration, failures and retry. The old file-first Batch modal
-  and the image “Batch resize” rail action are removed.
-  Verified in development with 3-image and 3-media queues, destination gating,
-  results/retry, light and dark themes, and a real `batch_images` run producing a
-  320×213 WebP at 1,830 bytes. The release installer still needs this flow
-  exercised once by hand.
-- **Safety & hardening**: Explicit local-only CSP (no remote origins), narrowed
-  `assetProtocol.scope` (`$APPCACHE/**`) with dynamic per-file `allow_file` grants,
-  atomic temp-file + rename writes with `destination == source` refusal across
-  engines, startup image cache pruning, and app-exit media working-copy cleanup.
+  manual test kit ZIP, and `dist/SHA256SUMS`), and hardened
+  `python3 scripts/audit-macos-release.py` (4 arm64 Mach-O files — `editfiles`,
+  `ffmpeg`, `bsdtar`, `typst` — system libraries only, exact `engines.lock.json`
+  SHA-256 match, GPL-3.0-or-later `ffmpeg -L` with zero `nonfree`, no `ffprobe`).
+- **Release smoke & Info.plist checks**: `python3 scripts/smoke-macos-release.py`
+  verified both the release `.app` (PDF + XLS + MP4) and the app inside the
+  mounted read-only DMG (`--generator` + PDF) plus bundled `typst` and `ffmpeg`
+  sidecars. Verified `LSMinimumSystemVersion = 14.4` and macOS-only `heic`/`heif`
+  associations in `Info.plist`.
+- **Automated tests & license gates**: **64 Rust tests** (`cargo test`, 0 warnings),
+  **6 frontend unit tests** (`pnpm test`), `pnpm check` (0 errors, 0 warnings),
+  `python3 scripts/verify-pnpm-licenses.py` (63/63 packages GPL-3.0-or-later
+  compatible), and `apps/desktop/src-tauri/deny.toml` (`sevenz-rust` replaced by
+  maintained `sevenz-rust2 0.26.0`, clearing `RUSTSEC-2026-0246`).
+- **Native Print**: `print_window` Tauri command (`WebviewWindow::print()` /
+  macOS `NSPrintOperation`) verified live with a real macOS print sheet showing
+  clean `@media print` output over `sample-3-page.pdf`.
+- **Images, AVIF & metadata**: Pure-Rust `avif-decode 3.0.0` (`rav1d`) verified
+  with real AVIF open/inspect/preview in the built release `.app` (`1200 × 800`,
+  5 KB) plus round-trip AVIF batch conversion tests; lossless EXIF/IPTC/XMP/comment
+  stripping (`img-parts 0.4.2`) verified on JPEG/PNG/WebP without re-encoding
+  pixels; cooperative mid-file image-batch cancellation verified leaving zero
+  output or temp files.
+- **Archives & RAR**: ZIP/TAR/TGZ/GZ/7Z (`sevenz-rust2`) list/extract/create, plus
+  clean-room BSD-2-Clause RAR/RAR5 read-only list and staging-verified extraction
+  via bundled `bsdtar` (`libarchive 3.8.11`) with path-traversal and symlink guards.
+- **Text encoding**: `encoding_rs` + `chardetng` verified on UTF-16LE BOM and
+  Windows-1252 text while preserving binary NUL rejection.
+- **Batch workspace & Media**: Top-level `BatchWorkspace` (Images + Media tabs)
+  verified with AVIF + PNG queueing, folder scanning, and minimal GPL FFmpeg
+  (WebM VP9+Opus, MP3, GIF palette, WMV H.264/AAC proxy, speed factors
+  `0.25×`–`4×`, mixed batch errors, collision-safe `-2`, and cancel cleanup).
+- **Safety & provenance**: Explicit local-only CSP, narrowed `$APPCACHE/**` asset
+  protocol scope with per-file `allow_file`, atomic temp-file + rename writes,
+  `destination == source` refusal, and release-mode removal of `PATH`/Homebrew
+  sidecar fallbacks.
 
 ## Known limits (single source of truth)
 
@@ -80,32 +85,30 @@ generated; no personal documents are included.
   credentials are available on this host. Signing entitlements and scripts are in
   place (`apps/desktop/src-tauri/Entitlements.plist`, `scripts/sign-macos-release.sh`);
   see `SIGNING.md`.
-- **Windows is configured, not interactively verified.** CI (`.github/workflows/windows.yml`),
-  NSIS packaging, single-instance forwarding, `CREATE_NO_WINDOW`, and sidecar
-  checks are in the repo, but no Windows 10/11 host/VM or GitHub remote run has
-  verified installation, DPI, codecs, or Windows Authenticode signing yet. See
-  `WINDOWS.md`.
+- **Windows is configured, not interactively verified.** CI (`engines.yml` +
+  `windows.yml`), NSIS packaging, `audit-windows-release.py`, single-instance
+  forwarding, `CREATE_NO_WINDOW`, and macOS-only HEIC scoping are in the repo,
+  but no Windows 10/11 host/VM or GitHub remote run has verified installation,
+  DPI, codecs, or Windows Authenticode signing yet. See `WINDOWS.md`.
 - **DOC and PPT** require a headless LibreOffice engine; opening them displays an
   honest read-only message. Office layout editing and Office → PDF conversion are
   not implemented (DOCX/PPTX/ODT/ODP/RTF/EPUB open as read-only text preview).
-- **RAR** requires a licensed `unrar` engine; opening RAR files displays an honest
-  read-only boundary.
-- **HEIC** editing is macOS-only (ImageIO/`sips`); Windows needs a bundled HEIC
-  codec or stays read-only/unsupported.
-- **AVIF output** is supported with an explicit quality; opening AVIF input still
-  needs the optional AVIF decoder and reports an honest per-file error until then.
-- **PDF forms, annotations, digital signatures, and OCR** are not implemented.
-  Cryptographic PDF signing requires a certificate flow and PDF signing engine
-  (drawn images are not faked as signatures); forms/annotations remain planned for
-  PDFium and OCR for Tesseract.
+- **RAR** is read-only listing and extraction via bundled `libarchive` (`bsdtar`);
+  RAR creation is not supported, and password-protected RAR archives return an
+  honest error.
+- **HEIC** editing is macOS-only (ImageIO/`sips`); Windows returns an honest
+  unsupported boundary pending patent review.
+- **PDF forms, annotations, digital signatures, and OCR** are not implemented
+  (deferred to post-1.0: PDFium, `qpdf`, Tesseract). Cryptographic PDF signing
+  requires a user certificate flow and PDF signing engine; drawn images are not
+  faked as signatures.
 - **PDF compression** re-saves streams with `lopdf` and does not downsample
   embedded images; the Compress panel states this explicitly and reports real
-  before/after byte sizes.
-- **Password-protected PDFs** remain read-only with an honest error.
+  before/after byte sizes. Password-protected PDFs remain read-only.
 - **Media working copies** are re-encoded H.264/AAC intermediates; repeated edits
   can compound generation loss and long files use cache space until reset or
   window/app close. Batch crop is intentionally omitted (framing is per file).
-  Image-batch cancellation stops between files; an image already being encoded
-  may finish before the job reports canceled.
 - **Auto-updater** is not implemented (deferred pending signed macOS and Windows
-  releases and founder approval; see `SIGNING.md`).
+  releases; see `SIGNING.md`).
+- **Codec patents:** GPL-3.0 covers copyright, not third-party media codec
+  patents (H.264, HEVC, AAC); see `THIRD_PARTY_NOTICES.md`.

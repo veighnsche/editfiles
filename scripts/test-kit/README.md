@@ -33,6 +33,7 @@ fonts/       Source Sans 3 and Source Serif 4 (WOFF2)
 - The Batch workspace is a separate job surface reached from Home, the command
   palette or a multi-file/folder drop. It handles image resize/convert and media
   Compress/Resize/Rotate/Speed/Convert with per-file progress, cancel and results.
-- DOC, PPT, and RAR are omitted because their engines are not bundled; opening
-  those formats in EditFiles displays an honest read-only message.
+- DOC and PPT are omitted because LibreOffice is not bundled; opening
+  those formats in EditFiles displays an honest read-only message. RAR/RAR5
+  files can be listed and safely extracted (read-only) via bundled `libarchive`.
 - See `RELEASE.md` in the repository for the current known limits.

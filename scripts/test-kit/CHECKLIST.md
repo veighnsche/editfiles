@@ -51,10 +51,11 @@ Notes:
 - [ ] Crop, rotate, flip
 - [ ] Convert to PNG/JPG/WebP/AVIF
 - [ ] Compress with quality and see real bytes
-- [ ] From Home → Batch images, add multiple images without opening one first
+- [ ] Strip metadata (JPEG/PNG/WebP) writes a clean copy and reports removed blocks + real bytes
+- [ ] From Home → Batch images, add multiple images (including AVIF) without opening one first
 - [ ] Batch resize to a folder; verify actual dimensions, bytes and collision-safe names
 - [ ] Batch convert/compress with “Keep original” and an explicit format
-- [ ] Cancel a long image batch; no partial output remains
+- [ ] Cancel a long image batch; cooperative cancel writes no output or `.part`/temp file for the canceled item
 - [ ] Save a copy; original unchanged
 
 Notes:
@@ -152,7 +153,7 @@ Notes:
 - [ ] Compress a single file to GZ
 - [ ] Original archives unchanged
 
-Expected gaps: RAR is not in the kit; RAR needs the unrar engine.
+Expected gaps: RAR creation is unsupported; RAR/RAR5 listing and safe read-only extraction are supported via bundled `libarchive` (`bsdtar`).
 
 Notes:
 
@@ -187,14 +188,14 @@ Notes:
 ## Known limits to expect
 
 - Windows is configured in CI but not yet verified on a Windows host or completed CI run.
-- DOC/PPT need LibreOffice; RAR needs a licensed unrar engine.
+- DOC/PPT need LibreOffice; RAR is read-only extraction via bundled `libarchive` (`bsdtar`, no RAR creation).
 - HEIC editing is macOS-only (ImageIO) until a Windows codec is bundled.
 - PDF forms, annotations, cryptographic signatures and OCR are not implemented.
 - PDF compression re-saves streams via lopdf and does not downsample embedded images.
 - Office layout editing and Office → PDF are not implemented.
 - Media working copies are cached H.264/AAC intermediates; repeated edits can compound
   generation loss and long files use cache space until the window is closed.
-- The build is unsigned; Gatekeeper will warn.
+- macOS minimum is 14.4 (Apple Silicon). The build is unsigned; Gatekeeper will warn.
 
 ## Results log
 

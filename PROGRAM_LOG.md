@@ -433,3 +433,50 @@ Still externally blocked / deferred product decisions:
   for DOC/PPT/Office layout, licensed `unrar` for RAR, PDFium for PDF forms/
   annotations, Tesseract for OCR, cryptographic PDF signing, Windows HEIC codec,
   and signed auto-updater. See `RELEASE.md` for the single source of truth.
+
+
+## 1.0 Dependency, license & provenance migration
+
+Implemented:
+- **GPL-3.0-or-later licensing & CI gates:** Added official root `LICENSE` (GNU
+  GPLv3), updated `Cargo.toml` and `package.json` to `GPL-3.0-or-later`, added
+  `apps/desktop/src-tauri/deny.toml` (`cargo-deny`) and
+  `scripts/verify-pnpm-licenses.py`, removed `ffmpeg-static` (and 19 transitive
+  npm packages), and migrated 7Z handling from abandoned `sevenz-rust 0.6.1`
+  (`RUSTSEC-2026-0246`) to `sevenz-rust2 0.26.0` (`Apache-2.0`).
+- **Minimal GPL-3.0 FFmpeg & `libarchive` (`bsdtar`) sidecars:** Built minimal
+  arm64 `ffmpeg 7.1.6` from pinned sources (`scripts/build-ffmpeg.sh`, 11 MiB vs
+  43 MiB — `--enable-gpl --enable-version3 --disable-nonfree --disable-network`,
+  no `ffplay`/`ffprobe`) and minimal arm64 `bsdtar 3.8.11`
+  (`scripts/build-libarchive.sh`, 765 KB, `BSD-2-Clause`), downloaded official
+  SHA-256-verified `typst 0.15.1 (9dfd3a08)`, locked hashes in
+  `apps/desktop/scripts/engines.lock.json`, added `.github/workflows/engines.yml`,
+  rewrote `fetch-engines.mjs` to enforce SHA-256 with no `PATH` fallback, gated
+  runtime `PATH` fallbacks behind `#[cfg(debug_assertions)]`, and hardened
+  `audit-macos-release.py` + `audit-windows-release.py`.
+- **macOS 14.4+, pure-Rust AVIF decode, cooperative image-batch cancel & HEIC scoping:**
+  Set `bundle.macOS.minimumSystemVersion = "14.4"` (aligning with `pdfjs-dist@6.5.438`
+  and Safari 17.4 `Promise.withResolvers`), moved `heic`/`heif` associations to
+  `tauri.macos.conf.json`, added pure-Rust `avif-decode 3.0.0` (`rav1d` BSD-2 +
+  `avif-parse` MPL-2.0) for zero-dylib static AVIF decode/inspect/batch, and
+  added cooperative mid-file cancellation to `batch_images` so canceled items
+  write zero output or temp files.
+- **Native Print:** Added `print_window` Tauri command (`WebviewWindow::print()`,
+  calling `WKWebView.printOperationWithPrintInfo:` / `NSPrintOperation` on macOS)
+  and File → Print (`⌘P`) menu wiring.
+- **Lightweight 1.0 additions:** Added `encoding_rs` + `chardetng` legacy text
+  encoding detection in `files.rs`, lossless JPEG/PNG/WebP EXIF/IPTC/XMP/comment
+  stripping (`img-parts 0.4.2`) + Canvas rail action, and clean-room RAR/RAR5
+  read-only listing & staging-verified extraction via bundled `bsdtar` with
+  path-traversal and symlink guards.
+
+Verified:
+- `EditFiles.app` shrank from **103.11 MiB → 72.97 MiB** (DMG **41.27 MB**, ZIP
+  **37.66 MB**); `audit-macos-release.py` and `smoke-macos-release.py` (`.app` +
+  mounted read-only DMG) pass; `Info.plist` confirms `LSMinimumSystemVersion = 14.4`
+  and macOS-only `heic`/`heif`.
+- 64 Rust tests (0 warnings), 6 frontend unit tests, `pnpm check` (0 errors/warnings),
+  and `verify-pnpm-licenses.py` (63/63 packages pass).
+- Live verification screenshots: `sample.avif` in release `.app` (`1200 × 800`, 5 KB),
+  native macOS `NSPrintOperation` print sheet on `sample-3-page.pdf`, and
+  `BatchWorkspace` with AVIF + PNG.
