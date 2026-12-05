@@ -70,8 +70,20 @@ fn cache_root(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(directory)
 }
 
+fn typst_command(typst: &Path) -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new(typst);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 fn engine_version(typst: &Path) -> String {
-    Command::new(typst)
+    typst_command(typst)
         .arg("--version")
         .output()
         .ok()
@@ -148,7 +160,7 @@ pub fn generate_preview(
         fs::write(work.join("main.typ"), TEMPLATE)
             .map_err(|_| "The document template could not be written.".to_string())?;
 
-        let result = Command::new(&typst)
+        let result = typst_command(&typst)
             .arg("compile")
             .arg("--ignore-system-fonts")
             .arg("--root")
@@ -197,28 +209,30 @@ fn write_qr(text: &str, format: &str, path: &Path, size: u32) -> Result<u64, Str
     let code = qrcode::QrCode::new(text.as_bytes())
         .map_err(|_| "This text is too long for a QR code.".to_string())?;
 
+    let temp = crate::files::temp_sibling_with_ext(path, format)?;
     if format == "svg" {
         let svg = code
             .render::<qrcode::render::svg::Color>()
             .min_dimensions(pixels, pixels)
             .quiet_zone(true)
             .build();
-        fs::write(path, svg)
-            .map_err(|_| "The QR image could not be written.".to_string())?;
+        if let Err(_) = fs::write(&temp, svg) {
+            let _ = fs::remove_file(&temp);
+            return Err("The QR image could not be written.".into());
+        }
     } else {
         let image = code
             .render::<image::Luma<u8>>()
             .min_dimensions(pixels, pixels)
             .quiet_zone(true)
             .build();
-        image
-            .save(path)
-            .map_err(|_| "The QR image could not be written.".to_string())?;
+        if let Err(_) = image.save(&temp) {
+            let _ = fs::remove_file(&temp);
+            return Err("The QR image could not be written.".into());
+        }
     }
 
-    fs::metadata(path)
-        .map_err(|_| "The QR image size could not be read.".to_string())
-        .map(|metadata| metadata.len())
+    crate::files::finish_atomic(&temp, path)
 }
 
 #[tauri::command]

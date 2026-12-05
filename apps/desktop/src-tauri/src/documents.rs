@@ -259,12 +259,12 @@ fn write_pages(
     let catalog_id = target.add_object(catalog);
     target.trailer.set("Root", catalog_id);
     target.compress();
-    target
-        .save(destination)
-        .map_err(|_| "The PDF copy could not be written.".to_string())?;
-    fs::metadata(destination)
-        .map_err(|_| "The PDF copy size could not be read.".to_string())
-        .map(|metadata| metadata.len())
+    let temp = crate::files::temp_sibling(destination)?;
+    if let Err(_) = target.save(&temp) {
+        let _ = fs::remove_file(&temp);
+        return Err("The PDF copy could not be written.".into());
+    }
+    crate::files::finish_atomic(&temp, destination)
 }
 
 pub fn extract_pdf_pages(
@@ -324,12 +324,12 @@ pub fn merge_pdfs(sources: &[String], destination: &Path) -> Result<(usize, u64)
     let catalog_id = target.add_object(catalog);
     target.trailer.set("Root", catalog_id);
     target.compress();
-    target
-        .save(destination)
-        .map_err(|_| "The combined PDF could not be written.".to_string())?;
-    let bytes = fs::metadata(destination)
-        .map_err(|_| "The combined PDF size could not be read.".to_string())?
-        .len();
+    let temp = crate::files::temp_sibling(destination)?;
+    if let Err(_) = target.save(&temp) {
+        let _ = fs::remove_file(&temp);
+        return Err("The combined PDF could not be written.".into());
+    }
+    let bytes = crate::files::finish_atomic(&temp, destination)?;
     Ok((page_refs.len(), bytes))
 }
 
@@ -371,12 +371,12 @@ pub fn rotate_pdf_pages(
     }
 
     document.compress();
-    document
-        .save(destination)
-        .map_err(|_| "The rotated PDF could not be written.".to_string())?;
-    fs::metadata(destination)
-        .map_err(|_| "The rotated PDF size could not be read.".to_string())
-        .map(|metadata| metadata.len())
+    let temp = crate::files::temp_sibling(destination)?;
+    if let Err(_) = document.save(&temp) {
+        let _ = fs::remove_file(&temp);
+        return Err("The rotated PDF could not be written.".into());
+    }
+    crate::files::finish_atomic(&temp, destination)
 }
 
 pub fn split_pdf(source: &Path, destination: &Path) -> Result<(usize, u64), String> {

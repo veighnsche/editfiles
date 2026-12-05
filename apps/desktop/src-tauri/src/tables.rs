@@ -1,4 +1,4 @@
-use crate::files::canonical_file;
+use crate::files::{canonical_file, finish_atomic, temp_sibling};
 use calamine::{Reader, open_workbook_auto};
 use serde::Serialize;
 use std::fs::{self, File};
@@ -113,30 +113,31 @@ pub fn read_table(path: &Path) -> Result<TableData, String> {
 }
 
 pub fn write_table_csv(destination: &Path, rows: &[Vec<String>]) -> Result<u64, String> {
-    if let Some(parent) = destination.parent() {
-        if !parent.as_os_str().is_empty() && !parent.is_dir() {
-            return Err("The output folder does not exist.".into());
+    let temp = temp_sibling(destination)?;
+    let write_result = (|| -> Result<(), String> {
+        let file =
+            File::create(&temp).map_err(|_| "The CSV could not be written.".to_string())?;
+        let mut writer = csv::WriterBuilder::new()
+            .has_headers(false)
+            .from_writer(BufWriter::new(file));
+
+        for row in rows {
+            writer
+                .write_record(row)
+                .map_err(|_| "The CSV row could not be written.".to_string())?;
         }
-    }
-
-    let file =
-        File::create(destination).map_err(|_| "The CSV could not be written.".to_string())?;
-    let mut writer = csv::WriterBuilder::new()
-        .has_headers(false)
-        .from_writer(BufWriter::new(file));
-
-    for row in rows {
         writer
-            .write_record(row)
-            .map_err(|_| "The CSV row could not be written.".to_string())?;
-    }
-    writer
-        .flush()
-        .map_err(|_| "The CSV could not be finalized.".to_string())?;
+            .flush()
+            .map_err(|_| "The CSV could not be finalized.".to_string())?;
+        Ok(())
+    })();
 
-    fs::metadata(destination)
-        .map_err(|_| "The CSV size could not be read.".to_string())
-        .map(|metadata| metadata.len())
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+
+    finish_atomic(&temp, destination)
 }
 
 #[cfg(test)]
@@ -179,6 +180,21 @@ mod tests {
         assert_eq!(table.sheets[0].name, "People");
         assert_eq!(table.sheets[0].rows[0][0], "Name");
         assert_eq!(table.sheets[1].name, "Totals");
+    }
+
+    #[test]
+    fn reads_xls_sheets() {
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/sample.xls");
+        let table = read_table(&fixture).expect("xls");
+        assert_eq!(table.format, "XLS");
+        assert_eq!(table.sheets.len(), 1);
+        assert_eq!(table.sheets[0].name, "People");
+        assert_eq!(table.sheets[0].rows[0], vec!["Name", "Role", "Projects"]);
+        assert_eq!(table.sheets[0].rows[1][0], "Avery Morgan");
+        assert_eq!(table.sheets[0].rows[1][2], "12");
+        assert_eq!(table.sheets[0].rows[2][0], "Sam Reed");
+        assert_eq!(table.sheets[0].rows[2][2], "9");
     }
 
     #[test]

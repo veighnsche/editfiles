@@ -2,11 +2,19 @@ use crate::files::canonical_file;
 use crate::media::{engine_command, media_info, MediaInfo};
 use crate::media_jobs::{run_progress_job, validate_job};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
+
+static ACTIVE_SESSIONS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn active_sessions() -> &'static Mutex<HashSet<String>> {
+    ACTIVE_SESSIONS.get_or_init(|| Mutex::new(HashSet::new()))
+}
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -497,6 +505,9 @@ fn apply_edit_blocking(
     let directory = session_directory(app, session)?;
     fs::create_dir_all(&directory)
         .map_err(|_| "The media working-copy cache could not be created.".to_string())?;
+    if let Ok(mut sessions) = active_sessions().lock() {
+        sessions.insert(session.to_string());
+    }
 
     let (target, temp) = output_paths(&directory, &info, edit.label(), stamp());
     let (command, duration, audio_copied) =
@@ -550,6 +561,9 @@ pub async fn media_apply_edit(
 pub async fn clear_media_session(app: AppHandle, session: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         let directory = session_directory(&app, &session)?;
+        if let Ok(mut sessions) = active_sessions().lock() {
+            sessions.remove(&session);
+        }
         if directory.is_dir() {
             fs::remove_dir_all(&directory)
                 .map_err(|_| "The media working copies could not be cleared.".to_string())?;
@@ -558,6 +572,20 @@ pub async fn clear_media_session(app: AppHandle, session: String) -> Result<(), 
     })
     .await
     .map_err(|_| "The media session cleanup stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn clear_active_sessions(app: &AppHandle) {
+    let sessions: Vec<String> = active_sessions()
+        .lock()
+        .map(|mut set| set.drain().collect())
+        .unwrap_or_default();
+    for session in sessions {
+        if let Ok(directory) = session_directory(app, &session) {
+            if directory.is_dir() {
+                let _ = fs::remove_dir_all(&directory);
+            }
+        }
+    }
 }
 
 pub(crate) fn prune_working_cache(app: &AppHandle) {

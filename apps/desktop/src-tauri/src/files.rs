@@ -2,6 +2,10 @@ use crate::documents::inspect_pdf;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+static ATOMIC_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FileInfo {
@@ -161,14 +165,86 @@ pub fn read_text_file(path: &Path) -> Result<String, String> {
     Ok(String::from_utf8_lossy(&bytes).to_string())
 }
 
-pub fn copy_file(source: &Path, destination: &Path) -> Result<u64, String> {
-    let source = canonical_file(source)?;
+pub fn refuse_same_path(source: &Path, destination: &Path) -> Result<(), String> {
+    let source_canonical = canonical_file(source)?;
     if let Ok(destination_canonical) = fs::canonicalize(destination) {
-        if destination_canonical == source {
+        if destination_canonical == source_canonical {
             return Err("Choose a new file. The original is never overwritten.".into());
         }
+    } else if let (Some(src_name), Some(dst_name), Some(src_parent), Some(dst_parent)) = (
+        source_canonical.file_name(),
+        destination.file_name(),
+        source_canonical.parent(),
+        destination.parent(),
+    ) {
+        if src_name == dst_name {
+            if let Ok(dst_parent_canonical) = fs::canonicalize(dst_parent) {
+                if dst_parent_canonical == src_parent {
+                    return Err("Choose a new file. The original is never overwritten.".into());
+                }
+            }
+        }
     }
-    fs::copy(&source, destination).map_err(|_| "The copy could not be written.".to_string())
+    Ok(())
+}
+
+pub fn temp_sibling(destination: &Path) -> Result<PathBuf, String> {
+    let ext = destination
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("tmp");
+    temp_sibling_with_ext(destination, ext)
+}
+
+pub fn temp_sibling_with_ext(destination: &Path, extension: &str) -> Result<PathBuf, String> {
+    let parent = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err("The output folder does not exist.".into());
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    let seq = ATOMIC_TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let clean_ext = extension.trim_start_matches('.');
+    let suffix = if clean_ext.is_empty() { "tmp" } else { clean_ext };
+    Ok(parent.join(format!(
+        ".editfiles-tmp-{}-{stamp}-{seq}.{suffix}",
+        std::process::id()
+    )))
+}
+
+pub fn finish_atomic(temp: &Path, destination: &Path) -> Result<u64, String> {
+    if let Err(_) = fs::rename(temp, destination) {
+        let _ = fs::remove_file(temp);
+        return Err("The output file could not be finalized.".into());
+    }
+    fs::metadata(destination)
+        .map_err(|_| "The output size could not be read.".to_string())
+        .map(|metadata| metadata.len())
+}
+
+pub fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<u64, String> {
+    let temp = temp_sibling(destination)?;
+    if let Err(_) = fs::write(&temp, bytes) {
+        let _ = fs::remove_file(&temp);
+        return Err("The output file could not be written.".into());
+    }
+    finish_atomic(&temp, destination)
+}
+
+pub fn copy_file(source: &Path, destination: &Path) -> Result<u64, String> {
+    let source = canonical_file(source)?;
+    refuse_same_path(&source, destination)?;
+    let temp = temp_sibling(destination)?;
+    if let Err(_) = fs::copy(&source, &temp) {
+        let _ = fs::remove_file(&temp);
+        return Err("The copy could not be written.".into());
+    }
+    finish_atomic(&temp, destination)
 }
 
 #[cfg(test)]
@@ -190,5 +266,17 @@ mod tests {
     #[test]
     fn rejects_missing_files() {
         assert!(inspect_file(Path::new("/definitely/missing/file.png")).is_err());
+    }
+
+    #[test]
+    fn atomic_write_and_refuse_same_path() {
+        let dir = std::env::temp_dir().join(format!("editfiles-files-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let target = dir.join("atomic.txt");
+        let bytes = write_atomic(&target, b"local-first").expect("atomic write");
+        assert_eq!(bytes, 11);
+        assert_eq!(fs::read_to_string(&target).expect("read"), "local-first");
+        assert!(refuse_same_path(&target, &target).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 }

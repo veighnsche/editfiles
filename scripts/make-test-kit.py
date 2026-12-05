@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import json
 import shutil
+import struct
 import subprocess
 import sys
 import tarfile
@@ -137,6 +138,105 @@ def epub(path: Path) -> None:
         archive.writestr("OEBPS/content.opf", opf.encode())
 
 
+def xls(path: Path) -> None:
+    """Writes a minimal valid BIFF8 OLE2 .xls workbook readable by calamine."""
+    def biff_record(opcode: int, payload: bytes) -> bytes:
+        return struct.pack("<HH", opcode, len(payload)) + payload
+
+    def short_str(text: str) -> bytes:
+        encoded = text.encode("latin1")
+        return struct.pack("<BB", len(encoded), 0) + encoded
+
+    def sst_str(text: str) -> bytes:
+        encoded = text.encode("utf-16le")
+        return struct.pack("<HB", len(text), 1) + encoded
+
+    rows = [
+        ["Name", "Role", "Projects"],
+        ["Avery Morgan", "Designer", 12],
+        ["Sam Reed", "Engineer", 9],
+    ]
+    strings: list[str] = []
+    string_index: dict[str, int] = {}
+    for row in rows:
+        for val in row:
+            if isinstance(val, str) and val not in string_index:
+                string_index[val] = len(strings)
+                strings.append(val)
+
+    sst_payload = bytearray(struct.pack("<II", len(strings), len(strings)))
+    for text in strings:
+        sst_payload += sst_str(text)
+    sst_record = biff_record(0x00FC, bytes(sst_payload))
+
+    ws = bytearray()
+    ws += biff_record(0x0809, struct.pack("<HHHHII", 0x0600, 0x0010, 0x0DBB, 0x07CC, 0, 0x0006))
+    ws += biff_record(0x0200, struct.pack("<IIHHH", 0, len(rows), 0, 3, 0))
+    for r_idx, row in enumerate(rows):
+        for c_idx, val in enumerate(row):
+            if isinstance(val, (int, float)):
+                ws += biff_record(0x0203, struct.pack("<HHHd", r_idx, c_idx, 0, float(val)))
+            else:
+                ws += biff_record(0x00FD, struct.pack("<HHHI", r_idx, c_idx, 0, string_index[str(val)]))
+    ws += biff_record(0x000A, b"")
+
+    bof = biff_record(0x0809, struct.pack("<HHHHII", 0x0600, 0x0005, 0x0DBB, 0x07CC, 0, 0x0006))
+    codepage = biff_record(0x0042, struct.pack("<H", 1200))
+    name_bytes = short_str("People")
+    placeholder = biff_record(0x0085, struct.pack("<IBB", 0, 0, 0) + name_bytes)
+    eof = biff_record(0x000A, b"")
+    ws_offset = len(bof) + len(codepage) + len(placeholder) + len(sst_record) + len(eof)
+    boundsheet = biff_record(0x0085, struct.pack("<IBB", ws_offset, 0, 0) + name_bytes)
+    wb_data = bof + codepage + boundsheet + sst_record + eof + bytes(ws)
+
+    stream_len = len(wb_data)
+    padded_len = max(4096, ((stream_len + 511) // 512) * 512)
+    stream_padded = wb_data + b"\x00" * (padded_len - stream_len)
+    num_data_sectors = padded_len // 512
+
+    fat = [0xFFFFFFFF] * 128
+    fat[0] = 0xFFFFFFFD
+    fat[1] = 0xFFFFFFFE
+    for i in range(num_data_sectors):
+        sec = 2 + i
+        fat[sec] = (sec + 1) if (i + 1 < num_data_sectors) else 0xFFFFFFFE
+    fat_sector = struct.pack("<128I", *fat)
+
+    def dir_entry(name: str, obj_type: int, start_sec: int, size: int, child_id: int = 0xFFFFFFFF) -> bytes:
+        utf16 = (name + "\x00").encode("utf-16le") if name else b""
+        entry = struct.pack(
+            "<64sHBBIII16sIQQII",
+            utf16.ljust(64, b"\x00"),
+            len(utf16),
+            obj_type,
+            1,
+            0xFFFFFFFF,
+            0xFFFFFFFF,
+            child_id,
+            b"\x00" * 16,
+            0,
+            0,
+            0,
+            start_sec,
+            size,
+        )
+        return entry.ljust(128, b"\x00")
+
+    dir_sector = (
+        dir_entry("Root Entry", 5, 0xFFFFFFFE, 0, child_id=1)
+        + dir_entry("Workbook", 2, 2, padded_len)
+        + dir_entry("", 0, 0, 0)
+        + dir_entry("", 0, 0, 0)
+    )
+    header = bytearray(512)
+    header[0:8] = b"\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"
+    struct.pack_into("<HHHHHH", header, 24, 0x003E, 0x0003, 0xFFFE, 0x0009, 0x0006, 0)
+    struct.pack_into("<IIIIIIIII", header, 44, 1, 1, 0, 0x1000, 0xFFFFFFFE, 0, 0xFFFFFFFE, 0, 0)
+    for i in range(1, 109):
+        struct.pack_into("<I", header, 76 + i * 4, 0xFFFFFFFF)
+    path.write_bytes(bytes(header) + fat_sector + dir_sector + stream_padded)
+
+
 def main() -> None:
     if not FFMPEG or not MAGICK:
         raise SystemExit("ffmpeg and magick are required")
@@ -160,6 +260,7 @@ def main() -> None:
     shutil.copy2(FIXTURES / "sample.csv", KIT / "tables" / "people.csv")
     (KIT / "tables" / "people.tsv").write_text((FIXTURES / "sample.csv").read_text().replace(",", "\t"))
     shutil.copy2(FIXTURES / "sample.xlsx", KIT / "tables" / "projects.xlsx")
+    xls(KIT / "tables" / "projects.xls")
     odf(KIT / "tables" / "projects.ods", "ods")
     rows = ["Name,Role,Projects,Rate,City,Started,Active,Notes"]
     for index in range(200):

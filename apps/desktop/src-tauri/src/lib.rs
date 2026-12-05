@@ -176,9 +176,10 @@ fn open_sample(app: &tauri::AppHandle, doc: &str) -> Result<(), String> {
 }
 
 fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<(), String> {
-    use tauri::Emitter;
+    use tauri::{Emitter, Manager};
 
     let info: FileInfo = files::inspect_file(path)?;
+    let _ = app.asset_protocol_scope().allow_file(Path::new(&info.path));
     let label = label_for_path(&info.path);
     if focus_existing(app, &label) {
         return Ok(());
@@ -232,27 +233,20 @@ fn open_document(
 fn copy_pdf(source: String, destination: String) -> Result<u64, String> {
     let source_path = documents::canonical_pdf(Path::new(&source))?;
     let destination_path = Path::new(&destination);
-
-    if let Ok(destination_canonical) = std::fs::canonicalize(destination_path) {
-        if destination_canonical == source_path {
-            return Err("Choose a new file. The original is never overwritten.".into());
-        }
+    files::refuse_same_path(&source_path, destination_path)?;
+    let temp = files::temp_sibling(destination_path)?;
+    if let Err(_) = std::fs::copy(&source_path, &temp) {
+        let _ = std::fs::remove_file(&temp);
+        return Err("The PDF copy could not be written.".into());
     }
-
-    std::fs::copy(&source_path, destination_path)
-        .map_err(|_| "The PDF copy could not be written.".to_string())
+    files::finish_atomic(&temp, destination_path)
 }
 
 #[tauri::command]
 fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), String> {
     let source_path = documents::canonical_pdf(Path::new(&source))?;
     let destination_path = Path::new(&destination);
-
-    if let Ok(destination_canonical) = std::fs::canonicalize(destination_path) {
-        if destination_canonical == source_path {
-            return Err("Choose a new file. The original is never overwritten.".into());
-        }
-    }
+    files::refuse_same_path(&source_path, destination_path)?;
 
     let mut document = lopdf::Document::load(&source_path)
         .map_err(|_| "This PDF could not be read for compression.".to_string())?;
@@ -261,16 +255,16 @@ fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), Strin
     }
 
     document.compress();
-    document
-        .save(destination_path)
-        .map_err(|_| "The compressed copy could not be written.".to_string())?;
+    let temp = files::temp_sibling(destination_path)?;
+    if let Err(_) = document.save(&temp) {
+        let _ = std::fs::remove_file(&temp);
+        return Err("The compressed copy could not be written.".into());
+    }
 
     let before = std::fs::metadata(&source_path)
         .map_err(|_| "The source size could not be read.".to_string())?
         .len();
-    let after = std::fs::metadata(destination_path)
-        .map_err(|_| "The copy size could not be read.".to_string())?
-        .len();
+    let after = files::finish_atomic(&temp, destination_path)?;
 
     Ok((before, after))
 }
@@ -365,16 +359,7 @@ fn write_base64_file(destination: String, data: String) -> Result<u64, String> {
         .decode(data)
         .map_err(|_| "The export data was invalid.".to_string())?;
 
-    let path = Path::new(&destination);
-    if let Some(parent) = path.parent() {
-        if !parent.as_os_str().is_empty() && !parent.is_dir() {
-            return Err("The export folder does not exist.".into());
-        }
-    }
-
-    std::fs::write(path, &bytes)
-        .map_err(|_| "The export file could not be written.".to_string())?;
-    Ok(bytes.len() as u64)
+    files::write_atomic(Path::new(&destination), &bytes)
 }
 
 #[tauri::command]
@@ -643,7 +628,10 @@ pub fn run() {
             });
             app.manage(media_jobs::MediaJobs::default());
             let prune_handle = app.handle().clone();
-            std::thread::spawn(move || media_edit::prune_working_cache(&prune_handle));
+            std::thread::spawn(move || {
+                media_edit::prune_working_cache(&prune_handle);
+                images::prune_image_cache(&prune_handle);
+            });
 
             if std::env::args().any(|argument| argument == "--generator") {
                 let _ = open_generator(app.handle().clone());
@@ -1002,6 +990,7 @@ pub fn run() {
         match &event {
             tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
                 media_jobs::kill_all(app_handle);
+                media_edit::clear_active_sessions(app_handle);
             }
             _ => {}
         }

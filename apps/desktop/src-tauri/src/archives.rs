@@ -1,4 +1,4 @@
-use crate::files::canonical_file;
+use crate::files::{canonical_file, finish_atomic, refuse_same_path, temp_sibling};
 use flate2::read::GzDecoder;
 use serde::Serialize;
 use std::fs::{self, File};
@@ -397,28 +397,33 @@ fn add_7z_path(
 }
 
 pub fn create_7z(sources: &[String], destination: &Path) -> Result<u64, String> {
-    let mut writer = sevenz_rust::SevenZWriter::create(destination)
-        .map_err(|_| "The 7Z could not be created.".to_string())?;
-    let destination_canonical = fs::canonicalize(destination).ok();
-
     for source in sources {
-        let source_path = canonical_file(Path::new(source))?;
-        if destination_canonical.as_ref() == Some(&source_path) {
-            continue;
-        }
-        let name = source_path
-            .file_name()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("file"));
-        add_7z_path(&mut writer, &source_path, &name)?;
+        refuse_same_path(Path::new(source), destination)?;
     }
+    let temp = temp_sibling(destination)?;
+    let result = (|| -> Result<(), String> {
+        let mut writer = sevenz_rust::SevenZWriter::create(&temp)
+            .map_err(|_| "The 7Z could not be created.".to_string())?;
 
-    writer
-        .finish()
-        .map_err(|_| "The 7Z could not be finalized.".to_string())?;
-    fs::metadata(destination)
-        .map_err(|_| "The 7Z size could not be read.".to_string())
-        .map(|metadata| metadata.len())
+        for source in sources {
+            let source_path = canonical_file(Path::new(source))?;
+            let name = source_path
+                .file_name()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("file"));
+            add_7z_path(&mut writer, &source_path, &name)?;
+        }
+
+        writer
+            .finish()
+            .map_err(|_| "The 7Z could not be finalized.".to_string())?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    finish_atomic(&temp, destination)
 }
 
 pub fn create_tar(
@@ -426,41 +431,45 @@ pub fn create_tar(
     destination: &Path,
     gzip: bool,
 ) -> Result<u64, String> {
-    let file = File::create(destination)
-        .map_err(|_| "The TAR could not be created.".to_string())?;
-    if gzip {
-        let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
-        let mut builder = tar::Builder::new(encoder);
-        add_tar_sources(&mut builder, sources, destination)?;
-        let encoder = builder
-            .into_inner()
-            .map_err(|_| "The TAR could not be finalized.".to_string())?;
-        encoder
-            .finish()
-            .map_err(|_| "The TAR.GZ could not be finalized.".to_string())?;
-    } else {
-        let mut builder = tar::Builder::new(file);
-        add_tar_sources(&mut builder, sources, destination)?;
-        builder
-            .finish()
-            .map_err(|_| "The TAR could not be finalized.".to_string())?;
+    for source in sources {
+        refuse_same_path(Path::new(source), destination)?;
     }
-    fs::metadata(destination)
-        .map_err(|_| "The TAR size could not be read.".to_string())
-        .map(|metadata| metadata.len())
+    let temp = temp_sibling(destination)?;
+    let result = (|| -> Result<(), String> {
+        let file = File::create(&temp)
+            .map_err(|_| "The TAR could not be created.".to_string())?;
+        if gzip {
+            let encoder = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+            let mut builder = tar::Builder::new(encoder);
+            add_tar_sources(&mut builder, sources)?;
+            let encoder = builder
+                .into_inner()
+                .map_err(|_| "The TAR could not be finalized.".to_string())?;
+            encoder
+                .finish()
+                .map_err(|_| "The TAR.GZ could not be finalized.".to_string())?;
+        } else {
+            let mut builder = tar::Builder::new(file);
+            add_tar_sources(&mut builder, sources)?;
+            builder
+                .finish()
+                .map_err(|_| "The TAR could not be finalized.".to_string())?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    finish_atomic(&temp, destination)
 }
 
 fn add_tar_sources<W: Write>(
     builder: &mut tar::Builder<W>,
     sources: &[String],
-    destination: &Path,
 ) -> Result<(), String> {
-    let destination_canonical = fs::canonicalize(destination).ok();
     for source in sources {
         let source_path = canonical_file(Path::new(source))?;
-        if destination_canonical.as_ref() == Some(&source_path) {
-            continue;
-        }
         let name = source_path
             .file_name()
             .map(PathBuf::from)
@@ -480,54 +489,61 @@ fn add_tar_sources<W: Write>(
 
 pub fn compress_gz(source: &Path, destination: &Path) -> Result<u64, String> {
     let source_path = canonical_file(source)?;
-    if let Ok(destination_canonical) = fs::canonicalize(destination) {
-        if destination_canonical == source_path {
-            return Err("Choose a new file. The original is never overwritten.".into());
-        }
+    refuse_same_path(&source_path, destination)?;
+    let temp = temp_sibling(destination)?;
+    let result = (|| -> Result<(), String> {
+        let mut input = File::open(&source_path)
+            .map_err(|_| "The source file could not be read.".to_string())?;
+        let output = File::create(&temp)
+            .map_err(|_| "The GZ could not be created.".to_string())?;
+        let mut encoder = flate2::write::GzEncoder::new(output, flate2::Compression::default());
+        std::io::copy(&mut input, &mut encoder)
+            .map_err(|_| "The GZ could not be written.".to_string())?;
+        encoder
+            .finish()
+            .map_err(|_| "The GZ could not be finalized.".to_string())?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
     }
-    let mut input = File::open(&source_path)
-        .map_err(|_| "The source file could not be read.".to_string())?;
-    let output = File::create(destination)
-        .map_err(|_| "The GZ could not be created.".to_string())?;
-    let mut encoder = flate2::write::GzEncoder::new(output, flate2::Compression::default());
-    std::io::copy(&mut input, &mut encoder)
-        .map_err(|_| "The GZ could not be written.".to_string())?;
-    encoder
-        .finish()
-        .map_err(|_| "The GZ could not be finalized.".to_string())?;
-    fs::metadata(destination)
-        .map_err(|_| "The GZ size could not be read.".to_string())
-        .map(|metadata| metadata.len())
+    finish_atomic(&temp, destination)
 }
 
 pub fn create_zip(sources: &[String], destination: &Path) -> Result<u64, String> {
-    let file =
-        File::create(destination).map_err(|_| "The ZIP could not be created.".to_string())?;
-    let mut writer = zip::ZipWriter::new(file);
-    let options = zip::write::SimpleFileOptions::default()
-        .compression_method(zip::CompressionMethod::Deflated);
-    let destination_canonical = fs::canonicalize(destination).ok();
-
     for source in sources {
-        let source_path = canonical_file(Path::new(source))?;
-        if destination_canonical.as_ref() == Some(&source_path) {
-            continue;
-        }
-        let name = source_path
-            .file_name()
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("file"));
-        add_zip_path(&mut writer, &source_path, &name, options)?;
+        refuse_same_path(Path::new(source), destination)?;
     }
+    let temp = temp_sibling(destination)?;
+    let result = (|| -> Result<(), String> {
+        let file =
+            File::create(&temp).map_err(|_| "The ZIP could not be created.".to_string())?;
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated);
 
-    let file = writer
-        .finish()
-        .map_err(|_| "The ZIP could not be finalized.".to_string())?;
-    file.sync_all()
-        .map_err(|_| "The ZIP could not be flushed.".to_string())?;
-    fs::metadata(destination)
-        .map_err(|_| "The ZIP size could not be read.".to_string())
-        .map(|metadata| metadata.len())
+        for source in sources {
+            let source_path = canonical_file(Path::new(source))?;
+            let name = source_path
+                .file_name()
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("file"));
+            add_zip_path(&mut writer, &source_path, &name, options)?;
+        }
+
+        let file = writer
+            .finish()
+            .map_err(|_| "The ZIP could not be finalized.".to_string())?;
+        file.sync_all()
+            .map_err(|_| "The ZIP could not be flushed.".to_string())?;
+        Ok(())
+    })();
+    if let Err(error) = result {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
+    }
+    finish_atomic(&temp, destination)
 }
 
 #[cfg(test)]
@@ -625,5 +641,16 @@ mod tests {
         let data = list_archive(&destination).expect("list created");
         assert!(data.entries.iter().any(|entry| entry.name.ends_with("sample.md")));
         let _ = fs::remove_file(destination);
+    }
+
+    #[test]
+    fn refuses_to_overwrite_archive_source() {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../fixtures/sample.md");
+        let source_str = source.to_string_lossy().to_string();
+        assert!(create_zip(&[source_str.clone()], &source).is_err());
+        assert!(create_7z(&[source_str.clone()], &source).is_err());
+        assert!(create_tar(&[source_str], &source, false).is_err());
+        assert!(compress_gz(&source, &source).is_err());
     }
 }

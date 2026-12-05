@@ -1,4 +1,4 @@
-use crate::files::canonical_file;
+use crate::files::{canonical_file, finish_atomic, refuse_same_path, temp_sibling_with_ext};
 use image::{DynamicImage, GenericImageView, ImageFormat, imageops::FilterType};
 use serde::Serialize;
 use std::fs::{self, File};
@@ -198,16 +198,11 @@ fn save_image(
     format: ImageFormat,
     quality: u8,
 ) -> Result<(), String> {
-    if let Some(parent) = destination.parent() {
-        if !parent.as_os_str().is_empty() && !parent.is_dir() {
-            return Err("The output folder does not exist.".into());
-        }
-    }
-
-    match format {
-        ImageFormat::Jpeg => {
+    let temp = temp_sibling_with_ext(destination, format_extension(format))?;
+    let write_result = match format {
+        ImageFormat::Jpeg => (|| -> Result<(), String> {
             let file =
-                File::create(destination).map_err(|_| "The image could not be written.".to_string())?;
+                File::create(&temp).map_err(|_| "The image could not be written.".to_string())?;
             let mut writer = BufWriter::new(file);
             let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
                 &mut writer,
@@ -216,22 +211,54 @@ fn save_image(
             encoder
                 .encode_image(image)
                 .map_err(|_| "The JPEG could not be encoded.".to_string())?;
-        }
+            Ok(())
+        })(),
         ImageFormat::WebP => {
             let rgba = image.to_rgba8();
             let encoded = webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height());
             let memory = encoded.encode(quality.clamp(1, 100) as f32);
-            fs::write(destination, &*memory)
-                .map_err(|_| "The WebP could not be written.".to_string())?;
+            fs::write(&temp, &*memory)
+                .map_err(|_| "The WebP could not be written.".to_string())
         }
-        _ => {
-            image
-                .save_with_format(destination, format)
-                .map_err(|_| "The image could not be encoded.".to_string())?;
-        }
+        _ => image
+            .save_with_format(&temp, format)
+            .map_err(|_| "The image could not be encoded.".to_string()),
+    };
+
+    if let Err(error) = write_result {
+        let _ = fs::remove_file(&temp);
+        return Err(error);
     }
 
+    finish_atomic(&temp, destination)?;
     Ok(())
+}
+
+pub(crate) fn prune_image_cache(app: &AppHandle) {
+    let Ok(root) = app
+        .path()
+        .app_cache_dir()
+        .map(|directory| directory.join("image-work"))
+    else {
+        return;
+    };
+    let Ok(entries) = fs::read_dir(&root) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|time| now.duration_since(time).ok())
+            .map(|age| age.as_secs() > 24 * 60 * 60)
+            .unwrap_or(false);
+        if old {
+            let _ = fs::remove_file(&path);
+        }
+    }
 }
 
 fn finish(
@@ -254,12 +281,7 @@ fn finish(
         None => cache_path(app, format_extension(format))?,
     };
 
-    let source_canonical = canonical_file(source)?;
-    if let Ok(destination_canonical) = fs::canonicalize(&path) {
-        if destination_canonical == source_canonical {
-            return Err("Choose a new file. The original is never overwritten.".into());
-        }
-    }
+    refuse_same_path(source, &path)?;
 
     let dimensions = image.dimensions();
     save_image(&image, &path, format, quality.unwrap_or(84))?;
@@ -336,6 +358,9 @@ fn inspect_image_core(app: Option<&AppHandle>, path: &Path) -> Result<ImageInfo,
 
 #[tauri::command]
 pub fn inspect_image(app: AppHandle, path: String) -> Result<ImageInfo, String> {
+    if let Ok(canonical) = canonical_file(Path::new(&path)) {
+        let _ = app.asset_protocol_scope().allow_file(&canonical);
+    }
     inspect_image_core(Some(&app), Path::new(&path))
 }
 
@@ -611,6 +636,16 @@ mod tests {
         assert_eq!(info.width, 1200);
         assert_eq!(info.height, 800);
         assert_eq!(info.format, "PNG");
+    }
+
+    #[test]
+    fn saves_image_atomically() {
+        let image = image::open(fixture()).expect("open fixture");
+        let destination = temp_path("jpg");
+        save_image(&image, &destination, ImageFormat::Jpeg, 80).expect("save jpg");
+        assert!(destination.is_file());
+        assert!(fs::metadata(&destination).expect("meta").len() > 0);
+        let _ = fs::remove_file(destination);
     }
 
 }

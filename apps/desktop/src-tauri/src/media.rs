@@ -1,4 +1,4 @@
-use crate::files::canonical_file;
+use crate::files::{canonical_file, finish_atomic, refuse_same_path, temp_sibling_with_ext};
 use crate::media_jobs::{run_progress_job, validate_job};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -176,13 +176,7 @@ fn file_bytes(path: &Path) -> Result<u64, String> {
 }
 
 fn check_destination(source: &Path, destination: &Path) -> Result<(), String> {
-    let source = canonical_file(source)?;
-    if let Ok(destination_canonical) = std::fs::canonicalize(destination) {
-        if destination_canonical == source {
-            return Err("Choose a new file. The original is never overwritten.".into());
-        }
-    }
-    Ok(())
+    refuse_same_path(source, destination)
 }
 
 fn probe_text(app: &AppHandle, path: &Path) -> Result<String, String> {
@@ -439,6 +433,9 @@ pub(crate) fn media_info(app: &AppHandle, path: &Path) -> Result<MediaInfo, Stri
 
 #[tauri::command]
 pub fn inspect_media(app: AppHandle, path: String) -> Result<MediaInfo, String> {
+    if let Ok(canonical) = canonical_file(Path::new(&path)) {
+        let _ = app.asset_protocol_scope().allow_file(&canonical);
+    }
     media_info(&app, Path::new(&path))
 }
 
@@ -711,8 +708,10 @@ pub fn extract_audio(
     let source_path = canonical_file(Path::new(&source))?;
     let destination_path = PathBuf::from(&destination);
     check_destination(&source_path, &destination_path)?;
+    let ext = extension(&destination_path);
+    let temp = temp_sibling_with_ext(&destination_path, if ext.is_empty() { "m4a" } else { &ext })?;
 
-    run_engine(
+    if let Err(error) = run_engine(
         &app,
         "ffmpeg",
         vec![
@@ -720,13 +719,17 @@ pub fn extract_audio(
             "-i".into(),
             source_path.to_string_lossy().to_string(),
             "-vn".into(),
-            destination_path.to_string_lossy().to_string(),
+            temp.to_string_lossy().to_string(),
         ],
-    )?;
+    ) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
 
+    let bytes = finish_atomic(&temp, &destination_path)?;
     Ok(MediaResult {
         path: destination,
-        bytes: file_bytes(&destination_path)?,
+        bytes,
     })
 }
 
@@ -740,8 +743,10 @@ pub fn extract_frame(
     let source_path = canonical_file(Path::new(&source))?;
     let destination_path = PathBuf::from(&destination);
     check_destination(&source_path, &destination_path)?;
+    let ext = extension(&destination_path);
+    let temp = temp_sibling_with_ext(&destination_path, if ext.is_empty() { "png" } else { &ext })?;
 
-    run_engine(
+    if let Err(error) = run_engine(
         &app,
         "ffmpeg",
         vec![
@@ -752,13 +757,17 @@ pub fn extract_frame(
             source_path.to_string_lossy().to_string(),
             "-frames:v".into(),
             "1".into(),
-            destination_path.to_string_lossy().to_string(),
+            temp.to_string_lossy().to_string(),
         ],
-    )?;
+    ) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
 
+    let bytes = finish_atomic(&temp, &destination_path)?;
     Ok(MediaResult {
         path: destination,
-        bytes: file_bytes(&destination_path)?,
+        bytes,
     })
 }
 
@@ -772,8 +781,9 @@ pub fn convert_media(
     let source_path = canonical_file(Path::new(&source))?;
     let destination_path = PathBuf::from(&destination);
     check_destination(&source_path, &destination_path)?;
+    let temp = temp_sibling_with_ext(&destination_path, &format)?;
     let source_text = source_path.to_string_lossy().to_string();
-    let destination_text = destination_path.to_string_lossy().to_string();
+    let destination_text = temp.to_string_lossy().to_string();
 
     let arguments: Vec<String> = match format.as_str() {
         "mp4" => vec![
@@ -843,10 +853,14 @@ pub fn convert_media(
         _ => return Err("Choose MP4, WebM, MP3, WAV or GIF.".into()),
     };
 
-    run_engine(&app, "ffmpeg", arguments)?;
+    if let Err(error) = run_engine(&app, "ffmpeg", arguments) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    let bytes = finish_atomic(&temp, &destination_path)?;
     Ok(MediaResult {
         path: destination,
-        bytes: file_bytes(&destination_path)?,
+        bytes,
     })
 }
 
