@@ -99,3 +99,14 @@ Verified:
 Still open:
 - Drag/drop needs a real Tauri smoke test in the release.
 - Search is deterministic substring matching, not the later embedding/reranker system.
+
+### Phase 3.5 — real compress-a-copy
+Done:
+- Real Compress panel for local PDFs. Native save dialog; lopdf re-saves with compressed streams.
+- Reports actual before/after bytes. If it does not shrink, it says so and the copy stays on disk.
+- Source overwrite refused; original untouched.
+- Rust test covers a real compressed copy.
+
+Still open:
+- No image downsampling yet; image-heavy PDFs may not shrink.
+- Sign is still sample-only.

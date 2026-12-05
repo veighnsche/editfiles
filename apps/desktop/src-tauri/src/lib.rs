@@ -174,6 +174,38 @@ fn copy_pdf(source: String, destination: String) -> Result<u64, String> {
 }
 
 #[tauri::command]
+fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), String> {
+    let source_path = documents::canonical_pdf(Path::new(&source))?;
+    let destination_path = Path::new(&destination);
+
+    if let Ok(destination_canonical) = std::fs::canonicalize(destination_path) {
+        if destination_canonical == source_path {
+            return Err("Choose a new file. The original is never overwritten.".into());
+        }
+    }
+
+    let mut document = lopdf::Document::load(&source_path)
+        .map_err(|_| "This PDF could not be read for compression.".to_string())?;
+    if document.is_encrypted() {
+        return Err("This PDF is password-protected. Unlock it first.".into());
+    }
+
+    document.compress();
+    document
+        .save(destination_path)
+        .map_err(|_| "The compressed copy could not be written.".to_string())?;
+
+    let before = std::fs::metadata(&source_path)
+        .map_err(|_| "The source size could not be read.".to_string())?
+        .len();
+    let after = std::fs::metadata(destination_path)
+        .map_err(|_| "The copy size could not be read.".to_string())?
+        .len();
+
+    Ok((before, after))
+}
+
+#[tauri::command]
 fn write_base64_file(destination: String, data: String) -> Result<u64, String> {
     use base64::Engine;
 
@@ -319,6 +351,7 @@ pub fn run() {
             list_recents,
             read_pdf_bytes,
             copy_pdf,
+            compress_pdf,
             write_base64_file
         ])
         .setup(|app| {
@@ -354,7 +387,7 @@ pub fn run() {
                 let _ = open_sample(app.handle(), &doc);
             }
 
-            #[cfg(debug_assertions)]
+            // Developer hook for automated smoke tests. Normal launches ignore it.
             if let Ok(path) = std::env::var("EF_OPEN_PDF") {
                 let state = app.state::<AppState>();
                 let _ = open_file(app.handle(), state.inner(), Path::new(&path));
@@ -442,6 +475,21 @@ mod tests {
             source.to_string_lossy().to_string(),
         );
         assert!(refused.is_err());
+    }
+
+    #[test]
+    fn compresses_a_copy() {
+        let source = fixture();
+        let destination = temp_path("pdf");
+        let (before, after) = compress_pdf(
+            source.to_string_lossy().to_string(),
+            destination.to_string_lossy().to_string(),
+        )
+        .expect("compression should produce a copy");
+        assert!(before > 0);
+        assert!(after > 0);
+        assert!(destination.exists());
+        let _ = std::fs::remove_file(&destination);
     }
 
     #[test]

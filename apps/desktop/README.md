@@ -44,11 +44,15 @@ pnpm tauri build --debug --bundles app
 
 ## Current scope
 
-- Start screen.
-- PDF workspace with page rail, history strip, compress, sign, export and undo/redo.
-- File panel: open, save, print, info, close.
+- Start screen with real SQLite recent files.
+- Native open dialog and drag/drop for PDFs; each PDF gets its own window.
+- Real PDF.js page rendering, thumbnails, page navigation and zoom.
+- Real export of PDF copies, PNG/JPG pages and text, with real output sizes.
+- Real compress-a-copy with honest before/after sizes.
+- Sample PDF workspace with simulated sign/compress/export for design review.
+- Command palette with context actions.
 - Theme toggle, light and dark.
-- Other workspaces (Canvas, Table, Text, Timeline, Archive, Generator) are placeholders in this build.
+- Signing real PDFs and the other workspaces (Canvas, Table, Text, Timeline, Archive, Generator) are placeholders.
 
 ## Notes
 

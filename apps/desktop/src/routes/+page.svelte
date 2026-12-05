@@ -306,7 +306,7 @@
       unlisteners.forEach((fn) => fn());
       systemTheme.removeEventListener("change", onSystemTheme);
       window.removeEventListener("storage", onStorage);
-      void pdfDoc?.cleanup();
+      void pdfDoc?.cleanup().catch(() => {});
     };
   });
 
@@ -716,12 +716,50 @@
   }
 
   function openCompress() {
-    if (isRealDoc) {
-      showToast("Real compression is the next phase. The original is untouched.");
-      return;
-    }
     pdfPanelOpen = true;
     exportPanelOpen = false;
+  }
+
+  async function compressReal() {
+    if (!doc?.path) return;
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const stem = doc.name.replace(/\.pdf$/i, "");
+      const destination = await save({
+        defaultPath: `${stem}-compressed.pdf`,
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (!destination) return;
+
+      const { invoke } = await import("@tauri-apps/api/core");
+      const [before, after] = await invoke<[number, number]>("compress_pdf", {
+        source: doc.path,
+        destination,
+      });
+
+      pdfPanelOpen = false;
+      if (after < before) {
+        ops = [
+          ...ops,
+          { type: "export", format: "Compressed PDF", size: formatBytes(after) },
+        ];
+        redoOps = [];
+        saved = "Copy saved";
+        showToast(
+          `Compressed ${formatBytes(before)} to ${formatBytes(after)}. The original is untouched.`,
+        );
+      } else {
+        showToast(
+          `No reduction: ${formatBytes(before)} before, ${formatBytes(after)} after. The copy is on disk; the original is untouched.`,
+        );
+      }
+    } catch (error) {
+      showToast(
+        typeof error === "string"
+          ? error
+          : "The compressed copy could not be written.",
+      );
+    }
   }
 
   function sign() {
@@ -1263,32 +1301,40 @@
         {#if pdfPanelOpen}
           <aside class="sidepanel">
             <div class="panel-head">
-              <h2>Compress PDF</h2>
+              <h2>{isRealDoc ? "Compress a copy" : "Compress PDF"}</h2>
               <button class="panel-close" onclick={() => (pdfPanelOpen = false)} aria-label="Close panel">
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
               </button>
             </div>
             <div class="panel-body">
-              <h3>Choose a size</h3>
-              {#each compressPresets as preset}
-                <button class="preset" class:selected={compressPreset === preset.size} onclick={() => (compressPreset = preset.size)}>
-                  <span class="radio"></span>
-                  <span><b>{preset.title}</b><span>{preset.desc}, {preset.size}</span></span>
+              {#if isRealDoc}
+                <p class="note">Re-saves the PDF with compressed streams. It never touches the original. Image-heavy PDFs may not shrink.</p>
+                <button class="btn-primary btn-block" onclick={compressReal}>
+                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress a copy
                 </button>
-              {/each}
-              <div class="estimate">
-                <span>Before <b>{fileSize}</b></span>
-                <span>After <b>{compressPreset}</b></span>
-              </div>
-              <h3>Quality</h3>
-              <div class="slider-row">
-                <input type="range" min="30" max="100" bind:value={quality} aria-label="PDF quality" />
-                <span class="slider-val">{quality}%</span>
-              </div>
-              <button class="btn-primary btn-block" onclick={compress}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
-              </button>
-              <p class="note">The original PDF stays untouched. Compression applies to the working copy.</p>
+                <p class="note">You choose where to write the copy. The actual before and after sizes are reported.</p>
+              {:else}
+                <h3>Choose a size</h3>
+                {#each compressPresets as preset}
+                  <button class="preset" class:selected={compressPreset === preset.size} onclick={() => (compressPreset = preset.size)}>
+                    <span class="radio"></span>
+                    <span><b>{preset.title}</b><span>{preset.desc}, {preset.size}</span></span>
+                  </button>
+                {/each}
+                <div class="estimate">
+                  <span>Before <b>{fileSize}</b></span>
+                  <span>After <b>{compressPreset}</b></span>
+                </div>
+                <h3>Quality</h3>
+                <div class="slider-row">
+                  <input type="range" min="30" max="100" bind:value={quality} aria-label="PDF quality" />
+                  <span class="slider-val">{quality}%</span>
+                </div>
+                <button class="btn-primary btn-block" onclick={compress}>
+                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
+                </button>
+                <p class="note">The original PDF stays untouched. Compression applies to the working copy.</p>
+              {/if}
             </div>
           </aside>
         {/if}
