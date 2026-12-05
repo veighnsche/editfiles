@@ -35,9 +35,17 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
 
+      - name: Check Rust licenses and advisories (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: apps/desktop/src-tauri/Cargo.toml
+
       - name: Install frontend dependencies
         working-directory: apps/desktop
         run: pnpm install --frozen-lockfile
+
+      - name: Verify pnpm licenses
+        run: python3 scripts/verify-pnpm-licenses.py
 
       - name: Type-check the frontend
         working-directory: apps/desktop
@@ -46,6 +54,18 @@ jobs:
       - name: Run frontend unit tests
         working-directory: apps/desktop
         run: pnpm test
+
+      - name: Install native build tools (dav1d/avif-native + sidecar fallback)
+        run: brew install cmake ninja pkgconf meson nasm
+
+      - name: Build bundled GPL sidecars if release URLs are not yet published
+        run: |
+          if [ ! -f apps/desktop/src-tauri/resources/bin/ffmpeg ]; then
+            ./scripts/build-ffmpeg.sh apps/desktop/src-tauri/resources/bin
+          fi
+          if [ ! -f apps/desktop/src-tauri/resources/bin/bsdtar ]; then
+            ./scripts/build-libarchive.sh apps/desktop/src-tauri/resources/bin
+          fi
 
       - name: Run Rust tests
         working-directory: apps/desktop/src-tauri

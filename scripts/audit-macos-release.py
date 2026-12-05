@@ -1,19 +1,34 @@
 #!/usr/bin/env python3
-"""Audit a macOS EditFiles.app for non-arm64 / non-system binaries."""
+"""Audit a macOS EditFiles.app for architecture, linkage, license, and engine provenance."""
 from __future__ import annotations
 
+import hashlib
+import json
 import subprocess
 import sys
 from pathlib import Path
 
-DEFAULT = Path(__file__).resolve().parent.parent / "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT = ROOT / "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
+LOCKFILE = ROOT / "apps/desktop/scripts/engines.lock.json"
 
 
-def run(*args: str) -> str:
+def run(*args: str, allow_failure: bool = False) -> str:
     result = subprocess.run(args, capture_output=True, text=True)
-    if result.returncode != 0:
+    if result.returncode != 0 and not allow_failure:
         raise SystemExit(f"Command failed: {' '.join(args)}\n{result.stderr}")
-    return result.stdout.strip()
+    return (result.stdout + "\n" + result.stderr).strip()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        while True:
+            chunk = f.read(65536)
+            if not chunk:
+                break
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def main() -> None:
@@ -42,6 +57,39 @@ def main() -> None:
             if dependency.startswith("/opt/homebrew/") or dependency.startswith("/usr/local/"):
                 failures.append(f"{relative}: links non-system dependency {dependency}")
 
+    bin_dir = app / "Contents/Resources/bin"
+    lock = json.loads(LOCKFILE.read_text(encoding="utf-8"))
+    for engine_name, meta in lock.get("engines", {}).items():
+        target = meta.get("targets", {}).get("darwin-arm64")
+        if not target:
+            continue
+        bin_path = bin_dir / target["outputName"]
+        if not bin_path.is_file():
+            failures.append(f"Missing bundled engine: Contents/Resources/bin/{target['outputName']}")
+            continue
+        expected_sha = target.get("binarySha256", "")
+        actual_sha = sha256_file(bin_path)
+        if expected_sha and expected_sha != "TBD" and actual_sha != expected_sha:
+            failures.append(
+                f"{target['outputName']}: SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
+            )
+
+    ffmpeg_bin = bin_dir / "ffmpeg"
+    if ffmpeg_bin.is_file():
+        license_out = run(str(ffmpeg_bin), "-L", allow_failure=True)
+        buildconf_out = run(str(ffmpeg_bin), "-hide_banner", "-buildconf", allow_failure=True)
+        combined = f"{license_out}\n{buildconf_out}"
+        if (
+            "--enable-nonfree" in combined.lower()
+            or "has nonfree parts" in combined.lower()
+            or "not legally redistributable" in combined.lower()
+        ):
+            failures.append("ffmpeg: built with --enable-nonfree (not legally redistributable)")
+        if "--enable-ffplay" in buildconf_out:
+            failures.append("ffmpeg: unexpected --enable-ffplay in buildconf")
+        if "gnu general public license" not in license_out.lower():
+            failures.append("ffmpeg: expected GPL license banner from `ffmpeg -L`")
+
     print(f"Audited: {app}")
     print(f"Mach-O files: {len(macho)}")
     for relative, arches in macho:
@@ -53,7 +101,10 @@ def main() -> None:
             print(f"  - {failure}")
         raise SystemExit(1)
 
-    print("\nPASS: every Mach-O contains arm64 and only system libraries; no ffprobe.")
+    print(
+        "\nPASS: every Mach-O is arm64 with system-only linkage; "
+        "sidecars match engines.lock.json; ffmpeg is GPL-only (no nonfree, no ffprobe)."
+    )
 
 
 if __name__ == "__main__":

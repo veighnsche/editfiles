@@ -23,11 +23,14 @@ pub struct QrResult {
 }
 
 fn tool_path(app: &AppHandle, name: &str) -> Option<PathBuf> {
-    let environment_key = format!("EDITFILES_{}", name.to_ascii_uppercase());
-    if let Ok(value) = std::env::var(&environment_key) {
-        let path = PathBuf::from(value);
-        if path.is_file() {
-            return Some(path);
+    #[cfg(debug_assertions)]
+    {
+        let environment_key = format!("EDITFILES_{}", name.to_ascii_uppercase());
+        if let Ok(value) = std::env::var(&environment_key) {
+            let path = PathBuf::from(value);
+            if path.is_file() {
+                return Some(path);
+            }
         }
     }
 
@@ -44,19 +47,25 @@ fn tool_path(app: &AppHandle, name: &str) -> Option<PathBuf> {
         }
     }
 
-    for candidate in [
-        format!("/opt/homebrew/bin/{name}"),
-        format!("/usr/local/bin/{name}"),
-        format!("/usr/bin/{name}"),
-    ] {
-        let path = PathBuf::from(&candidate);
-        if path.is_file() {
-            return Some(path);
+    #[cfg(debug_assertions)]
+    {
+        for candidate in [
+            format!("/opt/homebrew/bin/{name}"),
+            format!("/usr/local/bin/{name}"),
+            format!("/usr/bin/{name}"),
+        ] {
+            let path = PathBuf::from(&candidate);
+            if path.is_file() {
+                return Some(path);
+            }
         }
+
+        // Dev-only fallback: let the process search PATH.
+        return Some(PathBuf::from(name));
     }
 
-    // Last resort: let the process search PATH.
-    Some(PathBuf::from(name))
+    #[cfg(not(debug_assertions))]
+    None
 }
 
 fn cache_root(app: &AppHandle) -> Result<PathBuf, String> {

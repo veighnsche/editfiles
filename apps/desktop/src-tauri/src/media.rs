@@ -95,9 +95,12 @@ fn container_label(extension: &str, demuxer: &str) -> String {
 }
 
 pub(crate) fn tool_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
-    let environment_key = format!("EDITFILES_{}", name.to_ascii_uppercase());
-    if let Ok(value) = std::env::var(&environment_key) {
-        return Ok(PathBuf::from(value));
+    #[cfg(debug_assertions)]
+    {
+        let environment_key = format!("EDITFILES_{}", name.to_ascii_uppercase());
+        if let Ok(value) = std::env::var(&environment_key) {
+            return Ok(PathBuf::from(value));
+        }
     }
 
     if let Ok(directory) = app.path().resource_dir() {
@@ -113,18 +116,24 @@ pub(crate) fn tool_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> 
         }
     }
 
-    for candidate in [
-        format!("/opt/homebrew/bin/{name}"),
-        format!("/usr/local/bin/{name}"),
-        format!("/usr/bin/{name}"),
-    ] {
-        let path = PathBuf::from(&candidate);
-        if path.is_file() {
-            return Ok(path);
+    #[cfg(debug_assertions)]
+    {
+        for candidate in [
+            format!("/opt/homebrew/bin/{name}"),
+            format!("/usr/local/bin/{name}"),
+            format!("/usr/bin/{name}"),
+        ] {
+            let path = PathBuf::from(&candidate);
+            if path.is_file() {
+                return Ok(path);
+            }
         }
+
+        return Ok(PathBuf::from(name));
     }
 
-    Ok(PathBuf::from(name))
+    #[cfg(not(debug_assertions))]
+    Err(format!("The bundled {name} engine is missing from this installation."))
 }
 
 pub(crate) fn engine_command(app: &AppHandle, name: &str) -> Result<Command, String> {

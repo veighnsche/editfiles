@@ -35,9 +35,17 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri -> target
 
+      - name: Check Rust licenses and advisories (cargo-deny)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: apps/desktop/src-tauri/Cargo.toml
+
       - name: Install frontend dependencies
         working-directory: apps/desktop
         run: pnpm install --frozen-lockfile
+
+      - name: Verify pnpm licenses
+        run: python scripts/verify-pnpm-licenses.py
 
       - name: Type-check the frontend
         working-directory: apps/desktop
@@ -59,12 +67,8 @@ jobs:
         env:
           RUST_BACKTRACE: 1
 
-      - name: Verify bundled Windows sidecars
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "apps/desktop/src-tauri/resources/bin/ffmpeg.exe")) { throw "Missing bundled ffmpeg.exe" }
-          if (-not (Test-Path "apps/desktop/src-tauri/resources/bin/typst.exe")) { throw "Missing bundled typst.exe" }
-          if (Test-Path "apps/desktop/src-tauri/resources/bin/ffprobe.exe") { throw "Unexpected ffprobe.exe bundled" }
+      - name: Audit bundled Windows x64 sidecars
+        run: python scripts/audit-windows-release.py
 
       - name: Upload installer
         uses: actions/upload-artifact@v4

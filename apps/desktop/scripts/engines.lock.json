@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 1,
+  "engines": {
+    "ffmpeg": {
+      "version": "7.1.6",
+      "license": "GPL-3.0-or-later",
+      "sourceUrl": "https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz",
+      "sourceSha256": "d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f",
+      "codecSources": [
+        {
+          "name": "x264",
+          "version": "b35605ace3ddf7c1a5d67a2eb553f034aef41d55",
+          "license": "GPL-2.0-or-later",
+          "url": "https://code.videolan.org/videolan/x264/-/archive/b35605ace3ddf7c1a5d67a2eb553f034aef41d55/x264-b35605ace3ddf7c1a5d67a2eb553f034aef41d55.tar.bz2",
+          "sha256": "6eeb82934e69fd51e043bd8c5b0d152839638d1ce7aa4eea65a3fedcf83ff224"
+        },
+        {
+          "name": "libvpx",
+          "version": "1.17.0",
+          "license": "BSD-3-Clause",
+          "url": "https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz",
+          "sha256": "1020f184046187baa2985dbde38e0691f49c44088bca7a1842b0236c6081dc0a"
+        },
+        {
+          "name": "opus",
+          "version": "1.5.2",
+          "license": "BSD-3-Clause",
+          "url": "https://github.com/xiph/opus/releases/download/v1.5.2/opus-1.5.2.tar.gz",
+          "sha256": "65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1"
+        },
+        {
+          "name": "lame",
+          "version": "3.100",
+          "license": "LGPL-2.0-or-later",
+          "url": "https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz",
+          "sha256": "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
+        }
+      ],
+      "buildScript": "scripts/build-ffmpeg.sh",
+      "forbidConfigureFlags": ["--enable-nonfree", "--enable-ffplay"],
+      "requireConfigureFlags": ["--enable-gpl"],
+      "targets": {
+        "darwin-arm64": {
+          "outputName": "ffmpeg",
+          "arch": "arm64",
+          "url": "",
+          "archiveSha256": "TBD",
+          "binarySha256": "12ee538cde27684f7c9fa26c541cc63e36bee938d08de6dedeecc7e914bed711"
+        },
+        "win32-x64": {
+          "outputName": "ffmpeg.exe",
+          "arch": "x64",
+          "url": "",
+          "archiveSha256": "TBD",
+          "binarySha256": "TBD"
+        }
+      }
+    },
+    "bsdtar": {
+      "version": "3.8.11",
+      "license": "BSD-2-Clause",
+      "sourceUrl": "https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz",
+      "sourceSha256": "a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf43d2",
+      "buildScript": "scripts/build-libarchive.sh",
+      "targets": {
+        "darwin-arm64": {
+          "outputName": "bsdtar",
+          "arch": "arm64",
+          "url": "",
+          "archiveSha256": "TBD",
+          "binarySha256": "97460048e375353dd49f0afa658f9a5a58986afa38592c7856723e8d220bec86"
+        },
+        "win32-x64": {
+          "outputName": "bsdtar.exe",
+          "arch": "x64",
+          "url": "",
+          "archiveSha256": "TBD",
+          "binarySha256": "TBD"
+        }
+      }
+    },
+    "typst": {
+      "version": "0.15.1",
+      "license": "Apache-2.0",
+      "sourceUrl": "https://github.com/typst/typst/archive/refs/tags/v0.15.1.tar.gz",
+      "targets": {
+        "darwin-arm64": {
+          "outputName": "typst",
+          "arch": "arm64",
+          "url": "https://github.com/typst/typst/releases/download/v0.15.1/typst-aarch64-apple-darwin.tar.xz",
+          "archiveSha256": "48f62ed034aa3a7978309579ac6ca00045e2ef0da73114e8af27cfd8e74dc05a",
+          "binarySha256": "7c4a136b377f3689400afe37b4f0fe3528d50faaa55cbb1106ac8a128f86ba1a"
+        },
+        "win32-x64": {
+          "outputName": "typst.exe",
+          "arch": "x64",
+          "url": "https://github.com/typst/typst/releases/download/v0.15.1/typst-x86_64-pc-windows-msvc.zip",
+          "archiveSha256": "19ce3551153c2fe7ee9fa2f95208310c8f4d3209fedb699e0333faf8913f6736",
+          "binarySha256": "TBD"
+        }
+      }
+    }
+  }
+}

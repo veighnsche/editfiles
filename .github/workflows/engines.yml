@@ -1,0 +1,95 @@
+name: Build sidecar engines
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to publish sidecar archives and GPL sources (e.g. engines-v1)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  macos-arm64:
+    runs-on: macos-14
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build tools
+        run: brew install cmake ninja pkgconf
+
+      - name: Build minimal GPL FFmpeg and libarchive (bsdtar)
+        run: |
+          mkdir -p out/bin out/sources
+          ./scripts/build-ffmpeg.sh out/bin out/sources
+          ./scripts/build-libarchive.sh out/bin out/sources
+          tar -cJf out/ffmpeg-7.1.6-darwin-arm64.tar.xz -C out/bin ffmpeg
+          tar -cJf out/bsdtar-3.8.11-darwin-arm64.tar.xz -C out/bin bsdtar
+          tar -cJf out/engines-gpl-sources.tar.xz -C out/sources .
+          shasum -a 256 out/bin/ffmpeg out/bin/bsdtar out/*.tar.xz > out/SHA256SUMS-darwin-arm64.txt
+          cat out/SHA256SUMS-darwin-arm64.txt
+
+      - name: Upload macOS arm64 sidecars and GPL sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: editfiles-engines-darwin-arm64
+          path: |
+            out/ffmpeg-7.1.6-darwin-arm64.tar.xz
+            out/bsdtar-3.8.11-darwin-arm64.tar.xz
+            out/engines-gpl-sources.tar.xz
+            out/SHA256SUMS-darwin-arm64.txt
+
+  windows-x64:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MSYS2 MinGW64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-nasm
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-zlib
+            make
+            tar
+            xz
+            curl
+            diffutils
+
+      - name: Build minimal GPL FFmpeg and libarchive (bsdtar)
+        shell: msys2 {0}
+        run: |
+          mkdir -p out/bin out/sources
+          ./scripts/build-ffmpeg.sh out/bin out/sources
+          ./scripts/build-libarchive.sh out/bin out/sources
+          sha256sum out/bin/ffmpeg.exe out/bin/bsdtar.exe > out/SHA256SUMS-win32-x64.txt
+          cat out/SHA256SUMS-win32-x64.txt
+
+      - name: Package Windows x64 archives
+        shell: pwsh
+        run: |
+          Compress-Archive -Path out/bin/ffmpeg.exe -DestinationPath out/ffmpeg-7.1.6-win32-x64.zip -Force
+          Compress-Archive -Path out/bin/bsdtar.exe -DestinationPath out/bsdtar-3.8.11-win32-x64.zip -Force
+          Get-FileHash out/ffmpeg-7.1.6-win32-x64.zip, out/bsdtar-3.8.11-win32-x64.zip -Algorithm SHA256 |
+            Format-Table -AutoSize | Out-String | Add-Content out/SHA256SUMS-win32-x64.txt
+
+      - name: Upload Windows x64 sidecars
+        uses: actions/upload-artifact@v4
+        with:
+          name: editfiles-engines-win32-x64
+          path: |
+            out/ffmpeg-7.1.6-win32-x64.zip
+            out/bsdtar-3.8.11-win32-x64.zip
+            out/SHA256SUMS-win32-x64.txt
