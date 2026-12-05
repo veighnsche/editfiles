@@ -4,12 +4,29 @@ A first identity pass: generated concept drafts, then clean vector marks. The br
 changed during review: **no letterform as the logo**. The recommendation below follows
 that constraint.
 
-## Recommended: Edited Page
+## Folded window, 2026 — selected direction
+
+The folded-window idea is back as the lead, modernised rather than reproduced.
+
+- **One object:** a single rounded paper sheet, not four separate Office-like tiles.
+- **Offset grid:** mullions at 55% and 45%, so the window is asymmetric.
+- **Matte paper:** no chrome, bevel or 2010 enamel gloss.
+- **One fold, two colors:** a pale amber corner fold, one sapphire blue pane.
+
+Primary vector: [`vector/mark-window-2026-open.svg`](vector/mark-window-2026-open.svg)
+· icon: [`vector/app-icon-window-2026-open.svg`](vector/app-icon-window-2026-open.svg)
+· ready-to-try: [`app-icons/Window2026.icns`](app-icons/Window2026.icns),
+[`app-icons/Window2026.ico`](app-icons/Window2026.ico).
+
+Open **[`folded-window-2026/contact-sheet.png`](folded-window-2026/contact-sheet.png)**
+for the four 2026 studies and the vector. The **Continuous Fold** in that sheet is the
+more differentiated alternate if the window still feels too close to Office.
+
+## Alternate: Edited Page
 
 ![Edited Page](recommendation.png)
 
-- **Primary mark:** a single sheet cut by one blue edit stroke, with a warm amber fold.
-- **App icon:** paper, amber and sapphire on graphite.
+- **Alternate mark:** a single sheet cut by one blue edit stroke, with a warm amber fold.
 - **No letterform:** not an E, not a monogram.
 - **Why it works:** it reads as a file and an edit at once, it is broader than text
   documents, and the silhouette plus blue diagonal still read at 16px.
@@ -39,7 +56,7 @@ What we kept:
 What we rejected:
 
 - the **Ribbon E** and **Paper E** — both are letterforms, so they are out;
-- the **Folded window** — too close to the Office four-square composition;
+- the original **Folded Window 2010** study — too close in its four-tile form; the 2026 Open Pane rebuild is the exception;
 - the **File shelf** — reads like a chart;
 - full 2010 gloss inside the app — it fights the quiet paper/ink shell.
 
@@ -50,12 +67,13 @@ reference marks.
 
 | Use | Direction | Why |
 |---|---|---|
-| Primary mark + app icon | **Edited Page** | Page + edit stroke. No letter. Reads at 16px. |
+| Primary mark + app icon | **Open Pane 2026** | Folded paper window, offset grid, one blue pane. No letter. |
+| Alternate | **Edited Page** | Page + edit stroke; quieter, more generic. |
 | Workspace system | **Suite tiles** | One color-coded tile per workspace, symbolic glyphs, no letters. |
 | Secondary illustration | **Selected line** | A page with a selected line and I-beam for empty states and docs. |
-| Alternate | **Stacked pages** | Three documents and a stroke; better at 64px than 16px. |
+| Alternate | **Continuous Fold** | One ribbon frame; most differentiated, less window-like. |
 | Not using | **E / Ribbon E / Paper E** | Letterform logos are excluded. |
-| Not using | **Folded window** | Too close to the Office 2010 mark. |
+| Not using | **2010 Folded Window** | The original four-tile form is too close; the 2026 Open Pane rebuild replaces it. |
 | Not using | **File shelf** | Too chart-like. |
 
 ## Files
@@ -68,8 +86,11 @@ branding/
   contact-sheet.html       live exploration overview
   logos/                   six generated raster concepts (exploration only)
   office-inspired/         four original Office 2010-inspired studies
+  folded-window-2026/      four 2026 studies + vector contact sheet
   vector/                  SVG masters, 512 grid, transparent background
-    mark-edited-page.svg         recommended mark
+    mark-window-2026-open.svg    primary 2026 mark
+    app-icon-window-2026-open.svg
+    mark-edited-page.svg         alternate mark
     app-icon-edited-page.svg     recommended app icon
     mark-selected-line.svg       secondary illustration
     mark-stacked-pages.svg
@@ -80,7 +101,7 @@ branding/
     app-icon-e-monogram.svg      archived: no longer recommended
     app-icon-selected-line.svg
   png/                     1024 and 256 px renders, plus 16/32 px tests
-  app-icons/               EditedPage.icns/.ico plus earlier candidates
+  app-icons/               Window2026.icns/.ico, EditedPage.icns/.ico and earlier candidates
   fonts/                   Source Sans 3 / Source Serif 4 for the live sheets
 ```
 
@@ -104,7 +125,7 @@ Source Sans 3 and Source Serif 4 are used under the SIL Open Font License; see
 
 ## What to refine next
 
-1. Redraw the Edited Page mark at 16/24/32px optical sizes.
+1. Tune the Open Pane mark at 16/24/32px and decide whether to peel the pane fully open.
 2. Set the “EditFiles” wordmark in Source Sans 3 or Source Serif 4 and make a
    horizontal lockup. The wordmark is type; the logo mark remains non-letter.
 3. Build the seven workspace tiles on one grid, flat in-app.

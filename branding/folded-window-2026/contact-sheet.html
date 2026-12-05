@@ -1,0 +1,311 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EditFiles — folded window, 2026</title>
+    <style>
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("../fonts/source-sans-3-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("../fonts/source-sans-3-500.woff2") format("woff2");
+        font-weight: 500;
+      }
+      @font-face {
+        font-family: "Source Serif 4";
+        src: url("../fonts/source-serif-4-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      :root {
+        --paper: #f5f2ec;
+        --card: #ffffff;
+        --ink: #1c1c1e;
+        --muted: #6e6e73;
+        --line: #ddd9d0;
+        --blue: #2f74bd;
+        --amber: #e8a23a;
+        --copper: #d75b1f;
+        --graphite: #14181b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: "Source Sans 3", -apple-system, sans-serif;
+      }
+      .page { width: 1600px; margin: 0 auto; padding: 56px 64px 64px; }
+      header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 32px;
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--line);
+      }
+      .kicker {
+        margin: 0 0 10px;
+        font-size: 12px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      h1 {
+        margin: 0;
+        font-family: "Source Serif 4", Georgia, serif;
+        font-size: 56px;
+        line-height: 1;
+        font-weight: 400;
+        letter-spacing: -0.02em;
+      }
+      header p {
+        max-width: 500px;
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      .cuebar {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin: 28px 0 8px;
+      }
+      .cue {
+        padding: 16px 18px;
+        background: #fffaf0;
+        border: 1px solid #eadfc8;
+        border-radius: 12px;
+      }
+      .cue b { display: block; margin-bottom: 3px; font-size: 13px; font-weight: 500; }
+      .cue span { display: block; font-size: 12px; line-height: 1.5; color: var(--muted); }
+      h2 {
+        margin: 44px 0 6px;
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .note { margin: 0 0 18px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+      .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        overflow: hidden;
+      }
+      .card img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; }
+      .caption { padding: 18px 20px 20px; border-top: 1px solid var(--line); }
+      .caption b { display: block; margin-bottom: 5px; font-size: 18px; font-weight: 500; }
+      .caption p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+      .tag {
+        display: inline-block;
+        margin-bottom: 9px;
+        padding: 3px 8px;
+        border: 1px solid var(--line);
+        border-radius: 99px;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .tag.pick { border-color: #b9d3e8; background: #eef7ff; color: #245f99; }
+      .tag.warn { border-color: #e9c7b6; background: #fff4ee; color: #a3421a; }
+      .vector {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+        margin-top: 18px;
+      }
+      .vector .card img { object-fit: contain; padding: 40px; background: #fffaf0; }
+      .vector .card.dark { background: var(--graphite); }
+      .vector .card.dark img { background: transparent; padding: 0; }
+      .vector .caption { border-top: 0; }
+      .vector .card.dark .caption { background: var(--graphite); }
+      .vector .card.dark .caption b { color: var(--paper); }
+      .vector .card.dark .caption p { color: #a7abb0; }
+      .sizes {
+        display: flex;
+        align-items: flex-end;
+        gap: 28px;
+        padding: 24px 28px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .sizes figure { margin: 0; text-align: center; }
+      .sizes img { display: block; margin: 0 auto; }
+      .sizes figcaption { margin-top: 9px; font-size: 11px; color: var(--muted); }
+      .sizes .paper { background: var(--paper); padding: 16px; border-radius: 10px; }
+      .sizes .ink { background: var(--graphite); padding: 16px; border-radius: 10px; }
+      .split { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 18px; }
+      .panel {
+        padding: 22px 24px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .panel h3 { margin: 0 0 10px; font-size: 14px; font-weight: 500; }
+      .panel ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; color: var(--muted); }
+      .panel li b { color: var(--ink); font-weight: 500; }
+      .palette { display: flex; gap: 10px; margin-top: 12px; }
+      .swatch {
+        flex: 1;
+        padding: 14px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        font-size: 11px;
+        line-height: 1.5;
+      }
+      .swatch b { display: block; font-weight: 500; }
+      .swatch code { opacity: 0.65; }
+      footer {
+        margin-top: 40px;
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <div>
+          <p class="kicker">Folded window · 2026 refresh</p>
+          <h1>Same paper.<br />New light.</h1>
+        </div>
+        <p>
+          The folded-window idea, rebuilt without the 2010 tells: no separate
+          four-square Office tiles, no chrome, no enamel gloss. One matte paper
+          object, an offset grid, and a single pane peeled at the corner.
+        </p>
+      </header>
+
+      <div class="cuebar">
+        <div class="cue"><b>One object</b><span>The window is a single rounded sheet, not four separate blocks.</span></div>
+        <div class="cue"><b>Offset grid</b><span>Mullions at 55% and 45% break the Office symmetry.</span></div>
+        <div class="cue"><b>Matte paper</b><span>No bevel, no chrome, no glossy tile. Depth comes from the fold.</span></div>
+        <div class="cue"><b>Two colors</b><span>One amber pane, one sapphire pane, warm paper everywhere else.</span></div>
+      </div>
+
+      <h2>01 · Four 2026 studies</h2>
+      <p class="note">Generated directions. The first is the direct evolution; the second is the more differentiated frame.</p>
+      <div class="grid">
+        <article class="card">
+          <img src="01-open-pane.jpg" alt="A four-pane paper window with a folded corner" />
+          <div class="caption">
+            <span class="tag pick">Direct evolution</span>
+            <b>Open Pane</b>
+            <p>A four-pane window, asymmetric grid, one peeled amber corner and one blue
+            pane. The closest to the direction you liked, updated for matte paper and
+            2026 rather than 2010.</p>
+          </div>
+        </article>
+        <article class="card">
+          <img src="02-continuous-fold.jpg" alt="A window frame folded from one continuous ribbon" />
+          <div class="caption">
+            <span class="tag pick">Most differentiated</span>
+            <b>Continuous Fold</b>
+            <p>One ribbon folded into a window frame. No tile grid at all. It is the most
+            original mark, but it reads more like a portal/frame and less like the
+            four-pane window you liked.</p>
+          </div>
+        </article>
+        <article class="card">
+          <img src="03-pinwheel-sheet.jpg" alt="A pinwheel-folded sheet" />
+          <div class="caption">
+            <span class="tag warn">Study only</span>
+            <b>Pinwheel Sheet</b>
+            <p>Beautiful paper, but the four-quadrant pinwheel is still too close to the
+            Office mark. Keep it as an exploration, not the final identity.</p>
+          </div>
+        </article>
+        <article class="card">
+          <img src="04-quiet-window.jpg" alt="A quiet four-pane window" />
+          <div class="caption">
+            <span class="tag warn">Study only</span>
+            <b>Quiet Window</b>
+            <p>The most restrained version. It is also the most Office-like: a straight
+            2×2 grid with a folded tab. Too safe to be distinctive.</p>
+          </div>
+        </article>
+      </div>
+
+      <h2>02 · The vector version</h2>
+      <p class="note">The Open Pane redrawn on a 512 grid, with a graphite app icon and 16/32px tests.</p>
+      <div class="vector">
+        <article class="card">
+          <img src="../png/mark-window-2026-open-1024.png" alt="Open Pane vector mark" />
+          <div class="caption">
+            <b>Open Pane, vector</b>
+            <p>Rounded single sheet, offset mullions, one light-amber folded corner and
+            one blue pane. The fold is a flat plane, not a bevel.</p>
+          </div>
+        </article>
+        <article class="card dark">
+          <img src="../png/app-icon-window-2026-open-1024.png" alt="Open Pane app icon" />
+          <div class="caption">
+            <b>Graphite app icon</b>
+            <p>The paper window on the app's graphite tile. No outer gloss; the contrast
+            comes from paper, amber and blue.</p>
+          </div>
+        </article>
+      </div>
+
+      <div class="sizes" style="margin-top:20px">
+        <figure class="paper"><img src="../png/small/mark-window-2026-open-32.png" width="32" height="32" alt="" /><figcaption>32 px</figcaption></figure>
+        <figure class="paper"><img src="../png/small/mark-window-2026-open-16.png" width="16" height="16" alt="" /><figcaption>16 px</figcaption></figure>
+        <figure class="paper"><img src="../png/mark-window-2026-open-256.png" width="128" height="128" alt="" /><figcaption>128 px</figcaption></figure>
+        <figure class="ink"><img src="../png/small/app-icon-window-2026-open-32.png" width="32" height="32" alt="" /><figcaption>Icon 32</figcaption></figure>
+        <figure class="ink"><img src="../png/small/app-icon-window-2026-open-16.png" width="16" height="16" alt="" /><figcaption>Icon 16</figcaption></figure>
+        <figure class="ink"><img src="../png/app-icon-window-2026-open-256.png" width="128" height="128" alt="" /><figcaption>Icon 128</figcaption></figure>
+      </div>
+
+      <div class="split">
+        <div class="panel">
+          <h3>Why this is 2026, not 2010</h3>
+          <ul>
+            <li><b>One continuous sheet</b> instead of four separate Office tiles.</li>
+            <li><b>Offset mullions</b> instead of a centered 2×2 grid.</li>
+            <li><b>Matte paper</b> instead of chrome, bevel and gloss.</li>
+            <li><b>One folded plane</b> instead of a fully dimensional icon.</li>
+            <li><b>Quiet color</b> instead of saturated orange gradients.</li>
+          </ul>
+        </div>
+        <div class="panel">
+          <h3>How to push it further</h3>
+          <ul>
+            <li>Peel one pane fully open, so the silhouette breaks and the mark is
+              unmistakably a window, not a grid.</li>
+            <li>Move the fold to a different corner per context (adaptive identity).</li>
+            <li>Use the Continuous Fold for the website and the Open Pane for the app.</li>
+            <li>Keep the main app UI flat; this mark is the brand layer.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h2>03 · Palette</h2>
+      <div class="palette">
+        <div class="swatch" style="background:#f5f2ec"><b>Paper</b><code>#F5F2EC</code></div>
+        <div class="swatch" style="background:#e8a23a;color:#3a2100"><b>Amber</b><code>#E8A23A</code></div>
+        <div class="swatch" style="background:#f8d184;color:#3a2100"><b>Fold light</b><code>#F8D184</code></div>
+        <div class="swatch" style="background:#2f74bd;color:#fff"><b>Sapphire</b><code>#2F74BD</code></div>
+        <div class="swatch" style="background:#1c1c1e;color:#f5f2ec"><b>Ink</b><code>#1C1C1E</code></div>
+        <div class="swatch" style="background:#14181b;color:#f5f2ec"><b>Graphite</b><code>#14181B</code></div>
+      </div>
+
+      <footer>
+        Vector: <code>branding/vector/mark-window-2026-open.svg</code> ·
+        icon: <code>branding/vector/app-icon-window-2026-open.svg</code>.
+        The 2010 reference is studied, not copied; no Microsoft artwork is in the repo.
+      </footer>
+    </div>
+  </body>
+</html>
