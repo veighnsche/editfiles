@@ -159,6 +159,41 @@ fn open_document(
 }
 
 #[tauri::command]
+fn copy_pdf(source: String, destination: String) -> Result<u64, String> {
+    let source_path = documents::canonical_pdf(Path::new(&source))?;
+    let destination_path = Path::new(&destination);
+
+    if let Ok(destination_canonical) = std::fs::canonicalize(destination_path) {
+        if destination_canonical == source_path {
+            return Err("Choose a new file. The original is never overwritten.".into());
+        }
+    }
+
+    std::fs::copy(&source_path, destination_path)
+        .map_err(|_| "The PDF copy could not be written.".to_string())
+}
+
+#[tauri::command]
+fn write_base64_file(destination: String, data: String) -> Result<u64, String> {
+    use base64::Engine;
+
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| "The export data was invalid.".to_string())?;
+
+    let path = Path::new(&destination);
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.is_dir() {
+            return Err("The export folder does not exist.".into());
+        }
+    }
+
+    std::fs::write(path, &bytes)
+        .map_err(|_| "The export file could not be written.".to_string())?;
+    Ok(bytes.len() as u64)
+}
+
+#[tauri::command]
 fn read_pdf_bytes(path: String) -> Result<tauri::ipc::Response, String> {
     let canonical = documents::canonical_pdf(Path::new(&path))?;
     let bytes = std::fs::read(&canonical)
@@ -282,7 +317,9 @@ pub fn run() {
             os_name,
             open_document,
             list_recents,
-            read_pdf_bytes
+            read_pdf_bytes,
+            copy_pdf,
+            write_base64_file
         ])
         .setup(|app| {
             use tauri::Manager;
@@ -363,4 +400,61 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running EditFiles");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+    use std::path::PathBuf;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/sample-3-page.pdf")
+    }
+
+    fn temp_path(extension: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "editfiles-test-{}-{stamp}.{extension}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn copies_pdf_and_refuses_to_overwrite_the_source() {
+        let source = fixture();
+        let destination = temp_path("pdf");
+        let bytes = copy_pdf(
+            source.to_string_lossy().to_string(),
+            destination.to_string_lossy().to_string(),
+        )
+        .expect("copy should succeed");
+        assert!(bytes > 0);
+        assert!(destination.exists());
+        let _ = std::fs::remove_file(&destination);
+
+        let refused = copy_pdf(
+            source.to_string_lossy().to_string(),
+            source.to_string_lossy().to_string(),
+        );
+        assert!(refused.is_err());
+    }
+
+    #[test]
+    fn writes_base64_files() {
+        let destination = temp_path("txt");
+        let data = base64::engine::general_purpose::STANDARD.encode(b"hello from editfiles");
+        let bytes = write_base64_file(destination.to_string_lossy().to_string(), data)
+            .expect("write should succeed");
+        assert_eq!(bytes, 20);
+        assert_eq!(
+            std::fs::read_to_string(&destination).expect("read"),
+            "hello from editfiles"
+        );
+        let _ = std::fs::remove_file(&destination);
+    }
 }

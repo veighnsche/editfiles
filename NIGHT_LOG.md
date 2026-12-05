@@ -66,3 +66,18 @@ Still open:
 - Text layer/selection is not implemented.
 - Compress, Sign and Export are still disabled for real files until Phase 3.
 - Worker uses the bundled PDF.js worker; no network.
+
+### Phase 3 — real export
+Done:
+- Export panel now uses native save dialogs for real PDFs.
+- PDF: exact copy of the source, refuses to overwrite the source file.
+- PNG/JPG: current page rendered by PDF.js at 1600px and written as a real image.
+- Text: all pages extracted with PDF.js and written as UTF-8.
+- Actual output bytes are read from disk and shown. The original is never touched.
+- Export history entries use real sizes.
+- Rust tests for copy/write-base64, including source-overwrite refusal.
+
+Still open:
+- Compress is still disabled for real PDFs; a real lopdf re-save is the next step.
+- Sign is still sample-only.
+- Text layer/selection is not implemented.

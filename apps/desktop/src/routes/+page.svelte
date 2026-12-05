@@ -139,12 +139,19 @@
   $: activeSection = (filePanelOpen ? "file" : mode === "pdf" ? tab : "home") as Section;
   $: pageCount = doc?.pages ?? 3;
   $: isRealDoc = !!doc?.path;
-  $: exportOptions = [
-    { id: "pdf", format: "PDF", size: fileSize, desc: "Same as the working file" },
-    { id: "png", format: "PNG", size: "420 KB", desc: "Page images, lossless" },
-    { id: "jpg", format: "JPG", size: "180 KB", desc: "Page images, smaller" },
-    { id: "txt", format: "Text", size: "12 KB", desc: "Selectable text only" },
-  ] as ExportOption[];
+  $: exportOptions = (isRealDoc
+    ? [
+        { id: "pdf", format: "PDF", size: "Original copy", desc: "Exact copy of this file" },
+        { id: "png", format: "PNG", size: "Current page", desc: "High-resolution page image" },
+        { id: "jpg", format: "JPG", size: "Current page", desc: "Smaller page image" },
+        { id: "txt", format: "Text", size: "All pages", desc: "Selectable text only" },
+      ]
+    : [
+        { id: "pdf", format: "PDF", size: fileSize, desc: "Same as the working file" },
+        { id: "png", format: "PNG", size: "420 KB", desc: "Page images, lossless" },
+        { id: "jpg", format: "JPG", size: "180 KB", desc: "Page images, smaller" },
+        { id: "txt", format: "Text", size: "12 KB", desc: "Selectable text only" },
+      ]) as ExportOption[];
   $: selectedExport = exportOptions.find((o) => o.id === exportSelection) ?? exportOptions[0];
 
   onMount(() => {
@@ -600,16 +607,110 @@
   }
 
   function openExport() {
-    if (isRealDoc) {
-      showToast("Real export is the next phase. The original is untouched.");
-      return;
-    }
     exportPanelOpen = true;
     pdfPanelOpen = false;
   }
 
-  function applyExport() {
+  async function renderPageExport(format: "png" | "jpg"): Promise<string | null> {
+    if (!pdfDoc) return null;
+    const pdfPage = await pdfDoc.getPage(page);
+    const base = pdfPage.getViewport({ scale: 1 });
+    const viewport = pdfPage.getViewport({ scale: 1600 / base.width });
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Canvas rendering is unavailable.");
+    await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
+    return canvas.toDataURL(format === "png" ? "image/png" : "image/jpeg", 0.92);
+  }
+
+  async function extractPdfText(): Promise<string> {
+    if (!pdfDoc) return "";
+    const pages: string[] = [];
+    for (let index = 1; index <= pdfDoc.numPages; index += 1) {
+      const pdfPage = await pdfDoc.getPage(index);
+      const content = await pdfPage.getTextContent();
+      const text = content.items
+        .map((item) => ("str" in item ? item.str : ""))
+        .join(" ");
+      pages.push(text);
+    }
+    return pages.join("\n\n");
+  }
+
+  function bytesToBase64(bytes: Uint8Array): string {
+    let binary = "";
+    const chunk = 0x8000;
+    for (let index = 0; index < bytes.length; index += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+    }
+    return btoa(binary);
+  }
+
+  async function exportReal(format: string) {
+    if (!doc?.path) return;
+
+    try {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const stem = doc.name.replace(/\.pdf$/i, "");
+      const extension = format === "txt" ? "txt" : format;
+      const filters =
+        format === "pdf"
+          ? [{ name: "PDF", extensions: ["pdf"] }]
+          : format === "png"
+            ? [{ name: "PNG", extensions: ["png"] }]
+            : format === "jpg"
+              ? [{ name: "JPG", extensions: ["jpg", "jpeg"] }]
+              : [{ name: "Text", extensions: ["txt"] }];
+
+      const destination = await save({
+        defaultPath: `${stem}.${extension}`,
+        filters,
+      });
+      if (!destination) return;
+
+      const { invoke } = await import("@tauri-apps/api/core");
+      let bytes = 0;
+      let label = "";
+
+      if (format === "pdf") {
+        bytes = await invoke<number>("copy_pdf", {
+          source: doc.path,
+          destination,
+        });
+        label = "PDF";
+      } else if (format === "png" || format === "jpg") {
+        const dataUrl = await renderPageExport(format);
+        if (!dataUrl) throw new Error("This page is still rendering. Try again in a moment.");
+        const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
+        bytes = await invoke<number>("write_base64_file", { destination, data });
+        label = format.toUpperCase();
+      } else {
+        const text = await extractPdfText();
+        const data = bytesToBase64(new TextEncoder().encode(text));
+        bytes = await invoke<number>("write_base64_file", { destination, data });
+        label = "Text";
+      }
+
+      ops = [...ops, { type: "export", format: label, size: formatBytes(bytes) }];
+      redoOps = [];
+      exportPanelOpen = false;
+      saved = "Copy saved";
+      showToast(
+        `Saved ${label} copy (${formatBytes(bytes)}). The original is untouched.`,
+      );
+    } catch (error) {
+      showToast(typeof error === "string" ? error : "The export could not be written.");
+    }
+  }
+
+  async function applyExport() {
     const opt = selectedExport;
+    if (isRealDoc) {
+      await exportReal(opt.id);
+      return;
+    }
     ops = [...ops, { type: "export", format: opt.format, size: opt.size }];
     redoOps = [];
     exportPanelOpen = false;
@@ -1080,7 +1181,7 @@
               <button class="btn-primary btn-block" onclick={applyExport}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Save a copy
               </button>
-              <p class="note">Writes a new file to Downloads. The working file stays here.</p>
+              <p class="note">{isRealDoc ? "Writes a new file where you choose. The original stays untouched." : "Writes a new file to Downloads. The working file stays here."}</p>
             </div>
           </aside>
         {/if}
