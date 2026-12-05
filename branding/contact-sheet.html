@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EditFiles — logo exploration</title>
+    <style>
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("fonts/source-sans-3-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("fonts/source-sans-3-500.woff2") format("woff2");
+        font-weight: 500;
+      }
+      @font-face {
+        font-family: "Source Serif 4";
+        src: url("fonts/source-serif-4-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      :root {
+        --paper: #f5f2ec;
+        --card: #ffffff;
+        --ink: #1c1c1e;
+        --muted: #6e6e73;
+        --line: #ddd9d0;
+        --blue: #2f74bd;
+        --graphite: #14181b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: "Source Sans 3", -apple-system, sans-serif;
+      }
+      .page {
+        width: 1600px;
+        margin: 0 auto;
+        padding: 56px 64px 72px;
+      }
+      header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 32px;
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--line);
+      }
+      .kicker {
+        margin: 0 0 10px;
+        font-size: 12px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      h1 {
+        margin: 0;
+        font-family: "Source Serif 4", Georgia, serif;
+        font-size: 58px;
+        line-height: 1;
+        font-weight: 400;
+        letter-spacing: -0.02em;
+      }
+      header p {
+        max-width: 460px;
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      h2 {
+        margin: 48px 0 6px;
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .section-note {
+        margin: 0 0 20px;
+        font-size: 14px;
+        color: var(--muted);
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 20px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        overflow: hidden;
+      }
+      .card img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 1;
+        object-fit: cover;
+        background: var(--paper);
+      }
+      .card.mark img {
+        object-fit: contain;
+        padding: 36px;
+      }
+      .caption {
+        padding: 16px 18px 18px;
+        border-top: 1px solid var(--line);
+      }
+      .caption b {
+        display: block;
+        font-size: 16px;
+        font-weight: 500;
+        margin-bottom: 4px;
+      }
+      .caption span {
+        display: block;
+        font-size: 13px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      .tag {
+        display: inline-block;
+        margin-bottom: 8px;
+        padding: 3px 8px;
+        border: 1px solid var(--line);
+        border-radius: 99px;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .icons {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+        margin-top: 4px;
+      }
+      .icon-card {
+        display: flex;
+        align-items: center;
+        gap: 32px;
+        padding: 28px;
+        background: var(--graphite);
+        border-radius: 18px;
+        color: var(--paper);
+      }
+      .icon-card img.main {
+        width: 260px;
+        height: 260px;
+        flex: none;
+      }
+      .icon-meta b {
+        display: block;
+        font-size: 20px;
+        font-weight: 500;
+        margin-bottom: 6px;
+      }
+      .icon-meta p {
+        margin: 0 0 20px;
+        max-width: 220px;
+        font-size: 13px;
+        line-height: 1.55;
+        color: #a7abb0;
+      }
+      .sizes {
+        display: flex;
+        align-items: flex-end;
+        gap: 18px;
+      }
+      .sizes figure { margin: 0; text-align: center; }
+      .sizes img { display: block; background: transparent; }
+      .sizes figcaption {
+        margin-top: 8px;
+        font-size: 10px;
+        color: #8b9096;
+      }
+      .palette {
+        display: flex;
+        gap: 12px;
+        margin-top: 4px;
+      }
+      .swatch {
+        flex: 1;
+        padding: 20px;
+        border-radius: 12px;
+        border: 1px solid var(--line);
+        font-size: 12px;
+        line-height: 1.5;
+      }
+      .swatch b { display: block; margin-bottom: 2px; font-weight: 500; }
+      .swatch code { font-size: 11px; color: inherit; opacity: 0.65; }
+      footer {
+        margin-top: 44px;
+        padding-top: 20px;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      footer code { color: var(--ink); }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <div>
+          <p class="kicker">Brand exploration · v0.1</p>
+          <h1>EditFiles</h1>
+        </div>
+        <p>
+          Six generated directions, then five redrawn as clean vectors. All marks use
+          the paper, ink and blue already in the app, and are built to survive an app
+          icon, a menu bar and a 16px favicon.
+        </p>
+      </header>
+
+      <h2>01 · Generated concept drafts</h2>
+      <p class="section-note">Fast exploration. Useful for choosing a direction, not final artwork.</p>
+      <div class="grid">
+        <article class="card">
+          <img src="logos/01-stacked-pages.jpg" alt="Stacked pages with a blue edit stroke" />
+          <div class="caption"><b>Stack + stroke</b><span>Three sheets, one edit. Friendly and immediately file-related.</span></div>
+        </article>
+        <article class="card">
+          <img src="logos/02-e-monogram.jpg" alt="A geometric E monogram with a folded blue corner" />
+          <div class="caption"><b>E monogram</b><span>Initial as a paper fold. The most legible direction at tiny sizes.</span></div>
+        </article>
+        <article class="card">
+          <img src="logos/03-folded-arrow.jpg" alt="A page with a folded corner and a blue pointer" />
+          <div class="caption"><b>Fold + pointer</b><span>Paper becoming action. More playful, less editorial.</span></div>
+        </article>
+        <article class="card">
+          <img src="logos/04-seven-tabs.jpg" alt="Seven vertical files crossed by a line" />
+          <div class="caption"><b>Seven files</b><span>A nod to the seven workspaces, though it risks reading as a chart.</span></div>
+        </article>
+        <article class="card">
+          <img src="logos/05-caret-spine.jpg" alt="A page with a blue caret as its spine" />
+          <div class="caption"><b>Caret spine</b><span>The quietest idea. Good at large sizes, too faint when small.</span></div>
+        </article>
+        <article class="card">
+          <img src="logos/06-app-tile.jpg" alt="A dark app tile with a white page and blue edit stroke" />
+          <div class="caption"><b>App tile</b><span>A safe, clean icon shape. Lacks a distinctive silhouette on its own.</span></div>
+        </article>
+      </div>
+
+      <h2>02 · Vector marks</h2>
+      <p class="section-note">Redrawn on a 512 grid. SVG masters are in <code>vector/</code>; PNG previews are in <code>png/</code>.</p>
+      <div class="grid">
+        <article class="card mark">
+          <img src="png/mark-selected-line-1024.png" alt="Selected line mark" />
+          <div class="caption"><span class="tag">Recommended product mark</span><b>Selected line</b><span>A page with one blue selected line and an I-beam. Speaks “edit” without a cursor cliché.</span></div>
+        </article>
+        <article class="card mark">
+          <img src="png/mark-e-monogram-1024.png" alt="E monogram mark" />
+          <div class="caption"><span class="tag">Recommended app icon</span><b>Paper E</b><span>The initial built from paper bars, with one folded blue corner. Survives 16px.</span></div>
+        </article>
+        <article class="card mark">
+          <img src="png/mark-stacked-pages-solid-1024.png" alt="Solid stacked pages mark" />
+          <div class="caption"><span class="tag">Alternate</span><b>Solid stack</b><span>Three documents and a stroke. Warmer and more physical; heavier at small sizes.</span></div>
+        </article>
+        <article class="card mark">
+          <img src="png/mark-selection-box-1024.png" alt="Selection box mark" />
+          <div class="caption"><span class="tag">Alternate</span><b>Selection</b><span>Blue handles and a dashed box. Strong “editing” signal; busy below 24px.</span></div>
+        </article>
+        <article class="card mark">
+          <img src="png/mark-file-shelf-1024.png" alt="File shelf mark" />
+          <div class="caption"><span class="tag">Exploration</span><b>File shelf</b><span>Seven tabs for seven workspaces. Best as a secondary graphic, not the icon.</span></div>
+        </article>
+        <article class="card mark">
+          <img src="png/mark-e-monogram-mono-1024.png" alt="Monochrome E monogram" />
+          <div class="caption"><span class="tag">Production variant</span><b>Mono / reverse</b><span>Single-ink and reversed builds are included for stamps, labels and dark surfaces.</span></div>
+        </article>
+      </div>
+
+      <h2>03 · App icon candidates</h2>
+      <p class="section-note">Graphite tile, warm paper, one blue accent. The tile sits inside the macOS safe area.</p>
+      <div class="icons">
+        <div class="icon-card">
+          <img class="main" src="png/app-icon-e-monogram-1024.png" alt="Paper E app icon" />
+          <div class="icon-meta">
+            <b>Paper E</b>
+            <p>Best small-size behaviour. A strong letterform first, a folded page second.</p>
+            <div class="sizes">
+              <figure><img src="png/app-icon-e-monogram-256.png" width="64" height="64" alt="" /><figcaption>64</figcaption></figure>
+              <figure><img src="png/small/app-icon-e-monogram-32.png" width="32" height="32" alt="" /><figcaption>32</figcaption></figure>
+              <figure><img src="png/small/app-icon-e-monogram-16.png" width="16" height="16" alt="" /><figcaption>16</figcaption></figure>
+            </div>
+          </div>
+        </div>
+        <div class="icon-card">
+          <img class="main" src="png/app-icon-selected-line-1024.png" alt="Selected line app icon" />
+          <div class="icon-meta">
+            <b>Selected line</b>
+            <p>Best storytelling at 128px and above. At 16px it reduces to a page and a blue line.</p>
+            <div class="sizes">
+              <figure><img src="png/app-icon-selected-line-256.png" width="64" height="64" alt="" /><figcaption>64</figcaption></figure>
+              <figure><img src="png/small/app-icon-selected-line-32.png" width="32" height="32" alt="" /><figcaption>32</figcaption></figure>
+              <figure><img src="png/small/app-icon-selected-line-16.png" width="16" height="16" alt="" /><figcaption>16</figcaption></figure>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <h2>04 · Palette</h2>
+      <div class="palette">
+        <div class="swatch" style="background:#f5f2ec"><b>Paper</b><code>#F5F2EC</code></div>
+        <div class="swatch" style="background:#1c1c1e;color:#f5f2ec"><b>Ink</b><code>#1C1C1E</code></div>
+        <div class="swatch" style="background:#2f74bd;color:#fff"><b>Action blue</b><code>#2F74BD</code></div>
+        <div class="swatch" style="background:#14181b;color:#f5f2ec"><b>Graphite</b><code>#14181B</code></div>
+        <div class="swatch" style="background:#b9b5aa"><b>Warm grey</b><code>#B9B5AA</code></div>
+      </div>
+
+      <footer>
+        Masters: <code>branding/vector/*.svg</code> · Previews: <code>branding/png/</code> ·
+        Generated drafts: <code>branding/logos/</code>. The drafts are exploration; the
+        vector marks are the candidates to refine into a final identity.
+      </footer>
+    </div>
+  </body>
+</html>
