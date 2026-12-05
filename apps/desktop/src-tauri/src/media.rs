@@ -1,24 +1,58 @@
 use crate::files::canonical_file;
-use serde::Serialize;
+use crate::media_jobs::{run_progress_job, validate_job};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MediaInfo {
     pub duration: f64,
+    pub start: f64,
     pub format: String,
+    pub container: String,
     pub detail: String,
     pub width: u32,
     pub height: u32,
     pub audio: bool,
     pub video: bool,
+    pub fps: f64,
+    pub frames: u64,
+    pub video_codec: String,
+    pub audio_codec: String,
+    pub audio_channels: u32,
+    pub audio_rate: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MediaResult {
     pub path: String,
     pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrimResult {
+    pub path: String,
+    pub bytes: u64,
+    pub duration: f64,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TrimRequest {
+    pub source: String,
+    pub destination: String,
+    pub start: f64,
+    pub end: f64,
+    pub mode: String,
+    pub format: String,
+    pub height: Option<u32>,
+    pub quality: String,
+    pub audio: String,
 }
 
 fn extension(path: &Path) -> String {
@@ -28,7 +62,37 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn tool_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+fn container_label(extension: &str, demuxer: &str) -> String {
+    match extension {
+        "mp4" => "MP4".to_string(),
+        "m4v" => "M4V".to_string(),
+        "mov" => "MOV".to_string(),
+        "webm" => "WebM".to_string(),
+        "mkv" => "Matroska".to_string(),
+        "avi" => "AVI".to_string(),
+        "wmv" => "WMV".to_string(),
+        "flv" => "FLV".to_string(),
+        "mpeg" | "mpg" => "MPEG".to_string(),
+        "mp3" => "MP3".to_string(),
+        "wav" => "WAV".to_string(),
+        "m4a" => "M4A".to_string(),
+        "aac" => "AAC".to_string(),
+        "ogg" => "Ogg".to_string(),
+        "opus" => "Opus".to_string(),
+        "flac" => "FLAC".to_string(),
+        "aiff" => "AIFF".to_string(),
+        "wma" => "WMA".to_string(),
+        _ => {
+            if demuxer.is_empty() {
+                extension.to_uppercase()
+            } else {
+                demuxer.to_uppercase()
+            }
+        }
+    }
+}
+
+pub(crate) fn tool_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let environment_key = format!("EDITFILES_{}", name.to_ascii_uppercase());
     if let Ok(value) = std::env::var(&environment_key) {
         return Ok(PathBuf::from(value));
@@ -61,9 +125,25 @@ fn tool_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(name))
 }
 
-fn command_output(app: &AppHandle, name: &str, arguments: &[String]) -> Result<Vec<u8>, String> {
+pub(crate) fn engine_command(app: &AppHandle, name: &str) -> Result<Command, String> {
     let tool = tool_path(app, name)?;
-    let output = Command::new(&tool)
+    #[allow(unused_mut)]
+    let mut command = Command::new(tool);
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    Ok(command)
+}
+
+fn command_output(app: &AppHandle, name: &str, arguments: &[String]) -> Result<Vec<u8>, String> {
+    let mut command = engine_command(app, name)?;
+    if name == "ffmpeg" {
+        command.arg("-nostdin");
+    }
+    let output = command
         .args(arguments)
         .output()
         .map_err(|_| format!("{name} is not available on this computer."))?;
@@ -104,9 +184,10 @@ fn check_destination(source: &Path, destination: &Path) -> Result<(), String> {
 }
 
 fn probe_text(app: &AppHandle, path: &Path) -> Result<String, String> {
-    let tool = tool_path(app, "ffmpeg")?;
-    let output = Command::new(&tool)
+    let mut command = engine_command(app, "ffmpeg")?;
+    let output = command
         .arg("-hide_banner")
+        .arg("-nostdin")
         .arg("-i")
         .arg(path)
         .output()
@@ -134,6 +215,29 @@ fn parse_clock(value: &str) -> f64 {
     hours * 3600.0 + minutes * 60.0 + seconds
 }
 
+fn parse_start_time(value: &str) -> f64 {
+    let mut tokens = value
+        .split(|character: char| character == ',' || character.is_whitespace())
+        .filter(|token| !token.is_empty())
+        .peekable();
+    while let Some(token) = tokens.next() {
+        if token == "start:" {
+            if let Some(next) = tokens.peek() {
+                return next.parse::<f64>().unwrap_or(0.0);
+            }
+        }
+        if let Some(rest) = token.strip_prefix("start:") {
+            if !rest.is_empty() {
+                return rest.parse::<f64>().unwrap_or(0.0);
+            }
+            if let Some(next) = tokens.peek() {
+                return next.parse::<f64>().unwrap_or(0.0);
+            }
+        }
+    }
+    0.0
+}
+
 fn parse_dimensions(line: &str) -> (u32, u32) {
     for token in line.split_whitespace() {
         let token = token.trim_matches(|character: char| {
@@ -150,13 +254,65 @@ fn parse_dimensions(line: &str) -> (u32, u32) {
     (0, 0)
 }
 
+fn parse_fps(line: &str) -> f64 {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    for (index, token) in tokens.iter().enumerate() {
+        if token.trim_matches(',') == "fps" && index > 0 {
+            return tokens[index - 1]
+                .trim_matches(',')
+                .parse::<f64>()
+                .unwrap_or(0.0);
+        }
+    }
+    0.0
+}
+
+fn parse_audio_rate(line: &str) -> u32 {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    for (index, token) in tokens.iter().enumerate() {
+        if token.trim_matches(',') == "Hz" && index > 0 {
+            return tokens[index - 1]
+                .trim_matches(',')
+                .parse::<u32>()
+                .unwrap_or(0);
+        }
+    }
+    0
+}
+
+fn parse_audio_channels(line: &str) -> u32 {
+    let tokens: Vec<&str> = line.split_whitespace().collect();
+    for (index, token) in tokens.iter().enumerate() {
+        let token = token.trim_matches(',');
+        if token == "mono" {
+            return 1;
+        }
+        if token == "stereo" {
+            return 2;
+        }
+        if token == "channels" && index > 0 {
+            return tokens[index - 1]
+                .trim_matches(',')
+                .parse::<u32>()
+                .unwrap_or(0);
+        }
+    }
+    0
+}
+
 fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
     let mut duration = 0.0;
-    let mut format = String::new();
+    let mut start = 0.0;
+    let mut demuxer = String::new();
     let mut audio = false;
     let mut video = false;
     let mut width = 0;
     let mut height = 0;
+    let mut fps = 0.0;
+    let mut video_codec = String::new();
+    let mut audio_codec = String::new();
+    let mut audio_channels = 0;
+    let mut audio_rate = 0;
     let mut details = Vec::new();
 
     for line in text.lines() {
@@ -165,13 +321,14 @@ fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
             if let Some(name) = rest.trim().split(',').next() {
                 let name = name.trim();
                 if !name.is_empty() {
-                    format = name.to_uppercase();
+                    demuxer = name.to_string();
                 }
             }
             continue;
         }
         if let Some(rest) = line.strip_prefix("Duration:") {
             duration = parse_clock(rest);
+            start = parse_start_time(rest);
             continue;
         }
         if !line.starts_with("Stream #") {
@@ -187,10 +344,15 @@ fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
                     .trim();
                 if !codec.is_empty() && codec != "none" {
                     video = true;
+                    video_codec = codec.to_string();
                     let (found_width, found_height) = parse_dimensions(rest);
                     if found_width > 0 {
                         width = found_width;
                         height = found_height;
+                    }
+                    let found_fps = parse_fps(rest);
+                    if found_fps > 0.0 {
+                        fps = found_fps;
                     }
                     details.push(format!("video: {codec}"));
                 }
@@ -204,73 +366,320 @@ fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
                 .trim();
             if !codec.is_empty() && codec != "none" {
                 audio = true;
+                audio_codec = codec.to_string();
+                let found_rate = parse_audio_rate(rest);
+                if found_rate > 0 {
+                    audio_rate = found_rate;
+                }
+                let found_channels = parse_audio_channels(rest);
+                if found_channels > 0 {
+                    audio_channels = found_channels;
+                }
                 details.push(format!("audio: {codec}"));
             }
         }
     }
 
-    if format.is_empty() {
-        format = extension.to_uppercase();
-    }
     if !audio && !video {
         return Err("No audio or video streams were found in this file.".into());
     }
 
+    let container = container_label(extension, &demuxer);
+    let frames = if duration > 0.0 && fps > 0.0 {
+        (duration * fps).round() as u64
+    } else {
+        0
+    };
+
     Ok(MediaInfo {
         duration,
-        format,
+        start,
+        format: container.clone(),
+        container,
         detail: details.join(" · "),
         width,
         height,
         audio,
         video,
+        fps,
+        frames,
+        video_codec,
+        audio_codec,
+        audio_channels,
+        audio_rate,
     })
 }
 
-#[tauri::command]
-pub fn inspect_media(app: AppHandle, path: String) -> Result<MediaInfo, String> {
-    let canonical = canonical_file(Path::new(&path))?;
+pub(crate) fn media_info(app: &AppHandle, path: &Path) -> Result<MediaInfo, String> {
+    let canonical = canonical_file(path)?;
     let extension = extension(&canonical);
-    let text = probe_text(&app, &canonical)?;
+    let text = probe_text(app, &canonical)?;
     parse_media_info(&text, &extension)
 }
 
 #[tauri::command]
-pub fn trim_media(
+pub fn inspect_media(app: AppHandle, path: String) -> Result<MediaInfo, String> {
+    media_info(&app, Path::new(&path))
+}
+
+#[tauri::command]
+pub async fn trim_media(
     app: AppHandle,
-    source: String,
-    destination: String,
-    start: f64,
-    end: f64,
-) -> Result<MediaResult, String> {
-    if end <= start {
+    job: String,
+    request: TrimRequest,
+) -> Result<TrimResult, String> {
+    tauri::async_runtime::spawn_blocking(move || trim_blocking(&app, &job, request))
+        .await
+        .map_err(|_| "The trim stopped unexpectedly.".to_string())?
+}
+
+fn trim_blocking(app: &AppHandle, job: &str, request: TrimRequest) -> Result<TrimResult, String> {
+    validate_job(job)?;
+
+    let mode = match request.mode.as_str() {
+        "copy" => "copy",
+        "accurate" => "accurate",
+        _ => return Err("Choose Fast copy or Accurate.".into()),
+    };
+    let format = match request.format.as_str() {
+        "source" => "source",
+        "mp4" => "mp4",
+        "mov" => "mov",
+        "webm" => "webm",
+        "m4a" => "m4a",
+        "mp3" => "mp3",
+        "wav" => "wav",
+        _ => return Err("Choose MP4, MOV, WebM, M4A, MP3 or WAV.".into()),
+    };
+    let quality = match request.quality.as_str() {
+        "better" => "better",
+        "balanced" => "balanced",
+        "smaller" => "smaller",
+        _ => return Err("Choose a quality setting.".into()),
+    };
+    let audio_option = match request.audio.as_str() {
+        "keep" => "keep",
+        "aac" => "aac",
+        "remove" => "remove",
+        _ => return Err("Choose an audio setting.".into()),
+    };
+    if let Some(height) = request.height {
+        if !matches!(height, 1080 | 720 | 480) {
+            return Err("Choose 1080p, 720p or 480p.".into());
+        }
+    }
+
+    let source_path = canonical_file(Path::new(&request.source))?;
+    let info = media_info(app, &source_path)?;
+    if !request.start.is_finite() || !request.end.is_finite() {
+        return Err("The trim range is invalid.".into());
+    }
+    if request.start < 0.0 || request.end <= request.start {
         return Err("The end time must be after the start time.".into());
     }
-    let source_path = canonical_file(Path::new(&source))?;
-    let destination_path = PathBuf::from(&destination);
+    if info.duration > 0.0 && request.end > info.duration + 0.5 {
+        return Err("The end time is past the end of this file.".into());
+    }
+    if mode == "copy" && format != "source" {
+        return Err("Fast copy keeps the original format. Choose Accurate to convert.".into());
+    }
+    if mode == "accurate" && format == "source" {
+        return Err("Choose an output format for an accurate cut.".into());
+    }
+    if mode == "copy" && (request.height.is_some() || audio_option != "keep") {
+        return Err("Fast copy keeps the original video and audio settings.".into());
+    }
+    if mode == "accurate" && audio_option == "keep" && info.video {
+        return Err("Choose an audio setting for an accurate cut.".into());
+    }
+
+    let audio_format = matches!(format, "m4a" | "mp3" | "wav");
+    if audio_format && !info.audio {
+        return Err("This file has no audio track.".into());
+    }
+    if !audio_format && !info.video {
+        return Err("This file has no video track.".into());
+    }
+
+    let destination_path = PathBuf::from(&request.destination);
     check_destination(&source_path, &destination_path)?;
+    let expected_extension = if format == "source" {
+        extension(&source_path)
+    } else {
+        format.to_string()
+    };
+    if expected_extension.is_empty() {
+        return Err("The source file has no usable extension.".into());
+    }
+    if extension(&destination_path) != expected_extension {
+        return Err(format!(
+            "Choose a .{expected_extension} file for this output format."
+        ));
+    }
 
-    run_engine(
-        &app,
-        "ffmpeg",
-        vec![
-            "-y".into(),
-            "-ss".into(),
-            format!("{start:.3}"),
-            "-i".into(),
-            source_path.to_string_lossy().to_string(),
-            "-t".into(),
-            format!("{:.3}", end - start),
-            "-c".into(),
-            "copy".into(),
-            destination_path.to_string_lossy().to_string(),
-        ],
-    )?;
+    let temp = temp_output(&destination_path, job, &expected_extension)?;
+    let mut command = engine_command(app, "ffmpeg")?;
 
-    Ok(MediaResult {
-        path: destination.clone(),
+    command
+        .args([
+            "-y",
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-ss",
+            &format!("{:.3}", request.start),
+            "-i",
+        ])
+        .arg(&source_path)
+        .args(["-t", &format!("{:.3}", request.end - request.start)]);
+
+    if mode == "copy" {
+        if info.video {
+            command.args(["-map", "0:v:0", "-map", "0:a:0?"]);
+        } else {
+            command.args(["-map", "0:a:0"]);
+        }
+        command.args(["-c", "copy", "-avoid_negative_ts", "make_zero"]);
+    } else if audio_format {
+        command.args(["-map", "0:a:0", "-vn"]);
+        match format {
+            "m4a" => {
+                command.args(["-c:a", "aac", "-b:a", &audio_bitrate(quality)]);
+            }
+            "mp3" => {
+                command.args(["-c:a", "libmp3lame", "-q:a", mp3_quality(quality)]);
+            }
+            "wav" => {
+                command.args(["-c:a", "pcm_s16le"]);
+            }
+            _ => unreachable!(),
+        }
+    } else {
+        command.args(["-map", "0:v:0", "-map", "0:a:0?"]);
+        if let Some(height) = request.height {
+            command.args(["-vf", &scale_filter(height)]);
+        }
+        match format {
+            "webm" => {
+                command.args([
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-crf",
+                    vp9_quality(quality),
+                    "-b:v",
+                    "0",
+                    "-row-mt",
+                    "1",
+                ]);
+                if info.audio && audio_option == "aac" {
+                    command.args(["-c:a", "libopus", "-b:a", &audio_bitrate(quality)]);
+                } else {
+                    command.args(["-an"]);
+                }
+            }
+            _ => {
+                command.args([
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "medium",
+                    "-crf",
+                    h264_quality(quality),
+                    "-pix_fmt",
+                    "yuv420p",
+                ]);
+                if info.audio && audio_option == "aac" {
+                    command.args(["-c:a", "aac", "-b:a", &audio_bitrate(quality)]);
+                } else {
+                    command.args(["-an"]);
+                }
+                command.args(["-movflags", "+faststart"]);
+            }
+        }
+    }
+
+    command
+        .args(["-sn", "-dn", "-progress", "pipe:1", "-nostats"])
+        .arg(&temp);
+
+    if let Err(error) = run_progress_job(app, job, "trim", request.end - request.start, command) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+
+    if let Err(error) = std::fs::rename(&temp, &destination_path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(format!("The trimmed copy could not be finished: {error}"));
+    }
+
+    let output_info = media_info(app, &destination_path).ok();
+    Ok(TrimResult {
+        path: request.destination,
         bytes: file_bytes(&destination_path)?,
+        duration: output_info
+            .as_ref()
+            .map(|item| item.duration)
+            .unwrap_or(0.0),
+        width: output_info.as_ref().map(|item| item.width).unwrap_or(0),
+        height: output_info.as_ref().map(|item| item.height).unwrap_or(0),
     })
+}
+
+fn temp_output(destination: &Path, job: &str, extension: &str) -> Result<PathBuf, String> {
+    let parent = destination
+        .parent()
+        .ok_or_else(|| "The output folder is invalid.".to_string())?;
+    let stem = destination
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("export");
+    Ok(parent.join(format!(".{stem}.editfiles-{job}.{extension}")))
+}
+
+fn audio_bitrate(quality: &str) -> String {
+    match quality {
+        "better" => "192k",
+        "smaller" => "128k",
+        _ => "160k",
+    }
+    .to_string()
+}
+
+fn h264_quality(quality: &str) -> &'static str {
+    match quality {
+        "better" => "18",
+        "smaller" => "28",
+        _ => "23",
+    }
+}
+
+fn vp9_quality(quality: &str) -> &'static str {
+    match quality {
+        "better" => "24",
+        "smaller" => "36",
+        _ => "30",
+    }
+}
+
+fn mp3_quality(quality: &str) -> &'static str {
+    match quality {
+        "better" => "0",
+        "smaller" => "4",
+        _ => "2",
+    }
+}
+
+fn scale_filter(height: u32) -> String {
+    let (width, height) = match height {
+        1080 => (1920, 1080),
+        720 => (1280, 720),
+        480 => (854, 480),
+        _ => (1280, 720),
+    };
+    format!(
+        "scale=w=min({width}\\,iw):h=min({height}\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2"
+    )
 }
 
 #[tauri::command]
@@ -296,7 +705,7 @@ pub fn extract_audio(
     )?;
 
     Ok(MediaResult {
-        path: destination.clone(),
+        path: destination,
         bytes: file_bytes(&destination_path)?,
     })
 }
@@ -328,7 +737,7 @@ pub fn extract_frame(
     )?;
 
     Ok(MediaResult {
-        path: destination.clone(),
+        path: destination,
         bytes: file_bytes(&destination_path)?,
     })
 }
@@ -416,7 +825,7 @@ pub fn convert_media(
 
     run_engine(&app, "ffmpeg", arguments)?;
     Ok(MediaResult {
-        path: destination.clone(),
+        path: destination,
         bytes: file_bytes(&destination_path)?,
     })
 }
@@ -444,10 +853,18 @@ mod tests {
   Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 160 kb/s
 "#;
         let info = parse_media_info(output, "mp4").expect("mp4");
-        assert_eq!(info.format, "MOV");
+        assert_eq!(info.format, "MP4");
+        assert_eq!(info.container, "MP4");
         assert!((info.duration - 10.0).abs() < 0.01);
+        assert!((info.start - 0.0).abs() < 0.01);
         assert_eq!(info.width, 1200);
         assert_eq!(info.height, 800);
+        assert!((info.fps - 30.0).abs() < 0.01);
+        assert_eq!(info.frames, 300);
+        assert_eq!(info.video_codec, "h264");
+        assert_eq!(info.audio_codec, "aac");
+        assert_eq!(info.audio_rate, 44100);
+        assert_eq!(info.audio_channels, 2);
         assert!(info.audio);
         assert!(info.video);
         assert_eq!(info.detail, "video: h264 · audio: aac");
@@ -458,12 +875,13 @@ mod tests {
         let output = r#"Input #0, asf, from 'sample.wmv':
   Duration: 00:00:05.17, start: 0.000000, bitrate: 1189 kb/s
   Stream #0:0: Video: wmv2 (WMV2 / 0x32564D57), yuv420p, 1200x800, 30 fps
-  Stream #0:1: Audio: wmav2 (a[1][0][0] / 0x0161), 44100 Hz, stereo, fltp, 128 kb/s
+  Stream #0:1: Audio: wmav2 (a[1][0][0] / 0x0161), 44100 Hz, 1 channels, fltp, 128 kb/s
 "#;
         let info = parse_media_info(output, "wmv").expect("wmv");
-        assert_eq!(info.format, "ASF");
+        assert_eq!(info.format, "WMV");
         assert_eq!(info.width, 1200);
         assert_eq!(info.height, 800);
+        assert_eq!(info.audio_channels, 1);
         assert!(info.video);
         assert!(info.audio);
     }
@@ -479,5 +897,34 @@ mod tests {
         assert!(info.audio);
         assert!(!info.video);
         assert_eq!(info.detail, "audio: mp3");
+    }
+
+    #[test]
+    fn parses_mpeg_start_time_and_fps() {
+        let output = r#"Input #0, mpeg, from 'sample.mpeg':
+  Duration: 00:00:04.97, start: 0.529089, bitrate: 1028 kb/s
+  Stream #0:0[0x1e0]: Video: mpeg2video (Main), yuv420p, 1200x800, 25 fps, 25 tbr
+  Stream #0:1[0x1c0]: Audio: mp2, 44100 Hz, stereo, s16p, 192 kb/s
+"#;
+        let info = parse_media_info(output, "mpeg").expect("mpeg");
+        assert_eq!(info.format, "MPEG");
+        assert!((info.start - 0.529089).abs() < 0.0001);
+        assert_eq!(info.fps, 25.0);
+        assert_eq!(info.video_codec, "mpeg2video");
+    }
+
+    #[test]
+    fn normalizes_containers_from_the_extension() {
+        assert_eq!(container_label("mp4", "mov"), "MP4");
+        assert_eq!(container_label("mov", "mov"), "MOV");
+        assert_eq!(container_label("mkv", "matroska"), "Matroska");
+        assert_eq!(container_label("unknown", "weird"), "WEIRD");
+    }
+
+    #[test]
+    fn scale_filters_never_upscale() {
+        let filter = scale_filter(720);
+        assert!(filter.contains("min(1280\\,iw)"));
+        assert!(filter.contains("min(720\\,ih)"));
     }
 }

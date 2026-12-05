@@ -80,33 +80,10 @@
   let archiveFormat = "";
   let archiveError = "";
   let archiveLoading = false;
-  type MediaInfo = {
-    duration: number;
-    format: string;
-    detail: string;
-    width: number;
-    height: number;
-    audio: boolean;
-    video: boolean;
-  };
-
-  let mediaInfo: MediaInfo | null = null;
-  let mediaTool: "trim" | "audio" | "frame" | "convert" | "gif" | null = null;
-  let convertFormat = "mp4";
-  let mediaBusy = false;
-  let trimStart = 0;
-  let trimEnd = 0;
-  let frameTime = 0;
-  let audioFormat = "m4a";
-  let mediaError = "";
   let fontLoaded = false;
   let fontError = "";
 
   $: ext = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
-  const VIDEO_EXTENSIONS = new Set([
-    "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg",
-  ]);
-  $: isVideo = mediaInfo ? mediaInfo.video : VIDEO_EXTENSIONS.has(ext);
   $: kindLabel =
     doc.kind === "image"
       ? "Image"
@@ -142,9 +119,6 @@
     }
     if (doc.kind === "archive") {
       void loadArchive();
-    }
-    if (doc.kind === "media") {
-      void loadMediaInfo();
     }
     if (doc.kind === "font") {
       void loadFont();
@@ -543,164 +517,6 @@
       .map((row) => row.slice(0, 50));
   }
 
-  async function loadMediaInfo() {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const info = await invoke<MediaInfo>("inspect_media", { path: doc.path });
-      mediaInfo = info;
-      trimStart = 0;
-      trimEnd = info.duration || 10;
-      frameTime = Math.min(1, info.duration / 2);
-      convertFormat = info.video ? "mp4" : "mp3";
-    } catch (error) {
-      mediaError =
-        typeof error === "string" ? error : "The media details could not be read.";
-    }
-  }
-
-  function formatDuration(seconds: number): string {
-    if (!Number.isFinite(seconds) || seconds <= 0) return "0:00";
-    const total = Math.round(seconds);
-    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
-  }
-
-  async function trimMedia() {
-    if (mediaBusy) return;
-    mediaBusy = true;
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const dot = doc.name.lastIndexOf(".");
-      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
-      const destination = await save({
-        defaultPath: `${stem}-trim.${ext}`,
-        filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
-      });
-      if (!destination) return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("trim_media", {
-        source: doc.path,
-        destination,
-        start: trimStart,
-        end: trimEnd,
-      });
-      onNotify(`Trimmed copy written (${formatBytes(result.bytes)}). The original is untouched.`);
-      mediaTool = null;
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The trim failed.");
-    } finally {
-      mediaBusy = false;
-    }
-  }
-
-  async function extractAudio() {
-    if (mediaBusy) return;
-    mediaBusy = true;
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const dot = doc.name.lastIndexOf(".");
-      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
-      const destination = await save({
-        defaultPath: `${stem}-audio.${audioFormat}`,
-        filters: [{ name: "Audio", extensions: ["m4a", "mp3", "wav"] }],
-      });
-      if (!destination) return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("extract_audio", {
-        source: doc.path,
-        destination,
-      });
-      onNotify(`Audio copy written (${formatBytes(result.bytes)}). The original is untouched.`);
-      mediaTool = null;
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The audio extraction failed.");
-    } finally {
-      mediaBusy = false;
-    }
-  }
-
-  async function extractFrame() {
-    if (mediaBusy) return;
-    mediaBusy = true;
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const dot = doc.name.lastIndexOf(".");
-      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
-      const destination = await save({
-        defaultPath: `${stem}-frame.png`,
-        filters: [{ name: "PNG", extensions: ["png"] }],
-      });
-      if (!destination) return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("extract_frame", {
-        source: doc.path,
-        destination,
-        time: frameTime,
-      });
-      onNotify(`Frame written (${formatBytes(result.bytes)}). The original is untouched.`);
-      mediaTool = null;
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The frame extraction failed.");
-    } finally {
-      mediaBusy = false;
-    }
-  }
-
-  async function convertMediaCopy() {
-    if (mediaBusy) return;
-    mediaBusy = true;
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const dot = doc.name.lastIndexOf(".");
-      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
-      const destination = await save({
-        defaultPath: `${stem}-converted.${convertFormat}`,
-        filters: [{ name: convertFormat.toUpperCase(), extensions: [convertFormat] }],
-      });
-      if (!destination) return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("convert_media", {
-        source: doc.path,
-        destination,
-        format: convertFormat,
-      });
-      onNotify(
-        `Converted a ${convertFormat.toUpperCase()} copy (${formatBytes(result.bytes)}). The original is untouched.`,
-      );
-      mediaTool = null;
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The conversion failed.");
-    } finally {
-      mediaBusy = false;
-    }
-  }
-
-  async function makeGifCopy() {
-    if (mediaBusy) return;
-    mediaBusy = true;
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const dot = doc.name.lastIndexOf(".");
-      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
-      const destination = await save({
-        defaultPath: `${stem}.gif`,
-        filters: [{ name: "GIF", extensions: ["gif"] }],
-      });
-      if (!destination) return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("convert_media", {
-        source: doc.path,
-        destination,
-        format: "gif",
-      });
-      onNotify(`Wrote a GIF (${formatBytes(result.bytes)}). The original is untouched.`);
-      mediaTool = null;
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The GIF could not be written.");
-    } finally {
-      mediaBusy = false;
-    }
-  }
-
   async function loadArchive() {
     archiveLoading = true;
     archiveError = "";
@@ -868,10 +684,6 @@
       <p class="file-detail">{imageWidth} × {imageHeight}</p>
     {/if}
     {#if imageNote}<p class="file-detail">{imageNote}</p>{/if}
-    {#if mediaInfo}
-      <p class="file-detail">{mediaInfo.format} · {formatDuration(mediaInfo.duration)}</p>
-      {#if mediaInfo.detail}<p class="file-detail">{mediaInfo.detail}</p>{/if}
-    {/if}
     {#if doc.kind === "archive"}
       <p class="file-detail">{archiveEntries.length} entries</p>
     {/if}
@@ -907,15 +719,6 @@
         <button class="rail-tool" onclick={() => createArchive("tgz")}>Create TAR.GZ…</button>
         <button class="rail-tool" onclick={compressGzCopy}>Compress GZ…</button>
         <div class="rail-gap"></div>
-        <button class="rail-tool" onclick={copyFile}>Save a copy</button>
-      {:else if doc.kind === "media"}
-        <button class="rail-tool" onclick={() => (mediaTool = "trim")}>Trim…</button>
-        <button class="rail-tool" onclick={() => (mediaTool = "convert")}>Convert…</button>
-        {#if mediaInfo?.video}
-          <button class="rail-tool" onclick={() => (mediaTool = "audio")}>Extract audio…</button>
-          <button class="rail-tool" onclick={() => (mediaTool = "frame")}>Extract frame…</button>
-          <button class="rail-tool" onclick={() => (mediaTool = "gif")}>Make GIF…</button>
-        {/if}
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
       {:else if doc.kind === "text"}
         <button class="rail-tool" onclick={saveText}>Save an edited copy</button>
@@ -999,17 +802,6 @@
       {:else}
         <textarea class="texteditor" bind:value={textContent} spellcheck="false" aria-label={`Edit ${doc.name}`}></textarea>
       {/if}
-    {:else if doc.kind === "media"}
-      <div class="mediawrap">
-        {#if isVideo}
-          <video controls preload="metadata" src={assetUrl} onerror={() => (mediaError = "This video codec is not supported by the local webview.")}>
-            <track kind="captions" />
-          </video>
-        {:else}
-          <audio controls preload="metadata" src={assetUrl} onerror={() => (mediaError = "This audio codec is not supported by the local webview.")}></audio>
-        {/if}
-        {#if mediaError}<p class="status">{mediaError}</p>{/if}
-      </div>
     {:else if doc.kind === "archive"}
       <div class="archivewrap">
         {#if archiveLoading}
@@ -1126,52 +918,6 @@
       </div>
     </aside>
   {/if}
-  {#if doc.kind === "media" && mediaTool}
-    <aside class="imagepanel" aria-label="Media tool">
-      <div class="imagepanel-head">
-        <h2>{mediaTool === "trim" ? "Trim" : mediaTool === "audio" ? "Extract audio" : mediaTool === "frame" ? "Extract frame" : mediaTool === "gif" ? "Make a GIF" : "Convert"}</h2>
-        <button class="panel-close" onclick={() => (mediaTool = null)} aria-label="Close tool">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close" /></svg>
-        </button>
-      </div>
-      <div class="imagepanel-body">
-        {#if mediaTool === "trim"}
-          <label class="field">Start (seconds) <input type="number" min="0" step="0.1" bind:value={trimStart} /></label>
-          <label class="field">End (seconds) <input type="number" min="0" step="0.1" bind:value={trimEnd} /></label>
-          <button class="btn-primary btn-block" onclick={trimMedia} disabled={mediaBusy}>Trim a copy</button>
-        {:else if mediaTool === "audio"}
-          <label class="field">Format
-            <select bind:value={audioFormat}>
-              <option value="m4a">M4A</option>
-              <option value="mp3">MP3</option>
-              <option value="wav">WAV</option>
-            </select>
-          </label>
-          <button class="btn-primary btn-block" onclick={extractAudio} disabled={mediaBusy}>Extract audio copy</button>
-        {:else if mediaTool === "frame"}
-          <label class="field">Time (seconds) <input type="number" min="0" step="0.1" bind:value={frameTime} /></label>
-          <button class="btn-primary btn-block" onclick={extractFrame} disabled={mediaBusy}>Extract frame</button>
-        {:else if mediaTool === "gif"}
-          <p class="note">Writes a looping GIF at 12 frames per second, 640 pixels wide. Good for short clips.</p>
-          <button class="btn-primary btn-block" onclick={makeGifCopy} disabled={mediaBusy}>Make a GIF copy</button>
-        {:else}
-          <label class="field">Format
-            <select bind:value={convertFormat}>
-              {#if mediaInfo?.video}
-                <option value="mp4">MP4 · H.264</option>
-                <option value="webm">WebM · VP9</option>
-              {:else}
-                <option value="mp3">MP3</option>
-                <option value="wav">WAV</option>
-              {/if}
-            </select>
-          </label>
-          <button class="btn-primary btn-block" onclick={convertMediaCopy} disabled={mediaBusy}>Convert a copy</button>
-        {/if}
-        <p class="note">Writes a new file. The original media is never changed.</p>
-      </div>
-    </aside>
-  {/if}
 </section>
 
 <style>
@@ -1245,9 +991,6 @@
     font:400 var(--text-sm)/1.65 var(--font-ui);resize:none;
   }
   .texteditor:focus{outline:2px solid var(--focus-ring);outline-offset:-1px}
-  .mediawrap{display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100%;gap:12px}
-  .mediawrap audio{width:min(560px,100%)}
-  .mediawrap video{max-width:100%;max-height:70vh;background:#000}
   .archivewrap{max-width:720px}
   .entry-list{
     list-style:none;margin:0;padding:6px;background:var(--bg-surface);

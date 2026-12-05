@@ -3,6 +3,8 @@
   import ShellBar from "../lib/ShellBar.svelte";
   import FileWorkspace from "../lib/FileWorkspace.svelte";
   import Generator from "../lib/Generator.svelte";
+  import MediaWorkspace from "../lib/media/MediaWorkspace.svelte";
+  import type { MediaStatus } from "../lib/media/media";
 
   type Op =
     | { type: "compress"; from: string; to: string }
@@ -10,7 +12,7 @@
     | { type: "export"; format: string; size: string };
   type Entry = Op | { type: "open" };
   type ExportOption = { id: string; format: string; size: string; desc: string };
-  type Section = "file" | "home" | "pdf" | "view" | "help";
+  type Section = "file" | "home" | "pdf" | "media" | "view" | "help";
   type FileKind =
     | "pdf"
     | "image"
@@ -97,7 +99,8 @@
     "xlsx", "xls", "ods", "csv", "tsv", "pptx", "ppt", "odp",
     "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tiff", "tif", "bmp", "svg",
     "ico", "psd",
-    "mp3", "wav", "ogg", "flac", "m4a", "aac", "mp4", "mov", "webm", "avi", "mkv",
+    "mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma",
+    "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg",
     "json", "xml", "yaml", "yml", "sql", "html", "htm", "css", "js", "ts", "py", "rs",
     "zip", "rar", "7z", "tar", "gz", "ttf", "otf", "woff", "woff2",
   ];
@@ -113,7 +116,7 @@
     if (["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tiff", "tif", "bmp", "svg", "ico", "psd"].includes(ext)) return "image";
     if (["csv", "tsv"].includes(ext)) return "table";
     if (["docx", "doc", "odt", "rtf", "epub", "xlsx", "xls", "ods", "pptx", "ppt", "odp"].includes(ext)) return "document";
-    if (["mp3", "wav", "ogg", "flac", "m4a", "aac", "mp4", "mov", "webm", "avi", "mkv"].includes(ext)) return "media";
+    if (["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma", "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg"].includes(ext)) return "media";
     if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "archive";
     if (["ttf", "otf", "woff", "woff2"].includes(ext)) return "font";
     if (SUPPORTED_EXTENSIONS.includes(ext)) return "text";
@@ -138,7 +141,7 @@
     if (kind === "pdf") return "#i-file-pdf";
     if (kind === "image") return extension === "svg" ? "#i-file-svg" : "#i-file-image";
     if (kind === "table") return extension === "csv" || extension === "tsv" ? "#i-file-csv" : "#i-file-xls";
-    if (kind === "media") return ["mp3", "wav", "ogg", "flac", "m4a", "aac"].includes(extension) ? "#i-file-audio" : "#i-file-video";
+    if (kind === "media") return ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma"].includes(extension) ? "#i-file-audio" : "#i-file-video";
     if (kind === "archive") return "#i-file-zip";
     if (kind === "font") return "#i-file-font";
     if (kind === "document") return extension === "xlsx" || extension === "xls" || extension === "ods" ? "#i-file-xls" : extension === "pptx" || extension === "ppt" || extension === "odp" ? "#i-file-ppt" : "#i-file-doc";
@@ -221,7 +224,11 @@
     return tool === "combine" || tool === "split" || tool === "rotate" ? tool : null;
   }
 
-  let mode: "start" | "pdf" = initialDoc ? "pdf" : "start";
+  let mode: "start" | "pdf" | "media" = initialDoc
+    ? initialDoc.kind === "media"
+      ? "media"
+      : "pdf"
+    : "start";
   let doc: Doc | null = initialDoc;
   let tab: "pdf" | "view" | "help" = "pdf";
   let page = 1;
@@ -258,6 +265,42 @@
   let paletteQuery = "";
   let paletteIndex = 0;
   let searchInput: HTMLInputElement | undefined;
+  let mediaWorkspace:
+    | {
+        undo: () => void;
+        redo: () => void;
+        exportCopy: () => void;
+        focusTrim: () => void;
+      }
+    | undefined;
+  let mediaStatus: MediaStatus = {
+    size: "",
+    duration: "",
+    selection: "",
+    zoom: 100,
+    saved: "Original untouched",
+    mode: "Original preview",
+  };
+  let mediaCanUndo = false;
+  let mediaCanRedo = false;
+
+  function handleMediaStatus(next: MediaStatus) {
+    mediaStatus = next;
+  }
+
+  function handleMediaHistory(next: { canUndo: boolean; canRedo: boolean }) {
+    mediaCanUndo = next.canUndo;
+    mediaCanRedo = next.canRedo;
+  }
+
+  function handleMediaUndo() {
+    mediaWorkspace?.undo();
+  }
+
+  function handleMediaRedo() {
+    mediaWorkspace?.redo();
+  }
+
   $: isMac = (typeof document !== "undefined" ? document.documentElement.dataset.os : "macos") === "macos";
   $: paletteActions = [
     {
@@ -324,6 +367,30 @@
             : []),
         ]
       : []),
+    ...(mode === "media"
+      ? [
+          {
+            id: "export",
+            label: "Export a trimmed copy…",
+            detail: "Writes a new file from the current in/out range",
+            shortcut: isMac ? "⇧⌘E" : "Ctrl+Shift+E",
+            run: openExport,
+          },
+          {
+            id: "close",
+            label: "Close this window",
+            detail: "The original stays untouched",
+            shortcut: isMac ? "⌘W" : "Ctrl+W",
+            run: closeFile,
+          },
+          ...(mediaCanUndo
+            ? [{ id: "undo", label: "Undo range change", run: handleMediaUndo }]
+            : []),
+          ...(mediaCanRedo
+            ? [{ id: "redo", label: "Redo range change", run: handleMediaRedo }]
+            : []),
+        ]
+      : []),
     {
       id: "theme",
       label: "Switch appearance",
@@ -345,7 +412,13 @@
   }
 
   $: history = [{ type: "open" }, ...ops];
-  $: activeSection = (filePanelOpen ? "file" : mode === "pdf" ? tab : "home") as Section;
+  $: activeSection = (filePanelOpen
+    ? "file"
+    : mode === "pdf"
+      ? tab
+      : mode === "media"
+        ? "media"
+        : "home") as Section;
   $: pageCount = doc?.pages ?? 3;
   $: isRealDoc = !!doc?.path;
   $: exportOptions = (isRealDoc
@@ -374,7 +447,7 @@
     applyTheme();
     updateTitle();
     loadRecents();
-    if (doc?.path) void initPdfRendering();
+    if (doc?.path && doc.kind === "pdf") void initPdfRendering();
 
     const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
     const onSystemTheme = () => {
@@ -442,7 +515,10 @@
   }
 
   async function updateTitle() {
-    const title = mode === "pdf" && doc ? `EditFiles: ${doc.name}` : "EditFiles";
+    const title =
+      (mode === "pdf" || mode === "media") && doc
+        ? `EditFiles: ${doc.name}`
+        : "EditFiles";
     document.title = title;
     try {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -520,7 +596,7 @@
           { name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "tiff", "bmp", "svg", "ico"] },
           { name: "Tables", extensions: ["csv", "tsv"] },
           { name: "Text", extensions: ["txt", "md", "json", "xml", "yaml", "yml", "html", "css", "js", "ts", "py", "rs", "sql"] },
-          { name: "Media", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "mp4", "mov", "webm", "avi", "mkv"] },
+          { name: "Media", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma", "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg"] },
           { name: "Archives", extensions: ["zip", "tar", "gz", "7z", "rar"] },
           { name: "Fonts", extensions: ["ttf", "otf", "woff", "woff2"] },
           { name: "Documents", extensions: ["docx", "doc", "odt", "rtf", "epub", "xlsx", "xls", "ods", "pptx", "ppt", "odp"] },
@@ -645,6 +721,8 @@
   function openHelp() {
     if (mode === "pdf") {
       setTab("help");
+    } else if (mode === "media") {
+      showToast("Media help topics are the next build.");
     } else {
       showToast("Help topics are the next build.");
     }
@@ -666,20 +744,23 @@
         break;
       case "export":
         if (mode === "pdf") openExport();
+        else if (mode === "media") mediaWorkspace?.exportCopy();
         else showToast("Open a file first.");
         break;
       case "close-file":
-        if (mode === "pdf") closeFile();
+        if (mode === "pdf" || mode === "media") closeFile();
         else closeWindow();
         break;
       case "search":
         openSearch();
         break;
       case "undo":
-        undo();
+        if (mode === "media") mediaWorkspace?.undo();
+        else undo();
         break;
       case "redo":
-        redo();
+        if (mode === "media") mediaWorkspace?.redo();
+        else redo();
         break;
       case "toggle-theme":
         toggleTheme();
@@ -738,11 +819,18 @@
       saveNow();
     } else if (key === "z") {
       event.preventDefault();
-      if (event.shiftKey) redo();
-      else undo();
+      if (mode === "media") {
+        if (event.shiftKey) mediaWorkspace?.redo();
+        else mediaWorkspace?.undo();
+      } else if (event.shiftKey) {
+        redo();
+      } else {
+        undo();
+      }
     } else if (key === "e" && event.shiftKey) {
       event.preventDefault();
       if (mode === "pdf") openExport();
+      else if (mode === "media") mediaWorkspace?.exportCopy();
       else showToast("Open a file first.");
     } else if (key === "w") {
       event.preventDefault();
@@ -833,13 +921,18 @@
     updateTitle();
   }
 
-  function setTab(next: "pdf" | "view" | "help") {
+  function setTab(next: "pdf" | "media" | "view" | "help") {
+    if (mode === "media") {
+      filePanelOpen = false;
+      if (next === "media") mediaWorkspace?.focusTrim();
+      return;
+    }
     if (mode !== "pdf") {
       showToast("The PDF workspace is the first build. Open a PDF to use it.");
       return;
     }
     filePanelOpen = false;
-    tab = next;
+    tab = next === "media" ? "pdf" : next;
   }
 
   function openFilePanel() {
@@ -1099,6 +1192,10 @@
   }
 
   function openExport() {
+    if (mode === "media") {
+      mediaWorkspace?.exportCopy();
+      return;
+    }
     exportPanelOpen = true;
     pdfPanelOpen = false;
     pdfTool = null;
@@ -1272,6 +1369,10 @@
       showToast("Open a file first.");
       return;
     }
+    if (mode === "media") {
+      mediaWorkspace?.exportCopy();
+      return;
+    }
     if (isRealDoc) {
       saved = "Opened just now";
       showToast("This window works in memory. Export writes a copy; the original stays untouched.");
@@ -1302,15 +1403,21 @@
     fileKind={doc?.kind ?? "pdf"}
     fileIcon={iconForKind(doc?.kind ?? "pdf", doc?.ext ?? "pdf")}
     workspaceLabel={generatorMode ? "Generator" : doc ? kindLabel(doc.kind) : "PDF"}
-    showHistory={doc?.kind === "pdf"}
+    showHistory={doc?.kind === "pdf" || doc?.kind === "media"}
     showView={doc?.kind === "pdf"}
-    saved={generatorMode ? "Live preview" : saved}
+    canUndo={doc?.kind === "media" ? mediaCanUndo : true}
+    canRedo={doc?.kind === "media" ? mediaCanRedo : true}
+    saved={generatorMode
+      ? "Live preview"
+      : doc?.kind === "media"
+        ? mediaStatus.saved
+        : saved}
     {theme}
     onStart={generatorMode ? () => {} : goStart}
     onFile={generatorMode ? openFileDialog : toggleFilePanel}
     onTab={setTab}
-    onUndo={undo}
-    onRedo={redo}
+    onUndo={doc?.kind === "media" ? handleMediaUndo : undo}
+    onRedo={doc?.kind === "media" ? handleMediaRedo : redo}
     onTheme={toggleTheme}
     onSearch={openSearch}
     onHelp={openHelp}
@@ -1329,7 +1436,7 @@
             <span class="dz-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg></span>
             <span class="dztext">
               <b>Open a file</b>
-              <span>…or drag it here. PDF, photo, Word, Excel, CSV, ZIP.</span>
+              <span>…or drag it here. PDF, photo, video, audio, Word, Excel, CSV, ZIP.</span>
             </span>
             <button class="btn-primary" onclick={(e) => { e.stopPropagation(); openFileDialog(); }}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open a file…
@@ -1337,7 +1444,7 @@
           </div>
 
           <p class="formats-link">
-            Works with PDF, JPG, DOCX, XLSX, CSV and ZIP.
+            Works with PDF, JPG, MP4, MP3, DOCX, XLSX, CSV and ZIP.
             <button class="linkbtn" onclick={() => showToast("The formats sheet is the next build.")}>See all 57 file types</button>.
           </p>
 
@@ -1407,6 +1514,14 @@
           </div>
         </div>
       </section>
+    {:else if doc && doc.kind === "media" && doc.path}
+      <MediaWorkspace
+        bind:this={mediaWorkspace}
+        doc={{ ...doc, path: doc.path }}
+        onNotify={showToast}
+        onStatus={handleMediaStatus}
+        onHistoryState={handleMediaHistory}
+      />
     {:else if doc && doc.kind !== "pdf" && doc.path}
       <FileWorkspace doc={{ ...doc, path: doc.path }} onNotify={showToast} />
     {:else}
@@ -1784,12 +1899,23 @@
   </main>
 
   <footer class="footer">
-    <span class="fcell">{generatorMode ? "Generator" : doc?.kind === "pdf" ? `Page ${page} of ${pageCount}` : doc ? kindLabel(doc.kind) : "Ready"}</span>
-    {#if mode === "pdf"}<span class="fcell">{fileSize}</span>{/if}
-    <span class="right">
-      <span class="fcell">Offline</span>
-      {#if !generatorMode}<span class="fcell">{Math.round(zoom * 100)}%</span>{/if}
-    </span>
+    {#if doc?.kind === "media" && mode === "media"}
+      <span class="fcell"><b>Media</b></span>
+      <span class="fcell">{mediaStatus.duration} · {mediaStatus.size}</span>
+      <span class="fcell">Selection {mediaStatus.selection}</span>
+      <span class="right">
+        <span class="fcell">{mediaStatus.mode}</span>
+        <span class="fcell">Local only</span>
+        <span class="fcell">{mediaStatus.zoom}%</span>
+      </span>
+    {:else}
+      <span class="fcell">{generatorMode ? "Generator" : doc?.kind === "pdf" ? `Page ${page} of ${pageCount}` : doc ? kindLabel(doc.kind) : "Ready"}</span>
+      {#if mode === "pdf"}<span class="fcell">{fileSize}</span>{/if}
+      <span class="right">
+        <span class="fcell">Local only</span>
+        {#if !generatorMode}<span class="fcell">{Math.round(zoom * 100)}%</span>{/if}
+      </span>
+    {/if}
   </footer>
 
   {#if filePanelOpen}

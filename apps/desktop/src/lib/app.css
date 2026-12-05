@@ -115,6 +115,7 @@ b,strong{font-weight:500}
   background:transparent;color:var(--text-secondary);cursor:pointer;
 }
 .iconbtn:hover{background:var(--bg-subtle);color:var(--text-primary)}
+.iconbtn:disabled{opacity:.38;cursor:default;pointer-events:none}
 .iconbtn .ico{width:18px;height:18px}
 
 .main{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--bg-canvas)}

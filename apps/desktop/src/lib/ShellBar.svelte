@@ -2,8 +2,8 @@
   import { onMount } from "svelte";
 
   type Platform = "macos" | "windows" | "linux";
-  type Mode = "start" | "pdf" | "generator";
-  type Section = "file" | "home" | "pdf" | "view" | "help";
+  type Mode = "start" | "pdf" | "media" | "generator";
+  type Section = "file" | "home" | "pdf" | "media" | "view" | "help";
 
   export let mode: Mode = "start";
   export let active: Section = "home";
@@ -13,11 +13,13 @@
   export let workspaceLabel = "PDF";
   export let showHistory = true;
   export let showView = true;
+  export let canUndo = true;
+  export let canRedo = true;
   export let saved = "Saved 12:03";
   export let theme: "light" | "dark" = "light";
   export let onStart: () => void = () => {};
   export let onFile: () => void = () => {};
-  export let onTab: (tab: "pdf" | "view" | "help") => void = () => {};
+  export let onTab: (tab: "pdf" | "media" | "view" | "help") => void = () => {};
   export let onUndo: () => void = () => {};
   export let onRedo: () => void = () => {};
   export let onTheme: () => void = () => {};
@@ -130,14 +132,14 @@
       aria-current={active === "file" ? "page" : undefined}>File</button
     >
 
-    {#if mode === "pdf"}
+    {#if mode === "pdf" || mode === "media"}
       <button
         class="tab"
-        class:active={active === "pdf"}
-        onclick={() => onTab("pdf")}
-        aria-current={active === "pdf" ? "page" : undefined}>{workspaceLabel}</button
+        class:active={active === mode}
+        onclick={() => onTab(mode)}
+        aria-current={active === mode ? "page" : undefined}>{workspaceLabel}</button
       >
-      {#if showView}
+      {#if mode === "pdf" && showView}
         <button
           class="tab optional"
           class:active={active === "view"}
@@ -180,7 +182,7 @@
     {/if}
   </nav>
 
-  {#if mode === "pdf"}
+  {#if mode === "pdf" || mode === "media"}
     <div class="shell-docname" title={fileName}>
       <svg class="ico {fileKind}" viewBox="0 0 24 24" aria-hidden="true">
         <use href={fileIcon} />
@@ -190,11 +192,11 @@
   {/if}
 
   <div class="shell-actions">
-    {#if mode === "pdf" && showHistory}
-      <button class="iconbtn" onclick={onUndo} title={`Undo (${platform === "macos" ? "⌘Z" : "Ctrl+Z"})`} aria-label="Undo">
+    {#if (mode === "pdf" || mode === "media") && showHistory}
+      <button class="iconbtn" onclick={onUndo} disabled={!canUndo} title={`Undo (${platform === "macos" ? "⌘Z" : "Ctrl+Z"})`} aria-label="Undo">
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-undo" /></svg>
       </button>
-      <button class="iconbtn" onclick={onRedo} title={`Redo (${platform === "macos" ? "⇧⌘Z" : "Ctrl+Shift+Z"})`} aria-label="Redo">
+      <button class="iconbtn" onclick={onRedo} disabled={!canRedo} title={`Redo (${platform === "macos" ? "⇧⌘Z" : "Ctrl+Shift+Z"})`} aria-label="Redo">
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-redo" /></svg>
       </button>
       <span class="savestate">

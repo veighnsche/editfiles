@@ -4,6 +4,8 @@ mod files;
 mod generator;
 mod images;
 mod media;
+mod media_jobs;
+mod media_preview;
 mod office;
 mod recents;
 mod tables;
@@ -588,6 +590,11 @@ pub fn run() {
             media::extract_audio,
             media::extract_frame,
             media::convert_media,
+            media_jobs::cancel_media_job,
+            media_preview::media_waveform,
+            media_preview::media_filmstrip,
+            media_preview::media_proxy,
+            media_preview::clean_media_cache,
             list_archive,
             extract_archive,
             create_zip,
@@ -629,6 +636,7 @@ pub fn run() {
             app.manage(AppState {
                 db: Mutex::new(connection),
             });
+            app.manage(media_jobs::MediaJobs::default());
 
             if std::env::args().any(|argument| argument == "--generator") {
                 let _ = open_generator(app.handle().clone());
@@ -674,13 +682,21 @@ pub fn run() {
                 let _ = std::fs::create_dir_all(&output);
                 let info = media::inspect_media(handle.clone(), source.clone());
                 eprintln!("EF_MEDIA_INFO: {:?}", info);
-                let _ = media::trim_media(
+                let _ = tauri::async_runtime::block_on(media::trim_media(
                     handle.clone(),
-                    source.clone(),
-                    output.join("trim.mp4").to_string_lossy().to_string(),
-                    0.2,
-                    0.8,
-                );
+                    "debug-trim".into(),
+                    media::TrimRequest {
+                        source: source.clone(),
+                        destination: output.join("trim.mp4").to_string_lossy().to_string(),
+                        start: 0.2,
+                        end: 0.8,
+                        mode: "copy".into(),
+                        format: "source".into(),
+                        height: None,
+                        quality: "balanced".into(),
+                        audio: "keep".into(),
+                    },
+                ));
                 let _ = media::extract_audio(
                     handle.clone(),
                     source.clone(),
@@ -692,6 +708,31 @@ pub fn run() {
                     output.join("frame.png").to_string_lossy().to_string(),
                     0.5,
                 );
+                let wave = tauri::async_runtime::block_on(
+                    media_preview::media_waveform(
+                        handle.clone(),
+                        source.clone(),
+                        "debug-waveform".into(),
+                    ),
+                );
+                eprintln!(
+                    "EF_MEDIA_WAVEFORM: {:?}",
+                    wave.as_ref().map(|peaks| (peaks.duration, peaks.buckets.len()))
+                );
+                let strip = tauri::async_runtime::block_on(
+                    media_preview::media_filmstrip(
+                        handle.clone(),
+                        source.clone(),
+                        "debug-filmstrip".into(),
+                    ),
+                );
+                eprintln!("EF_MEDIA_FILMSTRIP: {:?}", strip);
+                let proxy = tauri::async_runtime::block_on(media_preview::media_proxy(
+                    handle.clone(),
+                    source.clone(),
+                    "debug-proxy".into(),
+                ));
+                eprintln!("EF_MEDIA_PROXY: {:?}", proxy);
                 let gif = media::convert_media(
                     handle.clone(),
                     source.clone(),
@@ -706,6 +747,21 @@ pub fn run() {
                 );
                 eprintln!("EF_MEDIA_CONVERT: {:?} {:?}", gif, audio);
                 eprintln!("EF_MEDIA_TEST complete: {}", output.display());
+            }
+
+            #[cfg(debug_assertions)]
+            if let Ok(script) = std::env::var("EF_MEDIA_EVAL") {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    if let Some(window) = handle
+                        .webview_windows()
+                        .into_values()
+                        .find(|window| window.label().starts_with("doc-"))
+                    {
+                        let _ = window.eval(&script);
+                    }
+                });
             }
 
             #[cfg(debug_assertions)]
@@ -825,6 +881,13 @@ pub fn run() {
         .expect("error while building EditFiles");
 
     app.run(|app_handle, event| {
+        match &event {
+            tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit => {
+                media_jobs::kill_all(app_handle);
+            }
+            _ => {}
+        }
+
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Opened { urls } = event {
             open_url_files(app_handle, &urls);

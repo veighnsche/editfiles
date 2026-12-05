@@ -140,11 +140,17 @@
           "aac",
           "opus",
           "aiff",
+          "wma",
           "mp4",
           "mov",
           "webm",
           "avi",
-          "mkv"
+          "mkv",
+          "m4v",
+          "wmv",
+          "flv",
+          "mpeg",
+          "mpg"
         ],
         "name": "Media file",
         "description": "Audio or video file",

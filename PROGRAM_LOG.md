@@ -246,3 +246,50 @@ Not verified / blocked:
 - `scripts/audit-macos-release.py` now audits every Mach-O in the app, requires arm64,
   rejects Homebrew-linked binaries and stray ffprobe. `fetch-engines.mjs` refuses a
   macOS build that is not Apple silicon and checks the sidecar architectures.
+
+
+## Post-release: Media workspace shell
+
+Implemented:
+- The approved media mockup is now the real workspace: 220px tool rail, dark
+  preview/transport, timeline with real ruler, in/out handles, playhead, zoom and
+  snap, and a 300px trim inspector with a fixed action footer.
+- `MediaWorkspace`, `MediaTimeline`, `MediaInspector`, `Waveform`, media helpers
+  and a dedicated media icon sprite live under `apps/desktop/src/lib/media/`.
+  `FileWorkspace.svelte` no longer carries the old native media player.
+- Probe now reports container, start time, fps, frame count, video/audio codecs,
+  audio rate and channels; MP4 no longer displays as “MOV”.
+- A shared async ffmpeg job runner adds progress events, cancellation, temp-file
+  cleanup and Windows no-console flags. Preview jobs are cached by a hashed file
+  fingerprint; nothing is written into the user's folder.
+- Real waveform peaks from 8 kHz mono PCM, real filmstrip sprites (6 frames, 160x90),
+  and real proxy previews (H.264/AAC MP4 or AAC M4A) for WMV, MKV, AVI, FLV, MPEG,
+  HEVC and Ogg/Opus/WMA.
+- Accurate and fast-copy trim, MP4/MOV/WebM/M4A/MP3/WAV output, resolution/quality/
+  audio options, actual output duration and bytes, keyframe-drift reporting, and
+  no-overwrite checks. Exports are written to a temp file and renamed only on success.
+- Shell media mode with real undo/redo for committed in/out changes, disabled states,
+  command-palette actions, footer status, and `Local only` instead of `Offline`.
+- Extended routing for m4v, wmv, flv, mpeg, mpg, wma, aiff and opus in the frontend,
+  open dialog, drag/drop and Tauri file associations.
+
+Verified:
+- Direct MP4/MP3 playback, WMV/MKV/HEVC proxy playback, audio-only layout, vertical
+  source, no-audio source, portrait/landscape preview scaling, zoom to 400%.
+- Real waveform and filmstrip for the 10s, WMV and audio fixtures; quiet fixtures
+  render honestly rather than being amplified.
+- In/out via keyboard and pointer drag, frame snapping, undo/redo through the macOS
+  menu and shell, selection dimming, loop and playback.
+- Accurate trim export (real bytes/duration) and fast-copy export (keyframe drift
+  reported); cancel during trim leaves no partial file and no destination.
+- DMG launch: media workspace and WMV proxy work from the mounted read-only image.
+- 40 Rust tests pass; `pnpm check` clean; release app 102.92 MiB; arm64 audit passes
+  (app, ffmpeg, Typst; no ffprobe).
+
+Limits:
+- Crop, resize, rotate, speed, compress and batch media are still disabled with an
+  honest tooltip. Applied working-copy edits beyond the pending in/out range are
+  next; the history model is ready for them.
+- Audio/Frame/GIF/Format panels operate on the whole file and say so. Trim is the
+  range-aware tool.
+- Windows media preview remains unverified on a Windows host.

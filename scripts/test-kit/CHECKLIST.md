@@ -65,13 +65,18 @@ Try each format. Record whether it plays, inspects, trims, and converts.
 - [ ] `tone-8s.flac`
 - [ ] `tone-8s.aiff`
 - [ ] `tone-8s.wma`
-- [ ] Trim 2–6 seconds to a copy
+- [ ] Waveform appears and matches the audible level
+- [ ] Trim 2–6 seconds in Accurate mode
+- [ ] Trim in Fast copy mode; record any keyframe drift
+- [ ] Ogg/Opus/WMA use the proxy preview
+- [ ] Progress and Cancel work on a long file
+- [ ] Undo/redo the in/out range from the shell
 - [ ] Convert to MP3/WAV
 - [ ] Inspect duration, codec, channels
 - [ ] Save a copy
 
-Expected gaps: no waveform, fade, volume, normalize, speed, pitch, reverse, mono,
-join, silence removal, metadata, spectrogram. Record what you miss most.
+Expected gaps: fade, volume, normalize, speed, pitch, reverse, mono, join,
+silence removal, metadata, spectrogram, batch. Record what you miss most.
 
 Notes:
 
@@ -91,16 +96,25 @@ Try each format. Record whether it plays and whether inspect reports the right s
 - [ ] `sample-h265.mp4`
 - [ ] `vertical-9x16.mp4`
 - [ ] `noaudio.mp4`
-- [ ] Trim 2–6 seconds
+- [ ] Preview, timeline and inspector appear
+- [ ] Waveform and filmstrip appear; no fake bars or frames
+- [ ] In/out handles, fields and I/O keys update the selection
+- [ ] Play, frame step, loop the selection, mute, fullscreen
+- [ ] Zoom, scroll, snap and drag the playhead
+- [ ] MKV/AVI/WMV/FLV/MPEG/H.265 show the proxy preview badge
+- [ ] Trim 2–6 seconds in Accurate mode; actual bytes and duration are shown
+- [ ] Fast copy reports when the cut lands on the nearest keyframe
+- [ ] Cancel a long proxy or trim; no partial file is left behind
+- [ ] Undo/redo the in/out range from the shell
 - [ ] Extract audio to M4A/MP3/WAV
 - [ ] Extract a frame at 2 seconds
 - [ ] Convert to MP4 and WebM
 - [ ] Make a GIF (fixed 12fps / 640px today)
-- [ ] Playback errors appear honestly for unsupported codecs
+- [ ] Save an exact copy
 
-Expected gaps: no timeline, waveform/filmstrip, in/out markers, crop, resize, rotate,
-speed, compression presets, mute, progress or cancel. Record which codecs fail to
-play; those need the proxy-preview engine.
+Expected gaps: crop, resize, rotate, speed, compression presets, batch, applied
+working-copy edits beyond the pending in/out range. Record which codecs fail to
+play and whether the proxy fallback is honest.
 
 Notes:
 
@@ -152,7 +166,8 @@ Notes:
 - DOC/PPT need LibreOffice; RAR needs unrar.
 - PDF forms, annotations, signatures and OCR are not implemented.
 - Office layout editing and Office → PDF are not implemented.
-- The media workspace has no timeline yet.
+- Media core edits (crop, resize, rotate, speed, compress, batch) and applied
+  working-copy editing are not implemented yet. Trim export is real.
 - The build is unsigned; Gatekeeper will warn.
 
 ## Results log
