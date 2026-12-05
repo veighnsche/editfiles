@@ -13,8 +13,8 @@ Goal: all seven workspaces and all 57 file types, with real local engines.
 
 - [x] B01 Canvas image engine — core
 - [x] B02 Table/Office
-- [ ] B03 Archive
-- [ ] B04 Media
+- [x] B03 Archive
+- [x] B04 Media
 - [ ] B05 PDF advanced
 - [ ] B06 Generator
 - [ ] B07 Windows
@@ -57,3 +57,37 @@ Verified:
 - sample.csv: editable table, 4 columns.
 - sample.docx: real paragraph extraction.
 - 14 Rust tests pass; pnpm check clean.
+
+
+## B03 Archive
+
+Implemented:
+- ZIP and TAR/TGZ listing with real names, sizes and folders.
+- ZIP and TAR/TGZ extraction with traversal protection and a chosen output folder.
+- GZ single-file decompression.
+- ZIP creation from selected files and folders, deflated, originals untouched.
+- RAR and 7Z are honest read-only boundaries: they need the optional unrar/7Z engine.
+  The archive workspace states the limit instead of faking entries.
+
+Verified:
+- sample.zip listed and extracted; archive screenshot.
+- Created a ZIP from sample.md, listed it back, entries match.
+- 16 Rust tests pass; pnpm check clean.
+
+## B04 Media
+
+Implemented:
+- ffprobe inspection: real duration, container, codecs, dimensions, audio/video flags.
+- ffmpeg trim (stream copy), audio extraction (M4A/MP3/WAV via extension), frame export to PNG.
+- Media workspace shows the real details and Trim / Extract audio / Extract frame actions.
+- Every operation writes a new file; the original media is never changed.
+
+Verified:
+- sample-video.mp4 (1200x800, h264 + aac, 1.0s) inspected from the engine.
+- Trim 0.2–0.8s produced a 0.8s MP4; audio produced M4A; frame produced a real 1200x800 PNG.
+- 16 Rust tests pass; pnpm check clean.
+
+Limits:
+- ffmpeg/ffprobe are resolved from the system for now; bundling and licensing are B09.
+  Without the engine the workspace says so and does not simulate output.
+- Transcoding presets, subtitles, GIF creation and multi-track editing come later.

@@ -1,0 +1,277 @@
+use crate::files::canonical_file;
+use serde::Serialize;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tauri::{AppHandle, Manager};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MediaInfo {
+    pub duration: f64,
+    pub format: String,
+    pub detail: String,
+    pub width: u32,
+    pub height: u32,
+    pub audio: bool,
+    pub video: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct MediaResult {
+    pub path: String,
+    pub bytes: u64,
+}
+
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+}
+
+fn tool_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    let environment_key = format!("EDITFILES_{}", name.to_ascii_uppercase());
+    if let Ok(value) = std::env::var(&environment_key) {
+        return Ok(PathBuf::from(value));
+    }
+
+    if let Ok(directory) = app.path().resource_dir() {
+        for candidate in [
+            directory.join(name),
+            directory.join("bin").join(name),
+            directory.join(format!("{name}.exe")),
+        ] {
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    for candidate in [
+        format!("/opt/homebrew/bin/{name}"),
+        format!("/usr/local/bin/{name}"),
+        format!("/usr/bin/{name}"),
+    ] {
+        let path = PathBuf::from(&candidate);
+        if path.is_file() {
+            return Ok(path);
+        }
+    }
+
+    Ok(PathBuf::from(name))
+}
+
+fn command_output(app: &AppHandle, name: &str, arguments: &[String]) -> Result<Vec<u8>, String> {
+    let tool = tool_path(app, name)?;
+    let output = Command::new(&tool)
+        .args(arguments)
+        .output()
+        .map_err(|_| format!("{name} is not available on this computer."))?;
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        let message = error
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("the engine returned an error");
+        return Err(format!("{name}: {message}"));
+    }
+    Ok(output.stdout)
+}
+
+fn run_engine(app: &AppHandle, name: &str, mut arguments: Vec<String>) -> Result<(), String> {
+    if name == "ffmpeg" {
+        arguments.insert(0, "-hide_banner".into());
+        arguments.insert(1, "-loglevel".into());
+        arguments.insert(2, "error".into());
+    }
+    command_output(app, name, &arguments).map(|_| ())
+}
+
+fn file_bytes(path: &Path) -> Result<u64, String> {
+    std::fs::metadata(path)
+        .map_err(|_| "The output size could not be read.".to_string())
+        .map(|metadata| metadata.len())
+}
+
+fn check_destination(source: &Path, destination: &Path) -> Result<(), String> {
+    let source = canonical_file(source)?;
+    if let Ok(destination_canonical) = std::fs::canonicalize(destination) {
+        if destination_canonical == source {
+            return Err("Choose a new file. The original is never overwritten.".into());
+        }
+    }
+    Ok(())
+}
+
+fn media_info_with(app: &AppHandle, path: &Path, probe: &str) -> Result<MediaInfo, String> {
+    let arguments = vec![
+        "-v".into(),
+        "error".into(),
+        "-show_entries".into(),
+        "format=duration,format_name:stream=codec_type,codec_name,width,height".into(),
+        "-of".into(),
+        "json".into(),
+        path.to_string_lossy().to_string(),
+    ];
+    let output = command_output(app, probe, &arguments)?;
+    let value: serde_json::Value = serde_json::from_slice(&output)
+        .map_err(|_| "The media information could not be parsed.".to_string())?;
+
+    let duration = value["format"]["duration"]
+        .as_str()
+        .and_then(|duration| duration.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    let format = value["format"]["format_name"]
+        .as_str()
+        .unwrap_or("Media")
+        .split(',')
+        .next()
+        .unwrap_or("Media")
+        .to_uppercase();
+
+    let mut audio = false;
+    let mut video = false;
+    let mut width = 0;
+    let mut height = 0;
+    let mut details = Vec::new();
+
+    if let Some(streams) = value["streams"].as_array() {
+        for stream in streams {
+            let kind = stream["codec_type"].as_str().unwrap_or("");
+            let codec = stream["codec_name"].as_str().unwrap_or("");
+            if kind == "audio" {
+                audio = true;
+                details.push(format!("audio: {codec}"));
+            } else if kind == "video" {
+                video = true;
+                width = stream["width"].as_u64().unwrap_or(0) as u32;
+                height = stream["height"].as_u64().unwrap_or(0) as u32;
+                details.push(format!("video: {codec}"));
+            }
+        }
+    }
+
+    Ok(MediaInfo {
+        duration,
+        format,
+        detail: details.join(" · "),
+        width,
+        height,
+        audio,
+        video,
+    })
+}
+
+#[tauri::command]
+pub fn inspect_media(app: AppHandle, path: String) -> Result<MediaInfo, String> {
+    let canonical = canonical_file(Path::new(&path))?;
+    media_info_with(&app, &canonical, "ffprobe")
+}
+
+#[tauri::command]
+pub fn trim_media(
+    app: AppHandle,
+    source: String,
+    destination: String,
+    start: f64,
+    end: f64,
+) -> Result<MediaResult, String> {
+    if end <= start {
+        return Err("The end time must be after the start time.".into());
+    }
+    let source_path = canonical_file(Path::new(&source))?;
+    let destination_path = PathBuf::from(&destination);
+    check_destination(&source_path, &destination_path)?;
+
+    run_engine(
+        &app,
+        "ffmpeg",
+        vec![
+            "-y".into(),
+            "-ss".into(),
+            format!("{start:.3}"),
+            "-i".into(),
+            source_path.to_string_lossy().to_string(),
+            "-t".into(),
+            format!("{:.3}", end - start),
+            "-c".into(),
+            "copy".into(),
+            destination_path.to_string_lossy().to_string(),
+        ],
+    )?;
+
+    Ok(MediaResult {
+        path: destination.clone(),
+        bytes: file_bytes(&destination_path)?,
+    })
+}
+
+#[tauri::command]
+pub fn extract_audio(
+    app: AppHandle,
+    source: String,
+    destination: String,
+) -> Result<MediaResult, String> {
+    let source_path = canonical_file(Path::new(&source))?;
+    let destination_path = PathBuf::from(&destination);
+    check_destination(&source_path, &destination_path)?;
+
+    run_engine(
+        &app,
+        "ffmpeg",
+        vec![
+            "-y".into(),
+            "-i".into(),
+            source_path.to_string_lossy().to_string(),
+            "-vn".into(),
+            destination_path.to_string_lossy().to_string(),
+        ],
+    )?;
+
+    Ok(MediaResult {
+        path: destination.clone(),
+        bytes: file_bytes(&destination_path)?,
+    })
+}
+
+#[tauri::command]
+pub fn extract_frame(
+    app: AppHandle,
+    source: String,
+    destination: String,
+    time: f64,
+) -> Result<MediaResult, String> {
+    let source_path = canonical_file(Path::new(&source))?;
+    let destination_path = PathBuf::from(&destination);
+    check_destination(&source_path, &destination_path)?;
+
+    run_engine(
+        &app,
+        "ffmpeg",
+        vec![
+            "-y".into(),
+            "-ss".into(),
+            format!("{time:.3}"),
+            "-i".into(),
+            source_path.to_string_lossy().to_string(),
+            "-frames:v".into(),
+            "1".into(),
+            destination_path.to_string_lossy().to_string(),
+        ],
+    )?;
+
+    Ok(MediaResult {
+        path: destination.clone(),
+        bytes: file_bytes(&destination_path)?,
+    })
+}
+
+#[allow(dead_code)]
+fn media_kind(path: &Path) -> &'static str {
+    if ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma"]
+        .contains(&extension(path).as_str())
+    {
+        "audio"
+    } else {
+        "video"
+    }
+}

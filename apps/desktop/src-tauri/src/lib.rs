@@ -1,6 +1,8 @@
+mod archives;
 mod documents;
 mod files;
 mod images;
+mod media;
 mod office;
 mod recents;
 mod tables;
@@ -259,6 +261,21 @@ fn read_pdf_bytes(path: String) -> Result<tauri::ipc::Response, String> {
 }
 
 #[tauri::command]
+fn list_archive(path: String) -> Result<archives::ArchiveData, String> {
+    archives::list_archive(Path::new(&path))
+}
+
+#[tauri::command]
+fn extract_archive(path: String, destination: String) -> Result<archives::ExtractResult, String> {
+    archives::extract_archive(Path::new(&path), Path::new(&destination))
+}
+
+#[tauri::command]
+fn create_zip(sources: Vec<String>, destination: String) -> Result<u64, String> {
+    archives::create_zip(&sources, Path::new(&destination))
+}
+
+#[tauri::command]
 fn read_table(path: String) -> Result<tables::TableData, String> {
     tables::read_table(Path::new(&path))
 }
@@ -398,6 +415,13 @@ pub fn run() {
             images::rotate_image,
             images::encode_image,
             images::batch_resize_images,
+            media::inspect_media,
+            media::trim_media,
+            media::extract_audio,
+            media::extract_frame,
+            list_archive,
+            extract_archive,
+            create_zip,
             read_table,
             write_table_csv,
             read_document_text,
@@ -437,6 +461,34 @@ pub fn run() {
             if let Ok(doc) = std::env::var("EF_OPEN_DOC") {
                 let _ = open_sample(app.handle(), &doc);
             }
+            #[cfg(debug_assertions)]
+            if let Ok(source) = std::env::var("EF_MEDIA_TEST") {
+                let handle = app.handle().clone();
+                let output = std::env::temp_dir().join("editfiles-media-test");
+                let _ = std::fs::create_dir_all(&output);
+                let info = media::inspect_media(handle.clone(), source.clone());
+                eprintln!("EF_MEDIA_INFO: {:?}", info);
+                let _ = media::trim_media(
+                    handle.clone(),
+                    source.clone(),
+                    output.join("trim.mp4").to_string_lossy().to_string(),
+                    0.2,
+                    0.8,
+                );
+                let _ = media::extract_audio(
+                    handle.clone(),
+                    source.clone(),
+                    output.join("audio.m4a").to_string_lossy().to_string(),
+                );
+                let _ = media::extract_frame(
+                    handle.clone(),
+                    source,
+                    output.join("frame.png").to_string_lossy().to_string(),
+                    0.5,
+                );
+                eprintln!("EF_MEDIA_TEST complete: {}", output.display());
+            }
+
             #[cfg(debug_assertions)]
             if let Ok(source) = std::env::var("EF_IMAGE_TEST") {
                 let handle = app.handle().clone();
