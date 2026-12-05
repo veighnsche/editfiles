@@ -8,7 +8,11 @@
   export let mode: Mode = "start";
   export let active: Section = "home";
   export let fileName = "Invoice-March.pdf";
-  export let fileKind: "pdf" | "image" = "pdf";
+  export let fileKind = "pdf";
+  export let fileIcon = "#i-file-pdf";
+  export let workspaceLabel = "PDF";
+  export let showHistory = true;
+  export let showView = true;
   export let saved = "Saved 12:03";
   export let theme: "light" | "dark" = "light";
   export let onStart: () => void = () => {};
@@ -131,14 +135,16 @@
         class="tab"
         class:active={active === "pdf"}
         onclick={() => onTab("pdf")}
-        aria-current={active === "pdf" ? "page" : undefined}>PDF</button
+        aria-current={active === "pdf" ? "page" : undefined}>{workspaceLabel}</button
       >
-      <button
-        class="tab optional"
-        class:active={active === "view"}
-        onclick={() => onTab("view")}
-        aria-current={active === "view" ? "page" : undefined}>View</button
-      >
+      {#if showView}
+        <button
+          class="tab optional"
+          class:active={active === "view"}
+          onclick={() => onTab("view")}
+          aria-current={active === "view" ? "page" : undefined}>View</button
+        >
+      {/if}
       <button
         class="tab"
         class:active={active === "help"}
@@ -164,14 +170,14 @@
   {#if mode === "pdf"}
     <div class="shell-docname" title={fileName}>
       <svg class="ico {fileKind}" viewBox="0 0 24 24" aria-hidden="true">
-        <use href={fileKind === "image" ? "#i-file-image" : "#i-file-pdf"} />
+        <use href={fileIcon} />
       </svg>
       <span>{fileName}</span>
     </div>
   {/if}
 
   <div class="shell-actions">
-    {#if mode === "pdf"}
+    {#if mode === "pdf" && showHistory}
       <button class="iconbtn" onclick={onUndo} title={`Undo (${platform === "macos" ? "⌘Z" : "Ctrl+Z"})`} aria-label="Undo">
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-undo" /></svg>
       </button>

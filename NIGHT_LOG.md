@@ -142,3 +142,28 @@ Still open:
 - Windows build/CI, signing/notarization, and the release .dmg are not done.
 - Open/save dialogs and drag/drop are wired but not exercised by an automated UI driver;
   the Rust copy/write/compress paths and production rendering were exercised.
+
+## Workspace foundation (branch `workspaces`)
+Goal: stop being PDF-only. Every listed extension now routes to a workspace window.
+
+Real today:
+- PDF: existing real render/export/compress.
+- Image: real local preview, dimensions, save-a-copy.
+- Table: real CSV/TSV parsing and table view.
+- Text: real text reading and editing, save-an-edited-copy.
+- Media: real local audio/video playback through the asset protocol.
+- Archive: real ZIP entry listing; other archive listings are an engine milestone.
+- Font: real local font specimen.
+- Documents/other (DOCX, XLSX, PPTX, ODF, EPUB, etc.): Inspector with real metadata and
+  an honest engine-pending note. Not full edit/convert yet.
+
+Verified with generated fixtures:
+- sample-image.png: 1200 x 800, 39 KB, rendered.
+- sample.csv: 100 rows, 4 columns, real table.
+- sample.md: real text editor.
+- sample.zip: 3 entries listed.
+- sample.wav: real audio playback.
+- sample-3-page.pdf: still the real PDF path.
+
+This is the cross-format foundation, not all 57 engines. Full edit/convert remains the
+multi-run engine program.
