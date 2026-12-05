@@ -49,6 +49,7 @@ pnpm tauri build --debug --bundles app
 - Real PDF.js page rendering, thumbnails, page navigation and zoom (offline worker).
 - Real export of PDF copies, PNG/JPG pages and text, with real output sizes.
 - Real compress-a-copy with honest before/after sizes.
+- Other workspaces have real local previews: images, CSV/TSV tables, text editing, audio/video playback, ZIP listing and font specimens. Office documents open in an Inspector with an engine-pending note.
 - Sample PDF workspace with simulated sign/compress/export for design review.
 - Command palette with context actions, plus PDF drag/drop into any window.
 - Theme toggle, light and dark.
