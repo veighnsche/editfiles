@@ -7,11 +7,12 @@ processes or links these libraries. Nothing is uploaded.
 
 | Component | License | Source |
 |---|---|---|
-| FFmpeg (ffmpeg, ffprobe) | GPL-3.0-or-later for these static builds | https://github.com/eugeneware/ffmpeg-static · https://evermeet.cx/ffmpeg/ · https://ffmpeg.org/download.html |
+| FFmpeg | GPL-3.0-or-later for these static builds | https://github.com/eugeneware/ffmpeg-static · https://evermeet.cx/ffmpeg/ · https://ffmpeg.org/download.html |
 | Typst | Apache-2.0 | https://github.com/typst/typst |
 
 FFmpeg is invoked as a sidecar process for media inspection, trim, conversion and
-frame/GIF export. The exact static builds are produced by the projects linked above;
+frame/GIF export. Media inspection reads ffmpeg's probe output; no separate ffprobe
+binary is bundled. The exact static builds are produced by the projects linked above;
 their source and build scripts are available there. Typst is invoked as a sidecar to
 compile generated documents. Its bundled fonts are covered by their own OFL/Apache
 licenses in the Typst distribution.

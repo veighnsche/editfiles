@@ -103,52 +103,117 @@ fn check_destination(source: &Path, destination: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn media_info_with(app: &AppHandle, path: &Path, probe: &str) -> Result<MediaInfo, String> {
-    let arguments = vec![
-        "-v".into(),
-        "error".into(),
-        "-show_entries".into(),
-        "format=duration,format_name:stream=codec_type,codec_name,width,height".into(),
-        "-of".into(),
-        "json".into(),
-        path.to_string_lossy().to_string(),
-    ];
-    let output = command_output(app, probe, &arguments)?;
-    let value: serde_json::Value = serde_json::from_slice(&output)
-        .map_err(|_| "The media information could not be parsed.".to_string())?;
+fn probe_text(app: &AppHandle, path: &Path) -> Result<String, String> {
+    let tool = tool_path(app, "ffmpeg")?;
+    let output = Command::new(&tool)
+        .arg("-hide_banner")
+        .arg("-i")
+        .arg(path)
+        .output()
+        .map_err(|_| "The ffmpeg engine is not available on this computer.".to_string())?;
+    let text = String::from_utf8_lossy(&output.stderr).to_string();
+    if !text.contains("Input #0,") {
+        let message = text
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("the engine returned an error");
+        return Err(format!("ffmpeg: {message}"));
+    }
+    Ok(text)
+}
 
-    let duration = value["format"]["duration"]
-        .as_str()
-        .and_then(|duration| duration.parse::<f64>().ok())
-        .unwrap_or(0.0);
-    let format = value["format"]["format_name"]
-        .as_str()
-        .unwrap_or("Media")
-        .split(',')
-        .next()
-        .unwrap_or("Media")
-        .to_uppercase();
+fn parse_clock(value: &str) -> f64 {
+    let value = value.split(',').next().unwrap_or("").trim();
+    let parts: Vec<&str> = value.split(':').collect();
+    if parts.len() != 3 {
+        return 0.0;
+    }
+    let hours = parts[0].parse::<f64>().unwrap_or(0.0);
+    let minutes = parts[1].parse::<f64>().unwrap_or(0.0);
+    let seconds = parts[2].parse::<f64>().unwrap_or(0.0);
+    hours * 3600.0 + minutes * 60.0 + seconds
+}
 
+fn parse_dimensions(line: &str) -> (u32, u32) {
+    for token in line.split_whitespace() {
+        let token = token.trim_matches(|character: char| {
+            !character.is_ascii_alphanumeric() && character != 'x'
+        });
+        if let Some((width, height)) = token.split_once('x') {
+            if let (Ok(width), Ok(height)) = (width.parse::<u32>(), height.parse::<u32>()) {
+                if width > 0 && height > 0 {
+                    return (width, height);
+                }
+            }
+        }
+    }
+    (0, 0)
+}
+
+fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
+    let mut duration = 0.0;
+    let mut format = String::new();
     let mut audio = false;
     let mut video = false;
     let mut width = 0;
     let mut height = 0;
     let mut details = Vec::new();
 
-    if let Some(streams) = value["streams"].as_array() {
-        for stream in streams {
-            let kind = stream["codec_type"].as_str().unwrap_or("");
-            let codec = stream["codec_name"].as_str().unwrap_or("");
-            if kind == "audio" {
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("Input #0,") {
+            if let Some(name) = rest.trim().split(',').next() {
+                let name = name.trim();
+                if !name.is_empty() {
+                    format = name.to_uppercase();
+                }
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("Duration:") {
+            duration = parse_clock(rest);
+            continue;
+        }
+        if !line.starts_with("Stream #") {
+            continue;
+        }
+        if let Some(index) = line.find("Video: ") {
+            if !line.contains("attached pic") {
+                let rest = &line[index + "Video: ".len()..];
+                let codec = rest
+                    .split(|character: char| character == ' ' || character == ',' || character == '(')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                if !codec.is_empty() && codec != "none" {
+                    video = true;
+                    let (found_width, found_height) = parse_dimensions(rest);
+                    if found_width > 0 {
+                        width = found_width;
+                        height = found_height;
+                    }
+                    details.push(format!("video: {codec}"));
+                }
+            }
+        } else if let Some(index) = line.find("Audio: ") {
+            let rest = &line[index + "Audio: ".len()..];
+            let codec = rest
+                .split(|character: char| character == ' ' || character == ',' || character == '(')
+                .next()
+                .unwrap_or("")
+                .trim();
+            if !codec.is_empty() && codec != "none" {
                 audio = true;
                 details.push(format!("audio: {codec}"));
-            } else if kind == "video" {
-                video = true;
-                width = stream["width"].as_u64().unwrap_or(0) as u32;
-                height = stream["height"].as_u64().unwrap_or(0) as u32;
-                details.push(format!("video: {codec}"));
             }
         }
+    }
+
+    if format.is_empty() {
+        format = extension.to_uppercase();
+    }
+    if !audio && !video {
+        return Err("No audio or video streams were found in this file.".into());
     }
 
     Ok(MediaInfo {
@@ -165,7 +230,9 @@ fn media_info_with(app: &AppHandle, path: &Path, probe: &str) -> Result<MediaInf
 #[tauri::command]
 pub fn inspect_media(app: AppHandle, path: String) -> Result<MediaInfo, String> {
     let canonical = canonical_file(Path::new(&path))?;
-    media_info_with(&app, &canonical, "ffprobe")
+    let extension = extension(&canonical);
+    let text = probe_text(&app, &canonical)?;
+    parse_media_info(&text, &extension)
 }
 
 #[tauri::command]
@@ -362,5 +429,55 @@ fn media_kind(path: &Path) -> &'static str {
         "audio"
     } else {
         "video"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_mp4_probe_output() {
+        let output = r#"Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'sample.mp4':
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 480 kb/s
+  Stream #0:0[0x1](und): Video: h264 (High), yuv420p(tv, progressive), 1200x800, 30 fps, 30 tbr, 15360 tbn
+  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo, fltp, 160 kb/s
+"#;
+        let info = parse_media_info(output, "mp4").expect("mp4");
+        assert_eq!(info.format, "MOV");
+        assert!((info.duration - 10.0).abs() < 0.01);
+        assert_eq!(info.width, 1200);
+        assert_eq!(info.height, 800);
+        assert!(info.audio);
+        assert!(info.video);
+        assert_eq!(info.detail, "video: h264 · audio: aac");
+    }
+
+    #[test]
+    fn parses_wmv_probe_output() {
+        let output = r#"Input #0, asf, from 'sample.wmv':
+  Duration: 00:00:05.17, start: 0.000000, bitrate: 1189 kb/s
+  Stream #0:0: Video: wmv2 (WMV2 / 0x32564D57), yuv420p, 1200x800, 30 fps
+  Stream #0:1: Audio: wmav2 (a[1][0][0] / 0x0161), 44100 Hz, stereo, fltp, 128 kb/s
+"#;
+        let info = parse_media_info(output, "wmv").expect("wmv");
+        assert_eq!(info.format, "ASF");
+        assert_eq!(info.width, 1200);
+        assert_eq!(info.height, 800);
+        assert!(info.video);
+        assert!(info.audio);
+    }
+
+    #[test]
+    fn skips_attached_cover_art() {
+        let output = r#"Input #0, mp3, from 'track.mp3':
+  Duration: 00:00:08.00, start: 0.000000, bitrate: 128 kb/s
+  Stream #0:0: Audio: mp3, 44100 Hz, stereo, fltp, 128 kb/s
+  Stream #0:1: Video: png, rgba(pc), 600x600, attached pic, 90k tbr
+"#;
+        let info = parse_media_info(output, "mp3").expect("mp3");
+        assert!(info.audio);
+        assert!(!info.video);
+        assert_eq!(info.detail, "audio: mp3");
     }
 }

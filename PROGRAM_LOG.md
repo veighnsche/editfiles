@@ -227,3 +227,19 @@ Not verified / blocked:
 - DOC/PPT need LibreOffice; RAR needs unrar; HEIC on Windows needs a codec; PDF forms,
   signatures and OCR need PDFium/Tesseract; Office layout conversion is not implemented.
 - CSP is still null and the asset protocol scope is broad. No remote content is loaded.
+
+
+## Post-release: Apple silicon cleanup
+
+- The macOS 28 Rosetta cutoff prompted an architecture audit. The app and Typst were
+  arm64, but the bundled ffprobe from `ffprobe-static` was x86_64.
+- ffprobe was removed. Media inspection now parses the arm64 ffmpeg probe output for
+  duration, container, stream codecs and dimensions, with tests for MP4, WMV and
+  cover-art handling.
+- The app bundle dropped from 175.74 MiB to 102.78 MiB; the DMG is 52 MB and the ZIP
+  48 MB. Every bundled executable is arm64, so no Rosetta prompt and no macOS 28
+  breakage.
+- Video-extension routing was fixed at the same time: m4v, wmv, flv, mpeg and mpg now
+  use the video player instead of the audio player.
+- 30 Rust tests pass; the manual test kit was used to verify WMV and MKV inspection
+  and the honest unsupported-playback message.

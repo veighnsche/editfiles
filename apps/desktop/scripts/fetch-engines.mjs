@@ -16,21 +16,18 @@ const exe = process.platform === "win32" ? ".exe" : "";
 await mkdir(targetDir, { recursive: true });
 
 const ffmpeg = (await import("ffmpeg-static")).default;
-const ffprobeModule = await import("ffprobe-static");
-const ffprobe = ffprobeModule.default?.path ?? ffprobeModule.path;
 
 if (!ffmpeg || !existsSync(ffmpeg)) {
   throw new Error("ffmpeg-static did not install a binary. Reinstall dependencies.");
 }
-if (!ffprobe || !existsSync(ffprobe)) {
-  throw new Error("ffprobe-static did not install a binary. Reinstall dependencies.");
-}
+
+// Media inspection now uses ffmpeg itself, so no separate ffprobe is bundled.
+await rm(path.join(targetDir, "ffprobe"), { force: true });
+await rm(path.join(targetDir, "ffprobe.exe"), { force: true });
 
 await copyFile(ffmpeg, path.join(targetDir, `ffmpeg${exe}`));
-await copyFile(ffprobe, path.join(targetDir, `ffprobe${exe}`));
 if (process.platform !== "win32") {
   await chmod(path.join(targetDir, `ffmpeg${exe}`), 0o755);
-  await chmod(path.join(targetDir, `ffprobe${exe}`), 0o755);
 }
 
 const typstTarget = path.join(targetDir, `typst${exe}`);

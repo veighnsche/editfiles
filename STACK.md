@@ -89,7 +89,8 @@ resources/
 - Shell: one 44px window shell. macOS keeps native traffic lights and the system menu bar; Windows/Linux use custom caption buttons. No in-app brand row, no command bar.
 - Current UI: seven workspaces with real engines; one window per file; command palette,
   file drag/drop and theme toggle.
-- Bundled sidecars: Typst for the Generator; static ffmpeg/ffprobe for media. Fetched at
+- Bundled sidecars: Typst for the Generator; static ffmpeg for media. Media inspection
+  uses ffmpeg probe output; no separate ffprobe binary is bundled. Fetched at
   build time by `apps/desktop/scripts/fetch-engines.mjs`; not committed.
 - Run: `pnpm tauri dev`; build: `pnpm tauri build --bundles app`. The unsigned macOS
   DMG/ZIP and checksums are in `dist/` (not committed).

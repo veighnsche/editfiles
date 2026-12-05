@@ -6,11 +6,11 @@ Built for Apple Silicon (arm64). Unsigned and not notarized.
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-0.1.0-aarch64.dmg` | 77 MB | `1c4a63d2b3532f7a2ad5e28491be4839ddcfab1faaf7b95bdaecfca8af5598bf` |
-| `EditFiles-0.1.0-aarch64.zip` | 71 MB | `a1db1eba235d6e29823d9e5914e55b466179a5987e7e081739fb3c34829d7ade` |
+| `EditFiles-0.1.0-aarch64.dmg` | 52 MB | `ecf0c09496365064aa7f59b69a6ef4638d63982bb97c7cc27c133fc58e47f229` |
+| `EditFiles-0.1.0-aarch64.zip` | 48 MB | `c03022f12c609ab4f141aabed60f785611b2bd75059edd44202f5a039ce85a8e` |
 | `EditFiles-Manual-Test-Kit.zip` | 2.4 MB | `43f71aa1c96db968bd8e234dccebfef5b42bc138edb29a800c91a0aac5a57929` |
 
-The app bundle itself is 176 MB because it carries Typst, ffmpeg and ffprobe.
+The app bundle itself is 103 MB because it carries Typst and ffmpeg. No Intel slices are included.
 
 ## Install
 
@@ -36,7 +36,8 @@ archives, text and fonts, a launch script and a checklist. Unzip it and double-c
 - Generator rendered a real Typst invoice from the bundled Typst 0.15.1.
 - Bundled ffmpeg produced a real 640×427 GIF from a fixture video.
 - File associations and Finder cold-start open of a PDF, 7Z and HEIC.
-- 27 Rust tests and `pnpm check` on the final tree.
+- 30 Rust tests and `pnpm check` on the final tree.
+- All bundled binaries are arm64: the app, ffmpeg and Typst. Rosetta is not required.
 - PDF, Canvas, Table, Text, Timeline, Archive, Generator and Inspector flows from
   earlier blocks; see `PROGRAM_LOG.md`.
 
