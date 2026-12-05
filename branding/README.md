@@ -4,7 +4,28 @@ A first identity pass: generated concept drafts, then clean vector marks. The br
 changed during review: **no letterform as the logo**. The recommendation below follows
 that constraint.
 
-## Selected mark: Diagonal Mullion
+## Current direction: folds first
+
+You liked the folded-window study; the Diagonal Mullion removed too much of the
+folding, so it is tabled. The current round keeps thick curls, overlapping corners
+and visible undersides, and changes only the composition.
+
+- **Diamond Fold** — recommended: one sheet folded into a diamond frame with large
+  curls, blue and amber undersides. Keeps the folds and breaks the Office grid.
+- **Curled Window** — direct evolution of your original: four panels, deep curls,
+  one blue panel. Closest to the reference, but still four-square.
+- **Fortune Window** — most origami: one sheet with all four corners folded inward.
+- **Pinwheel Stack** — most layered: four offset folded panels.
+
+Open **[`folding/contact-sheet.png`](folding/contact-sheet.png)**. No vector pass until
+the fold language is chosen; vectorizing too early is what flattened it last time.
+
+## Tabled: Diagonal Mullion
+
+The diagonal was rejected because it simplified the folds into a frame and a line.
+It remains in the files for history, but it is **not** the current direction.
+
+## Tabled: Diagonal Mullion
 
 The continuous fold with one diagonal mullion is now the selected direction.
 
