@@ -411,7 +411,10 @@ pub fn split_pdf(source: &Path, destination: &Path) -> Result<(usize, u64), Stri
 #[cfg(test)]
 mod page_operation_tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/sample-3-page.pdf")
@@ -422,8 +425,9 @@ mod page_operation_tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "editfiles-pdf-{}-{stamp}",
+            "editfiles-pdf-{}-{stamp}-{sequence}",
             std::process::id()
         ));
         fs::create_dir_all(&path).expect("temp dir");

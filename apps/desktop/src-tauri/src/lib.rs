@@ -19,6 +19,42 @@ fn os_name() -> &'static str {
     std::env::consts::OS
 }
 
+static PENDING_OPEN_FILES: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+fn open_paths(app: &tauri::AppHandle, paths: &[std::path::PathBuf]) {
+    use tauri::Manager;
+
+    if let Some(state) = app.try_state::<AppState>() {
+        for path in paths {
+            let _ = open_file(app, state.inner(), path);
+        }
+    } else if let Ok(mut pending) = PENDING_OPEN_FILES.lock() {
+        pending.extend(paths.iter().cloned());
+    }
+}
+
+fn paths_from_arguments(arguments: impl Iterator<Item = String>) -> Vec<std::path::PathBuf> {
+    arguments
+        .filter(|argument| !argument.starts_with('-'))
+        .map(std::path::PathBuf::from)
+        .filter(|path| path.is_file())
+        .collect()
+}
+
+fn open_argument_files(app: &tauri::AppHandle) {
+    let paths = paths_from_arguments(std::env::args().skip(1));
+    open_paths(app, &paths);
+}
+
+#[cfg(target_os = "macos")]
+fn open_url_files(app: &tauri::AppHandle, urls: &[tauri::Url]) {
+    let paths: Vec<std::path::PathBuf> = urls
+        .iter()
+        .filter_map(|url| url.to_file_path().ok())
+        .collect();
+    open_paths(app, &paths);
+}
+
 fn document_window_config(
     app: &tauri::AppHandle,
     label: String,
@@ -495,7 +531,21 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        use tauri::Manager;
+
+        let Some(state) = app.try_state::<AppState>() else {
+            return;
+        };
+        for path in paths_from_arguments(argv.iter().skip(1).cloned()) {
+            let _ = open_file(app, state.inner(), &path);
+        }
+    }));
+
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             os_name,
@@ -556,6 +606,12 @@ pub fn run() {
             app.manage(AppState {
                 db: Mutex::new(connection),
             });
+
+            let pending: Vec<std::path::PathBuf> = PENDING_OPEN_FILES
+                .lock()
+                .map(|mut paths| std::mem::take(&mut *paths))
+                .unwrap_or_default();
+            open_paths(app.handle(), &pending);
 
             #[cfg(target_os = "macos")]
             install_menu(app.handle())?;
@@ -684,6 +740,8 @@ pub fn run() {
                 }
             }
 
+            open_argument_files(app.handle());
+
             Ok(())
         })
         .on_menu_event(|app, event| {
@@ -722,8 +780,18 @@ pub fn run() {
                 let _ = (app, event);
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running EditFiles");
+        .build(tauri::generate_context!())
+        .expect("error while building EditFiles");
+
+    app.run(|app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Opened { urls } = event {
+            open_url_files(app_handle, &urls);
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app_handle, event);
+    });
 }
 
 #[cfg(test)]
@@ -796,4 +864,18 @@ mod tests {
         );
         let _ = std::fs::remove_file(&destination);
     }
+    #[test]
+    fn reads_file_arguments_and_skips_flags() {
+        let path = temp_path("pdf");
+        std::fs::write(&path, b"placeholder").expect("fixture");
+        let arguments = vec![
+            "--flag".to_string(),
+            path.to_string_lossy().to_string(),
+            "/definitely/not/here.pdf".to_string(),
+        ];
+        let files = paths_from_arguments(arguments.into_iter());
+        assert_eq!(files, vec![path.clone()]);
+        let _ = std::fs::remove_file(path);
+    }
+
 }

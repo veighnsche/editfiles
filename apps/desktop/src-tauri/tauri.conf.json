@@ -27,7 +27,9 @@
       "csp": null,
       "assetProtocol": {
         "enable": true,
-        "scope": ["**"]
+        "scope": [
+          "**"
+        ]
       }
     }
   },
@@ -40,6 +42,134 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "pdf"
+        ],
+        "name": "PDF document",
+        "description": "PDF document",
+        "role": "Editor",
+        "mimeType": "application/pdf"
+      },
+      {
+        "ext": [
+          "png",
+          "jpg",
+          "jpeg",
+          "gif",
+          "webp",
+          "avif",
+          "bmp",
+          "tif",
+          "tiff",
+          "ico",
+          "svg"
+        ],
+        "name": "Image",
+        "description": "Image file",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "docx",
+          "doc",
+          "odt",
+          "rtf",
+          "epub",
+          "pptx",
+          "ppt",
+          "odp"
+        ],
+        "name": "Document",
+        "description": "Document",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "xlsx",
+          "xls",
+          "ods",
+          "csv",
+          "tsv"
+        ],
+        "name": "Spreadsheet",
+        "description": "Spreadsheet or table",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "txt",
+          "md",
+          "json",
+          "xml",
+          "yaml",
+          "yml",
+          "html",
+          "css",
+          "js",
+          "ts",
+          "py",
+          "rs",
+          "sql"
+        ],
+        "name": "Text file",
+        "description": "Text or source file",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "zip",
+          "tar",
+          "gz",
+          "7z",
+          "rar"
+        ],
+        "name": "Archive",
+        "description": "Compressed archive",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "mp3",
+          "wav",
+          "ogg",
+          "flac",
+          "m4a",
+          "aac",
+          "opus",
+          "aiff",
+          "mp4",
+          "mov",
+          "webm",
+          "avi",
+          "mkv"
+        ],
+        "name": "Media file",
+        "description": "Audio or video file",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "ttf",
+          "otf",
+          "woff",
+          "woff2"
+        ],
+        "name": "Font",
+        "description": "Font file",
+        "role": "Editor"
+      }
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
   }
 }

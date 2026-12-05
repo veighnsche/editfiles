@@ -17,7 +17,7 @@ Goal: all seven workspaces and all 57 file types, with real local engines.
 - [x] B04 Media
 - [x] B05 PDF advanced
 - [x] B06 Generator
-- [ ] B07 Windows
+- [ ] B07 Windows — configured; needs a Windows host/CI run
 - [ ] B08 Tool parity
 - [ ] B09 Release hardening
 
@@ -140,3 +140,25 @@ Limits:
 - Typst is resolved from the system for now; bundling and licensing are B09.
   Without the engine the preview shows the error instead of a fake document.
 - There is one US Letter layout per document type; custom themes and barcodes are later.
+
+
+## B07 Windows (configured, verification blocked)
+
+Implemented:
+- File associations for PDF, images, Office/EPUB, spreadsheets, text/code, archives,
+  media and fonts in `tauri.conf.json` (macOS Info.plist and Windows registry).
+- Startup file arguments open real files; a helper test covers flags and missing paths.
+- `tauri-plugin-single-instance` forwards a second launch's file arguments to the
+  running app on Windows and Linux.
+- Cold-start "Open With" on macOS now works: the Open event arrives before `setup`,
+  so paths are queued and drained once the app state exists. Verified with the release
+  app and Finder (`open -a EditFiles.app sample-3-page.pdf`).
+- NSIS per-user installer, WebView2 download bootstrapper, and a Windows CI workflow
+  that runs type-check, Rust tests, builds the installer and uploads artifacts.
+- `WINDOWS.md` documents the build, verification matrix and known gaps.
+
+Still blocked:
+- No Windows machine or VM is available here, and no CI runner ran the workflow yet.
+  Interactive install, WebView2 bootstrap, DPI, dialogs, media codecs and SmartScreen
+  remain unverified. Do not call Windows green until the workflow and a VM run pass.
+- Windows installers are unsigned (B09).

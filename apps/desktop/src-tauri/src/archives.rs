@@ -343,7 +343,10 @@ pub fn create_zip(sources: &[String], destination: &Path) -> Result<u64, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
     fn fixture() -> PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/sample.zip")
@@ -354,8 +357,9 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "editfiles-archive-{}-{stamp}",
+            "editfiles-archive-{}-{stamp}-{sequence}",
             std::process::id()
         ));
         let _ = fs::create_dir_all(&path);
