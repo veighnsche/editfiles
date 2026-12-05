@@ -13,3 +13,5 @@ apps/desktop/src-tauri/resources/bin/*
 !apps/desktop/src-tauri/resources/bin/.gitkeep
 
 dist/
+
+manual-test-kit/

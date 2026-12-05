@@ -103,7 +103,10 @@
   let fontError = "";
 
   $: ext = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
-  $: isVideo = ["mp4", "mov", "webm", "avi", "mkv"].includes(ext);
+  const VIDEO_EXTENSIONS = new Set([
+    "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg",
+  ]);
+  $: isVideo = mediaInfo ? mediaInfo.video : VIDEO_EXTENSIONS.has(ext);
   $: kindLabel =
     doc.kind === "image"
       ? "Image"

@@ -1,0 +1,165 @@
+# EditFiles manual checklist
+
+## Setup
+
+- [ ] App launches from `Launch EditFiles.command`
+- [ ] App says Offline / no account / no network prompt
+- [ ] Drag a file from Finder onto the app opens it
+- [ ] Right-click → Open With → EditFiles works
+
+## Documents — `documents/`
+
+- [ ] `sample-3-page.pdf` renders, thumbnails, page navigation
+- [ ] Export PDF / PNG / JPG / TXT produces real files
+- [ ] Compress a copy reports real before/after sizes
+- [ ] Combine two PDFs (use `sample-3-page.pdf` twice) produces 6 pages
+- [ ] Split every page produces 3 files
+- [ ] Extract pages `2,1` produces a 2-page PDF in that order
+- [ ] Rotate page 1 or all pages produces a copy
+- [ ] `sample.docx` shows real paragraph text
+- [ ] `sample.pptx`, `sample.odt`, `sample.odp`, `sample.epub` show real text
+- [ ] `sample.rtf` shows paragraphs, `café`, `€`
+- [ ] `sample.txt`, `sample.md` open in the text workspace
+- [ ] DOC / PPT are not in the kit: these are still engine-blocked
+
+Notes:
+
+## Tables — `tables/`
+
+- [ ] `people.csv` opens as an editable grid
+- [ ] Edit a cell, save as CSV, reopen the saved copy
+- [ ] `people.tsv` opens with the right columns
+- [ ] `projects.xlsx` shows sheet tabs and real cells
+- [ ] Save the active sheet as CSV
+- [ ] `projects.ods` opens (or record the failure)
+- [ ] XLS is not in the kit; legacy XLS is still a gap
+
+Notes:
+
+## Images — `images/`
+
+- [ ] PNG, JPG, WebP, AVIF, TIFF, BMP, ICO preview
+- [ ] SVG previews and rasterizes for tools
+- [ ] HEIC previews and transforms on macOS
+- [ ] Animated GIF shows a frame
+- [ ] Transparent PNG keeps alpha when converted to PNG
+- [ ] Resize by pixels and percent
+- [ ] Crop, rotate, flip
+- [ ] Convert to PNG/JPG/WebP/AVIF
+- [ ] Compress with quality and see real bytes
+- [ ] Batch resize a selection into a folder
+- [ ] Save a copy; original unchanged
+
+Notes:
+
+## Audio — `audio/`
+
+Try each format. Record whether it plays, inspects, trims, and converts.
+
+- [ ] `tone-8s.wav`
+- [ ] `tone-8s.mp3`
+- [ ] `tone-8s.m4a`
+- [ ] `tone-8s.aac`
+- [ ] `tone-8s.ogg`
+- [ ] `tone-8s.opus`
+- [ ] `tone-8s.flac`
+- [ ] `tone-8s.aiff`
+- [ ] `tone-8s.wma`
+- [ ] Trim 2–6 seconds to a copy
+- [ ] Convert to MP3/WAV
+- [ ] Inspect duration, codec, channels
+- [ ] Save a copy
+
+Expected gaps: no waveform, fade, volume, normalize, speed, pitch, reverse, mono,
+join, silence removal, metadata, spectrogram. Record what you miss most.
+
+Notes:
+
+## Video — `video/`
+
+Try each format. Record whether it plays and whether inspect reports the right size.
+
+- [ ] `sample-10s.mp4`
+- [ ] `sample.mov`
+- [ ] `sample.webm`
+- [ ] `sample.m4v`
+- [ ] `sample.mkv`
+- [ ] `sample.avi`
+- [ ] `sample.wmv`
+- [ ] `sample.flv`
+- [ ] `sample.mpeg`
+- [ ] `sample-h265.mp4`
+- [ ] `vertical-9x16.mp4`
+- [ ] `noaudio.mp4`
+- [ ] Trim 2–6 seconds
+- [ ] Extract audio to M4A/MP3/WAV
+- [ ] Extract a frame at 2 seconds
+- [ ] Convert to MP4 and WebM
+- [ ] Make a GIF (fixed 12fps / 640px today)
+- [ ] Playback errors appear honestly for unsupported codecs
+
+Expected gaps: no timeline, waveform/filmstrip, in/out markers, crop, resize, rotate,
+speed, compression presets, mute, progress or cancel. Record which codecs fail to
+play; those need the proxy-preview engine.
+
+Notes:
+
+## Archives — `archives/`
+
+- [ ] `sample.zip` lists and extracts
+- [ ] `nested.zip` preserves folders and extracts safely
+- [ ] `sample.7z` lists and extracts
+- [ ] `sample.tar`, `sample.tgz`, `sample.gz` list/extract
+- [ ] Create ZIP, 7Z, TAR, TAR.GZ from selected files
+- [ ] Compress a single file to GZ
+- [ ] Original archives unchanged
+
+Expected gaps: RAR is not in the kit; RAR needs the unrar engine.
+
+Notes:
+
+## Text — `text/`
+
+- [ ] Edit and save an edited copy
+- [ ] TXT, JSON, YAML, XML, HTML, CSS, JS, TS, PY, RS, SQL open
+- [ ] Large-ish text does not freeze the window
+- [ ] Original unchanged
+
+Notes:
+
+## Fonts — `fonts/`
+
+- [ ] Source Sans 3 WOFF2 previews
+- [ ] Source Serif 4 WOFF2 previews
+- [ ] TTF/OTF are not in the kit; they still need a test font
+
+Notes:
+
+## Generator and PDF tools
+
+- [ ] Start → Create a document opens the Generator
+- [ ] Invoice preview renders; edit From and watch the PDF update
+- [ ] Receipt, quote, résumé render
+- [ ] Save PDF and JSON
+- [ ] QR code preview and PNG/SVG save
+- [ ] vCard preview and .vcf save
+
+Notes:
+
+## Known limits to expect
+
+- Windows is configured but not verified on this machine.
+- DOC/PPT need LibreOffice; RAR needs unrar.
+- PDF forms, annotations, signatures and OCR are not implemented.
+- Office layout editing and Office → PDF are not implemented.
+- The media workspace has no timeline yet.
+- The build is unsigned; Gatekeeper will warn.
+
+## Results log
+
+| File | Workspace | Played / opened? | Tool tested | Result | Notes |
+|---|---|---|---|---|---|
+|  |  |  |  |  |  |
+|  |  |  |  |  |  |
+|  |  |  |  |  |  |
+|  |  |  |  |  |  |
