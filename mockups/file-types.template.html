@@ -1,0 +1,416 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f5fa8">
+<title>EditFiles: File types</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg-canvas);color:var(--text-primary);
+    font:400 var(--text-base)/1.5 var(--font-ui);-webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit}
+  button:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+  a:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+  h1,h2,h3,p{margin:0}
+  h1,h2,h3{font-weight:500;line-height:1.2;text-wrap:balance}
+  p{text-wrap:pretty}
+  b,strong{font-weight:500}
+  .ico{width:20px;height:20px;flex:none}
+  .sprite{position:absolute;width:0;height:0;overflow:hidden}
+
+  .top{
+    height:56px;display:flex;align-items:center;gap:8px;padding:0 16px;
+    background:var(--bg-surface);border-bottom:1px solid var(--border-subtle);
+    position:sticky;top:0;z-index:10;
+  }
+  .brand{display:flex;align-items:center;gap:8px;font-size:var(--text-sm)}
+  .logo{
+    width:24px;height:24px;display:grid;place-items:center;
+    border-radius:0;background:transparent;color:var(--action-primary);
+  }
+  .logo svg{width:22px;height:22px}
+  .brand b{font-weight:500}
+  .slash{color:var(--text-secondary)}
+  .crumb{color:var(--text-secondary)}
+  .top .right{margin-left:auto;display:flex;align-items:center;gap:12px}
+  .top .status{font-size:var(--text-xs);color:var(--text-secondary)}
+
+  .wrap{width:min(1120px,100%);margin:0 auto;padding:40px 24px 56px}
+  .hero{max-width:760px;margin:0 0 40px}
+  .hero h1{margin:0 0 10px;font-size:var(--text-2xl);letter-spacing:-.5px}
+  .lede{max-width:64ch;font-size:var(--text-base);color:var(--text-secondary)}
+
+  .section{margin:0 0 40px}
+  .section-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:0 0 12px}
+  .section-head h2{font-size:var(--text-lg);font-weight:500}
+  .meta{font-size:var(--text-xs);color:var(--text-secondary);white-space:nowrap}
+  .section-note{max-width:70ch;margin:0 0 16px;font-size:var(--text-sm);color:var(--text-secondary)}
+
+  /* the file mark — glyph + extension, no container */
+  .marks{display:flex;flex-wrap:wrap;align-items:flex-end;gap:32px;padding:20px 0;border-top:1px solid var(--border-subtle);border-bottom:1px solid var(--border-subtle)}
+  .mark{display:inline-flex;align-items:center;gap:6px;font-size:var(--text-sm);font-weight:500;white-space:nowrap}
+  .mark .mark-icon{width:20px;height:20px;flex:none}
+  .mark.md{font-size:var(--text-base)}
+  .mark.md .mark-icon{width:24px;height:24px}
+  .mark.lg{font-size:var(--text-base)}
+  .mark.lg .mark-icon{width:32px;height:32px}
+  .mark-sample{display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+  .mark-sample small{font-size:var(--text-xs);color:var(--text-secondary)}
+
+  .notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px;margin:20px 0 0}
+  .notes p{font-size:var(--text-sm);color:var(--text-secondary)}
+  .notes b{display:block;margin-bottom:2px;color:var(--text-primary);font-weight:500}
+
+  /* families */
+  .family-table{width:100%;border-collapse:collapse;font-size:var(--text-sm)}
+  .family-table th{
+    padding:8px 0;text-align:left;font-size:var(--text-xs);font-weight:500;
+    color:var(--text-secondary);border-bottom:1px solid var(--border-strong);
+  }
+  .family-table td{padding:10px 0;border-bottom:1px solid var(--border-subtle);vertical-align:middle}
+  .family-table td:last-child,.family-table th:last-child{padding-left:16px}
+  .family-table td:nth-child(2){color:var(--text-secondary)}
+  .swatch{display:inline-block;width:10px;height:10px;margin-right:8px;border:1px solid var(--border-subtle);border-radius:2px;background:var(--swatch);vertical-align:baseline}
+  .swatch-label{font-size:var(--text-xs);color:var(--text-secondary)}
+
+  /* formats */
+  .formats{max-width:100%}
+  .searchrow{display:flex;align-items:center;gap:16px;padding:0 0 12px;border-bottom:1px solid var(--border-strong)}
+  .search{
+    display:flex;align-items:center;gap:8px;flex:1;max-width:420px;height:38px;
+    padding:0 10px;border:1px solid var(--border-strong);border-radius:var(--radius-control);
+    background:var(--bg-surface);color:var(--text-secondary);
+  }
+  .search:focus-within{outline:2px solid var(--focus-ring);outline-offset:1px}
+  .search input{
+    flex:1;min-width:0;border:0;outline:0;background:transparent;
+    font:400 var(--text-sm)/1.4 var(--font-ui);color:var(--text-primary);
+  }
+  .search input::placeholder{color:var(--text-secondary)}
+  .search .ico{width:16px;height:16px}
+  .count{font-size:var(--text-xs);color:var(--text-secondary);white-space:nowrap}
+  .groups{display:grid;grid-template-columns:1fr 1fr;column-gap:40px}
+  .group{margin:0 0 24px;break-inside:avoid}
+  .group h3{margin:0 0 4px;font-size:var(--text-sm);font-weight:500}
+  .group ul{list-style:none;margin:0;padding:0}
+  .group li{
+    display:flex;align-items:center;gap:12px;padding:8px 0;
+    border-bottom:1px solid var(--border-subtle);min-height:36px;
+  }
+  .group .mark{min-width:78px}
+  .desc{font-size:var(--text-xs);color:var(--text-secondary)}
+
+  /* in context */
+  .contexts{display:grid;grid-template-columns:1fr 1fr;gap:32px 48px}
+  .context{padding:16px 0 0;border-top:1px solid var(--border-strong)}
+  .context h3{margin:0 0 8px;font-size:var(--text-sm);font-weight:500}
+  .context p{margin:0;font-size:var(--text-sm);color:var(--text-secondary)}
+  .context p + p{margin-top:8px}
+  .rows{list-style:none;margin:0;padding:0}
+  .rows li{display:flex;align-items:center;gap:12px;padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:var(--text-sm)}
+  .rows .desc{margin-left:auto;white-space:nowrap}
+  .readout{display:flex;flex-wrap:wrap;gap:16px;font-size:var(--text-xs);color:var(--text-secondary)}
+  .link{color:var(--action-primary);text-decoration:underline;text-underline-offset:2px}
+  .link:hover{color:var(--action-primary-hover)}
+
+  /* rules */
+  .rules{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:8px 40px}
+  .rules li{padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:var(--text-sm);color:var(--text-secondary)}
+  .rules b{color:var(--text-primary);font-weight:500}
+
+  .foot{margin-top:40px;padding-top:16px;border-top:1px solid var(--border-subtle);display:flex;justify-content:space-between;gap:16px;font-size:var(--text-xs);color:var(--text-secondary)}
+
+  @media (max-width:880px){
+    .notes{grid-template-columns:1fr;gap:12px}
+    .groups{grid-template-columns:1fr}
+    .contexts{grid-template-columns:1fr}
+    .rules{grid-template-columns:1fr}
+  }
+  @media (max-width:720px){
+    .wrap{padding:24px 16px 40px}
+    .hero h1{font-size:var(--text-xl)}
+    .marks{gap:24px}
+    .family-table td:nth-child(2){display:none}
+    .family-table th:nth-child(2){display:none}
+    .foot{flex-direction:column;gap:4px}
+  }
+
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+  }
+</style>
+</head>
+<body>
+<!--SPRITE-->
+
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12H6z" fill="currentColor"/><path d="M13 3.5v5h5" fill="currentColor" opacity=".6"/></svg>
+    </span>
+    <b>EditFiles</b>
+    <span class="slash">/</span>
+    <span class="crumb">File types</span>
+  </div>
+  <div class="right">
+    <span class="status">Offline</span>
+    <button class="iconbtn" id="themeToggle" title="Switch appearance" aria-label="Switch appearance" style="width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:var(--radius-control);background:transparent;color:var(--text-secondary);cursor:pointer">
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-moon"/></svg>
+    </button>
+  </div>
+</header>
+
+<main class="wrap">
+  <header class="hero">
+    <h1>How file types are shown</h1>
+    <p class="lede">One bare glyph per family, with the extension in text. No tinted tiles, no brand logos, no per-format artwork.</p>
+  </header>
+
+  <section class="section">
+    <div class="section-head"><h2>The file mark</h2><span class="meta">glyph + extension</span></div>
+    <div class="marks">
+      <div class="mark-sample">
+        <span class="mark"><svg class="mark-icon" style="color:var(--file-pdf)" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg><span>PDF</span></span>
+        <small>20px, lists</small>
+      </div>
+      <div class="mark-sample">
+        <span class="mark md"><svg class="mark-icon" style="color:var(--file-image)" viewBox="0 0 256 256"><use href="#i-file-jpg"/></svg><span>JPG</span></span>
+        <small>24px, headings</small>
+      </div>
+      <div class="mark-sample">
+        <span class="mark lg"><svg class="mark-icon" style="color:var(--file-sheet)" viewBox="0 0 256 256"><use href="#i-file-xls"/></svg><span>XLSX</span></span>
+        <small>32px, empty states</small>
+      </div>
+    </div>
+    <div class="notes">
+      <p><b>Bare glyph.</b> No container, no tint, no rounded box. The glyph sits in the text flow.</p>
+      <p><b>Extension is text.</b> The glyph hints; the file name and the extension say what it is.</p>
+      <p><b>Colour is data.</b> The glyph takes the family colour; the label stays text-coloured, so it survives grayscale.</p>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Families</h2><span class="meta">12 families. 11 colours plus unknown.</span></div>
+    <table class="family-table">
+      <thead><tr><th>Family</th><th>Extensions</th><th>Colour</th></tr></thead>
+      <tbody>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-pdf)" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg>PDF</span></td><td>PDF</td><td><span class="swatch" style="--swatch:var(--file-pdf)"></span><span class="swatch-label">Red</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-doc)" viewBox="0 0 256 256"><use href="#i-file-doc"/></svg>Documents</span></td><td>DOCX, DOC, ODT, RTF, TXT, MD, EPUB</td><td><span class="swatch" style="--swatch:var(--file-doc)"></span><span class="swatch-label">Blue</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-sheet)" viewBox="0 0 256 256"><use href="#i-file-xls"/></svg>Sheets</span></td><td>XLSX, XLS, ODS, CSV, TSV</td><td><span class="swatch" style="--swatch:var(--file-sheet)"></span><span class="swatch-label">Green</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-slide)" viewBox="0 0 256 256"><use href="#i-file-ppt"/></svg>Slides</span></td><td>PPTX, PPT, ODP</td><td><span class="swatch" style="--swatch:var(--file-slide)"></span><span class="swatch-label">Orange</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-image)" viewBox="0 0 256 256"><use href="#i-file-image"/></svg>Images</span></td><td>JPG, PNG, GIF, WebP, AVIF, HEIC, TIFF, BMP, SVG, ICO</td><td><span class="swatch" style="--swatch:var(--file-image)"></span><span class="swatch-label">Teal</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-data)" viewBox="0 0 256 256"><use href="#i-file-code"/></svg>Data</span></td><td>JSON, XML, YAML, SQL</td><td><span class="swatch" style="--swatch:var(--file-data)"></span><span class="swatch-label">Purple</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-code)" viewBox="0 0 256 256"><use href="#i-file-html"/></svg>Code</span></td><td>HTML, CSS, JS, TS, PY, RS, SH</td><td><span class="swatch" style="--swatch:var(--file-code)"></span><span class="swatch-label">Slate</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-archive)" viewBox="0 0 256 256"><use href="#i-file-zip"/></svg>Archives</span></td><td>ZIP, RAR, 7Z, TAR, GZ</td><td><span class="swatch" style="--swatch:var(--file-archive)"></span><span class="swatch-label">Amber</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-audio)" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg>Audio</span></td><td>MP3, WAV, OGG, FLAC, M4A, AAC</td><td><span class="swatch" style="--swatch:var(--file-audio)"></span><span class="swatch-label">Magenta</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-video)" viewBox="0 0 256 256"><use href="#i-file-video"/></svg>Video</span></td><td>MP4, MOV, WebM, AVI, MKV</td><td><span class="swatch" style="--swatch:var(--file-video)"></span><span class="swatch-label">Violet</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-font)" viewBox="0 0 256 256"><use href="#i-file-font"/></svg>Fonts</span></td><td>TTF, OTF, WOFF, WOFF2</td><td><span class="swatch" style="--swatch:var(--file-font)"></span><span class="swatch-label">Steel</span></td></tr>
+        <tr><td><span class="mark"><svg class="mark-icon" style="color:var(--file-unknown)" viewBox="0 0 256 256"><use href="#i-file"/></svg>Unknown</span></td><td>Anything else, detected first</td><td><span class="swatch" style="--swatch:var(--file-unknown)"></span><span class="swatch-label">Grey</span></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>What can I open?</h2><span class="meta" id="typeCount">57 formats</span></div>
+    <p class="section-note">The full list lives here, grouped by family. The search filters the list; the file name and extension always carry the type.</p>
+    <div class="formats">
+      <div class="searchrow">
+        <label class="search">
+          <svg class="ico" viewBox="0 0 256 256"><use href="#i-search"/></svg>
+          <input id="typeSearch" type="search" placeholder="Search file types" aria-label="Search file types">
+        </label>
+        <span class="count" id="searchCount"></span>
+      </div>
+      <div class="groups" id="groups"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>In context</h2><span class="meta">the same mark everywhere</span></div>
+    <div class="contexts">
+      <div class="context">
+        <h3>Recent files</h3>
+        <ul class="rows">
+          <li><span class="mark"><svg class="mark-icon" style="color:var(--file-pdf)" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg>PDF</span><span>Invoice-March.pdf</span><span class="desc">Today</span></li>
+          <li><span class="mark"><svg class="mark-icon" style="color:var(--file-image)" viewBox="0 0 256 256"><use href="#i-file-jpg"/></svg>JPG</span><span>Team-photo.jpg</span><span class="desc">Yesterday</span></li>
+          <li><span class="mark"><svg class="mark-icon" style="color:var(--file-sheet)" viewBox="0 0 256 256"><use href="#i-file-xls"/></svg>XLSX</span><span>Budget-2026.xlsx</span><span class="desc">Mar 10</span></li>
+        </ul>
+      </div>
+
+      <div class="context">
+        <h3>File mark and conversion</h3>
+        <p><span class="mark"><svg class="mark-icon" style="color:var(--file-pdf)" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg>PDF</span> <span class="desc">Invoice-March.pdf, 84 KB</span></p>
+        <p><span class="mark"><svg class="mark-icon" style="color:var(--file-image)" viewBox="0 0 256 256"><use href="#i-file-jpg"/></svg>JPG</span> to <span class="mark"><svg class="mark-icon" style="color:var(--file-pdf)" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg>PDF</span></p>
+      </div>
+
+      <div class="context">
+        <h3>Drop zone</h3>
+        <p>Works with PDF, JPG, DOCX, XLSX, CSV and ZIP. <a class="link" href="#">See all 57 file types</a>.</p>
+      </div>
+
+      <div class="context">
+        <h3>Unknown or unsupported</h3>
+        <p><span class="mark"><svg class="mark-icon" style="color:var(--file-unknown)" viewBox="0 0 256 256"><use href="#i-file"/></svg>PSD</span> <span class="desc">Poster.psd is not supported yet. Save it as PNG or JPG first.</span></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-head"><h2>Rules</h2><span class="meta">one system</span></div>
+    <ul class="rules">
+      <li><b>Bare glyph, no container.</b> The file mark is a glyph plus the extension in text. No tile, no tint, no shadow.</li>
+      <li><b>The extension is always text.</b> The glyph is a hint; the label and the file name carry the type.</li>
+      <li><b>Colour is data, never the only signal.</b> The glyph takes the family colour; the label stays readable in grayscale.</li>
+      <li><b>One glyph per family.</b> 57 formats share a small set of shapes; adding a format is a row, not a new illustration.</li>
+      <li><b>Unknown is first-class.</b> Neutral grey glyph, extension in text, and a plain explanation.</li>
+      <li><b>One place for the full list.</b> Search and family groups here; the home screen only shows recent files and tasks.</li>
+    </ul>
+  </section>
+
+  <footer class="foot">
+    <span>EditFiles. File types.</span>
+    <span>Source Sans 3. Phosphor regular. 57 formats.</span>
+  </footer>
+</main>
+
+<script>
+  const TYPES = [
+    { group: 'Documents', items: [
+      { ext:'PDF', name:'Portable document', icon:'i-file-pdf', color:'var(--file-pdf)' },
+      { ext:'DOCX', name:'Word document', icon:'i-file-doc', color:'var(--file-doc)' },
+      { ext:'DOC', name:'Word 97–2003', icon:'i-file-doc', color:'var(--file-doc)' },
+      { ext:'ODT', name:'OpenDocument text', icon:'i-file-doc', color:'var(--file-doc)' },
+      { ext:'RTF', name:'Rich text', icon:'i-file-doc', color:'var(--file-doc)' },
+      { ext:'TXT', name:'Plain text', icon:'i-file-text', color:'var(--file-doc)' },
+      { ext:'MD', name:'Markdown', icon:'i-file-text', color:'var(--file-doc)' },
+      { ext:'EPUB', name:'E-book', icon:'i-book', color:'var(--file-doc)' }
+    ]},
+    { group: 'Spreadsheets and slides', items: [
+      { ext:'XLSX', name:'Excel workbook', icon:'i-file-xls', color:'var(--file-sheet)' },
+      { ext:'XLS', name:'Excel 97–2003', icon:'i-file-xls', color:'var(--file-sheet)' },
+      { ext:'ODS', name:'OpenDocument sheet', icon:'i-file-xls', color:'var(--file-sheet)' },
+      { ext:'CSV', name:'Comma separated', icon:'i-file-csv', color:'var(--file-sheet)' },
+      { ext:'TSV', name:'Tab separated', icon:'i-file-csv', color:'var(--file-sheet)' },
+      { ext:'PPTX', name:'PowerPoint deck', icon:'i-file-ppt', color:'var(--file-slide)' },
+      { ext:'PPT', name:'PowerPoint 97–2003', icon:'i-file-ppt', color:'var(--file-slide)' },
+      { ext:'ODP', name:'OpenDocument slides', icon:'i-file-ppt', color:'var(--file-slide)' }
+    ]},
+    { group: 'Images', items: [
+      { ext:'JPG', name:'Photo', icon:'i-file-jpg', color:'var(--file-image)' },
+      { ext:'PNG', name:'Lossless image', icon:'i-file-png', color:'var(--file-image)' },
+      { ext:'GIF', name:'Animated image', icon:'i-file-image', color:'var(--file-image)' },
+      { ext:'WebP', name:'Web image', icon:'i-file-image', color:'var(--file-image)' },
+      { ext:'AVIF', name:'Next-gen image', icon:'i-file-image', color:'var(--file-image)' },
+      { ext:'HEIC', name:'iPhone photo', icon:'i-file-image', color:'var(--file-image)' },
+      { ext:'TIFF', name:'Print image', icon:'i-file-image', color:'var(--file-image)' },
+      { ext:'BMP', name:'Bitmap', icon:'i-file-image', color:'var(--file-image)' },
+      { ext:'SVG', name:'Vector image', icon:'i-file-svg', color:'var(--file-image)' },
+      { ext:'ICO', name:'App icon', icon:'i-file-image', color:'var(--file-image)' }
+    ]},
+    { group: 'Audio and video', items: [
+      { ext:'MP3', name:'Audio', icon:'i-file-audio', color:'var(--file-audio)' },
+      { ext:'WAV', name:'Uncompressed audio', icon:'i-file-audio', color:'var(--file-audio)' },
+      { ext:'OGG', name:'Open audio', icon:'i-file-audio', color:'var(--file-audio)' },
+      { ext:'FLAC', name:'Lossless audio', icon:'i-file-audio', color:'var(--file-audio)' },
+      { ext:'M4A', name:'Apple audio', icon:'i-file-audio', color:'var(--file-audio)' },
+      { ext:'AAC', name:'Audio', icon:'i-file-audio', color:'var(--file-audio)' },
+      { ext:'MP4', name:'Video', icon:'i-file-video', color:'var(--file-video)' },
+      { ext:'MOV', name:'QuickTime', icon:'i-file-video', color:'var(--file-video)' },
+      { ext:'WebM', name:'Web video', icon:'i-file-video', color:'var(--file-video)' },
+      { ext:'AVI', name:'Video', icon:'i-file-video', color:'var(--file-video)' },
+      { ext:'MKV', name:'Matroska', icon:'i-file-video', color:'var(--file-video)' }
+    ]},
+    { group: 'Data and code', items: [
+      { ext:'JSON', name:'Structured data', icon:'i-file-code', color:'var(--file-data)' },
+      { ext:'XML', name:'Markup data', icon:'i-file-code', color:'var(--file-data)' },
+      { ext:'YAML', name:'Config data', icon:'i-file-code', color:'var(--file-data)' },
+      { ext:'SQL', name:'Database scripts', icon:'i-file-sql', color:'var(--file-data)' },
+      { ext:'HTML', name:'Web page', icon:'i-file-html', color:'var(--file-code)' },
+      { ext:'CSS', name:'Stylesheet', icon:'i-file-css', color:'var(--file-code)' },
+      { ext:'JS', name:'JavaScript', icon:'i-file-js', color:'var(--file-code)' },
+      { ext:'TS', name:'TypeScript', icon:'i-file-ts', color:'var(--file-code)' },
+      { ext:'PY', name:'Python', icon:'i-file-py', color:'var(--file-code)' },
+      { ext:'RS', name:'Rust', icon:'i-file-rs', color:'var(--file-code)' },
+      { ext:'SH', name:'Shell script', icon:'i-file-code', color:'var(--file-code)' }
+    ]},
+    { group: 'Archives and fonts', items: [
+      { ext:'ZIP', name:'Archive', icon:'i-file-zip', color:'var(--file-archive)' },
+      { ext:'RAR', name:'Archive', icon:'i-file-archive', color:'var(--file-archive)' },
+      { ext:'7Z', name:'Archive', icon:'i-file-archive', color:'var(--file-archive)' },
+      { ext:'TAR', name:'Archive', icon:'i-file-archive', color:'var(--file-archive)' },
+      { ext:'GZ', name:'Compressed', icon:'i-file-archive', color:'var(--file-archive)' },
+      { ext:'TTF', name:'TrueType font', icon:'i-file-font', color:'var(--file-font)' },
+      { ext:'OTF', name:'OpenType font', icon:'i-file-font', color:'var(--file-font)' },
+      { ext:'WOFF', name:'Web font', icon:'i-file-font', color:'var(--file-font)' },
+      { ext:'WOFF2', name:'Web font', icon:'i-file-font', color:'var(--file-font)' }
+    ]}
+  ];
+
+  const total = TYPES.reduce((n, g) => n + g.items.length, 0);
+  const groupsEl = document.getElementById('groups');
+  const typeCount = document.getElementById('typeCount');
+  const searchCount = document.getElementById('searchCount');
+  const searchInput = document.getElementById('typeSearch');
+
+  function renderTypes(query = ''){
+    const q = query.trim().toLowerCase();
+    let shown = 0;
+    groupsEl.innerHTML = TYPES.map(g => {
+      const items = g.items.filter(t =>
+        !q || (t.ext + ' ' + t.name).toLowerCase().includes(q)
+      );
+      if (!items.length) return '';
+      shown += items.length;
+      return `<section class="group">
+        <h3>${g.group}</h3>
+        <ul>${items.map(t => `
+          <li>
+            <span class="mark">
+              <svg class="mark-icon" style="color:${t.color}" viewBox="0 0 256 256" aria-hidden="true"><use href="#${t.icon}"></use></svg>
+              <span>${t.ext}</span>
+            </span>
+            <span class="desc">${t.name}</span>
+          </li>`).join('')}
+        </ul>
+      </section>`;
+    }).join('');
+    typeCount.textContent = `${total} formats`;
+    searchCount.textContent = q ? `${shown} of ${total}` : `${total}`;
+  }
+
+  searchInput.addEventListener('input', e => renderTypes(e.target.value));
+  renderTypes();
+
+  /* theme */
+  const themeToggle = document.getElementById('themeToggle');
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  let storedTheme = null;
+  try { storedTheme = localStorage.getItem('ef-theme'); } catch {}
+  if (storedTheme) document.documentElement.dataset.theme = storedTheme;
+  function isDark(){
+    if (document.documentElement.dataset.theme) return document.documentElement.dataset.theme === 'dark';
+    return systemDark.matches;
+  }
+  function syncThemeIcon(){
+    const dark = isDark();
+    themeToggle.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+    themeToggle.setAttribute('aria-label', dark ? 'Switch to light appearance' : 'Switch to dark appearance');
+  }
+  themeToggle.addEventListener('click', () => {
+    const next = isDark() ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('ef-theme', next); } catch {}
+    syncThemeIcon();
+  });
+  systemDark.addEventListener?.('change', () => {
+    if (!document.documentElement.dataset.theme) syncThemeIcon();
+  });
+  syncThemeIcon();
+</script>
+</body>
+</html>

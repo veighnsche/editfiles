@@ -1,0 +1,586 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EditFiles — Home</title>
+<style>
+  :root{
+    --face:#ECE9D8;
+    --face-2:#D4D0C8;
+    --line:#ACA899;
+    --navy:#0A246A;
+    --blue:#3A6EA5;
+    --sky:#A6CAF0;
+    --hot:#316AC5;
+    --ink:#111;
+    --muted:#5B5B52;
+    --green:#2E6B2E;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    font:13px/1.4 Tahoma,Geneva,Verdana,sans-serif;
+    color:var(--ink);
+    background:#0C6464;
+    background-image:radial-gradient(ellipse at 50% 35%, #148080 0%, #0A5555 75%);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:10px;padding:20px;
+  }
+  [hidden]{display:none!important}
+  button{font:inherit;color:inherit}
+  button:focus-visible{outline:1px dotted #000;outline-offset:-4px}
+
+  .window{
+    width:min(1180px,100%);
+    height:min(760px,calc(100vh - 72px));
+    min-height:560px;
+    background:var(--face);
+    border:1px solid #000;
+    box-shadow:
+      inset 1px 1px 0 #FFFFFF,
+      inset -1px -1px 0 #808080,
+      0 18px 55px rgba(0,0,0,.5);
+    display:flex;flex-direction:column;
+  }
+
+  /* ---------- title bar ---------- */
+  .titlebar{
+    height:29px;flex:none;display:flex;align-items:center;gap:7px;
+    padding:0 4px 0 7px;
+    background:linear-gradient(90deg,#0A246A 0%,#2C5A96 48%,#8FB8E4 82%,#A6CAF0 100%);
+    color:#fff;
+    user-select:none;
+  }
+  .app-mark{
+    width:16px;height:16px;flex:none;background:#fff;border:1px solid #0A246A;
+    display:grid;place-items:center;color:#0A246A;font:bold 10px Tahoma;
+  }
+  .titlebar .title{
+    flex:1;font-size:13px;font-weight:700;letter-spacing:.2px;
+    text-shadow:1px 1px 1px rgba(0,0,0,.45);
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .win-controls{display:flex;gap:2px}
+  .win-controls span{
+    width:21px;height:19px;background:var(--face-2);
+    border:1px solid #000;
+    box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #808080;
+    color:#000;font:bold 11px/17px Tahoma;text-align:center;
+  }
+  .win-controls .close{font-size:13px;line-height:16px}
+
+  /* ---------- menu bar ---------- */
+  .menubar{
+    height:26px;flex:none;display:flex;align-items:center;gap:1px;
+    padding:0 3px;background:var(--face);
+    border-bottom:1px solid var(--line);
+    user-select:none;
+  }
+  .menu-item{
+    background:transparent;border:1px solid transparent;
+    padding:3px 9px 4px;font-size:13px;cursor:pointer;
+  }
+  .menu-item:hover{background:var(--hot);color:#fff;border-color:var(--hot)}
+  .menu-item u{text-decoration:underline;text-underline-offset:2px}
+  .menu-right{margin-left:auto;display:flex;align-items:center;gap:10px;padding-right:4px}
+  .offline{
+    display:flex;align-items:center;gap:6px;font-size:11.5px;color:var(--green);
+    white-space:nowrap;
+  }
+  .offline .dot{
+    width:7px;height:7px;border-radius:50%;background:#2E8B2E;
+    box-shadow:0 0 0 1px #fff,0 0 0 2px #2E8B2E33;
+  }
+  .install{
+    height:21px;padding:0 9px;font-size:11.5px;
+    background:var(--face);border:1px solid #000;
+    box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #ACA899;
+    cursor:pointer;
+  }
+  .install:hover{background:#F7F6EF}
+  .install:active{transform:translateY(1px);box-shadow:inset 1px 1px 0 #ACA899,inset -1px -1px 0 #fff}
+
+  /* ---------- toolbar ---------- */
+  .toolbar{
+    flex:none;display:flex;align-items:stretch;gap:1px;
+    padding:3px 4px 4px;min-height:64px;
+    background:linear-gradient(#F7F6EF,#E4E0D2);
+    border-bottom:1px solid var(--line);
+    box-shadow:0 1px 0 #fff inset;
+  }
+  .tool{
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:3px;min-width:66px;padding:4px 8px;
+    background:transparent;border:1px solid transparent;
+    font-size:11.5px;line-height:1.15;cursor:pointer;color:#1A1A1A;
+  }
+  .tool:hover{
+    background:var(--face);border-color:#fff #808080 #808080 #fff;
+    box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #ACA899;
+  }
+  .tool:active{
+    transform:translateY(1px);
+    box-shadow:inset 1px 1px 0 #ACA899,inset -1px -1px 0 #fff;
+  }
+  .tool .ico{width:24px;height:24px;display:block;color:#1F1F1F}
+  .tool .ico.red{color:#A61B1B}
+  .sep{width:2px;flex:none;margin:5px 4px;border-left:1px solid #ACA899;border-right:1px solid #fff}
+
+  /* ---------- workspace ---------- */
+  .workspace{flex:1;display:flex;min-height:0}
+
+  .taskpane{
+    width:286px;flex:none;display:flex;flex-direction:column;
+    background:#F6F5EF;border-right:1px solid var(--line);
+    box-shadow:1px 0 0 #fff;overflow:auto;
+  }
+  .pane-head{
+    height:27px;flex:none;display:flex;align-items:center;padding:0 10px;
+    background:linear-gradient(90deg,#0A246A,#3A6EA5);
+    color:#fff;font-size:12px;font-weight:700;letter-spacing:.2px;
+  }
+  .pane-body{padding:10px 10px 14px}
+  .pane-body + .pane-head{margin-top:2px}
+  .task-open{
+    width:100%;height:40px;font-size:13px;font-weight:700;
+    background:var(--face);border:1px solid #000;
+    box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #ACA899;
+    cursor:pointer;
+  }
+  .task-open:hover{background:#F9F8F2}
+  .task-open:active{transform:translateY(1px);box-shadow:inset 1px 1px 0 #ACA899,inset -1px -1px 0 #fff}
+  .task-list{list-style:none;margin:8px 0 0;padding:0}
+  .task-list button{
+    width:100%;display:flex;align-items:center;gap:8px;
+    padding:6px 7px;text-align:left;font-size:12.5px;
+    background:transparent;border:1px solid transparent;cursor:pointer;
+    color:#003C74;
+  }
+  .task-list button:hover{background:#E8F0FA;border-color:#B6CDE8;color:#002E5C}
+  .task-list .chev{margin-left:auto;color:#6F7F8F;font-size:14px;line-height:1}
+  .task-list .dot{width:5px;height:5px;background:#3A6EA5;flex:none}
+  .recent-empty{
+    margin-top:8px;padding:12px 10px;
+    border:1px dashed #B5B1A2;background:#FCFBF6;
+    color:var(--muted);font-size:12px;text-align:center;
+  }
+  .helpbox{
+    margin-top:12px;padding:9px 10px;border:1px solid #D6D2C2;background:#FCFBF6;
+    font-size:11.5px;color:#4A4A42;
+  }
+  .helpbox b{color:#003C74}
+
+  /* ---------- document ---------- */
+  .document{
+    flex:1;min-width:0;overflow:auto;
+    background:#7F7F7F;
+    padding:16px;
+    box-shadow:inset 1px 1px 0 #5E5E5E;
+  }
+  .page{
+    max-width:660px;min-height:100%;margin:0 auto;
+    background:#fff;border:1px solid #9C9A90;
+    box-shadow:2px 2px 7px rgba(0,0,0,.35);
+    padding:42px 44px 34px;
+  }
+  .eyebrow{
+    font-size:10.5px;letter-spacing:1.6px;color:#7A7A70;
+    text-transform:uppercase;margin:0 0 12px;
+  }
+  .page h1{
+    margin:0 0 10px;font-size:25px;line-height:1.2;letter-spacing:-.3px;color:#111;
+  }
+  .lede{margin:0 0 22px;font-size:13.5px;color:#3E3E38;max-width:48ch}
+  .big-open{
+    width:230px;height:46px;display:inline-flex;align-items:center;justify-content:center;gap:9px;
+    font-size:14px;font-weight:700;
+    background:var(--face);border:1px solid #000;
+    box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #ACA899;
+    cursor:pointer;
+  }
+  .big-open:hover{background:#F9F8F2}
+  .big-open:active{transform:translateY(1px);box-shadow:inset 1px 1px 0 #ACA899,inset -1px -1px 0 #fff}
+  .big-open .ico{width:21px;height:21px}
+  .dropzone{
+    margin:16px 0 0;padding:26px 20px 24px;text-align:center;
+    border:1px dashed #8A8A7E;background:#FCFCF8;color:#3C3C36;
+    font-size:13px;
+  }
+  .dropzone .folder{width:38px;height:38px;margin:0 auto 8px;display:block;color:#8A7A3A}
+  .dropzone b{font-size:13.5px}
+  .dropzone small{display:block;margin-top:5px;color:#6A6A60;font-size:11.5px}
+  .sample{margin-top:12px;font-size:12.5px}
+  .sample a{color:#003C74}
+  .tips{
+    margin:26px 0 0;padding-top:14px;border-top:1px solid #E3E0D4;
+    font-size:11.5px;color:#5E5E55;display:flex;flex-wrap:wrap;gap:6px 16px;
+  }
+  kbd{
+    font:11px Tahoma,Geneva,Verdana,sans-serif;
+    background:#F2F0E6;border:1px solid #B9B5A6;border-bottom-width:2px;
+    padding:1px 5px;color:#222;
+  }
+
+  /* ---------- status bar ---------- */
+  .statusbar{
+    height:24px;flex:none;display:flex;align-items:center;gap:4px;
+    padding:2px 3px;background:var(--face);
+    border-top:1px solid #fff;
+    font-size:11px;color:#333;user-select:none;
+  }
+  .cell{
+    height:18px;display:flex;align-items:center;padding:0 8px;
+    background:var(--face);
+    box-shadow:inset 1px 1px 0 #ACA899,inset -1px -1px 0 #fff;
+    white-space:nowrap;
+  }
+  .cell.grow{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+  .cell.plain{box-shadow:none;background:transparent;padding:0 6px}
+  .statusbar .right{margin-left:auto;display:flex;gap:4px}
+
+  /* ---------- wizard dialog ---------- */
+  .overlay{
+    position:fixed;inset:0;z-index:50;display:none;place-items:center;
+    background:rgba(0,0,0,.3);
+  }
+  .overlay.open{display:grid}
+  .dialog{
+    width:min(540px,92vw);
+    background:var(--face);border:1px solid #000;
+    box-shadow:
+      inset 1px 1px 0 #fff,inset -1px -1px 0 #808080,
+      5px 5px 22px rgba(0,0,0,.4);
+  }
+  .dialog .titlebar{height:27px;padding-left:6px}
+  .dialog .titlebar .title{font-size:12.5px}
+  .dialog-body{padding:16px 18px 6px;display:flex;gap:14px}
+  .dialog-icon{width:34px;height:34px;flex:none;color:#A61B1B}
+  .dialog-main{flex:1;min-width:0}
+  .dialog h2{margin:0 0 6px;font-size:14.5px}
+  .dialog p{margin:0 0 10px;font-size:12.5px;color:#333}
+  .step-label{font-size:11px;color:#6B6B60;margin:0 0 9px}
+  .filebox{
+    background:#fff;border:1px solid #808080;
+    box-shadow:inset 1px 1px 0 #ACA899;
+    padding:4px;min-height:96px;max-height:150px;overflow:auto;
+  }
+  .filerow{
+    display:flex;align-items:center;gap:7px;padding:5px 6px;font-size:12.5px;
+  }
+  .filerow:hover{background:#E8F0FA}
+  .filerow .ico{width:17px;height:17px;flex:none;color:#A61B1B}
+  .filerow .meta{margin-left:auto;color:#777;font-size:11px}
+  .filerow input{margin:0}
+  .addfiles{
+    margin-top:7px;height:24px;padding:0 10px;font-size:12px;
+    background:var(--face);border:1px solid #000;
+    box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #ACA899;cursor:pointer;
+  }
+  .ordrow{
+    display:flex;align-items:center;gap:8px;padding:7px 8px;font-size:12.5px;
+    border-bottom:1px solid #E4E1D5;background:#fff;
+  }
+  .ordrow:last-child{border-bottom:0}
+  .ordrow .num{width:16px;color:#888;font-size:11px;text-align:right}
+  .ordrow .moves{margin-left:auto;display:flex;gap:2px}
+  .ordrow .moves button{
+    width:22px;height:20px;background:var(--face);border:1px solid #000;
+    box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #ACA899;
+    font-size:10px;cursor:pointer;
+  }
+  .field{margin:0 0 10px;font-size:12.5px}
+  .field label{display:block;margin:0 0 4px}
+  .field input[type=text]{
+    width:100%;height:25px;padding:2px 6px;font:12.5px Tahoma,Geneva,Verdana,sans-serif;
+    border:1px solid #808080;box-shadow:inset 1px 1px 0 #ACA899;background:#fff;
+  }
+  .checkline{display:flex;align-items:center;gap:7px;font-size:12.5px;margin:4px 0 2px}
+  .dialog-actions{
+    display:flex;justify-content:flex-end;gap:8px;padding:10px 18px 16px;
+  }
+  .btn{
+    min-width:88px;height:28px;padding:0 14px;font-size:12.5px;
+    background:var(--face);border:1px solid #000;
+    box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #ACA899;cursor:pointer;
+  }
+  .btn:hover{background:#F9F8F2}
+  .btn:active{transform:translateY(1px);box-shadow:inset 1px 1px 0 #ACA899,inset -1px -1px 0 #fff}
+  .btn.primary{font-weight:700;box-shadow:inset 0 0 0 1px #0A246A,inset 1px 1px 0 #fff,inset -1px -1px 0 #ACA899}
+  .btn:disabled{color:#8A8A80;text-shadow:1px 1px 0 #fff;cursor:default}
+
+  .caption{
+    flex:none;color:#CFE8E8;font-size:11.5px;text-align:center;
+    text-shadow:0 1px 1px rgba(0,0,0,.5);letter-spacing:.2px;
+  }
+  .caption b{color:#fff}
+</style>
+</head>
+<body>
+
+<!-- ======= app window ======= -->
+<div class="window">
+
+  <div class="titlebar">
+    <span class="app-mark" aria-hidden="true">EF</span>
+    <span class="title">EditFiles — Start</span>
+    <span class="win-controls" aria-hidden="true"><span>–</span><span>□</span><span class="close">×</span></span>
+  </div>
+
+  <nav class="menubar" aria-label="Main menu">
+    <button class="menu-item"><u>F</u>ile</button>
+    <button class="menu-item"><u>E</u>dit</button>
+    <button class="menu-item"><u>V</u>iew</button>
+    <button class="menu-item">I<u>n</u>sert</button>
+    <button class="menu-item">F<u>o</u>rmat</button>
+    <button class="menu-item"><u>T</u>ools</button>
+    <button class="menu-item"><u>H</u>elp</button>
+    <div class="menu-right">
+      <button class="install" title="Add EditFiles to your desktop, like a normal program">Install…</button>
+      <span class="offline" title="This app never uploads your files">
+        <span class="dot" aria-hidden="true"></span>Offline — files stay on this computer
+      </span>
+    </div>
+  </nav>
+
+  <div class="toolbar" role="toolbar" aria-label="Common actions">
+    <button class="tool" title="Open a file (Ctrl+O)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path d="M3.5 7.5h6l1.8 2H20.5v9.5h-17z"/>
+        <path d="M3.5 7.5V5.5h5l1.5 2"/>
+      </svg>
+      Open
+    </button>
+    <button class="tool" title="Save (Ctrl+S)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path d="M4.5 4.5h13l2 2v13h-15z"/>
+        <path d="M8 4.5v6h8v-6"/>
+        <rect x="8" y="13" width="8" height="6.5"/>
+      </svg>
+      Save
+    </button>
+    <div class="sep" aria-hidden="true"></div>
+    <button class="tool" title="Undo (Ctrl+Z)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path d="M9 8.5 4.5 13 9 17.5"/>
+        <path d="M4.5 13h9.5a5.5 5.5 0 0 1 5.5 5.5V19"/>
+      </svg>
+      Undo
+    </button>
+    <button class="tool" title="Redo (Ctrl+Y)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path d="m15 8.5 4.5 4.5L15 17.5"/>
+        <path d="M19.5 13H10a5.5 5.5 0 0 0-5.5 5.5V19"/>
+      </svg>
+      Redo
+    </button>
+    <div class="sep" aria-hidden="true"></div>
+    <button class="tool" data-open-wizard title="Combine several PDFs into one">
+      <svg class="ico red" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <rect x="4" y="3.5" width="10" height="13"/>
+        <rect x="9.5" y="7.5" width="10.5" height="13" fill="#fff"/>
+        <path d="M12 17.5h5.5M14.75 15.5v4"/>
+      </svg>
+      Combine PDFs
+    </button>
+    <button class="tool" title="Make a photo or PDF smaller">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <rect x="3.5" y="5" width="13" height="11"/>
+        <path d="m4 14 3.5-3.5 3 3 2-2 4 3.5"/>
+        <path d="M20 8v10M17.5 15.5 20 18l2.5-2.5" transform="translate(-1 0)"/>
+      </svg>
+      Compress Image
+    </button>
+    <button class="tool" title="Turn a document into a PDF">
+      <svg class="ico red" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <path d="M6 3.5h8l4 4v13H6z"/>
+        <path d="M14 3.5v4h4"/>
+        <text x="8.2" y="17.5" font-family="Tahoma, sans-serif" font-size="4.6" font-weight="bold" fill="currentColor" stroke="none">PDF</text>
+      </svg>
+      Make PDF
+    </button>
+    <div class="sep" aria-hidden="true"></div>
+    <button class="tool" title="Help (F1)">
+      <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+        <circle cx="12" cy="12" r="8.5"/>
+        <path d="M9.6 9.4a2.5 2.5 0 1 1 3.4 3.4c-.7.5-1 1-1 1.9"/>
+        <path d="M12 17.5v.1"/>
+      </svg>
+      Help
+    </button>
+  </div>
+
+  <div class="workspace">
+
+    <!-- ======= task pane ======= -->
+    <aside class="taskpane" aria-label="What do you want to do?">
+      <div class="pane-head">What do you want to do?</div>
+      <div class="pane-body">
+        <button class="task-open">Open a file…</button>
+        <ul class="task-list">
+          <li><button data-open-wizard><span class="dot" aria-hidden="true"></span>Combine PDFs<span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button><span class="dot" aria-hidden="true"></span>Make a photo smaller<span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button><span class="dot" aria-hidden="true"></span>Turn a file into PDF<span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button><span class="dot" aria-hidden="true"></span>Fill in a form<span class="chev" aria-hidden="true">›</span></button></li>
+          <li><button><span class="dot" aria-hidden="true"></span>More tools…<span class="chev" aria-hidden="true">›</span></button></li>
+        </ul>
+      </div>
+
+      <div class="pane-head">Recent files</div>
+      <div class="pane-body">
+        <div class="recent-empty">No recent files yet.<br>Files you open will show up here.</div>
+        <div class="helpbox">
+          <b>First time here?</b><br>
+          Start with <b>Open a file</b>. Nothing is uploaded, and nothing is saved online.
+        </div>
+      </div>
+    </aside>
+
+    <!-- ======= document ======= -->
+    <main class="document">
+      <div class="page">
+        <p class="eyebrow">EditFiles · works without internet</p>
+        <h1>Open a file to begin</h1>
+        <p class="lede">Combine PDFs, shrink photos, make PDFs and fill in forms — right here on this computer. Your files never leave it.</p>
+
+        <button class="big-open">
+          <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true">
+            <path d="M3.5 7.5h6l1.8 2H20.5v9.5h-17z"/>
+            <path d="M3.5 7.5V5.5h5l1.5 2"/>
+          </svg>
+          Open a file…
+        </button>
+
+        <div class="dropzone">
+          <svg class="folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+            <path d="M2.5 7h7l2 2.2h10V20h-19z"/>
+            <path d="M2.5 7V4.5h5.5L10 7"/>
+          </svg>
+          <b>…or drag a file here</b>
+          <small>PDF, photo, Word, Excel, CSV, ZIP — we’ll work out what it is.</small>
+        </div>
+
+        <p class="sample">New here? <a href="#" onclick="return false">Open a sample file</a> to try it.</p>
+
+        <div class="tips">
+          <span><kbd>Ctrl</kbd>+<kbd>O</kbd> Open</span>
+          <span><kbd>Ctrl</kbd>+<kbd>S</kbd> Save</span>
+          <span><kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo</span>
+          <span><kbd>F1</kbd> Help</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="statusbar">
+    <span class="cell" id="statusReady">Ready</span>
+    <span class="cell grow">Nothing leaves this computer</span>
+    <span class="right">
+      <span class="cell plain">v1.0</span>
+      <span class="cell">100%</span>
+    </span>
+  </div>
+</div>
+
+<div class="caption"><b>Concept shell</b> · click “Combine PDFs” to see the wizard · this page is the real UI, not a picture</div>
+
+<!-- ======= wizard ======= -->
+<div class="overlay" id="wizard" role="dialog" aria-modal="true" aria-labelledby="wizardTitle">
+  <div class="dialog">
+    <div class="titlebar">
+      <span class="app-mark" aria-hidden="true">EF</span>
+      <span class="title" id="wizardTitle">Combine PDFs</span>
+      <span class="win-controls" aria-hidden="true"><button class="close" id="closeWizard" style="all:unset;width:21px;height:19px;background:#D4D0C8;border:1px solid #000;box-shadow:inset 1px 1px 0 #fff,inset -1px -1px 0 #808080;font:bold 13px/16px Tahoma;text-align:center;cursor:pointer">×</button></span>
+    </div>
+
+    <div class="step-label" id="stepLabel" style="padding:10px 18px 0;margin:0">Step 1 of 3</div>
+
+    <div class="dialog-body">
+      <svg class="dialog-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+        <rect x="4" y="3.5" width="10" height="13"/>
+        <rect x="9.5" y="7.5" width="10.5" height="13" fill="#ECE9D8"/>
+        <path d="M12 17.5h5.5M14.75 15.5v4"/>
+      </svg>
+
+      <div class="dialog-main">
+        <section class="step" data-step="0">
+          <h2>Which files do you want to combine?</h2>
+          <p>Pick two or more PDFs. You can change the order on the next step.</p>
+          <div class="filebox">
+            <div class="filerow"><input type="checkbox" checked aria-label="Invoice March"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/></svg>Invoice March.pdf<span class="meta">2 pages · 84 KB</span></div>
+            <div class="filerow"><input type="checkbox" checked aria-label="Receipts"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/></svg>Receipts.pdf<span class="meta">5 pages · 210 KB</span></div>
+            <div class="filerow"><input type="checkbox" checked aria-label="Signed contract"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/></svg>Signed contract.pdf<span class="meta">1 page · 46 KB</span></div>
+          </div>
+          <button class="addfiles" type="button">Add files…</button>
+        </section>
+
+        <section class="step" data-step="1" hidden>
+          <h2>Put them in the order you want.</h2>
+          <p>The first file will be the first page. Use the arrows to move a file up or down.</p>
+          <div class="filebox" style="padding:0">
+            <div class="ordrow"><span class="num">1</span><svg class="ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#A61B1B" stroke-width="1.6"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/></svg>Invoice March.pdf<span class="moves"><button type="button" aria-label="Move up">▲</button><button type="button" aria-label="Move down">▼</button></span></div>
+            <div class="ordrow"><span class="num">2</span><svg class="ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#A61B1B" stroke-width="1.6"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/></svg>Receipts.pdf<span class="moves"><button type="button" aria-label="Move up">▲</button><button type="button" aria-label="Move down">▼</button></span></div>
+            <div class="ordrow"><span class="num">3</span><svg class="ico" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="#A61B1B" stroke-width="1.6"><path d="M6 3.5h8l4 4v13H6z"/><path d="M14 3.5v4h4"/></svg>Signed contract.pdf<span class="moves"><button type="button" aria-label="Move up">▲</button><button type="button" aria-label="Move down">▼</button></span></div>
+          </div>
+        </section>
+
+        <section class="step" data-step="2" hidden>
+          <h2>Save the combined file.</h2>
+          <p>It will be saved on this computer, in your Downloads folder.</p>
+          <div class="field">
+            <label for="filename">File name</label>
+            <input type="text" id="filename" value="combined.pdf">
+          </div>
+          <div class="field">
+            <label>Save in</label>
+            <div style="display:flex;align-items:center;gap:8px">
+              <input type="text" value="Downloads" readonly style="flex:1;background:#F4F2E9">
+              <button class="addfiles" type="button" style="margin:0;height:25px">Change…</button>
+            </div>
+          </div>
+          <label class="checkline"><input type="checkbox" checked> Open the file after saving</label>
+        </section>
+      </div>
+    </div>
+
+    <div class="dialog-actions">
+      <button class="btn" id="backBtn" disabled>Back</button>
+      <button class="btn primary" id="nextBtn">Next &gt;</button>
+      <button class="btn" id="cancelBtn">Cancel</button>
+    </div>
+  </div>
+</div>
+
+<script>
+  const overlay = document.getElementById('wizard');
+  const steps = [...document.querySelectorAll('.step')];
+  const stepLabel = document.getElementById('stepLabel');
+  const backBtn = document.getElementById('backBtn');
+  const nextBtn = document.getElementById('nextBtn');
+  let step = 0;
+
+  function render(){
+    steps.forEach((s,i) => s.hidden = i !== step);
+    stepLabel.textContent = 'Step ' + (step + 1) + ' of 3';
+    backBtn.disabled = step === 0;
+    nextBtn.textContent = step === 2 ? 'Finish' : 'Next >';
+  }
+
+  document.querySelectorAll('[data-open-wizard]').forEach(b => {
+    b.addEventListener('click', () => { step = 0; render(); overlay.classList.add('open'); });
+  });
+
+  backBtn.addEventListener('click', () => { if (step > 0) { step--; render(); } });
+  nextBtn.addEventListener('click', () => {
+    if (step < 2) { step++; render(); }
+    else {
+      overlay.classList.remove('open');
+      document.getElementById('statusReady').textContent = 'Saved combined.pdf to Downloads';
+    }
+  });
+  document.getElementById('cancelBtn').addEventListener('click', () => overlay.classList.remove('open'));
+  document.getElementById('closeWizard').addEventListener('click', () => overlay.classList.remove('open'));
+</script>
+</body>
+</html>

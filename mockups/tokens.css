@@ -1,0 +1,203 @@
+/* EditFiles design tokens
+   Primitives are raw values. Components may use semantic roles only. */
+
+@font-face{
+  font-family:"Source Sans 3";
+  src:url("fonts/source-sans-3-400.woff2") format("woff2");
+  font-weight:400;font-style:normal;font-display:swap;
+}
+@font-face{
+  font-family:"Source Sans 3";
+  src:url("fonts/source-sans-3-500.woff2") format("woff2");
+  font-weight:500;font-style:normal;font-display:swap;
+}
+@font-face{
+  font-family:"Source Serif 4";
+  src:url("fonts/source-serif-4-400.woff2") format("woff2");
+  font-weight:400;font-style:normal;font-display:swap;
+}
+@font-face{
+  font-family:"Source Serif 4";
+  src:url("fonts/source-serif-4-500.woff2") format("woff2");
+  font-weight:500;font-style:normal;font-display:swap;
+}
+
+:root{
+  color-scheme:light;
+
+  /* primitives */
+  --color-white:#ffffff;
+  --color-gray-25:#f8f8f5;
+  --color-gray-50:#efefea;
+  --color-gray-100:#e4e4de;
+  --color-gray-200:#d3d3cb;
+  --color-gray-300:#b7b7ae;
+  --color-gray-500:#7a858d;
+  --color-gray-600:#5d686f;
+  --color-gray-700:#3e474d;
+  --color-gray-800:#2a3238;
+  --color-gray-900:#1d252a;
+
+  --color-blue-50:#e9f1f9;
+  --color-blue-100:#cfe1f3;
+  --color-blue-300:#8bb6df;
+  --color-blue-600:#1f5fa8;
+  --color-blue-700:#174b87;
+
+  --color-red-600:#b4453a;
+  --color-green-600:#217346;
+  --color-orange-600:#b8502b;
+  --color-teal-600:#2f7a8c;
+  --color-purple-600:#6b5b95;
+  --color-slate-600:#4a5a6a;
+  --color-amber-600:#a9771b;
+  --color-magenta-600:#a34a7a;
+  --color-violet-600:#7a4e9e;
+  --color-steel-600:#4e6e8e;
+
+  /* type */
+  --font-ui:"Source Sans 3","Segoe UI",sans-serif;
+  --font-doc:"Source Serif 4",Georgia,serif;
+  --text-xs:13px;
+  --text-sm:14px;
+  --text-base:16px;
+  --text-lg:20px;
+  --text-xl:26px;
+  --text-2xl:32px;
+
+  /* semantic surfaces */
+  --bg-canvas:var(--color-gray-50);
+  --bg-surface:var(--color-white);
+  --bg-subtle:var(--color-gray-25);
+  --bg-hover:var(--color-blue-50);
+  --scrim:rgb(15 20 24 / 42%);
+
+  /* semantic text */
+  --text-primary:var(--color-gray-900);
+  --text-secondary:var(--color-gray-600);
+  --text-on-action:var(--color-white);
+
+  /* semantic borders */
+  --border-subtle:var(--color-gray-100);
+  --border-strong:var(--color-gray-200);
+
+  /* semantic action + focus */
+  --action-primary:var(--color-blue-600);
+  --action-primary-hover:var(--color-blue-700);
+  --focus-ring:var(--color-blue-600);
+
+  /* floating layers */
+  --shadow-float:0 12px 32px rgb(20 30 40 / 16%);
+
+  /* radii: controls, panels, dialogs */
+  --radius-control:4px;
+  --radius-panel:8px;
+  --radius-dialog:12px;
+
+  /* document paper — stays light in both themes */
+  --paper:var(--color-white);
+  --paper-ink:var(--color-gray-900);
+  --paper-muted:var(--color-gray-600);
+  --paper-line:var(--color-gray-100);
+
+  /* toast */
+  --toast-bg:var(--color-gray-900);
+  --toast-text:var(--color-white);
+
+  /* file-family data colours */
+  --file-pdf:var(--color-red-600);
+  --file-doc:var(--color-blue-600);
+  --file-sheet:var(--color-green-600);
+  --file-slide:var(--color-orange-600);
+  --file-text:var(--color-gray-600);
+  --file-image:var(--color-teal-600);
+  --file-data:var(--color-purple-600);
+  --file-code:var(--color-slate-600);
+  --file-archive:var(--color-amber-600);
+  --file-audio:var(--color-magenta-600);
+  --file-video:var(--color-violet-600);
+  --file-font:var(--color-steel-600);
+  --file-unknown:var(--color-gray-500);
+}
+
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+
+    --bg-canvas:#14181b;
+    --bg-surface:#1b2125;
+    --bg-subtle:#222a2f;
+    --bg-hover:#22313d;
+    --scrim:rgb(0 0 0 / 55%);
+
+    --text-primary:#e7ebee;
+    --text-secondary:#a8b2b9;
+    --text-on-action:#ffffff;
+
+    --border-subtle:#2b343b;
+    --border-strong:#3b464e;
+
+    --action-primary:#2f74bd;
+    --action-primary-hover:#3b86d3;
+    --focus-ring:#8cc4f5;
+
+    --shadow-float:0 12px 32px rgb(0 0 0 / 55%);
+
+    --toast-bg:#e7ebee;
+    --toast-text:#171b1e;
+
+    --file-pdf:#e08a80;
+    --file-doc:#8bb6ea;
+    --file-sheet:#7cc79a;
+    --file-slide:#e89a76;
+    --file-text:#a8b2b9;
+    --file-image:#78c4d2;
+    --file-data:#b3a6df;
+    --file-code:#a9b7c3;
+    --file-archive:#dcc185;
+    --file-audio:#dfa0be;
+    --file-video:#c3a7e4;
+    --file-font:#9dbbd8;
+    --file-unknown:#a8b2b9;
+  }
+}
+
+:root[data-theme="dark"]{
+  color-scheme:dark;
+
+  --bg-canvas:#14181b;
+  --bg-surface:#1b2125;
+  --bg-subtle:#222a2f;
+  --bg-hover:#22313d;
+  --scrim:rgb(0 0 0 / 55%);
+
+  --text-primary:#e7ebee;
+  --text-secondary:#a8b2b9;
+  --text-on-action:#ffffff;
+
+  --border-subtle:#2b343b;
+  --border-strong:#3b464e;
+
+  --action-primary:#2f74bd;
+  --action-primary-hover:#3b86d3;
+  --focus-ring:#8cc4f5;
+
+  --shadow-float:0 12px 32px rgb(0 0 0 / 55%);
+
+  --toast-bg:#e7ebee;
+  --toast-text:#171b1e;
+
+  --file-pdf:#e08a80;
+  --file-doc:#8bb6ea;
+  --file-sheet:#7cc79a;
+  --file-slide:#e89a76;
+  --file-text:#a8b2b9;
+  --file-image:#78c4d2;
+  --file-data:#b3a6df;
+  --file-code:#a9b7c3;
+  --file-archive:#dcc185;
+  --file-audio:#dfa0be;
+  --file-video:#c3a7e4;
+  --file-font:#9dbbd8;
+  --file-unknown:#a8b2b9;
+}

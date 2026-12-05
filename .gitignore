@@ -1,0 +1,11 @@
+.DS_Store
+node_modules/
+apps/desktop/node_modules/
+apps/desktop/src-tauri/target/
+apps/desktop/.svelte-kit/
+apps/desktop/build/
+nightly/
+resources/pdfium/
+*.app
+.env
+.env.*

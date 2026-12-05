@@ -1,0 +1,871 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+  import ShellBar from "../lib/ShellBar.svelte";
+
+  type Op =
+    | { type: "compress"; from: string; to: string }
+    | { type: "sign" }
+    | { type: "export"; format: string; size: string };
+  type Entry = Op | { type: "open" };
+  type ExportOption = { id: string; format: string; size: string; desc: string };
+  type Section = "file" | "home" | "pdf" | "view" | "help";
+  type Doc = {
+    id: string;
+    name: string;
+    kind: "pdf";
+    size: string;
+    pages: number;
+    modified: string;
+  };
+
+  const docs: Doc[] = [
+    {
+      id: "invoice-march",
+      name: "Invoice-March.pdf",
+      kind: "pdf",
+      size: "84 KB",
+      pages: 3,
+      modified: "Today, 12:03",
+    },
+    {
+      id: "signed-contract",
+      name: "Signed-contract.pdf",
+      kind: "pdf",
+      size: "46 KB",
+      pages: 1,
+      modified: "Mar 8",
+    },
+  ];
+
+  function presetsFor(target: Doc | null) {
+    if (target?.id === "signed-contract") {
+      return [
+        { size: "24 KB", title: "Smaller file", desc: "Best for email" },
+        { size: "32 KB", title: "Balanced", desc: "Good quality" },
+        { size: "40 KB", title: "Best quality", desc: "Almost original" },
+      ];
+    }
+    return [
+      { size: "41 KB", title: "Smaller file", desc: "Best for email" },
+      { size: "58 KB", title: "Balanced", desc: "Good quality" },
+      { size: "78 KB", title: "Best quality", desc: "Almost original" },
+    ];
+  }
+
+  function bootDoc(): Doc | null {
+    if (typeof window === "undefined") return null;
+    const injected = (window as { __EF_DOC?: string }).__EF_DOC;
+    const requested = injected ?? new URLSearchParams(window.location.search).get("doc");
+    return docs.find((item) => item.id === requested) ?? null;
+  }
+
+  const initialDoc = bootDoc();
+
+  let mode: "start" | "pdf" = initialDoc ? "pdf" : "start";
+  let doc: Doc | null = initialDoc;
+  let tab: "pdf" | "view" | "help" = "pdf";
+  let page = 1;
+  let filePanelOpen = false;
+  let pdfPanelOpen = false;
+  let exportPanelOpen = false;
+  let signatureVisible = false;
+  let fileSize = initialDoc?.size ?? "84 KB";
+  let saved = "Saved 12:03";
+  let ops: Op[] = [];
+  let redoOps: Op[] = [];
+  let compressPresets = presetsFor(initialDoc);
+  let compressPreset = compressPresets[1].size;
+  let quality = 72;
+  let exportSelection = "pdf";
+  let theme: "light" | "dark" = "light";
+  let toastMsg = "";
+  let toastShow = false;
+  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  let history: Entry[] = [{ type: "open" }];
+
+  $: history = [{ type: "open" }, ...ops];
+  $: activeSection = (filePanelOpen ? "file" : mode === "pdf" ? tab : "home") as Section;
+  $: pageCount = doc?.pages ?? 3;
+  $: exportOptions = [
+    { id: "pdf", format: "PDF", size: fileSize, desc: "Same as the working file" },
+    { id: "png", format: "PNG", size: "420 KB", desc: "Page images, lossless" },
+    { id: "jpg", format: "JPG", size: "180 KB", desc: "Page images, smaller" },
+    { id: "txt", format: "Text", size: "12 KB", desc: "Selectable text only" },
+  ] as ExportOption[];
+  $: selectedExport = exportOptions.find((o) => o.id === exportSelection) ?? exportOptions[0];
+
+  onMount(() => {
+    const stored = localStorage.getItem("ef-theme");
+    theme =
+      stored === "light" || stored === "dark"
+        ? stored
+        : window.matchMedia("(prefers-color-scheme: dark)").matches
+          ? "dark"
+          : "light";
+    applyTheme();
+    updateTitle();
+
+    const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
+    const onSystemTheme = () => {
+      if (localStorage.getItem("ef-theme")) return;
+      theme = systemTheme.matches ? "dark" : "light";
+      applyTheme();
+    };
+    systemTheme.addEventListener("change", onSystemTheme);
+
+    const onStorage = (event: StorageEvent) => {
+      if (event.key !== "ef-theme") return;
+      if (event.newValue === "light" || event.newValue === "dark") {
+        theme = event.newValue;
+        applyTheme();
+      }
+    };
+    window.addEventListener("storage", onStorage);
+
+    let cancelled = false;
+    const unlisteners: Array<() => void> = [];
+
+    (async () => {
+      try {
+        const { listen } = await import("@tauri-apps/api/event");
+        const unlisten = await listen<string>("shell-menu", (event) => handleMenu(event.payload));
+        if (cancelled) unlisten();
+        else unlisteners.push(unlisten);
+      } catch {
+        // Browser preview.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      unlisteners.forEach((fn) => fn());
+      systemTheme.removeEventListener("change", onSystemTheme);
+      window.removeEventListener("storage", onStorage);
+    };
+  });
+
+  function applyTheme() {
+    document.documentElement.dataset.theme = theme;
+  }
+
+  function toggleTheme() {
+    theme = theme === "dark" ? "light" : "dark";
+    localStorage.setItem("ef-theme", theme);
+    applyTheme();
+  }
+
+  async function updateTitle() {
+    const title = mode === "pdf" && doc ? `EditFiles: ${doc.name}` : "EditFiles";
+    document.title = title;
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().setTitle(title);
+    } catch {
+      // Browser preview: document.title is enough.
+    }
+  }
+
+  function showToast(message: string) {
+    toastMsg = message;
+    toastShow = true;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (toastShow = false), 2600);
+  }
+
+  function searchStub() {
+    showToast("The search palette is the next build.");
+  }
+
+  function openHelp() {
+    if (mode === "pdf") {
+      setTab("help");
+    } else {
+      showToast("Help topics are the next build.");
+    }
+  }
+
+  function openShortcuts() {
+    if (mode === "pdf") setTab("help");
+    const modKey = (document.documentElement.dataset.os ?? "macos") === "macos" ? "⌘" : "Ctrl";
+    showToast(`${modKey}O open, ${modKey}S save, ${modKey}Z undo, ${modKey}K search.`);
+  }
+
+  function handleMenu(id: string) {
+    switch (id) {
+      case "open":
+        openDocument("invoice-march");
+        break;
+      case "save":
+        saveNow();
+        break;
+      case "export":
+        if (mode === "pdf") openExport();
+        else showToast("Open a file first.");
+        break;
+      case "close-file":
+        if (mode === "pdf") closeFile();
+        else closeWindow();
+        break;
+      case "search":
+        searchStub();
+        break;
+      case "undo":
+        undo();
+        break;
+      case "redo":
+        redo();
+        break;
+      case "toggle-theme":
+        toggleTheme();
+        break;
+      case "help":
+        openHelp();
+        break;
+      case "shortcuts":
+        openShortcuts();
+        break;
+    }
+  }
+
+  function handleKeydown(event: KeyboardEvent) {
+    if (event.key === "F11") {
+      event.preventDefault();
+      toggleFullscreen();
+      return;
+    }
+    if (event.key === "F1") {
+      event.preventDefault();
+      openHelp();
+      return;
+    }
+
+    const mod = event.metaKey || event.ctrlKey;
+    if (!mod) {
+      if (event.key === "Escape") {
+        if (filePanelOpen) filePanelOpen = false;
+        else if (pdfPanelOpen) pdfPanelOpen = false;
+        else if (exportPanelOpen) exportPanelOpen = false;
+      }
+      return;
+    }
+
+    // macOS gets these from the real menu bar, with the native shortcuts.
+    if ((document.documentElement.dataset.os ?? "macos") === "macos") return;
+
+    const key = event.key.toLowerCase();
+    if (key === "k") {
+      event.preventDefault();
+      searchStub();
+    } else if (key === "o") {
+      event.preventDefault();
+      openDocument("invoice-march");
+    } else if (key === "s") {
+      event.preventDefault();
+      saveNow();
+    } else if (key === "z") {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+    } else if (key === "e" && event.shiftKey) {
+      event.preventDefault();
+      if (mode === "pdf") openExport();
+      else showToast("Open a file first.");
+    } else if (key === "w") {
+      event.preventDefault();
+      if (mode === "pdf") closeFile();
+      else closeWindow();
+    }
+  }
+
+  async function toggleFullscreen() {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const win = getCurrentWindow();
+      await win.setFullscreen(!(await win.isFullscreen()));
+    } catch {
+      // Browser preview.
+    }
+  }
+
+  async function closeWindow() {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().close();
+    } catch {
+      // Browser preview.
+    }
+  }
+
+  async function openDocument(id: string) {
+    const target = docs.find((item) => item.id === id) ?? docs[0];
+    if (!("__TAURI_INTERNALS__" in window)) {
+      loadDocument(target);
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_document", { doc: target.id });
+    } catch (error) {
+      console.error("Could not open a document window", error);
+      loadDocument(target);
+    }
+  }
+
+  function loadDocument(target: Doc) {
+    doc = target;
+    mode = "pdf";
+    tab = "pdf";
+    page = 1;
+    filePanelOpen = false;
+    pdfPanelOpen = false;
+    exportPanelOpen = false;
+    signatureVisible = false;
+    fileSize = target.size;
+    saved = "Saved 12:03";
+    ops = [];
+    redoOps = [];
+    compressPresets = presetsFor(target);
+    compressPreset = compressPresets[1].size;
+    exportSelection = "pdf";
+    quality = 72;
+    updateTitle();
+  }
+
+  function goStart() {
+    mode = "start";
+    doc = null;
+    tab = "pdf";
+    page = 1;
+    filePanelOpen = false;
+    pdfPanelOpen = false;
+    exportPanelOpen = false;
+    signatureVisible = false;
+    fileSize = "84 KB";
+    saved = "Saved 12:03";
+    ops = [];
+    redoOps = [];
+    compressPresets = presetsFor(null);
+    compressPreset = compressPresets[1].size;
+    exportSelection = "pdf";
+    quality = 72;
+    updateTitle();
+  }
+
+  function setTab(next: "pdf" | "view" | "help") {
+    if (mode !== "pdf") {
+      showToast("The PDF workspace is the first build. Open a PDF to use it.");
+      return;
+    }
+    filePanelOpen = false;
+    tab = next;
+  }
+
+  function openFilePanel() {
+    filePanelOpen = true;
+    pdfPanelOpen = false;
+    exportPanelOpen = false;
+  }
+
+  function toggleFilePanel() {
+    if (filePanelOpen) filePanelOpen = false;
+    else openFilePanel();
+  }
+
+  function compress() {
+    const from = fileSize;
+    const to = compressPreset;
+    ops = [...ops, { type: "compress", from, to }];
+    redoOps = [];
+    fileSize = to;
+    pdfPanelOpen = false;
+    saved = "Saved just now";
+    showToast(`Working copy compressed to ${to}. The original is untouched.`);
+  }
+
+  function sign() {
+    if (ops.some((op) => op.type === "sign")) {
+      showToast("This page is already signed.");
+      return;
+    }
+    ops = [...ops, { type: "sign" }];
+    redoOps = [];
+    signatureVisible = true;
+    page = 1;
+    saved = "Saved just now";
+    showToast("Signature applied to page 1.");
+  }
+
+  function openExport() {
+    exportPanelOpen = true;
+    pdfPanelOpen = false;
+  }
+
+  function applyExport() {
+    const opt = selectedExport;
+    ops = [...ops, { type: "export", format: opt.format, size: opt.size }];
+    redoOps = [];
+    exportPanelOpen = false;
+    saved = "Saved just now";
+    showToast(`Saved ${opt.format} copy to Downloads (${opt.size}).`);
+  }
+
+  function undo() {
+    if (!ops.length) {
+      showToast("Nothing to undo.");
+      return;
+    }
+    const op = ops[ops.length - 1];
+    ops = ops.slice(0, -1);
+    redoOps = [...redoOps, op];
+    if (op.type === "compress") fileSize = op.from;
+    if (op.type === "sign") signatureVisible = false;
+    saved = "Saved just now";
+    showToast("Last step undone.");
+  }
+
+  function redo() {
+    if (!redoOps.length) {
+      showToast("Nothing to redo.");
+      return;
+    }
+    const op = redoOps[redoOps.length - 1];
+    redoOps = redoOps.slice(0, -1);
+    ops = [...ops, op];
+    if (op.type === "compress") fileSize = op.to;
+    if (op.type === "sign") {
+      signatureVisible = true;
+      page = 1;
+    }
+    saved = "Saved just now";
+    showToast("Step reapplied.");
+  }
+
+  function historyLabel(op: Entry) {
+    if (op.type === "open") return "Opened";
+    if (op.type === "compress") return `Compressed ${op.from} to ${op.to}`;
+    if (op.type === "sign") return "Signed page 1";
+    if (op.type === "export") return `Exported ${op.format}`;
+    return "";
+  }
+
+  function selectPage(n: number) {
+    page = n;
+  }
+
+  function saveNow() {
+    if (mode === "start") {
+      showToast("Open a file first.");
+      return;
+    }
+    saved = "Saved just now";
+    showToast("Saved on this computer.");
+  }
+
+  async function closeFile() {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().close();
+    } catch {
+      goStart();
+    }
+  }
+</script>
+
+<svelte:head><title>EditFiles</title></svelte:head>
+<svelte:window onkeydown={handleKeydown} />
+
+<div class="app">
+  <ShellBar
+    {mode}
+    active={activeSection}
+    fileName={doc?.name ?? "Invoice-March.pdf"}
+    fileKind={doc?.kind ?? "pdf"}
+    {saved}
+    {theme}
+    onStart={goStart}
+    onFile={toggleFilePanel}
+    onTab={setTab}
+    onUndo={undo}
+    onRedo={redo}
+    onTheme={toggleTheme}
+    onSearch={searchStub}
+    onHelp={openHelp}
+  />
+
+  <main class="main">
+    {#if mode === "start"}
+      <section class="start">
+        <div class="start-inner">
+          <h1>What do you want to do?</h1>
+          <p class="lede">Open a file to work on it, or start with one of the everyday jobs below. Everything stays on this computer.</p>
+
+          <div class="dropcard" onclick={() => openDocument("invoice-march")} role="button" tabindex="0" onkeydown={(e) => e.key === "Enter" && openDocument("invoice-march")}>
+            <span class="dz-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg></span>
+            <span class="dztext">
+              <b>Open a file</b>
+              <span>…or drag it here. PDF, photo, Word, Excel, CSV, ZIP.</span>
+            </span>
+            <button class="btn-primary" onclick={(e) => { e.stopPropagation(); openDocument("invoice-march"); }}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open a file…
+            </button>
+          </div>
+
+          <p class="formats-link">
+            Works with PDF, JPG, DOCX, XLSX, CSV and ZIP.
+            <button class="linkbtn" onclick={() => showToast("The formats sheet is the next build.")}>See all 57 file types</button>.
+          </p>
+
+          <div class="section">
+            <div class="section-head">
+              <h2>Recent files</h2>
+              <button class="linkbtn" onclick={openFilePanel}>All recent files</button>
+            </div>
+            <div class="filelist">
+              <button class="file-row" onclick={() => openDocument("invoice-march")}>
+                <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>PDF</span><span>84 KB</span><span>3 pages</span></span></span>
+                <span class="file-date">Today, 12:03</span>
+              </button>
+              <button class="file-row" onclick={() => showToast("The Canvas workspace is the next build.")}>
+                <span class="file-ico img"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-image" /></svg></span>
+                <span class="file-main"><b>Team-photo.jpg</b><span class="meta"><span>JPEG</span><span>2.4 MB</span><span>4032 × 3024</span></span></span>
+                <span class="file-date">Yesterday, 9:40</span>
+              </button>
+              <button class="file-row" onclick={() => openDocument("signed-contract")}>
+                <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>PDF</span><span>46 KB</span><span>1 page</span></span></span>
+                <span class="file-date">Mar 8</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-head"><h2>Common tasks</h2></div>
+            <div class="tasks">
+              <button class="task" onclick={() => openDocument("invoice-march")}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>
+                <span><b>Combine PDFs</b><span>Two or more into one</span></span>
+              </button>
+              <button class="task" onclick={() => showToast("The Canvas workspace is the next build.")}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>
+                <span><b>Make a photo smaller</b><span>For email or the web</span></span>
+              </button>
+              <button class="task" onclick={() => showToast("Word and Excel conversion is a later engine.")}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-convert" /></svg>
+                <span><b>Turn into PDF</b><span>Word, Excel or a photo</span></span>
+              </button>
+              <button class="task" onclick={() => openDocument("signed-contract")}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-sign" /></svg>
+                <span><b>Sign a document</b><span>Draw or type a signature</span></span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+    {:else}
+      <section class="workspace">
+        <aside class="rail" aria-label="Pages and tools">
+          <p class="rail-title">Pages</p>
+          {#each Array.from({ length: pageCount }, (_, i) => i + 1) as n}
+            <button class="thumb" class:selected={page === n} onclick={() => selectPage(n)} aria-label={`Page ${n}`}>
+              <span class="tl w70"></span><span class="tl w45"></span>
+              <span class="tb"></span>
+              <span class="tl"></span><span class="tl w70"></span><span class="tl w45"></span>
+              <span class="tn">{n}</span>
+            </button>
+          {/each}
+
+          <p class="rail-title tools">Tools</p>
+          {#if tab === "pdf"}
+            <button class="rail-tool" onclick={() => showToast("Combine opens the two-step wizard in the next build.")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>Combine
+            </button>
+            <button class="rail-tool" onclick={() => showToast("Split opens the page picker in the next build.")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-split" /></svg>Split
+            </button>
+            <button class="rail-tool" class:active={pdfPanelOpen} onclick={() => { pdfPanelOpen = true; exportPanelOpen = false; }}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
+            </button>
+            <button class="rail-tool" onclick={() => showToast("Rotate is the next page operation.")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-rotate" /></svg>Rotate
+            </button>
+            <button class="rail-tool" onclick={sign}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-sign" /></svg>Sign
+            </button>
+            <button class="rail-tool" class:active={exportPanelOpen} onclick={openExport}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Export
+            </button>
+          {:else if tab === "view"}
+            <button class="rail-tool" onclick={() => showToast("Zoom changes the preview, not the file.")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-zoom" /></svg>Zoom in
+            </button>
+            <button class="rail-tool" onclick={() => showToast("Zoom changes the preview, not the file.")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-zoom" /></svg>Zoom out
+            </button>
+            <button class="rail-tool" onclick={() => showToast("Fit page is the next view control.")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-fit" /></svg>Fit page
+            </button>
+          {:else}
+            <button class="rail-tool" onclick={() => showToast("Help topics are written as questions.")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-help" /></svg>Help topics
+            </button>
+            <button class="rail-tool" onclick={() => showToast("Ctrl+O opens, Ctrl+S saves, Ctrl+K searches.")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-info" /></svg>Shortcuts
+            </button>
+          {/if}
+        </aside>
+
+        <div class="canvas">
+          <div class="docview">
+            <div class="docbar" aria-label="Document history">
+              <span class="docbar-label">History</span>
+              <ol class="history" aria-live="polite">
+                {#each history as op, i}
+                  <li class:current={i === history.length - 1}>{historyLabel(op)}</li>
+                {/each}
+              </ol>
+            </div>
+
+            {#if doc?.id === "signed-contract"}
+              <article class="page contract">
+                <div class="inv-top">
+                  <div class="inv-brand">NORTHWIND<span>STUDIO</span></div>
+                  <div class="inv-meta">AGREEMENT<b>#1042-A</b>March 8, 2026</div>
+                </div>
+                <div class="inv-rule"></div>
+                <h1>Services agreement</h1>
+                <p class="inv-sub">Brand identity design for Acme Corporation</p>
+                <h2>Scope</h2>
+                <p>Northwind Studio will deliver the logo system, colour palette, type choices and brand guidelines described in project 24-118.</p>
+                <h2>Payment</h2>
+                <p>The project fee is $4,280.00, due within 30 days of the invoice date. Expenses are billed at cost with receipts.</p>
+                <h2>Ownership</h2>
+                <p>The final files transfer to Acme Corporation when the invoice is paid in full. Northwind Studio may show the work in its portfolio.</p>
+                <h2>Term</h2>
+                <p>This agreement starts on March 8, 2026 and continues until both parties confirm the work is complete.</p>
+                <div class="contract-sign">
+                  <div>
+                    <span>For Northwind Studio</span>
+                    <b>A. Morgan</b>
+                    <small>March 8, 2026</small>
+                  </div>
+                  <div>
+                    <span>For Acme Corporation</span>
+                    <b>{signatureVisible ? "J. Reed" : ""}</b>
+                    <small>{signatureVisible ? "March 14, 2026" : "Awaiting signature"}</small>
+                  </div>
+                </div>
+                <div class="inv-foot">Signed copies stay on this computer. Nothing is uploaded.</div>
+              </article>
+            {:else if page === 1}
+              <article class="page">
+                <div class="inv-top">
+                  <div class="inv-brand">NORTHWIND<span>STUDIO</span></div>
+                  <div class="inv-meta">INVOICE<b>#1042</b>March 14, 2026</div>
+                </div>
+                <div class="inv-rule"></div>
+                <h1>Invoice</h1>
+                <p class="inv-sub">For brand identity and design services</p>
+                <div class="inv-bill">
+                  <div><span>Billed to</span><b>Acme Corporation</b>1200 Market Street<br />San Francisco, CA 94102</div>
+                  <div><span>Project</span><b>Brand identity</b>Project 24-118<br />Due April 14, 2026</div>
+                </div>
+                <table class="inv-table">
+                  <thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
+                  <tbody>
+                    <tr><td>Discovery workshop</td><td class="num">2</td><td class="num">$450.00</td><td class="num">$900.00</td></tr>
+                    <tr><td>Logo system</td><td class="num">1</td><td class="num">$1,800.00</td><td class="num">$1,800.00</td></tr>
+                    <tr><td>Brand guidelines</td><td class="num">1</td><td class="num">$1,200.00</td><td class="num">$1,200.00</td></tr>
+                    <tr><td>Stationery design</td><td class="num">1</td><td class="num">$380.00</td><td class="num">$380.00</td></tr>
+                  </tbody>
+                </table>
+                <div class="inv-total"><span>Total due</span><b>$4,280.00</b></div>
+                {#if signatureVisible}
+                  <div class="signature">
+                    <span>Signed</span>
+                    <b>A. Morgan</b>
+                    <small>March 14, 2026</small>
+                  </div>
+                {/if}
+                <div class="inv-foot">Thank you for your business. Payment by bank transfer within 30 days.</div>
+              </article>
+            {:else if page === 2}
+              <article class="page">
+                <div class="inv-top">
+                  <div class="inv-brand">NORTHWIND<span>STUDIO</span></div>
+                  <div class="inv-meta">INVOICE<b>#1042</b>Page 2 of 3</div>
+                </div>
+                <div class="inv-rule"></div>
+                <h1>Expenses</h1>
+                <p class="inv-sub">Reimbursable costs included with this invoice</p>
+                <table class="inv-table">
+                  <thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th></tr></thead>
+                  <tbody>
+                    <tr><td>Mar 3</td><td>Client workshop, room hire</td><td class="num">$180.00</td></tr>
+                    <tr><td>Mar 5</td><td>Print proofs and courier</td><td class="num">$64.00</td></tr>
+                    <tr><td>Mar 9</td><td>Stock photography licence</td><td class="num">$240.00</td></tr>
+                    <tr><td>Mar 11</td><td>Travel, client presentation</td><td class="num">$96.00</td></tr>
+                  </tbody>
+                </table>
+                <div class="inv-total"><span>Expenses total</span><b>$580.00</b></div>
+                <p class="inv-foot">Receipts are attached to the project folder. Mileage is billed at the standard rate.</p>
+              </article>
+            {:else}
+              <article class="page">
+                <div class="inv-top">
+                  <div class="inv-brand">NORTHWIND<span>STUDIO</span></div>
+                  <div class="inv-meta">INVOICE<b>#1042</b>Page 3 of 3</div>
+                </div>
+                <div class="inv-rule"></div>
+                <h1>Terms</h1>
+                <p class="inv-sub">A short summary of how this project is billed</p>
+                <h2>Payment</h2>
+                <p>Payment is due within 30 days of the invoice date. Please include the invoice number with your transfer.</p>
+                <h2>What is included</h2>
+                <ul>
+                  <li>Discovery workshop and written summary</li>
+                  <li>Logo system, colour palette and type choices</li>
+                  <li>Brand guidelines in PDF and print-ready formats</li>
+                </ul>
+                <h2>Changes</h2>
+                <p>Work outside the agreed scope is quoted before it starts. The original files remain the property of Northwind Studio until the invoice is paid in full.</p>
+                <p class="inv-foot">Questions? Reply to this invoice or call the studio on the number above.</p>
+              </article>
+            {/if}
+          </div>
+        </div>
+
+        {#if pdfPanelOpen}
+          <aside class="sidepanel">
+            <div class="panel-head">
+              <h2>Compress PDF</h2>
+              <button class="panel-close" onclick={() => (pdfPanelOpen = false)} aria-label="Close panel">
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <div class="panel-body">
+              <h3>Choose a size</h3>
+              {#each compressPresets as preset}
+                <button class="preset" class:selected={compressPreset === preset.size} onclick={() => (compressPreset = preset.size)}>
+                  <span class="radio"></span>
+                  <span><b>{preset.title}</b><span>{preset.desc}, {preset.size}</span></span>
+                </button>
+              {/each}
+              <div class="estimate">
+                <span>Before <b>{fileSize}</b></span>
+                <span>After <b>{compressPreset}</b></span>
+              </div>
+              <h3>Quality</h3>
+              <div class="slider-row">
+                <input type="range" min="30" max="100" bind:value={quality} aria-label="PDF quality" />
+                <span class="slider-val">{quality}%</span>
+              </div>
+              <button class="btn-primary btn-block" onclick={compress}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
+              </button>
+              <p class="note">The original PDF stays untouched. Compression applies to the working copy.</p>
+            </div>
+          </aside>
+        {/if}
+
+        {#if exportPanelOpen}
+          <aside class="sidepanel">
+            <div class="panel-head">
+              <h2>Export</h2>
+              <button class="panel-close" onclick={() => (exportPanelOpen = false)} aria-label="Close panel">
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
+              </button>
+            </div>
+            <div class="panel-body">
+              <h3>Format</h3>
+              {#each exportOptions as opt}
+                <button class="preset" class:selected={exportSelection === opt.id} onclick={() => (exportSelection = opt.id)}>
+                  <span class="radio"></span>
+                  <span><b>{opt.format}</b><span>{opt.desc}</span></span>
+                </button>
+              {/each}
+              <div class="estimate">
+                <span>Output <b>{selectedExport.size}</b></span>
+                <span>{selectedExport.format}</span>
+              </div>
+              <button class="btn-primary btn-block" onclick={applyExport}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Save a copy
+              </button>
+              <p class="note">Writes a new file to Downloads. The working file stays here.</p>
+            </div>
+          </aside>
+        {/if}
+      </section>
+    {/if}
+  </main>
+
+  <footer class="footer">
+    <span class="fcell">{mode === "pdf" ? `Page ${page} of ${pageCount}` : "Ready"}</span>
+    {#if mode === "pdf"}<span class="fcell">{fileSize}</span>{/if}
+    <span class="right">
+      <span class="fcell">Offline</span>
+      <span class="fcell">100%</span>
+    </span>
+  </footer>
+
+  {#if filePanelOpen}
+    <div class="filepanel">
+      <aside class="fpanel-rail">
+        <button class="fpanel-back" onclick={() => (filePanelOpen = false)}>
+          <svg class="ico" viewBox="0 0 24 24"><use href="#i-back" /></svg>Back to file
+        </button>
+        <nav aria-label="File">
+          <button class="fnav active"><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open</button>
+          <button class="fnav" onclick={() => showToast("Recent files are on the start screen.")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-recent" /></svg>Recent</button>
+          <button class="fnav" onclick={saveNow}><svg class="ico" viewBox="0 0 24 24"><use href="#i-save" /></svg>Save</button>
+          <button class="fnav" onclick={() => showToast("The print dialog is the next build.")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>Print</button>
+          <button class="fnav" onclick={() => showToast("EditFiles 0.1, offline build.")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-info" /></svg>Info</button>
+          {#if mode === "pdf"}
+            <button class="fnav" onclick={closeFile}><svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>Close file</button>
+          {/if}
+        </nav>
+        <div class="fpanel-bottom">No uploads. Works offline.</div>
+      </aside>
+      <section class="fpanel-content">
+        <div class="fpanel">
+          <h1>Open</h1>
+          <p class="sub">Open a file from this computer, or start with a sample.</p>
+          <div class="fp-tiles">
+            <button class="fp-tile" onclick={() => openDocument("invoice-march")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-folder" /></svg>
+              <span><b>This computer</b><span>Browse your files</span></span>
+            </button>
+            <button class="fp-tile" onclick={() => openDocument("invoice-march")}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-sample" /></svg>
+              <span><b>Sample files</b><span>Try a PDF</span></span>
+            </button>
+          </div>
+          <h2 class="fp-h2">Recent</h2>
+          <div class="filelist">
+            <button class="file-row" onclick={() => openDocument("invoice-march")}>
+              <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+              <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>PDF</span><span>84 KB</span></span></span>
+              <span class="file-date">Today, 12:03</span>
+            </button>
+            <button class="file-row" onclick={() => openDocument("signed-contract")}>
+              <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+              <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>PDF</span><span>46 KB</span></span></span>
+              <span class="file-date">Mar 8</span>
+            </button>
+            <button class="file-row" onclick={() => showToast("The Canvas workspace is the next build.")}>
+              <span class="file-ico img"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-image" /></svg></span>
+              <span class="file-main"><b>Team-photo.jpg</b><span class="meta"><span>JPEG</span><span>2.4 MB</span></span></span>
+              <span class="file-date">Yesterday, 9:40</span>
+            </button>
+          </div>
+          <div class="fp-note">
+            <svg class="ico" viewBox="0 0 24 24"><use href="#i-shield" /></svg>
+            <span><b>Nothing is uploaded.</b> EditFiles works offline and keeps your files on this computer.</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  {/if}
+
+  <div class="toast" class:show={toastShow} role="status" aria-live="polite">{toastMsg}</div>
+</div>

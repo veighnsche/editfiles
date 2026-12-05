@@ -1,0 +1,226 @@
+<script lang="ts">
+  import { onMount } from "svelte";
+
+  type Platform = "macos" | "windows" | "linux";
+  type Mode = "start" | "pdf";
+  type Section = "file" | "home" | "pdf" | "view" | "help";
+
+  export let mode: Mode = "start";
+  export let active: Section = "home";
+  export let fileName = "Invoice-March.pdf";
+  export let fileKind: "pdf" | "image" = "pdf";
+  export let saved = "Saved 12:03";
+  export let theme: "light" | "dark" = "light";
+  export let onStart: () => void = () => {};
+  export let onFile: () => void = () => {};
+  export let onTab: (tab: "pdf" | "view" | "help") => void = () => {};
+  export let onUndo: () => void = () => {};
+  export let onRedo: () => void = () => {};
+  export let onTheme: () => void = () => {};
+  export let onSearch: () => void = () => {};
+  export let onHelp: () => void = () => {};
+
+  function detectPlatform(): Platform {
+    if (typeof document === "undefined") return "macos";
+    if (import.meta.env.DEV) {
+      const preview = new URLSearchParams(location.search).get("shell");
+      if (preview === "macos" || preview === "windows" || preview === "linux") {
+        document.documentElement.dataset.os = preview;
+        return preview;
+      }
+    }
+    const os = document.documentElement.dataset.os;
+    return os === "windows" || os === "linux" ? os : "macos";
+  }
+
+  let platform: Platform = detectPlatform();
+  let maximized = false;
+  let fullscreen = false;
+  let focused = true;
+  $: shortcut = platform === "macos" ? "⌘K" : "Ctrl K";
+
+  onMount(() => {
+    let cancelled = false;
+    const unlisteners: Array<() => void> = [];
+
+    (async () => {
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        const os = await invoke<string>("os_name");
+        if (!cancelled && (os === "macos" || os === "windows" || os === "linux")) {
+          platform = os;
+          document.documentElement.dataset.os = os;
+        }
+
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const win = getCurrentWindow();
+        const sync = async () => {
+          if (cancelled) return;
+          maximized = await win.isMaximized();
+          fullscreen = await win.isFullscreen();
+        };
+        await sync();
+        if (cancelled) return;
+        unlisteners.push(await win.onResized(sync));
+        unlisteners.push(
+          await win.onFocusChanged(({ payload }) => {
+            focused = payload;
+          }),
+        );
+      } catch {
+        // Browser preview, or the window API is not available.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      unlisteners.forEach((fn) => fn());
+    };
+  });
+
+  async function minimize() {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().minimize();
+    } catch {
+      // Browser preview.
+    }
+  }
+
+  async function toggleMaximize() {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const win = getCurrentWindow();
+      await win.toggleMaximize();
+      maximized = await win.isMaximized();
+    } catch {
+      // Browser preview.
+    }
+  }
+
+  async function closeWindow() {
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      await getCurrentWindow().close();
+    } catch {
+      // Browser preview.
+    }
+  }
+</script>
+
+<header
+  class="shell os-{platform}"
+  class:focused
+  class:fullscreen
+  data-tauri-drag-region="deep"
+>
+  {#if platform === "macos"}
+    <div class="shell-traffic" aria-hidden="true"></div>
+  {/if}
+
+  <nav class="shell-nav" aria-label="Sections">
+    <button
+      class="tab"
+      class:active={active === "file"}
+      onclick={onFile}
+      aria-current={active === "file" ? "page" : undefined}>File</button
+    >
+
+    {#if mode === "pdf"}
+      <button
+        class="tab"
+        class:active={active === "pdf"}
+        onclick={() => onTab("pdf")}
+        aria-current={active === "pdf" ? "page" : undefined}>PDF</button
+      >
+      <button
+        class="tab optional"
+        class:active={active === "view"}
+        onclick={() => onTab("view")}
+        aria-current={active === "view" ? "page" : undefined}>View</button
+      >
+      <button
+        class="tab"
+        class:active={active === "help"}
+        onclick={onHelp}
+        aria-current={active === "help" ? "page" : undefined}>Help</button
+      >
+    {:else}
+      <button
+        class="tab optional"
+        class:active={active === "home"}
+        onclick={onStart}
+        aria-current={active === "home" ? "page" : undefined}>Home</button
+      >
+      <button
+        class="tab"
+        class:active={active === "help"}
+        onclick={onHelp}
+        aria-current={active === "help" ? "page" : undefined}>Help</button
+      >
+    {/if}
+  </nav>
+
+  {#if mode === "pdf"}
+    <div class="shell-docname" title={fileName}>
+      <svg class="ico {fileKind}" viewBox="0 0 24 24" aria-hidden="true">
+        <use href={fileKind === "image" ? "#i-file-image" : "#i-file-pdf"} />
+      </svg>
+      <span>{fileName}</span>
+    </div>
+  {/if}
+
+  <div class="shell-actions">
+    {#if mode === "pdf"}
+      <button class="iconbtn" onclick={onUndo} title={`Undo (${platform === "macos" ? "⌘Z" : "Ctrl+Z"})`} aria-label="Undo">
+        <svg class="ico" viewBox="0 0 24 24"><use href="#i-undo" /></svg>
+      </button>
+      <button class="iconbtn" onclick={onRedo} title={`Redo (${platform === "macos" ? "⇧⌘Z" : "Ctrl+Shift+Z"})`} aria-label="Redo">
+        <svg class="ico" viewBox="0 0 24 24"><use href="#i-redo" /></svg>
+      </button>
+      <span class="savestate">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-check" /></svg>
+        <span>{saved}</span>
+      </span>
+    {/if}
+
+    <button class="iconbtn" onclick={onTheme} title="Switch appearance" aria-label="Switch appearance">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+        <use href={theme === "dark" ? "#i-sun" : "#i-moon"} />
+      </svg>
+    </button>
+    <button class="iconbtn" onclick={onHelp} title="Help" aria-label="Help">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-help" /></svg>
+    </button>
+    <button class="searchbtn" onclick={onSearch} title={`Search tools (${shortcut})`} aria-label="Search tools">
+      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search" /></svg>
+      <span class="search-label">Search tools</span>
+      <kbd>{shortcut}</kbd>
+    </button>
+  </div>
+
+  {#if platform !== "macos"}
+    <div class="wincontrols {platform === 'windows' ? 'win' : 'compact'}" role="group" aria-label="Window controls">
+      <button type="button" onclick={minimize} title="Minimize" aria-label="Minimize">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 5.5h7" /></svg>
+      </button>
+      <button
+        type="button"
+        onclick={toggleMaximize}
+        title={maximized ? "Restore" : "Maximize"}
+        aria-label={maximized ? "Restore window" : "Maximize window"}
+      >
+        <svg viewBox="0 0 10 10" aria-hidden="true">
+          {#if maximized}
+            <path d="M3.5 1.5h5v5M1.5 3.5h5v5h-5z" />
+          {:else}
+            <rect x="1.5" y="1.5" width="7" height="7" />
+          {/if}
+        </svg>
+      </button>
+      <button type="button" class="close" onclick={closeWindow} title="Close" aria-label="Close window">
+        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7" /></svg>
+      </button>
+    </div>
+  {/if}
+</header>

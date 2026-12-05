@@ -1,0 +1,738 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1f5fa8">
+<title>EditFiles: Workspaces</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg-canvas);color:var(--text-primary);
+    font:400 var(--text-base)/1.5 var(--font-ui);-webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit}
+  button:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+  a:focus-visible{outline:2px solid var(--focus-ring);outline-offset:2px}
+  h1,h2,h3,p{margin:0}
+  h1,h2,h3{font-weight:500;line-height:1.2;text-wrap:balance}
+  p{text-wrap:pretty}
+  b,strong{font-weight:500}
+  .ico{width:20px;height:20px;flex:none}
+  .sprite{position:absolute;width:0;height:0;overflow:hidden}
+
+  /* sheet chrome */
+  .sheet-top{
+    height:56px;display:flex;align-items:center;gap:8px;padding:0 16px;
+    background:var(--bg-surface);border-bottom:1px solid var(--border-subtle);
+    position:sticky;top:0;z-index:20;
+  }
+  .sheet-brand{display:flex;align-items:center;gap:8px;font-size:var(--text-sm)}
+  .sheet-logo{width:24px;height:24px;display:grid;place-items:center;color:var(--action-primary)}
+  .sheet-logo svg{width:22px;height:22px}
+  .sheet-brand b{font-weight:500}
+  .slash{color:var(--text-secondary)}
+  .crumb{color:var(--text-secondary)}
+  .sheet-top .right{margin-left:auto;display:flex;align-items:center;gap:12px}
+  .sheet-status{font-size:var(--text-xs);color:var(--text-secondary)}
+  .sheet-icon{width:32px;height:32px;display:grid;place-items:center;border:0;border-radius:var(--radius-control);background:transparent;color:var(--text-secondary);cursor:pointer}
+  .sheet-icon:hover{background:var(--bg-subtle);color:var(--text-primary)}
+
+  .wrap{width:min(1160px,100%);margin:0 auto;padding:40px 24px 64px}
+  .hero{max-width:780px;margin:0 0 40px}
+  .hero h1{margin:0 0 10px;font-size:var(--text-2xl);letter-spacing:-.5px}
+  .lede{max-width:66ch;font-size:var(--text-base);color:var(--text-secondary)}
+  .lede + .lede{margin-top:8px}
+  .note{max-width:76ch;margin:12px 0 0;font-size:var(--text-xs);color:var(--text-secondary)}
+
+  .archetype{margin:0 0 40px}
+  .archetype-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:0 0 4px}
+  .archetype-head h2{font-size:var(--text-lg);font-weight:500}
+  .families{font-size:var(--text-xs);color:var(--text-secondary);text-align:right}
+  .archetype-desc{margin:0 0 10px;font-size:var(--text-sm);color:var(--text-secondary)}
+  .ws-scroll{overflow-x:auto;padding-bottom:2px}
+
+  /* one workspace shell */
+  .ws{
+    min-width:980px;height:560px;display:flex;flex-direction:column;
+    background:var(--bg-surface);border:1px solid var(--border-strong);
+    border-radius:var(--radius-panel);overflow:hidden;
+  }
+  .ws-bar{
+    height:44px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;
+    background:var(--bg-surface);border-bottom:1px solid var(--border-subtle);
+  }
+  .ws-logo{width:20px;height:20px;display:grid;place-items:center;color:var(--action-primary)}
+  .ws-logo svg{width:20px;height:20px}
+  .ws-name{font-size:var(--text-sm);font-weight:500}
+  .ws-file{display:flex;align-items:center;gap:6px;margin-left:4px;font-size:var(--text-xs);color:var(--text-primary);min-width:0}
+  .ws-file .ico{width:16px;height:16px;color:var(--file-unknown)}
+  .ws-file .size{color:var(--text-secondary);white-space:nowrap}
+  .ws-file.pdf .ico{color:var(--file-pdf)}
+  .ws-file.img .ico{color:var(--file-image)}
+  .ws-file.csv .ico{color:var(--file-sheet)}
+  .ws-file.txt .ico{color:var(--file-doc)}
+  .ws-file.audio .ico{color:var(--file-audio)}
+  .ws-file.zip .ico{color:var(--file-archive)}
+  .ws-bar .right{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .ws-saved{display:flex;align-items:center;gap:4px;font-size:var(--text-xs);color:var(--text-secondary)}
+  .ws-saved .ico{width:13px;height:13px}
+  .ws-icon{width:26px;height:26px;display:grid;place-items:center;border:0;border-radius:var(--radius-control);background:transparent;color:var(--text-secondary)}
+  .ws-icon .ico{width:16px;height:16px}
+  .ws-tabs{
+    height:32px;flex:none;display:flex;align-items:stretch;padding:0 10px;
+    background:var(--bg-subtle);border-bottom:1px solid var(--border-subtle);
+  }
+  .ws-tab{
+    position:relative;display:flex;align-items:center;gap:6px;padding:0 12px;
+    border:0;background:transparent;font-size:var(--text-xs);color:var(--text-secondary);white-space:nowrap;
+  }
+  .ws-tab .ico{width:13px;height:13px}
+  .ws-tab.active{color:var(--text-primary);font-weight:500}
+  .ws-tab.active::after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;background:var(--action-primary)}
+  .ws-cmds{
+    height:48px;flex:none;display:flex;align-items:center;gap:2px;padding:0 10px;
+    background:var(--bg-surface);border-bottom:1px solid var(--border-subtle);overflow:hidden;
+  }
+  .ws-cmd{
+    height:34px;display:flex;align-items:center;gap:6px;padding:0 9px;
+    border:0;border-radius:var(--radius-control);background:transparent;
+    font-size:var(--text-xs);color:var(--text-primary);white-space:nowrap;
+  }
+  .ws-cmd .ico{width:17px;height:17px;color:var(--text-secondary)}
+  .ws-cmd.strong{font-weight:500}
+  .ws-div{width:1px;height:20px;flex:none;background:var(--border-subtle);margin:0 6px}
+  .ws-search{
+    margin-left:auto;display:flex;align-items:center;justify-content:center;gap:0;
+    width:30px;height:28px;padding:0;
+    border:1px solid var(--border-strong);border-radius:var(--radius-control);
+    font-size:0;color:var(--text-secondary);white-space:nowrap;
+  }
+  .ws-search .ico{width:15px;height:15px}
+
+  .ws-body{flex:1;min-height:0;display:flex;background:var(--bg-canvas);position:relative}
+  .ws-rail{
+    width:124px;flex:none;overflow:hidden;padding:12px 10px;
+    background:var(--bg-surface);border-right:1px solid var(--border-subtle);
+  }
+  .ws-rail h3{margin:0 0 8px;font-size:var(--text-xs);font-weight:500;color:var(--text-secondary)}
+  .ws-rail .item{
+    display:flex;align-items:center;gap:7px;padding:6px 0;border-bottom:1px solid var(--border-subtle);
+    font-size:var(--text-xs);color:var(--text-secondary);white-space:nowrap;
+  }
+  .ws-rail .item.selected{color:var(--text-primary);font-weight:500}
+  .ws-rail .item .ico{width:15px;height:15px;color:var(--text-secondary)}
+  .ws-thumb{display:block;width:100%;aspect-ratio:8.5/11;margin:0 0 8px;padding:6px;background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:2px}
+  .ws-thumb.selected{border-color:var(--action-primary)}
+  .ws-thumb .l{display:block;height:3px;margin-bottom:4px;background:var(--border-strong)}
+  .ws-thumb .b{display:block;height:18px;margin:5px 0;border:1px solid var(--border-strong);background:var(--bg-subtle)}
+  .ws-thumb .n{display:block;text-align:right;font-size:var(--text-xs);color:var(--text-secondary)}
+
+  .ws-canvas{flex:1;min-width:0;overflow:hidden;padding:14px;display:flex;justify-content:center;align-items:flex-start}
+  .ws-doc{width:620px;max-width:100%;flex:none}
+  .ws-doc.page-doc{width:340px}
+  .ws-history{
+    display:flex;flex-wrap:wrap;gap:4px 14px;width:100%;margin:0 0 10px;padding:0 0 8px;
+    border-bottom:1px solid var(--border-subtle);font-size:var(--text-xs);color:var(--text-secondary);
+  }
+  .ws-history .label{font-weight:500}
+  .ws-history .current{color:var(--text-primary);font-weight:500}
+
+  .ws-panel{
+    width:240px;flex:none;overflow:hidden;padding:12px;
+    background:var(--bg-surface);border-left:1px solid var(--border-subtle);
+  }
+  .ws-panel h3{margin:0 0 8px;font-size:var(--text-xs);font-weight:500;color:var(--text-secondary)}
+  .ws-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--border-subtle);font-size:var(--text-xs)}
+  .ws-row .label{color:var(--text-secondary)}
+  .ws-row .value{font-weight:500;font-variant-numeric:tabular-nums}
+  .ws-radio{display:flex;align-items:flex-start;gap:8px;padding:9px 0;border-bottom:1px solid var(--border-subtle);font-size:var(--text-xs)}
+  .ws-radio .dot{width:14px;height:14px;flex:none;margin-top:1px;border:1.5px solid var(--border-strong);border-radius:50%;position:relative}
+  .ws-radio.selected .dot{border-color:var(--action-primary)}
+  .ws-radio.selected .dot::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--action-primary)}
+  .ws-radio b{display:block;color:var(--text-primary);font-weight:500}
+  .ws-radio span{display:block;color:var(--text-secondary);font-size:var(--text-xs);margin-top:1px}
+  .ws-btn{
+    width:100%;height:34px;margin-top:10px;border:1px solid var(--action-primary);
+    border-radius:var(--radius-control);background:var(--action-primary);
+    color:var(--text-on-action);font-size:var(--text-xs);font-weight:500;
+  }
+  .ws-btn.secondary{background:var(--bg-surface);border-color:var(--border-strong);color:var(--text-primary)}
+  .ws-panel .note{margin:8px 0 0;font-size:var(--text-xs);color:var(--text-secondary);line-height:1.5}
+  .ws-action{display:flex;align-items:center;gap:6px;padding:7px 0;border-bottom:1px solid var(--border-subtle);font-size:var(--text-xs);color:var(--text-primary)}
+  .ws-action .ico{width:15px;height:15px;color:var(--text-secondary)}
+
+  .ws-footer{
+    height:28px;flex:none;display:flex;align-items:center;padding:0 12px;
+    background:var(--bg-surface);border-top:1px solid var(--border-subtle);
+    font-size:var(--text-xs);color:var(--text-secondary);
+  }
+  .ws-footer .right{margin-left:auto;display:flex;gap:12px}
+
+  /* page */
+  .ws-page{
+    width:100%;background:var(--paper);border:1px solid var(--border-strong);
+    padding:22px 24px;font-family:var(--font-doc);font-size:10px;line-height:1.5;color:var(--paper-ink);
+  }
+  .ws-page-top{display:flex;justify-content:space-between;gap:12px;font-family:var(--font-ui);font-size:9px;letter-spacing:.6px;color:var(--paper-muted)}
+  .ws-page-top b{color:var(--paper-ink);font-weight:500}
+  .ws-page-rule{height:2px;background:var(--paper-ink);margin:8px 0 14px}
+  .ws-page h2{margin:0 0 2px;font-size:26px;font-weight:500;color:var(--paper-ink)}
+  .ws-page .sub{margin:0 0 12px;font-size:9px;color:var(--paper-muted)}
+  .ws-page-table{width:100%;border-collapse:collapse;margin:0 0 10px;font-size:9px}
+  .ws-page-table th{padding:4px 0;text-align:left;font-size:8px;font-weight:400;letter-spacing:.4px;color:var(--paper-muted);border-bottom:1px solid var(--paper-ink)}
+  .ws-page-table td{padding:5px 0;border-bottom:1px solid var(--paper-line)}
+  .ws-page-table .num{text-align:right}
+  .ws-page-total{display:flex;justify-content:flex-end;align-items:baseline;gap:10px;padding-top:6px;border-top:2px solid var(--paper-ink);font-size:9px;color:var(--paper-muted)}
+  .ws-page-total b{font-size:15px;font-weight:500;color:var(--paper-ink)}
+  .ws-sign{margin-top:18px;padding-top:8px;border-top:1px solid var(--paper-line);font-size:16px;font-style:italic;color:var(--paper-ink)}
+  .ws-sign small{display:block;margin-top:2px;font-family:var(--font-ui);font-style:normal;font-size:8px;color:var(--paper-muted)}
+
+  /* image */
+  .ws-image{position:relative;border:1px solid var(--border-strong);border-radius:var(--radius-control);overflow:hidden;background:var(--bg-surface)}
+  .ws-image svg{display:block;width:100%;height:auto}
+  .ws-crop{position:absolute;inset:14px;border:1px solid var(--action-primary);pointer-events:none}
+  .ws-handle{position:absolute;width:6px;height:6px;background:var(--action-primary)}
+  .ws-handle.tl{left:-3px;top:-3px}.ws-handle.tr{right:-3px;top:-3px}.ws-handle.bl{left:-3px;bottom:-3px}.ws-handle.br{right:-3px;bottom:-3px}
+  .ws-image-meta{display:flex;gap:16px;margin-top:8px;font-size:var(--text-xs);color:var(--text-secondary)}
+
+  /* table */
+  .ws-table-wrap{border:1px solid var(--border-subtle);border-radius:var(--radius-control);overflow:hidden;background:var(--bg-surface)}
+  .ws-table{width:100%;border-collapse:collapse;font-size:var(--text-xs)}
+  .ws-table th{padding:7px 6px;text-align:left;font-size:var(--text-xs);font-weight:500;color:var(--text-secondary);white-space:nowrap;border-bottom:1px solid var(--border-strong)}
+  .ws-table th.selected{background:var(--bg-hover);color:var(--text-primary)}
+  .ws-table td{padding:7px 6px;border-bottom:1px solid var(--border-subtle);white-space:nowrap}
+  .ws-table tr:last-child td{border-bottom:0}
+  .ws-table td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .ws-table tr.selected td{background:var(--bg-subtle)}
+  .ws-table .null{color:var(--text-secondary)}
+  .ws-table .fname{display:flex;align-items:center;gap:6px}
+  .ws-table .fname .ico{width:15px;height:15px;color:var(--file-unknown)}
+  .ws-table .pdf .ico{color:var(--file-pdf)}
+  .ws-table .img .ico{color:var(--file-image)}
+  .ws-table .zip .ico{color:var(--file-archive)}
+
+  /* text */
+  .ws-split{display:flex;height:290px;border:1px solid var(--border-subtle);border-radius:var(--radius-control);overflow:hidden;background:var(--bg-surface)}
+  .ws-editor{flex:1;min-width:0;padding:14px;border-right:1px solid var(--border-subtle);font-size:var(--text-xs);line-height:1.7;color:var(--text-primary);overflow:hidden}
+  .ws-editor .ln{display:inline-block;width:16px;margin-right:8px;text-align:right;color:var(--text-secondary)}
+  .ws-preview{flex:1;min-width:0;padding:18px;background:var(--paper);font-family:var(--font-doc);font-size:var(--text-xs);line-height:1.6;color:var(--paper-ink);overflow:hidden}
+  .ws-preview h3{margin:0 0 6px;font-size:var(--text-base);font-weight:500}
+  .ws-preview p{margin:0 0 8px;color:var(--paper-muted)}
+  .ws-preview ul{margin:0 0 8px;padding-left:16px;color:var(--paper-muted)}
+
+  /* timeline */
+  .ws-player{border:1px solid var(--border-subtle);border-radius:var(--radius-control);background:var(--bg-surface);padding:12px}
+  .ws-player-top{display:flex;align-items:center;gap:10px;font-size:var(--text-xs);color:var(--text-secondary)}
+  .ws-play{width:28px;height:28px;display:grid;place-items:center;border:1px solid var(--border-strong);border-radius:50%;color:var(--text-primary)}
+  .ws-time{font-variant-numeric:tabular-nums}
+  .ws-wave{position:relative;display:flex;align-items:center;gap:2px;height:78px;margin:12px 0 6px;overflow:hidden}
+  .ws-wave span{flex:1;background:var(--border-strong);border-radius:1px;min-height:2px}
+  .ws-wave .sel{position:absolute;left:18%;right:22%;top:0;bottom:0;background:color-mix(in srgb, var(--action-primary) 14%, transparent);border-left:1px solid var(--action-primary);border-right:1px solid var(--action-primary);pointer-events:none}
+  .ws-wave .playhead{position:absolute;left:42%;top:0;bottom:0;width:1px;background:var(--action-primary);pointer-events:none}
+  .ws-ruler{display:flex;justify-content:space-between;font-size:var(--text-xs);color:var(--text-secondary);font-variant-numeric:tabular-nums}
+
+  /* mapping */
+  .mapping{width:100%;border-collapse:collapse;font-size:var(--text-sm);margin:0 0 20px}
+  .mapping th{padding:8px 0;text-align:left;font-size:var(--text-xs);font-weight:500;color:var(--text-secondary);border-bottom:1px solid var(--border-strong)}
+  .mapping td{padding:10px 0;border-bottom:1px solid var(--border-subtle);vertical-align:top}
+  .mapping td:nth-child(2){color:var(--text-secondary)}
+  .mapping-wrap{margin:0 0 40px}
+
+  @media (max-width:720px){
+    .wrap{padding:24px 16px 48px}
+    .hero h1{font-size:var(--text-xl)}
+    .archetype-head{flex-direction:column;align-items:flex-start;gap:2px}
+    .families{text-align:left}
+    .sheet-status{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){
+    *,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}
+  }
+</style>
+</head>
+<body>
+<!--SPRITE-->
+
+<header class="sheet-top">
+  <div class="sheet-brand">
+    <span class="sheet-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12H6z" fill="currentColor"/><path d="M13 3.5v5h5" fill="currentColor" opacity=".6"/></svg>
+    </span>
+    <b>EditFiles</b>
+    <span class="slash">/</span>
+    <span class="crumb">Workspaces</span>
+  </div>
+  <div class="right">
+    <span class="sheet-status">Offline</span>
+    <button class="sheet-icon" id="themeToggle" title="Switch appearance" aria-label="Switch appearance">
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-moon"/></svg>
+    </button>
+  </div>
+</header>
+
+<main class="wrap">
+  <header class="hero">
+    <h1>One shell, six workspaces.</h1>
+    <p class="lede">The app bar, tabs, command bar, history strip, inspector pattern and footer are shared. Only the center view and the inspector change with the file family.</p>
+    <p class="lede">The engine decides what is enabled. A preview-only format gets the same workspace with fewer commands, never a fake editor.</p>
+    <p class="note">Desktop artboards at 980px minimum. The product's 390px behavior is checked separately in <code>viewport-test.html</code>.</p>
+  </header>
+
+  <!-- PAGE -->
+  <section class="archetype">
+    <div class="archetype-head">
+      <h2>Page</h2>
+      <span class="families">PDF, Documents, Slides</span>
+    </div>
+    <p class="archetype-desc">Pages, thumbnails, outline and a page inspector. Compress, sign, redact, export.</p>
+    <div class="ws-scroll">
+      <div class="ws">
+        <div class="ws-bar">
+          <span class="ws-logo"><svg viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12H6z" fill="currentColor"/><path d="M13 3.5v5h5" fill="currentColor" opacity=".6"/></svg></span>
+          <span class="ws-name">EditFiles</span>
+          <span class="ws-file pdf"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg>Invoice-March.pdf <span class="size">58 KB</span></span>
+          <span class="right">
+            <span class="ws-saved"><svg class="ico" viewBox="0 0 256 256"><use href="#i-check"/></svg>Saved 12:03</span>
+            <span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-install"/></svg></span>
+            <span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-sun"/></svg></span>
+            <span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-help"/></svg></span>
+          </span>
+        </div>
+        <div class="ws-tabs">
+          <button class="ws-tab"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file"/></svg>File</button>
+          <button class="ws-tab active">Page</button>
+          <button class="ws-tab">View</button>
+          <button class="ws-tab">Help</button>
+        </div>
+        <div class="ws-cmds">
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-combine"/></svg>Organize</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-sign"/></svg>Annotate</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-tag"/></svg>Redact</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-sign"/></svg>Sign</button>
+          <button class="ws-cmd strong"><svg class="ico" viewBox="0 0 256 256"><use href="#i-compress"/></svg>Compress</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-export"/></svg>Export</button>
+          <span class="ws-search"><svg class="ico" viewBox="0 0 256 256"><use href="#i-search"/></svg>Search</span>
+        </div>
+        <div class="ws-body">
+          <aside class="ws-rail">
+            <h3>Pages</h3>
+            <span class="ws-thumb selected"><span class="l" style="width:70%"></span><span class="l" style="width:45%"></span><span class="b"></span><span class="l"></span><span class="l" style="width:70%"></span><span class="n">1</span></span>
+            <span class="ws-thumb"><span class="l" style="width:45%"></span><span class="l"></span><span class="b" style="height:12px"></span><span class="b"></span><span class="n">2</span></span>
+            <span class="ws-thumb"><span class="l" style="width:70%"></span><span class="l"></span><span class="l"></span><span class="b" style="height:8px"></span><span class="n">3</span></span>
+          </aside>
+          <div class="ws-canvas">
+            <div class="ws-doc page-doc">
+              <div class="ws-history"><span class="label">History</span><span>Opened</span><span>Compressed 84 KB to 58 KB</span><span class="current">Signed page 1</span></div>
+              <div class="ws-page">
+                <div class="ws-page-top"><b>NORTHWIND</b><span>INVOICE #1042</span></div>
+                <div class="ws-page-rule"></div>
+                <h2>Invoice</h2>
+                <p class="sub">For brand identity and design services</p>
+                <table class="ws-page-table">
+                  <thead><tr><th>Description</th><th class="num">Amount</th></tr></thead>
+                  <tbody>
+                    <tr><td>Logo system</td><td class="num">$1,800.00</td></tr>
+                    <tr><td>Brand guidelines</td><td class="num">$1,200.00</td></tr>
+                    <tr><td>Stationery</td><td class="num">$380.00</td></tr>
+                  </tbody>
+                </table>
+                <div class="ws-page-total"><span>Total due</span><b>$4,280.00</b></div>
+                <div class="ws-sign">A. Morgan<small>March 14, 2026</small></div>
+              </div>
+            </div>
+          </div>
+          <aside class="ws-panel">
+            <h3>Page tools</h3>
+            <div class="ws-radio"><span class="dot"></span><span><b>Smaller file</b><span>41 KB</span></span></div>
+            <div class="ws-radio selected"><span class="dot"></span><span><b>Balanced</b><span>58 KB</span></span></div>
+            <div class="ws-radio"><span class="dot"></span><span><b>Best quality</b><span>78 KB</span></span></div>
+            <div class="ws-row"><span class="label">Pages</span><span class="value">All</span></div>
+            <div class="ws-row"><span class="label">Output</span><span class="value">58 KB</span></div>
+            <button class="ws-btn">Save a copy</button>
+            <p class="note">The original stays untouched. The working copy is compressed and signed.</p>
+          </aside>
+        </div>
+        <div class="ws-footer"><span>Page 1 of 3</span><span class="right"><span>Offline</span><span>100%</span></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- CANVAS -->
+  <section class="archetype">
+    <div class="archetype-head">
+      <h2>Canvas</h2>
+      <span class="families">Images, Design, SVG, Fonts</span>
+    </div>
+    <p class="archetype-desc">One surface with crop handles and a selection, an adjust inspector, and export.</p>
+    <div class="ws-scroll">
+      <div class="ws">
+        <div class="ws-bar">
+          <span class="ws-logo"><svg viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12H6z" fill="currentColor"/><path d="M13 3.5v5h5" fill="currentColor" opacity=".6"/></svg></span>
+          <span class="ws-name">EditFiles</span>
+          <span class="ws-file img"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg>Team-photo.jpg <span class="size">780 KB</span></span>
+          <span class="right"><span class="ws-saved"><svg class="ico" viewBox="0 0 256 256"><use href="#i-check"/></svg>Saved 12:03</span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-install"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-sun"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-help"/></svg></span></span>
+        </div>
+        <div class="ws-tabs"><button class="ws-tab"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file"/></svg>File</button><button class="ws-tab active">Image</button><button class="ws-tab">View</button><button class="ws-tab">Help</button></div>
+        <div class="ws-cmds">
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-crop"/></svg>Crop</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-resize"/></svg>Resize</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-sliders"/></svg>Adjust</button>
+          <button class="ws-cmd strong"><svg class="ico" viewBox="0 0 256 256"><use href="#i-compress"/></svg>Compress</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-export"/></svg>Export</button>
+          <span class="ws-search"><svg class="ico" viewBox="0 0 256 256"><use href="#i-search"/></svg>Search</span>
+        </div>
+        <div class="ws-body">
+          <aside class="ws-rail">
+            <h3>Versions</h3>
+            <div class="item"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg>Original</div>
+            <div class="item selected"><svg class="ico" viewBox="0 0 256 256"><use href="#i-crop"/></svg>Cropped 4:3</div>
+            <div class="item"><svg class="ico" viewBox="0 0 256 256"><use href="#i-compress"/></svg>780 KB</div>
+          </aside>
+          <div class="ws-canvas">
+            <div class="ws-doc">
+              <div class="ws-history"><span class="label">History</span><span>Opened</span><span>Cropped 4:3</span><span class="current">Compressed to 780 KB</span></div>
+              <div class="ws-image">
+                <svg viewBox="0 0 620 300" role="img" aria-label="Mountain lake">
+                  <defs>
+                    <linearGradient id="csky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9ec7e8"/><stop offset=".55" stop-color="#e9d6b8"/><stop offset="1" stop-color="#f6e2c4"/></linearGradient>
+                    <linearGradient id="clake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7fa6bf"/><stop offset="1" stop-color="#3e647e"/></linearGradient>
+                    <linearGradient id="cm1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6d8196"/><stop offset="1" stop-color="#465a70"/></linearGradient>
+                  </defs>
+                  <rect width="620" height="300" fill="url(#csky)"/>
+                  <circle cx="470" cy="86" r="34" fill="#f7d9a0" opacity=".85"/>
+                  <path d="M0 200 120 110 230 200Z" fill="url(#cm1)"/>
+                  <path d="M100 200 250 80 410 200Z" fill="#5e7288"/>
+                  <path d="M300 200 440 120 560 200Z" fill="url(#cm1)" opacity=".9"/>
+                  <rect y="200" width="620" height="100" fill="url(#clake)"/>
+                  <path d="M0 202 Q160 216 310 202 T620 202" stroke="#dcebf2" stroke-width="2" fill="none" opacity=".5"/>
+                  <path d="M0 245 Q150 256 300 245 T600 245" stroke="#a9c6d8" stroke-width="1" fill="none" opacity=".35"/>
+                  <path d="M70 220l30-13 30 13-30 8z" fill="#e8d9c4"/>
+                </svg>
+                <div class="ws-crop"><span class="ws-handle tl"></span><span class="ws-handle tr"></span><span class="ws-handle bl"></span><span class="ws-handle br"></span></div>
+              </div>
+              <div class="ws-image-meta"><span>780 KB</span><span>3024 × 2268</span><span>WebP</span></div>
+            </div>
+          </div>
+          <aside class="ws-panel">
+            <h3>Adjust</h3>
+            <div class="ws-row"><span class="label">Brightness</span><span class="value">0</span></div>
+            <div class="ws-row"><span class="label">Contrast</span><span class="value">0</span></div>
+            <div class="ws-row"><span class="label">Crop</span><span class="value">4:3</span></div>
+            <div class="ws-row"><span class="label">Output</span><span class="value">WebP, 780 KB</span></div>
+            <button class="ws-btn">Save a copy</button>
+            <p class="note">The original photo stays untouched. Export writes a new file.</p>
+          </aside>
+        </div>
+        <div class="ws-footer"><span>3024 × 2268</span><span class="right"><span>Offline</span><span>100%</span></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TABLE -->
+  <section class="archetype">
+    <div class="archetype-head">
+      <h2>Table</h2>
+      <span class="families">Sheets, CSV / TSV, Data</span>
+    </div>
+    <p class="archetype-desc">A data grid with typed columns, nulls and a column inspector. Clean, split, dedupe, chart, export.</p>
+    <div class="ws-scroll">
+      <div class="ws">
+        <div class="ws-bar">
+          <span class="ws-logo"><svg viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12H6z" fill="currentColor"/><path d="M13 3.5v5h5" fill="currentColor" opacity=".6"/></svg></span>
+          <span class="ws-name">EditFiles</span>
+          <span class="ws-file csv"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-csv"/></svg>Expenses-Q1.csv <span class="size">38 KB</span></span>
+          <span class="right"><span class="ws-saved"><svg class="ico" viewBox="0 0 256 256"><use href="#i-check"/></svg>Saved 12:03</span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-install"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-sun"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-help"/></svg></span></span>
+        </div>
+        <div class="ws-tabs"><button class="ws-tab"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file"/></svg>File</button><button class="ws-tab active">Table</button><button class="ws-tab">View</button><button class="ws-tab">Help</button></div>
+        <div class="ws-cmds">
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-table"/></svg>Clean</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-split"/></svg>Split</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-trash"/></svg>Dedupe</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-funnel"/></svg>Filter</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-chart"/></svg>Chart</button>
+          <button class="ws-cmd strong"><svg class="ico" viewBox="0 0 256 256"><use href="#i-export"/></svg>Export</button>
+          <span class="ws-search"><svg class="ico" viewBox="0 0 256 256"><use href="#i-search"/></svg>Search</span>
+        </div>
+        <div class="ws-body">
+          <aside class="ws-rail"><h3>Sheets</h3><div class="item selected"><svg class="ico" viewBox="0 0 256 256"><use href="#i-table"/></svg>Sheet1</div><div class="item"><svg class="ico" viewBox="0 0 256 256"><use href="#i-table"/></svg>Sheet2</div></aside>
+          <div class="ws-canvas">
+            <div class="ws-doc">
+              <div class="ws-history"><span class="label">History</span><span>Opened</span><span class="current">Removed 12 duplicates</span></div>
+              <div class="ws-table-wrap">
+                <table class="ws-table">
+                  <thead><tr><th>Date</th><th>Description</th><th class="selected">Category</th><th class="num">Amount</th><th>Status</th></tr></thead>
+                  <tbody>
+                    <tr><td>Mar 3</td><td>Workshop room</td><td class="selected">Travel</td><td class="num">$180.00</td><td>Paid</td></tr>
+                    <tr><td>Mar 5</td><td>Print proofs</td><td class="selected">Print</td><td class="num">$64.00</td><td>Paid</td></tr>
+                    <tr class="selected"><td>Mar 9</td><td>Stock licence</td><td class="selected">Media</td><td class="num">$240.00</td><td>Open</td></tr>
+                    <tr><td>Mar 11</td><td>Client travel</td><td class="selected">Travel</td><td class="num">$96.00</td><td class="null">None</td></tr>
+                    <tr><td>Mar 12</td><td>Courier</td><td class="selected">Print</td><td class="num">$18.00</td><td>Paid</td></tr>
+                    <tr><td>Mar 14</td><td>Room hire</td><td class="selected">Travel</td><td class="num">$120.00</td><td>Open</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <aside class="ws-panel">
+            <h3>Column: Category</h3>
+            <div class="ws-row"><span class="label">Type</span><span class="value">Text</span></div>
+            <div class="ws-row"><span class="label">Unique</span><span class="value">5</span></div>
+            <div class="ws-row"><span class="label">Empty</span><span class="value">0</span></div>
+            <div class="ws-action"><svg class="ico" viewBox="0 0 256 256"><use href="#i-funnel"/></svg>Filter values</div>
+            <div class="ws-action"><svg class="ico" viewBox="0 0 256 256"><use href="#i-chart"/></svg>Chart column</div>
+            <button class="ws-btn">Export CSV</button>
+            <p class="note">The working table stays here. Export writes a copy in CSV, JSON or XLSX.</p>
+          </aside>
+        </div>
+        <div class="ws-footer"><span>248 rows, 6 columns</span><span class="right"><span>Offline</span><span>100%</span></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TEXT -->
+  <section class="archetype">
+    <div class="archetype-head">
+      <h2>Text</h2>
+      <span class="families">TXT, Markdown, Code</span>
+    </div>
+    <p class="archetype-desc">An outline, a source pane and a rendered preview. Format, clean, diff, export.</p>
+    <div class="ws-scroll">
+      <div class="ws">
+        <div class="ws-bar">
+          <span class="ws-logo"><svg viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12H6z" fill="currentColor"/><path d="M13 3.5v5h5" fill="currentColor" opacity=".6"/></svg></span>
+          <span class="ws-name">EditFiles</span>
+          <span class="ws-file txt"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-text"/></svg>README.md <span class="size">12 KB</span></span>
+          <span class="right"><span class="ws-saved"><svg class="ico" viewBox="0 0 256 256"><use href="#i-check"/></svg>Saved 12:03</span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-install"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-sun"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-help"/></svg></span></span>
+        </div>
+        <div class="ws-tabs"><button class="ws-tab"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file"/></svg>File</button><button class="ws-tab active">Text</button><button class="ws-tab">View</button><button class="ws-tab">Help</button></div>
+        <div class="ws-cmds">
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-text"/></svg>Format</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-wand"/></svg>Clean</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-split"/></svg>Diff</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-eye"/></svg>Preview</button>
+          <button class="ws-cmd strong"><svg class="ico" viewBox="0 0 256 256"><use href="#i-export"/></svg>Export</button>
+          <span class="ws-search"><svg class="ico" viewBox="0 0 256 256"><use href="#i-search"/></svg>Search</span>
+        </div>
+        <div class="ws-body">
+          <aside class="ws-rail"><h3>Outline</h3><div class="item">Overview</div><div class="item">Install</div><div class="item selected">Usage</div><div class="item">License</div></aside>
+          <div class="ws-canvas">
+            <div class="ws-doc">
+              <div class="ws-history"><span class="label">History</span><span>Opened</span><span class="current">Cleaned whitespace</span></div>
+              <div class="ws-split">
+                <div class="ws-editor">
+                  <div><span class="ln">1</span># Usage</div>
+                  <div><span class="ln">2</span></div>
+                  <div><span class="ln">3</span>The tool runs locally.</div>
+                  <div><span class="ln">4</span>Drop a file to start.</div>
+                  <div><span class="ln">5</span></div>
+                  <div><span class="ln">6</span>## Open a file</div>
+                  <div><span class="ln">7</span></div>
+                  <div><span class="ln">8</span>- PDF or image</div>
+                  <div><span class="ln">9</span>- CSV or Markdown</div>
+                  <div><span class="ln">10</span></div>
+                  <div><span class="ln">11</span>Everything stays on</div>
+                  <div><span class="ln">12</span>this computer.</div>
+                </div>
+                <div class="ws-preview">
+                  <h3>Usage</h3>
+                  <p>The tool runs locally. Drop a file to start.</p>
+                  <h3>Open a file</h3>
+                  <ul><li>PDF or image</li><li>CSV or Markdown</li></ul>
+                  <p>Everything stays on this computer.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+          <aside class="ws-panel">
+            <h3>Document</h3>
+            <div class="ws-row"><span class="label">Words</span><span class="value">412</span></div>
+            <div class="ws-row"><span class="label">Characters</span><span class="value">2,684</span></div>
+            <div class="ws-row"><span class="label">Reading</span><span class="value">2 min</span></div>
+            <div class="ws-action"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-text"/></svg>HTML</div>
+            <div class="ws-action"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg>PDF</div>
+            <button class="ws-btn">Export HTML</button>
+            <p class="note">Export writes a copy. The Markdown source stays here.</p>
+          </aside>
+        </div>
+        <div class="ws-footer"><span>Line 1, Col 1</span><span class="right"><span>Offline</span><span>100%</span></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- TIMELINE -->
+  <section class="archetype">
+    <div class="archetype-head">
+      <h2>Timeline</h2>
+      <span class="families">Audio, Video</span>
+    </div>
+    <p class="archetype-desc">A player, a waveform or timeline, a selection and an export inspector.</p>
+    <div class="ws-scroll">
+      <div class="ws">
+        <div class="ws-bar">
+          <span class="ws-logo"><svg viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12H6z" fill="currentColor"/><path d="M13 3.5v5h5" fill="currentColor" opacity=".6"/></svg></span>
+          <span class="ws-name">EditFiles</span>
+          <span class="ws-file audio"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg>Interview.mp3 <span class="size">18.4 MB</span></span>
+          <span class="right"><span class="ws-saved"><svg class="ico" viewBox="0 0 256 256"><use href="#i-check"/></svg>Saved 12:03</span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-install"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-sun"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-help"/></svg></span></span>
+        </div>
+        <div class="ws-tabs"><button class="ws-tab"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file"/></svg>File</button><button class="ws-tab active">Audio</button><button class="ws-tab">View</button><button class="ws-tab">Help</button></div>
+        <div class="ws-cmds">
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-split"/></svg>Trim</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-waveform"/></svg>Normalize</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg>Extract</button>
+          <button class="ws-cmd strong"><svg class="ico" viewBox="0 0 256 256"><use href="#i-compress"/></svg>Compress</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-export"/></svg>Export</button>
+          <span class="ws-search"><svg class="ico" viewBox="0 0 256 256"><use href="#i-search"/></svg>Search</span>
+        </div>
+        <div class="ws-body">
+          <aside class="ws-rail"><h3>Clips</h3><div class="item"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg>Intro</div><div class="item selected"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg>Interview</div><div class="item"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg>Outro</div></aside>
+          <div class="ws-canvas">
+            <div class="ws-doc">
+              <div class="ws-history"><span class="label">History</span><span>Opened</span><span class="current">Trimmed 00:12 to 03:48</span></div>
+              <div class="ws-player">
+                <div class="ws-player-top"><span class="ws-play"><svg class="ico" viewBox="0 0 256 256"><use href="#i-play"/></svg></span><span class="ws-time">00:12 / 04:32</span><span>Interview.mp3</span></div>
+                <div class="ws-wave" data-wave role="img" aria-label="Waveform, 4 minutes 32 seconds"><div class="sel"></div><div class="playhead"></div></div>
+                <div class="ws-ruler"><span>00:00</span><span>01:00</span><span>02:00</span><span>03:00</span><span>04:00</span></div>
+              </div>
+            </div>
+          </div>
+          <aside class="ws-panel">
+            <h3>Export audio</h3>
+            <div class="ws-radio selected"><span class="dot"></span><span><b>MP3</b><span>192 kbps, 18.4 MB</span></span></div>
+            <div class="ws-radio"><span class="dot"></span><span><b>WAV</b><span>Lossless, 48.2 MB</span></span></div>
+            <div class="ws-row"><span class="label">Sample rate</span><span class="value">44.1 kHz</span></div>
+            <div class="ws-row"><span class="label">Channels</span><span class="value">Mono</span></div>
+            <button class="ws-btn">Save a copy</button>
+            <p class="note">The original recording stays untouched. Export writes a new file.</p>
+          </aside>
+        </div>
+        <div class="ws-footer"><span>00:12 / 04:32</span><span class="right"><span>Offline</span><span>100%</span></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ARCHIVE -->
+  <section class="archetype">
+    <div class="archetype-head">
+      <h2>Archive / Inspector</h2>
+      <span class="families">ZIP, RAR, 7Z, Unknown, Fonts</span>
+    </div>
+    <p class="archetype-desc">A tree, a file list and an extract/inspect panel. Unknown files land here with what we can actually do.</p>
+    <div class="ws-scroll">
+      <div class="ws">
+        <div class="ws-bar">
+          <span class="ws-logo"><svg viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12H6z" fill="currentColor"/><path d="M13 3.5v5h5" fill="currentColor" opacity=".6"/></svg></span>
+          <span class="ws-name">EditFiles</span>
+          <span class="ws-file zip"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-zip"/></svg>Scans.zip <span class="size">14.2 MB</span></span>
+          <span class="right"><span class="ws-saved"><svg class="ico" viewBox="0 0 256 256"><use href="#i-check"/></svg>Saved 12:03</span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-install"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-sun"/></svg></span><span class="ws-icon" aria-hidden="true"><svg class="ico" viewBox="0 0 256 256"><use href="#i-help"/></svg></span></span>
+        </div>
+        <div class="ws-tabs"><button class="ws-tab"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file"/></svg>File</button><button class="ws-tab active">Archive</button><button class="ws-tab">View</button><button class="ws-tab">Help</button></div>
+        <div class="ws-cmds">
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-export"/></svg>Extract</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-plus"/></svg>Add</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-trash"/></svg>Remove</button>
+          <button class="ws-cmd"><svg class="ico" viewBox="0 0 256 256"><use href="#i-hash"/></svg>Verify</button>
+          <button class="ws-cmd strong"><svg class="ico" viewBox="0 0 256 256"><use href="#i-compress"/></svg>Compress</button>
+          <span class="ws-search"><svg class="ico" viewBox="0 0 256 256"><use href="#i-search"/></svg>Search</span>
+        </div>
+        <div class="ws-body">
+          <aside class="ws-rail">
+            <h3>Archive</h3>
+            <div class="item"><svg class="ico" viewBox="0 0 256 256"><use href="#i-folder"/></svg>Scans</div>
+            <div class="item selected" style="padding-left:16px"><svg class="ico" viewBox="0 0 256 256"><use href="#i-folder"/></svg>invoices</div>
+            <div class="item" style="padding-left:16px"><svg class="ico" viewBox="0 0 256 256"><use href="#i-folder"/></svg>receipts</div>
+            <div class="item"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-text"/></svg>manifest.txt</div>
+          </aside>
+          <div class="ws-canvas">
+            <div class="ws-doc">
+              <div class="ws-history"><span class="label">History</span><span>Opened</span><span class="current">Extracted 3 files</span></div>
+              <div class="ws-table-wrap">
+                <table class="ws-table">
+                  <thead><tr><th>Name</th><th>Type</th><th class="num">Size</th><th>Modified</th></tr></thead>
+                  <tbody>
+                    <tr class="selected"><td><span class="fname pdf"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg>invoice-1042.pdf</span></td><td>PDF</td><td class="num">84 KB</td><td>Mar 14</td></tr>
+                    <tr><td><span class="fname pdf"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg>invoice-1041.pdf</span></td><td>PDF</td><td class="num">82 KB</td><td>Mar 13</td></tr>
+                    <tr><td><span class="fname img"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-jpg"/></svg>receipt-scan.jpg</span></td><td>JPG</td><td class="num">1.2 MB</td><td>Mar 12</td></tr>
+                    <tr><td><span class="fname"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-text"/></svg>notes.txt</span></td><td>TXT</td><td class="num">4 KB</td><td>Mar 12</td></tr>
+                    <tr><td><span class="fname zip"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file-zip"/></svg>archive-old.zip</span></td><td>ZIP</td><td class="num">6.8 MB</td><td>Mar 10</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+          <aside class="ws-panel">
+            <h3>Archive</h3>
+            <div class="ws-row"><span class="label">Files</span><span class="value">12</span></div>
+            <div class="ws-row"><span class="label">Size</span><span class="value">14.2 MB</span></div>
+            <div class="ws-row"><span class="label">Compression</span><span class="value">Balanced</span></div>
+            <div class="ws-action"><svg class="ico" viewBox="0 0 256 256"><use href="#i-check"/></svg>SHA-256 verified</div>
+            <div class="ws-action"><svg class="ico" viewBox="0 0 256 256"><use href="#i-file"/></svg>Selected: invoice-1042.pdf</div>
+            <button class="ws-btn">Extract all</button>
+            <button class="ws-btn secondary">Add files</button>
+            <p class="note">Nothing leaves this computer. Unknown files open here with a plain list of what we can do.</p>
+          </aside>
+        </div>
+        <div class="ws-footer"><span>12 files, 14.2 MB</span><span class="right"><span>Offline</span><span>100%</span></span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MAPPING -->
+  <section class="mapping-wrap">
+    <div class="archetype-head"><h2>Family map</h2><span class="families">layout, not a new app</span></div>
+    <table class="mapping">
+      <thead><tr><th>Workspace</th><th>Families</th><th>Capability gate</th></tr></thead>
+      <tbody>
+        <tr><td>Page</td><td>PDF, Documents, Slides</td><td>Preview, convert, annotate or edit depending on the engine.</td></tr>
+        <tr><td>Canvas</td><td>Images, Design, SVG, Fonts</td><td>Crop, adjust and export; font specimen uses the same surface.</td></tr>
+        <tr><td>Table</td><td>Sheets, CSV / TSV, Data</td><td>Inspect, clean, transform, chart, convert.</td></tr>
+        <tr><td>Text</td><td>TXT, Markdown, Code</td><td>Edit, format, diff, preview, export.</td></tr>
+        <tr><td>Timeline</td><td>Audio, Video</td><td>Preview, trim, extract, transcode.</td></tr>
+        <tr><td>Archive / Inspector</td><td>ZIP / RAR / 7Z, Unknown, Fonts</td><td>Extract, inspect, verify; unknown files show only what is supported.</td></tr>
+      </tbody>
+    </table>
+    <p class="note">The archetype is the layout. The capability matrix decides which commands, inspector rows and export presets are enabled. A preview-only format gets the same workspace with fewer actions, not a fake editor.</p>
+  </section>
+</main>
+
+<script>
+  /* waveform bars are data, not decoration */
+  document.querySelectorAll('[data-wave]').forEach(box => {
+    for (let i = 0; i < 72; i++) {
+      const bar = document.createElement('span');
+      const h = 8 + Math.round(Math.abs(Math.sin(i * 1.7)) * 54);
+      bar.style.height = h + 'px';
+      box.appendChild(bar);
+    }
+  });
+
+  /* theme */
+  const themeToggle = document.getElementById('themeToggle');
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  let storedTheme = null;
+  try { storedTheme = localStorage.getItem('ef-theme'); } catch {}
+  if (storedTheme) document.documentElement.dataset.theme = storedTheme;
+  function isDark(){
+    if (document.documentElement.dataset.theme) return document.documentElement.dataset.theme === 'dark';
+    return systemDark.matches;
+  }
+  function syncThemeIcon(){
+    const dark = isDark();
+    themeToggle.querySelector('use').setAttribute('href', dark ? '#i-sun' : '#i-moon');
+    themeToggle.setAttribute('aria-label', dark ? 'Switch to light appearance' : 'Switch to dark appearance');
+  }
+  themeToggle.addEventListener('click', () => {
+    const next = isDark() ? 'light' : 'dark';
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem('ef-theme', next); } catch {}
+    syncThemeIcon();
+  });
+  systemDark.addEventListener?.('change', () => {
+    if (!document.documentElement.dataset.theme) syncThemeIcon();
+  });
+  syncThemeIcon();
+</script>
+</body>
+</html>

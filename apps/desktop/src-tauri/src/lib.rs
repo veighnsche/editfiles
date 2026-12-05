@@ -1,0 +1,240 @@
+#[tauri::command]
+fn os_name() -> &'static str {
+    std::env::consts::OS
+}
+
+fn document_window_config(
+    app: &tauri::AppHandle,
+    label: String,
+) -> Result<tauri::utils::config::WindowConfig, String> {
+    let mut config = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .or_else(|| app.config().app.windows.first())
+        .cloned()
+        .ok_or_else(|| "Missing main window configuration".to_string())?;
+
+    config.label = label;
+    config.center = false;
+    config.x = None;
+    config.y = None;
+    Ok(config)
+}
+
+#[tauri::command]
+fn open_document(app: tauri::AppHandle, doc: String) -> Result<(), String> {
+    use tauri::{Manager, WebviewWindowBuilder};
+
+    if doc.is_empty()
+        || doc.len() > 64
+        || !doc
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return Err("Invalid document id".into());
+    }
+
+    let label = format!("doc-{doc}");
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+        return Ok(());
+    }
+
+    let script = format!(
+        "window.__EF_DOC = {};",
+        serde_json::to_string(&doc).map_err(|error| error.to_string())?
+    );
+
+    let anchor = app
+        .webview_windows()
+        .into_values()
+        .find(|window| window.is_focused().unwrap_or(false))
+        .or_else(|| app.get_webview_window("main"));
+
+    let mut config = document_window_config(&app, label)?;
+
+    if let Some(anchor) = anchor {
+        if let (Ok(position), Ok(scale)) = (anchor.outer_position(), anchor.scale_factor()) {
+            let mut x = position.x as f64 / scale + 28.0;
+            let mut y = position.y as f64 / scale + 28.0;
+            if let Ok(Some(monitor)) = anchor.current_monitor() {
+                let monitor_position = monitor.position().to_logical::<f64>(monitor.scale_factor());
+                let monitor_size = monitor.size().to_logical::<f64>(monitor.scale_factor());
+                let max_x = (monitor_position.x + monitor_size.width - config.width - 16.0)
+                    .max(monitor_position.x + 16.0);
+                let max_y = (monitor_position.y + monitor_size.height - config.height - 16.0)
+                    .max(monitor_position.y + 28.0);
+                x = x.clamp(monitor_position.x + 16.0, max_x);
+                y = y.clamp(monitor_position.y + 28.0, max_y);
+            }
+            config.x = Some(x);
+            config.y = Some(y);
+        }
+    }
+
+    WebviewWindowBuilder::from_config(&app, &config)
+        .map_err(|error| error.to_string())?
+        .initialization_script(script)
+        .build()
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
+
+    let about = AboutMetadata {
+        name: Some("EditFiles".into()),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        ..Default::default()
+    };
+
+    let open = MenuItemBuilder::with_id("open", "Open…")
+        .accelerator("CmdOrCtrl+O")
+        .build(app)?;
+    let save = MenuItemBuilder::with_id("save", "Save")
+        .accelerator("CmdOrCtrl+S")
+        .build(app)?;
+    let export = MenuItemBuilder::with_id("export", "Export a copy…")
+        .accelerator("CmdOrCtrl+Shift+E")
+        .build(app)?;
+    let close_file = MenuItemBuilder::with_id("close-file", "Close file")
+        .accelerator("CmdOrCtrl+W")
+        .build(app)?;
+    let undo = MenuItemBuilder::with_id("undo", "Undo")
+        .accelerator("CmdOrCtrl+Z")
+        .build(app)?;
+    let redo = MenuItemBuilder::with_id("redo", "Redo")
+        .accelerator("CmdOrCtrl+Shift+Z")
+        .build(app)?;
+    let search = MenuItemBuilder::with_id("search", "Search tools…")
+        .accelerator("CmdOrCtrl+K")
+        .build(app)?;
+    let theme = MenuItemBuilder::with_id("toggle-theme", "Switch appearance").build(app)?;
+    let help = MenuItemBuilder::with_id("help", "EditFiles help").build(app)?;
+    let shortcuts = MenuItemBuilder::with_id("shortcuts", "Keyboard shortcuts").build(app)?;
+
+    let app_menu = SubmenuBuilder::new(app, "EditFiles")
+        .about(Some(about))
+        .separator()
+        .services()
+        .separator()
+        .hide()
+        .hide_others()
+        .show_all()
+        .separator()
+        .quit()
+        .build()?;
+
+    let file_menu = SubmenuBuilder::new(app, "File")
+        .item(&open)
+        .item(&save)
+        .item(&export)
+        .separator()
+        .item(&close_file)
+        .build()?;
+
+    let edit_menu = SubmenuBuilder::new(app, "Edit")
+        .item(&undo)
+        .item(&redo)
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .build()?;
+
+    let view_menu = SubmenuBuilder::new(app, "View")
+        .item(&search)
+        .item(&theme)
+        .separator()
+        .fullscreen()
+        .build()?;
+
+    let window_menu = SubmenuBuilder::new(app, "Window")
+        .minimize()
+        .maximize()
+        .separator()
+        .bring_all_to_front()
+        .build()?;
+
+    let help_menu = SubmenuBuilder::new(app, "Help")
+        .item(&help)
+        .item(&shortcuts)
+        .build()?;
+
+    let menu = MenuBuilder::new(app)
+        .items(&[
+            &app_menu,
+            &file_menu,
+            &edit_menu,
+            &view_menu,
+            &window_menu,
+            &help_menu,
+        ])
+        .build()?;
+
+    app.set_menu(menu)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .invoke_handler(tauri::generate_handler![os_name, open_document])
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            install_menu(app.handle())?;
+
+            #[cfg(debug_assertions)]
+            if let Ok(doc) = std::env::var("EF_OPEN_DOC") {
+                let _ = open_document(app.handle().clone(), doc);
+            }
+
+            Ok(())
+        })
+        .on_menu_event(|app, event| {
+            #[cfg(target_os = "macos")]
+            {
+                use tauri::{Emitter, Manager};
+
+                let id = event.id().as_ref();
+                if matches!(
+                    id,
+                    "open"
+                        | "save"
+                        | "export"
+                        | "close-file"
+                        | "undo"
+                        | "redo"
+                        | "search"
+                        | "toggle-theme"
+                        | "help"
+                        | "shortcuts"
+                ) {
+                    let target = app
+                        .webview_windows()
+                        .into_values()
+                        .find(|window| window.is_focused().unwrap_or(false));
+                    if let Some(window) = target {
+                        let _ = window.emit("shell-menu", id);
+                    } else if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.emit("shell-menu", id);
+                    }
+                }
+            }
+
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (app, event);
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running EditFiles");
+}

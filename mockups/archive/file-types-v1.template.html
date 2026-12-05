@@ -1,0 +1,557 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EditFiles — File types</title>
+<style>
+  :root{
+    --bg:#E9E9E2;
+    --surface:#FFFFFF;
+    --surface-2:#F6F6F1;
+    --line:#D9D9D0;
+    --line-soft:#E8E8E1;
+    --ink:#1E2A33;
+    --muted:#5F6B75;
+    --faint:#8B949C;
+    --accent:#1F5FA8;
+    --accent-strong:#174B87;
+    --accent-soft:#E8F1FA;
+    --accent-line:#B9D3EC;
+    --green:#2E7D4F;
+    --red:#B4453A;
+    --radius:8px;
+
+    --ft-pdf:#B4453A;
+    --ft-doc:#2B579A;
+    --ft-sheet:#217346;
+    --ft-slide:#C43E1C;
+    --ft-text:#5F6B75;
+    --ft-image:#2F7A8C;
+    --ft-data:#6B5B95;
+    --ft-code:#4A5A6A;
+    --ft-archive:#A9771B;
+    --ft-audio:#A34A7A;
+    --ft-video:#7A4E9E;
+    --ft-font:#4E6E8E;
+    --ft-unknown:#8B949C;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.45 "Segoe UI",system-ui,-apple-system,BlinkMacSystemFont,"Helvetica Neue",Arial,sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  button{font:inherit;color:inherit}
+  button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .sprite{position:absolute;width:0;height:0;overflow:hidden}
+  .ico{width:20px;height:20px;flex:none}
+  [hidden]{display:none!important}
+
+  .top{
+    height:54px;display:flex;align-items:center;gap:10px;padding:0 18px;
+    background:var(--surface);border-bottom:1px solid var(--line);
+    position:sticky;top:0;z-index:10;
+  }
+  .brand{display:flex;align-items:center;gap:9px;font-size:13.5px}
+  .brand b{font-weight:650;letter-spacing:-.2px}
+  .logo{
+    width:27px;height:27px;border-radius:7px;display:grid;place-items:center;
+    background:linear-gradient(180deg,#2A6FB8,#1B4F8A);
+    box-shadow:inset 0 1px 0 rgba(255,255,255,.25);
+  }
+  .logo svg{width:16px;height:16px}
+  .slash{color:var(--faint)}
+  .crumb{color:var(--muted);font-size:12.5px}
+  .top .right{margin-left:auto;display:flex;align-items:center;gap:7px}
+  .pill{
+    display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 9px;
+    border:1px solid var(--line);border-radius:999px;background:var(--surface-2);
+    font-size:10.5px;color:var(--muted);white-space:nowrap;
+  }
+  .pill .dot{width:5px;height:5px;border-radius:50%;background:var(--green)}
+
+  .wrap{width:min(1160px,100%);margin:0 auto;padding:34px 24px 56px}
+  .hero{max-width:760px;margin:0 0 34px}
+  .kicker{margin:0 0 9px;font-size:10px;font-weight:700;letter-spacing:1.7px;color:var(--faint)}
+  .hero h1{margin:0 0 8px;font-size:34px;font-weight:650;letter-spacing:-.9px;line-height:1.1}
+  .lede{margin:0;max-width:64ch;font-size:14px;color:var(--muted)}
+
+  .block{margin:0 0 38px}
+  .block-head{display:flex;align-items:baseline;justify-content:space-between;gap:16px;margin:0 0 12px}
+  .block-head h2{margin:0;font-size:16px;font-weight:650;letter-spacing:-.2px}
+  .block-head .meta{font-size:11.5px;color:var(--faint);white-space:nowrap}
+  .block-note{max-width:70ch;margin:-4px 0 16px;font-size:12.5px;color:var(--muted)}
+
+  /* ---------------- badge ---------------- */
+  .ft{
+    --tint:var(--ft-unknown);
+    display:inline-grid;place-items:center;flex:none;
+    width:28px;height:28px;border-radius:7px;
+    background:color-mix(in srgb, var(--tint) 9%, #fff);
+    border:1px solid color-mix(in srgb, var(--tint) 24%, #fff);
+    color:var(--tint);
+  }
+  .ft .ft-ico{width:18px;height:18px;display:block}
+  .ft.xs{width:20px;height:20px;border-radius:5px}
+  .ft.xs .ft-ico{width:13px;height:13px}
+  .ft.md{width:40px;height:40px;border-radius:9px}
+  .ft.md .ft-ico{width:26px;height:26px}
+  .ft.lg{width:56px;height:56px;border-radius:12px}
+  .ft.lg .ft-ico{width:34px;height:34px}
+
+  .ft-pdf{--tint:var(--ft-pdf)}
+  .ft-doc{--tint:var(--ft-doc)}
+  .ft-xls,.ft-csv{--tint:var(--ft-sheet)}
+  .ft-ppt{--tint:var(--ft-slide)}
+  .ft-txt{--tint:var(--ft-text)}
+  .ft-img,.ft-svg{--tint:var(--ft-image)}
+  .ft-data{--tint:var(--ft-data)}
+  .ft-code{--tint:var(--ft-code)}
+  .ft-archive{--tint:var(--ft-archive)}
+  .ft-audio{--tint:var(--ft-audio)}
+  .ft-video{--tint:var(--ft-video)}
+  .ft-font{--tint:var(--ft-font)}
+  .ft-unknown{--tint:var(--ft-unknown)}
+
+  .sizes{display:flex;flex-wrap:wrap;gap:14px;margin:0 0 18px}
+  .size{
+    display:flex;align-items:center;gap:14px;min-width:220px;padding:14px 16px;
+    background:var(--surface);border:1px solid var(--line);border-radius:9px;
+  }
+  .size .label b{display:block;font-size:12px;font-weight:600}
+  .size .label span{display:block;font-size:11px;color:var(--faint)}
+  .size .label{min-width:0}
+
+  .anatomy{
+    display:flex;align-items:center;gap:22px;padding:18px 20px;
+    background:var(--surface);border:1px solid var(--line);border-radius:9px;
+  }
+  .anatomy .notes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;flex:1}
+  .anatomy .notes b{display:block;font-size:11.5px;font-weight:600}
+  .anatomy .notes span{display:block;margin-top:1px;font-size:11px;color:var(--muted)}
+
+  /* ---------------- families ---------------- */
+  .families{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+  .family{
+    display:flex;align-items:center;gap:12px;padding:13px;
+    background:var(--surface);border:1px solid var(--line);border-radius:9px;
+  }
+  .family > div b{display:block;font-size:12.5px;font-weight:600}
+  .family > div span{display:block;margin-top:1px;font-size:10.5px;color:var(--faint)}
+  .family > div .hex{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:10px;color:var(--muted);margin-top:2px}
+
+  /* ---------------- sheet ---------------- */
+  .sheet{
+    background:var(--surface);border:1px solid var(--line);border-radius:11px;
+    overflow:hidden;box-shadow:0 1px 2px rgba(20,30,40,.04),0 12px 30px rgba(20,30,40,.06);
+  }
+  .sheet-head{
+    display:flex;align-items:center;gap:14px;padding:16px 18px;
+    border-bottom:1px solid var(--line-soft);
+  }
+  .search{
+    display:flex;align-items:center;gap:8px;flex:1;max-width:380px;
+    height:34px;padding:0 10px;border:1px solid var(--line);border-radius:6px;
+    background:var(--surface-2);color:var(--faint);font-size:12px;
+  }
+  .search .ico{width:15px;height:15px}
+  .sheet-head .count{font-size:11.5px;color:var(--faint);white-space:nowrap}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;padding:14px 18px;border-bottom:1px solid var(--line-soft)}
+  .chip{
+    height:26px;padding:0 11px;border:1px solid var(--line);border-radius:999px;
+    background:var(--surface);font-size:11.5px;color:var(--muted);cursor:default;
+  }
+  .chip.active{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-strong);font-weight:600}
+  .sheet-body{padding:18px}
+  .fgroup{margin:0 0 20px}
+  .fgroup:last-child{margin-bottom:0}
+  .fgroup h3{
+    margin:0 0 8px;font-size:10.5px;font-weight:700;letter-spacing:1.2px;
+    text-transform:uppercase;color:var(--faint);
+  }
+  .types{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+  .type{
+    display:flex;align-items:center;gap:10px;min-width:0;
+    padding:8px 10px;border:1px solid var(--line-soft);border-radius:7px;
+    background:var(--surface);
+  }
+  .type:hover{border-color:var(--accent-line);background:var(--accent-soft)}
+  .type b{display:block;font-size:11.5px;font-weight:600}
+  .type > span:not(.ft){display:block;font-size:10px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .sheet-foot{
+    display:flex;gap:9px;align-items:flex-start;padding:13px 18px;
+    border-top:1px solid var(--line-soft);background:var(--surface-2);
+    font-size:11.5px;color:var(--muted);
+  }
+  .sheet-foot .ico{width:15px;height:15px;flex:none;color:var(--accent);margin-top:1px}
+
+  /* ---------------- contexts ---------------- */
+  .contexts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+  .context{
+    background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:15px;
+  }
+  .context h3{margin:0 0 10px;font-size:10.5px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:var(--faint)}
+  .filelist{border:1px solid var(--line-soft);border-radius:8px;overflow:hidden}
+  .frow{
+    display:flex;align-items:center;gap:10px;width:100%;padding:8px 10px;
+    border:0;border-bottom:1px solid var(--line-soft);background:transparent;text-align:left;
+  }
+  .frow:last-child{border-bottom:0}
+  .frow .fmain{flex:1;min-width:0}
+  .frow .fmain b{display:block;font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .frow .fmain span{display:block;margin-top:1px;font-size:10px;color:var(--faint)}
+  .frow .date{font-size:10px;color:var(--faint);white-space:nowrap}
+  .frow .chev{width:12px;height:12px;color:var(--faint);flex:none}
+
+  .chip-demo{display:flex;align-items:center;gap:8px;padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:var(--surface-2);width:max-content;max-width:100%}
+  .chip-demo b{font-size:11.5px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .chip-demo > span:last-child{font-size:10px;color:var(--faint);white-space:nowrap}
+
+  .convert{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .convert .arrow{width:16px;height:16px;color:var(--faint)}
+  .convert .side{display:flex;align-items:center;gap:9px;padding:7px 10px;border:1px solid var(--line-soft);border-radius:7px;background:var(--surface-2)}
+  .convert b{font-size:11.5px;font-weight:600}
+  .convert .side > span:last-child{font-size:10px;color:var(--faint)}
+
+  .dropdemo{
+    padding:12px;border:1px dashed var(--line);border-radius:8px;background:var(--surface-2);
+  }
+  .dropdemo .strip{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:8px}
+  .dropdemo p{margin:0;font-size:10.5px;color:var(--faint)}
+  .dropdemo a{color:var(--accent);text-decoration:none;font-size:10.5px}
+  .dropdemo a:hover{text-decoration:underline}
+
+  .unsupported{display:flex;align-items:flex-start;gap:11px;padding:11px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2)}
+  .unsupported b{display:block;font-size:11.5px}
+  .unsupported p{margin:2px 0 0;font-size:10.5px;color:var(--muted);line-height:1.45}
+  .unsupported a{color:var(--accent);text-decoration:none}
+  .unsupported a:hover{text-decoration:underline}
+
+  /* ---------------- rules ---------------- */
+  .rules{
+    margin:0;padding:0;list-style:none;
+    display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 24px;
+    background:var(--surface);border:1px solid var(--line);border-radius:9px;padding:18px 20px;
+  }
+  .rules li{position:relative;padding-left:18px;font-size:12px;color:var(--muted);line-height:1.5}
+  .rules li::before{content:"";position:absolute;left:0;top:7px;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+  .rules b{color:var(--ink);font-weight:600}
+
+  .foot{margin-top:34px;padding-top:14px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:16px;font-size:11px;color:var(--faint)}
+
+  @media (max-width:980px){
+    .families{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .types{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .anatomy .notes{grid-template-columns:1fr 1fr}
+  }
+  @media (max-width:720px){
+    .wrap{padding:24px 14px 40px}
+    .hero h1{font-size:27px}
+    .families{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .contexts{grid-template-columns:1fr}
+    .types{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .rules{grid-template-columns:1fr}
+    .anatomy{flex-direction:column;align-items:flex-start}
+    .anatomy .notes{grid-template-columns:1fr}
+    .top .crumb{display:none}
+    .pill.optional{display:none}
+  }
+</style>
+</head>
+<body>
+<!--SPRITE-->
+
+<header class="top">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path d="M6 3.5h7l5 5v12H6z" fill="#fff"/><path d="M13 3.5v5h5" fill="#C9DEF4"/></svg>
+    </span>
+    <b>EditFiles</b>
+    <span class="slash">/</span>
+    <span class="crumb">File types</span>
+  </div>
+  <div class="right">
+    <span class="pill optional">Phosphor · regular</span>
+    <span class="pill"><span class="dot"></span>Offline</span>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <p class="kicker">DESIGN SYSTEM · FILE TYPES</p>
+    <h1>One badge for every file.</h1>
+    <p class="lede">57 formats, 12 families, one component. The extension does the naming; the badge does the recognition. No brand logos, no per-format artwork, no guessing — and the full list lives in one searchable place.</p>
+  </section>
+
+  <!-- sizes -->
+  <section class="block">
+    <div class="block-head"><h2>The badge</h2><span class="meta">4 sizes · 1 anatomy</span></div>
+    <div class="sizes">
+      <div class="size">
+        <span class="ft xs ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span>
+        <span class="label"><b>20 px</b><span>Inline chips, dense tables</span></span>
+      </div>
+      <div class="size">
+        <span class="ft ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span>
+        <span class="label"><b>28 px</b><span>Recent lists, file rows</span></span>
+      </div>
+      <div class="size">
+        <span class="ft md ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span>
+        <span class="label"><b>40 px</b><span>Open panel, type cards</span></span>
+      </div>
+      <div class="size">
+        <span class="ft lg ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span>
+        <span class="label"><b>56 px</b><span>Drop zone, empty states</span></span>
+      </div>
+    </div>
+    <div class="anatomy">
+      <span class="ft lg ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span>
+      <div class="notes">
+        <div><b>Tinted square</b><span>9% of the family colour, 24% border, 12px radius at 56px.</span></div>
+        <div><b>Phosphor glyph</b><span>One file glyph per family, not per extension. Regular weight, quiet next to the label.</span></div>
+        <div><b>Extension stays text</b><span>Always in the file name or the card label. Never only in the icon.</span></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- families -->
+  <section class="block">
+    <div class="block-head"><h2>Families and colours</h2><span class="meta">12 families · 11 colours + unknown</span></div>
+    <div class="families">
+      <div class="family"><span class="ft ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span><div><b>PDF</b><span>Documents</span><span class="hex">#B4453A</span></div></div>
+      <div class="family"><span class="ft ft-doc"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-doc"/></svg></span><div><b>Word</b><span>DOCX · DOC · ODT · RTF</span><span class="hex">#2B579A</span></div></div>
+      <div class="family"><span class="ft ft-xls"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-xls"/></svg></span><div><b>Sheets</b><span>XLSX · XLS · ODS · CSV</span><span class="hex">#217346</span></div></div>
+      <div class="family"><span class="ft ft-ppt"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-ppt"/></svg></span><div><b>Slides</b><span>PPTX · PPT · ODP</span><span class="hex">#C43E1C</span></div></div>
+      <div class="family"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg></span><div><b>Images</b><span>JPG · PNG · GIF · WebP · AVIF</span><span class="hex">#2F7A8C</span></div></div>
+      <div class="family"><span class="ft ft-data"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-code"/></svg></span><div><b>Data</b><span>JSON · XML · YAML · SQL</span><span class="hex">#6B5B95</span></div></div>
+      <div class="family"><span class="ft ft-code"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-html"/></svg></span><div><b>Code</b><span>HTML · CSS · JS · TS · PY · RS</span><span class="hex">#4A5A6A</span></div></div>
+      <div class="family"><span class="ft ft-archive"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-zip"/></svg></span><div><b>Archives</b><span>ZIP · RAR · 7Z · TAR · GZ</span><span class="hex">#A9771B</span></div></div>
+      <div class="family"><span class="ft ft-audio"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg></span><div><b>Audio</b><span>MP3 · WAV · OGG · FLAC</span><span class="hex">#A34A7A</span></div></div>
+      <div class="family"><span class="ft ft-video"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-video"/></svg></span><div><b>Video</b><span>MP4 · MOV · WebM · AVI</span><span class="hex">#7A4E9E</span></div></div>
+      <div class="family"><span class="ft ft-font"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-font"/></svg></span><div><b>Fonts</b><span>TTF · OTF · WOFF · WOFF2</span><span class="hex">#4E6E8E</span></div></div>
+      <div class="family"><span class="ft ft-unknown"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file"/></svg></span><div><b>Unknown</b><span>Anything else, detected first</span><span class="hex">#8B949C</span></div></div>
+    </div>
+  </section>
+
+  <!-- all formats -->
+  <section class="block">
+    <div class="block-head"><h2>What can I open?</h2><span class="meta">57 formats</span></div>
+    <p class="block-note">The one place for the full list. Reachable from the drop zone, File → Open, and Help. Search and family filters are enough; no A–Z wall of icons.</p>
+
+    <div class="sheet">
+      <div class="sheet-head">
+        <div class="search"><svg class="ico" viewBox="0 0 256 256"><use href="#i-search"/></svg>Search file types…</div>
+        <span class="count">57 formats · grouped by family</span>
+      </div>
+      <div class="chips">
+        <button class="chip active">All</button>
+        <button class="chip">Documents</button>
+        <button class="chip">Images</button>
+        <button class="chip">Data</button>
+        <button class="chip">Media</button>
+        <button class="chip">Archives</button>
+        <button class="chip">Code</button>
+        <button class="chip">Fonts</button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="fgroup">
+          <h3>Documents</h3>
+          <div class="types">
+            <div class="type"><span class="ft ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span><span><b>PDF</b>Portable document</span></div>
+            <div class="type"><span class="ft ft-doc"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-doc"/></svg></span><span><b>DOCX</b>Word document</span></div>
+            <div class="type"><span class="ft ft-doc"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-doc"/></svg></span><span><b>DOC</b>Word 97–2003</span></div>
+            <div class="type"><span class="ft ft-doc"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-doc"/></svg></span><span><b>ODT</b>OpenDocument text</span></div>
+            <div class="type"><span class="ft ft-doc"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-doc"/></svg></span><span><b>RTF</b>Rich text</span></div>
+            <div class="type"><span class="ft ft-txt"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-text"/></svg></span><span><b>TXT</b>Plain text</span></div>
+            <div class="type"><span class="ft ft-txt"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-text"/></svg></span><span><b>MD</b>Markdown</span></div>
+            <div class="type"><span class="ft ft-doc"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-book"/></svg></span><span><b>EPUB</b>E-book</span></div>
+          </div>
+        </div>
+
+        <div class="fgroup">
+          <h3>Spreadsheets &amp; slides</h3>
+          <div class="types">
+            <div class="type"><span class="ft ft-xls"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-xls"/></svg></span><span><b>XLSX</b>Excel workbook</span></div>
+            <div class="type"><span class="ft ft-xls"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-xls"/></svg></span><span><b>XLS</b>Excel 97–2003</span></div>
+            <div class="type"><span class="ft ft-xls"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-xls"/></svg></span><span><b>ODS</b>OpenDocument sheet</span></div>
+            <div class="type"><span class="ft ft-csv"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-csv"/></svg></span><span><b>CSV</b>Comma separated</span></div>
+            <div class="type"><span class="ft ft-csv"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-csv"/></svg></span><span><b>TSV</b>Tab separated</span></div>
+            <div class="type"><span class="ft ft-ppt"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-ppt"/></svg></span><span><b>PPTX</b>PowerPoint deck</span></div>
+            <div class="type"><span class="ft ft-ppt"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-ppt"/></svg></span><span><b>PPT</b>PowerPoint 97–2003</span></div>
+            <div class="type"><span class="ft ft-ppt"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-ppt"/></svg></span><span><b>ODP</b>OpenDocument slides</span></div>
+          </div>
+        </div>
+
+        <div class="fgroup">
+          <h3>Images</h3>
+          <div class="types">
+            <div class="type"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-jpg"/></svg></span><span><b>JPG / JPEG</b>Photo</span></div>
+            <div class="type"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-png"/></svg></span><span><b>PNG</b>Lossless image</span></div>
+            <div class="type"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg></span><span><b>GIF</b>Animated image</span></div>
+            <div class="type"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg></span><span><b>WebP</b>Web image</span></div>
+            <div class="type"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg></span><span><b>AVIF</b>Next-gen image</span></div>
+            <div class="type"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg></span><span><b>HEIC</b>iPhone photo</span></div>
+            <div class="type"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg></span><span><b>TIFF</b>Print image</span></div>
+            <div class="type"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg></span><span><b>BMP</b>Bitmap</span></div>
+            <div class="type"><span class="ft ft-svg"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-svg"/></svg></span><span><b>SVG</b>Vector image</span></div>
+            <div class="type"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-image"/></svg></span><span><b>ICO</b>App icon</span></div>
+          </div>
+        </div>
+
+        <div class="fgroup">
+          <h3>Audio &amp; video</h3>
+          <div class="types">
+            <div class="type"><span class="ft ft-audio"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg></span><span><b>MP3</b>Audio</span></div>
+            <div class="type"><span class="ft ft-audio"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg></span><span><b>WAV</b>Uncompressed audio</span></div>
+            <div class="type"><span class="ft ft-audio"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg></span><span><b>OGG</b>Open audio</span></div>
+            <div class="type"><span class="ft ft-audio"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg></span><span><b>FLAC</b>Lossless audio</span></div>
+            <div class="type"><span class="ft ft-audio"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg></span><span><b>M4A</b>Apple audio</span></div>
+            <div class="type"><span class="ft ft-audio"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-audio"/></svg></span><span><b>AAC</b>Audio</span></div>
+            <div class="type"><span class="ft ft-video"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-video"/></svg></span><span><b>MP4</b>Video</span></div>
+            <div class="type"><span class="ft ft-video"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-video"/></svg></span><span><b>MOV</b>QuickTime</span></div>
+            <div class="type"><span class="ft ft-video"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-video"/></svg></span><span><b>WebM</b>Web video</span></div>
+            <div class="type"><span class="ft ft-video"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-video"/></svg></span><span><b>AVI</b>Video</span></div>
+            <div class="type"><span class="ft ft-video"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-video"/></svg></span><span><b>MKV</b>Matroska</span></div>
+          </div>
+        </div>
+
+        <div class="fgroup">
+          <h3>Data &amp; code</h3>
+          <div class="types">
+            <div class="type"><span class="ft ft-data"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-code"/></svg></span><span><b>JSON</b>Structured data</span></div>
+            <div class="type"><span class="ft ft-data"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-code"/></svg></span><span><b>XML</b>Markup data</span></div>
+            <div class="type"><span class="ft ft-data"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-code"/></svg></span><span><b>YAML</b>Config data</span></div>
+            <div class="type"><span class="ft ft-data"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-sql"/></svg></span><span><b>SQL</b>Database scripts</span></div>
+            <div class="type"><span class="ft ft-code"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-html"/></svg></span><span><b>HTML</b>Web page</span></div>
+            <div class="type"><span class="ft ft-code"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-css"/></svg></span><span><b>CSS</b>Stylesheet</span></div>
+            <div class="type"><span class="ft ft-code"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-js"/></svg></span><span><b>JS</b>JavaScript</span></div>
+            <div class="type"><span class="ft ft-code"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-ts"/></svg></span><span><b>TS</b>TypeScript</span></div>
+            <div class="type"><span class="ft ft-code"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-py"/></svg></span><span><b>PY</b>Python</span></div>
+            <div class="type"><span class="ft ft-code"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-rs"/></svg></span><span><b>RS</b>Rust</span></div>
+            <div class="type"><span class="ft ft-code"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-code"/></svg></span><span><b>SH</b>Shell script</span></div>
+          </div>
+        </div>
+
+        <div class="fgroup">
+          <h3>Archives &amp; fonts</h3>
+          <div class="types">
+            <div class="type"><span class="ft ft-archive"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-zip"/></svg></span><span><b>ZIP</b>Archive</span></div>
+            <div class="type"><span class="ft ft-archive"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-archive"/></svg></span><span><b>RAR</b>Archive</span></div>
+            <div class="type"><span class="ft ft-archive"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-archive"/></svg></span><span><b>7Z</b>Archive</span></div>
+            <div class="type"><span class="ft ft-archive"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-archive"/></svg></span><span><b>TAR</b>Archive</span></div>
+            <div class="type"><span class="ft ft-archive"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-archive"/></svg></span><span><b>GZ</b>Compressed</span></div>
+            <div class="type"><span class="ft ft-font"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-font"/></svg></span><span><b>TTF</b>TrueType font</span></div>
+            <div class="type"><span class="ft ft-font"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-font"/></svg></span><span><b>OTF</b>OpenType font</span></div>
+            <div class="type"><span class="ft ft-font"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-font"/></svg></span><span><b>WOFF</b>Web font</span></div>
+            <div class="type"><span class="ft ft-font"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-font"/></svg></span><span><b>WOFF2</b>Web font</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="sheet-foot">
+        <svg class="ico" viewBox="0 0 256 256"><use href="#i-info"/></svg>
+        <span><b>Don’t see your format?</b> Drop it anyway — we detect the type from the bytes, then tell you plainly if we can’t open it. The mapping is one config table: extension → family, glyph, tint. Adding a format is a row, not a new screen.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- in context -->
+  <section class="block">
+    <div class="block-head"><h2>In context</h2><span class="meta">the same badge everywhere</span></div>
+    <div class="contexts">
+      <div class="context">
+        <h3>Recent files</h3>
+        <div class="filelist">
+          <button class="frow">
+            <span class="ft ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span>
+            <span class="fmain"><b>Invoice-March.pdf</b><span>PDF · 84 KB</span></span>
+            <span class="date">Today</span>
+            <svg class="chev" viewBox="0 0 256 256"><use href="#i-chevron"/></svg>
+          </button>
+          <button class="frow">
+            <span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-jpg"/></svg></span>
+            <span class="fmain"><b>Team-photo.jpg</b><span>JPG · 2.4 MB</span></span>
+            <span class="date">Yesterday</span>
+            <svg class="chev" viewBox="0 0 256 256"><use href="#i-chevron"/></svg>
+          </button>
+          <button class="frow">
+            <span class="ft ft-xls"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-xls"/></svg></span>
+            <span class="fmain"><b>Budget-2026.xlsx</b><span>XLSX · 38 KB</span></span>
+            <span class="date">Mar 10</span>
+            <svg class="chev" viewBox="0 0 256 256"><use href="#i-chevron"/></svg>
+          </button>
+          <button class="frow">
+            <span class="ft ft-archive"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-zip"/></svg></span>
+            <span class="fmain"><b>Scans.zip</b><span>ZIP · 14.2 MB</span></span>
+            <span class="date">Mar 8</span>
+            <svg class="chev" viewBox="0 0 256 256"><use href="#i-chevron"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="context">
+        <h3>File chip &amp; conversion</h3>
+        <div class="chip-demo" style="margin-bottom:14px">
+          <span class="ft xs ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span>
+          <b>Invoice-March.pdf</b><span>84 KB</span>
+        </div>
+        <div class="convert">
+          <span class="side"><span class="ft ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-jpg"/></svg></span><span><b>Team-photo.jpg</b><span>JPG · 2.4 MB</span></span></span>
+          <svg class="arrow" viewBox="0 0 256 256"><use href="#i-arrow-right"/></svg>
+          <span class="side"><span class="ft ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span><span><b>Team-photo.pdf</b><span>PDF · 1.1 MB</span></span></span>
+        </div>
+      </div>
+
+      <div class="context">
+        <h3>Drop zone</h3>
+        <div class="dropdemo">
+          <div class="strip">
+            <span class="ft xs ft-pdf"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-pdf"/></svg></span>
+            <span class="ft xs ft-img"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-jpg"/></svg></span>
+            <span class="ft xs ft-doc"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-doc"/></svg></span>
+            <span class="ft xs ft-xls"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-xls"/></svg></span>
+            <span class="ft xs ft-archive"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file-zip"/></svg></span>
+            <span style="font-size:10.5px;color:var(--faint)">+52 more</span>
+          </div>
+          <p>Drop any supported file, or <a href="#">see all file types</a>.</p>
+        </div>
+      </div>
+
+      <div class="context">
+        <h3>Unknown &amp; unsupported</h3>
+        <div class="unsupported">
+          <span class="ft ft-unknown"><svg class="ft-ico" viewBox="0 0 256 256"><use href="#i-file"/></svg></span>
+          <div>
+            <b>Poster.psd</b>
+            <p>Photoshop files aren’t supported yet. Save it as PNG or JPG first — or <a href="#">see what we can open</a>.</p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- rules -->
+  <section class="block">
+    <div class="block-head"><h2>Rules</h2><span class="meta">what keeps it one system</span></div>
+    <ul class="rules">
+      <li><b>The extension is always text.</b> The badge is a hint; the file name and the card label carry the truth.</li>
+      <li><b>No brand logos.</b> Generic glyph + extension + family colour. No Adobe, Microsoft or Google marks to license or localise.</li>
+      <li><b>Colour is never the only signal.</b> Glyph shape and extension text must work in grayscale and for colour-blind users.</li>
+      <li><b>One glyph per family, not per format.</b> 57 formats share a small set of page, image, audio, video and archive shapes.</li>
+      <li><b>Four characters maximum.</b> Use the final extension for compound files (.tar.gz → GZ); the full name stays in the file name.</li>
+      <li><b>Unknown is a first-class state.</b> Neutral grey, generic page, the extension in text, and a plain explanation.</li>
+      <li><b>One place for the full list.</b> “What can I open?” lives in the drop zone, File → Open and Help. Search plus family filters, not 57 cards on the home screen.</li>
+      <li><b>One config table.</b> extension → family, glyph, tint, supported tools. Adding a format is data, not a new component or screen.</li>
+    </ul>
+  </section>
+
+  <div class="foot">
+    <span>EditFiles · file type system · v0.1</span>
+    <span>Phosphor regular glyphs · 11 family colours · 57 formats</span>
+  </div>
+</main>
+</body>
+</html>
