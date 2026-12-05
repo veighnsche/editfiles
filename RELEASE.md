@@ -6,10 +6,10 @@ Built for Apple Silicon (arm64). Unsigned and not notarized.
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-0.1.0-aarch64.dmg` | 76 MB | `52afa947d1d19c7db94f262c893ba323125e37227e9503bc37161c19f44309c6` |
-| `EditFiles-0.1.0-aarch64.zip` | 69 MB | `a5754bb2b2d1d15e31566eefeaa8bba1eabfcc25fe29f75e80ecac9993f1ade5` |
+| `EditFiles-0.1.0-aarch64.dmg` | 77 MB | `1878c74ac993eda3ec37c6b4672b05148c290e200e11469cb0490a08fa6fbadf` |
+| `EditFiles-0.1.0-aarch64.zip` | 71 MB | `71d779cf9f4acafab76732d7d891ff5ae14d3d6a75b67cb3aefb89b9a3596b65` |
 
-The app bundle itself is 174 MB because it carries Typst, ffmpeg and ffprobe.
+The app bundle itself is 176 MB because it carries Typst, ffmpeg and ffprobe.
 
 ## Install
 
@@ -24,6 +24,7 @@ stays on this computer.
 ## What was verified
 
 - Release app and DMG launched from a mounted, read-only disk image.
+- macOS resolves the app icon to Diamond Fold, including the 16/32px folded cut.
 - Generator rendered a real Typst invoice from the bundled Typst 0.15.1.
 - Bundled ffmpeg produced a real 640×427 GIF from a fixture video.
 - File associations and Finder cold-start open of a PDF, 7Z and HEIC.
