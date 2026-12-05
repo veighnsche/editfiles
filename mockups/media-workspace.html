@@ -1,0 +1,734 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EditFiles — Media workspace</title>
+<link rel="stylesheet" href="tokens.css">
+<style>
+  :root{
+    --shell-h:44px;
+    --footer-h:30px;
+    --media-preview:#080b0d;
+    --media-preview-2:#0d1114;
+    --media-shell:#1b2125;
+    --media-panel:#1b2125;
+    --media-canvas:#14181b;
+    --media-timeline:#171d21;
+    --media-track:#11171b;
+    --media-border:#2b343b;
+    --media-border-strong:#3b464e;
+    --media-text:#e7ebee;
+    --media-muted:#a8b2b9;
+    --media-dim:#748089;
+    --media-blue:#2f74bd;
+    --media-blue-hi:#3b86d3;
+    --media-amber:#e8a23a;
+    --media-violet:#c3a7e4;
+    --media-magenta:#dfa0be;
+    --media-select:rgba(47,116,189,.16);
+    --media-select-border:rgba(80,160,235,.7);
+    --media-shadow:0 24px 80px rgba(0,0,0,.55);
+  }
+  :root[data-theme="light"]{
+    --media-shell:#f8f8f5;
+    --media-panel:#ffffff;
+    --media-canvas:#efefea;
+    --media-timeline:#f4f2ec;
+    --media-track:#e8e6de;
+    --media-border:#dedbd1;
+    --media-border-strong:#c9c5b9;
+    --media-text:#1d252a;
+    --media-muted:#5d686f;
+    --media-dim:#8b959c;
+    --media-blue:#1f5fa8;
+    --media-blue-hi:#174b87;
+    --media-violet:#7a4e9e;
+    --media-magenta:#a34a7a;
+    --media-select:rgba(31,95,168,.12);
+    --media-select-border:rgba(31,95,168,.65);
+    --media-preview:#0b0e10;
+    --media-preview-2:#12171a;
+    --media-shadow:0 20px 60px rgba(0,0,0,.25);
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;background:
+      radial-gradient(ellipse at 50% 10%, #1d252b 0%, #0b0e10 70%);
+    color:var(--media-text);font:400 16px/1.5 var(--font-ui);
+    display:grid;place-items:center;padding:24px;overflow:hidden;
+    -webkit-font-smoothing:antialiased;
+  }
+  :root[data-theme="light"] body{
+    background:radial-gradient(ellipse at 50% 10%, #f3f1ea 0%, #d7d4ca 75%);
+  }
+  button,select,input{font:inherit;color:inherit}
+  button{cursor:pointer}
+  [hidden]{display:none!important}
+  .ico{width:18px;height:18px;flex:none;display:block}
+  .sprite{position:absolute;width:0;height:0;overflow:hidden}
+
+  .window{
+    width:min(1280px,96vw);height:min(800px,94vh);min-height:650px;
+    display:flex;flex-direction:column;overflow:hidden;
+    border:1px solid #38434b;border-radius:12px;background:var(--media-shell);
+    box-shadow:var(--media-shadow);
+  }
+  :root[data-theme="light"] .window{border-color:#bdbab0}
+
+  /* ---------- frozen 44px shell ---------- */
+  .shell{
+    height:var(--shell-h);flex:none;display:flex;align-items:stretch;
+    background:var(--media-shell);border-bottom:1px solid var(--media-border);
+    user-select:none;overflow:hidden;
+  }
+  .traffic{width:80px;flex:none;display:flex;align-items:center;gap:7px;padding-left:16px}
+  .traffic i{width:12px;height:12px;border-radius:50%;display:block}
+  .traffic i:nth-child(1){background:#ff5f57}
+  .traffic i:nth-child(2){background:#febc2e}
+  .traffic i:nth-child(3){background:#28c840}
+  .nav{display:flex;align-items:stretch;height:100%;margin-left:8px}
+  .tab{
+    position:relative;display:flex;align-items:center;gap:7px;height:100%;
+    padding:0 12px;border:0;background:transparent;color:var(--media-muted);
+    font-size:14px;white-space:nowrap;
+  }
+  .tab:hover{color:var(--media-text)}
+  .tab.active{color:var(--media-text);font-weight:500}
+  .tab.active::after{
+    content:"";position:absolute;left:9px;right:9px;bottom:0;height:2px;
+    background:var(--media-blue);
+  }
+  .docname{
+    display:flex;align-items:center;gap:7px;min-width:0;max-width:340px;
+    margin-left:10px;color:var(--media-muted);font-size:14px;white-space:nowrap;
+  }
+  .docname .ico{width:16px;height:16px;color:var(--media-violet)}
+  .docname span{overflow:hidden;text-overflow:ellipsis}
+  .shell-actions{margin-left:auto;display:flex;align-items:center;gap:2px;padding:0 8px;flex:none}
+  .iconbtn{
+    width:30px;height:30px;display:grid;place-items:center;border:1px solid transparent;
+    border-radius:4px;background:transparent;color:var(--media-muted);
+  }
+  .iconbtn:hover{background:var(--media-track);color:var(--media-text)}
+  .save{
+    display:flex;align-items:center;gap:5px;margin:0 6px;color:var(--media-muted);
+    font-size:13px;white-space:nowrap;
+  }
+  .save .ico{width:14px;height:14px;color:var(--media-blue-hi)}
+  .search{
+    display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;
+    border:1px solid var(--media-border-strong);border-radius:4px;
+    background:transparent;color:var(--media-muted);font-size:13px;white-space:nowrap;
+  }
+  .search:hover{color:var(--media-text);border-color:var(--media-dim)}
+  .search kbd{font:inherit;color:var(--media-dim)}
+  .search .ico{width:15px;height:15px}
+  .sun{display:none}
+  :root[data-theme="light"] .sun{display:block}
+  :root[data-theme="light"] .moon{display:none}
+
+  /* ---------- workspace ---------- */
+  .workspace{
+    flex:1;min-height:0;display:grid;
+    grid-template-columns:220px minmax(0,1fr) 300px;
+    background:var(--media-canvas);
+  }
+
+  /* left tool rail */
+  .rail{
+    min-height:0;overflow:auto;background:var(--media-panel);
+    border-right:1px solid var(--media-border);padding:14px 10px;
+  }
+  .rail-title{
+    margin:0 0 10px;padding:0 6px;font-size:12px;font-weight:500;
+    letter-spacing:.08em;text-transform:uppercase;color:var(--media-dim);
+  }
+  .filemeta{padding:0 6px 12px;margin-bottom:10px;border-bottom:1px solid var(--media-border)}
+  .filemeta b{display:block;font-size:14px;font-weight:500;margin-bottom:2px}
+  .filemeta span{display:block;font-size:12px;color:var(--media-muted);line-height:1.55}
+  .filemeta .chips{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+  .chip{
+    padding:2px 6px;border:1px solid var(--media-border);border-radius:3px;
+    font-size:10px;color:var(--media-muted);background:var(--media-track);
+  }
+  .toolgroup{margin:14px 0 0}
+  .toolgroup h2{
+    margin:0 0 4px;padding:0 6px;font-size:10px;font-weight:500;
+    letter-spacing:.08em;text-transform:uppercase;color:var(--media-dim);
+  }
+  .tool{
+    display:flex;align-items:center;gap:9px;width:100%;height:32px;padding:0 7px;
+    border:1px solid transparent;border-radius:4px;background:transparent;
+    color:var(--media-muted);font-size:13px;text-align:left;
+  }
+  .tool:hover{background:var(--media-track);color:var(--media-text)}
+  .tool.active{
+    background:var(--media-track);border-color:var(--media-border);
+    color:var(--media-text);font-weight:500;
+  }
+  .tool.active .ico{color:var(--media-blue-hi)}
+  .tool .ico{width:16px;height:16px;color:var(--media-dim)}
+  .rail-foot{
+    margin:18px 6px 0;padding-top:12px;border-top:1px solid var(--media-border);
+    font-size:11px;line-height:1.55;color:var(--media-dim);
+  }
+  .working{
+    display:flex;align-items:center;gap:6px;margin-top:10px;
+    color:var(--media-muted);font-size:11px;
+  }
+  .dot{width:6px;height:6px;border-radius:50%;background:var(--media-blue-hi);box-shadow:0 0 0 3px rgba(47,116,189,.15)}
+
+  /* center preview + timeline */
+  .center{min-width:0;min-height:0;display:flex;flex-direction:column;background:var(--media-canvas)}
+  .preview{
+    flex:1;min-height:220px;display:flex;flex-direction:column;
+    background:var(--media-preview);position:relative;overflow:hidden;
+  }
+  .preview-top{
+    position:absolute;top:0;left:0;right:0;z-index:3;display:flex;align-items:center;
+    justify-content:space-between;padding:10px 14px;pointer-events:none;
+  }
+  .preview-label{font-size:10px;letter-spacing:.1em;text-transform:uppercase;color:#7f8b93}
+  .seg{
+    display:flex;overflow:hidden;border:1px solid #303a41;border-radius:4px;
+    background:#111619;pointer-events:auto;
+  }
+  .seg button{
+    height:24px;padding:0 8px;border:0;border-right:1px solid #303a41;
+    background:transparent;color:#8f9aa1;font-size:11px;
+  }
+  .seg button:last-child{border-right:0}
+  .seg button.active{background:#222c32;color:#e7ebee}
+  .stage{
+    flex:1;min-height:0;display:flex;align-items:center;justify-content:center;
+    padding:36px 42px 16px;position:relative;
+  }
+  .stage img{
+    display:block;max-width:100%;max-height:100%;object-fit:contain;
+    border:1px solid #253039;background:#050708;
+    box-shadow:0 18px 46px rgba(0,0,0,.55);
+  }
+  .stage::after{
+    content:"";position:absolute;inset:0;pointer-events:none;
+    background:linear-gradient(180deg,rgba(0,0,0,.25),transparent 18%,transparent 82%,rgba(0,0,0,.32));
+  }
+  .play-overlay{
+    position:absolute;z-index:2;width:64px;height:64px;display:grid;place-items:center;
+    border:1px solid rgba(255,255,255,.24);border-radius:50%;
+    background:rgba(12,16,19,.68);color:#f5f2ec;backdrop-filter:blur(10px);
+    box-shadow:0 8px 24px rgba(0,0,0,.35);
+  }
+  .play-overlay:hover{background:rgba(47,116,189,.85);border-color:var(--media-blue-hi)}
+  .play-overlay .ico{width:24px;height:24px;margin-left:2px}
+  .preview.playing .play-overlay{opacity:0;pointer-events:none}
+  .transport{
+    flex:none;height:44px;display:flex;align-items:center;gap:4px;padding:0 12px;
+    border-top:1px solid #232c32;background:#111619;
+  }
+  :root[data-theme="light"] .transport{border-top-color:#d7d4ca;background:#f8f8f5}
+  .transport .iconbtn{color:#8f9aa1}
+  .transport .iconbtn:hover{background:#222c32;color:#e7ebee}
+  :root[data-theme="light"] .transport .iconbtn{color:var(--media-muted)}
+  :root[data-theme="light"] .transport .iconbtn:hover{background:#e8e6de;color:var(--media-text)}
+  .transport .playbtn{
+    width:34px;height:34px;border-radius:50%;background:#f5f2ec;color:#101417;
+    border-color:#f5f2ec;margin:0 4px;
+  }
+  .transport .playbtn:hover{background:#fff;color:#101417}
+  :root[data-theme="light"] .transport .playbtn{background:#1d252a;color:#f5f2ec;border-color:#1d252a}
+  :root[data-theme="light"] .transport .playbtn:hover{background:#2a3238;color:#fff;border-color:#2a3238}
+  .time{
+    margin-left:6px;font-size:12px;color:#c9d1d6;font-variant-numeric:tabular-nums;
+    white-space:nowrap;
+  }
+  .time span{color:#748089}
+  :root[data-theme="light"] .time{color:var(--media-text)}
+  :root[data-theme="light"] .time span{color:var(--media-muted)}
+  .transport .spacer{flex:1}
+  .transport .tbtn{
+    display:flex;align-items:center;gap:5px;height:28px;padding:0 7px;border:0;
+    border-radius:4px;background:transparent;color:#8f9aa1;font-size:11px;
+  }
+  .transport .tbtn:hover{background:#222c32;color:#e7ebee}
+  .transport .tbtn.on{color:var(--media-blue-hi)}
+  :root[data-theme="light"] .transport .tbtn:hover{background:#e8e6de;color:var(--media-text)}
+
+  /* timeline */
+  .timeline{
+    flex:none;height:302px;display:flex;flex-direction:column;
+    border-top:1px solid var(--media-border);background:var(--media-timeline);
+  }
+  .tl-head{
+    height:38px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;
+    border-bottom:1px solid var(--media-border);
+  }
+  .tl-title{font-size:12px;font-weight:500;color:var(--media-text)}
+  .tl-sub{font-size:11px;color:var(--media-dim);margin-left:2px}
+  .tl-head .spacer{flex:1}
+  .tl-tool{
+    height:26px;display:flex;align-items:center;gap:5px;padding:0 7px;border:1px solid transparent;
+    border-radius:4px;background:transparent;color:var(--media-muted);font-size:11px;
+  }
+  .tl-tool:hover{background:var(--media-track);color:var(--media-text)}
+  .tl-tool .ico{width:14px;height:14px}
+  .tl-tool.on{color:var(--media-blue-hi)}
+  .tl-body{flex:1;min-height:0;display:flex;padding:8px 12px 0}
+  .gutter{width:46px;flex:none;padding-top:24px}
+  .track-label{
+    height:70px;display:flex;align-items:center;gap:5px;color:var(--media-dim);font-size:10px;
+  }
+  .track-label + .track-label{height:64px;margin-top:8px}
+  .track-label b{font-weight:500;color:var(--media-muted)}
+  .track-label .ico{width:13px;height:13px}
+  .canvas-area{flex:1;min-width:0;position:relative}
+  .ruler{
+    height:24px;position:relative;border-bottom:1px solid var(--media-border);
+    background:
+      repeating-linear-gradient(90deg,transparent 0,transparent calc(10% - 1px),var(--media-border) calc(10% - 1px),var(--media-border) 10%);
+  }
+  .ruler .label{
+    position:absolute;top:3px;transform:translateX(-50%);font-size:9px;color:var(--media-dim);
+    font-variant-numeric:tabular-nums;white-space:nowrap;
+  }
+  .ruler .label:first-child{transform:none}
+  .ruler .label:last-child{transform:translateX(-100%)}
+  .video-track{
+    height:70px;margin-top:8px;position:relative;overflow:hidden;
+    border:1px solid var(--media-border);border-radius:4px;background:var(--media-track);
+  }
+  .filmstrip{
+    position:absolute;inset:0;background-image:url("media-assets/filmstrip.jpg");
+    background-size:100% 100%;background-repeat:no-repeat;opacity:.92;
+  }
+  .filmstrip::after{
+    content:"";position:absolute;inset:0;
+    background:repeating-linear-gradient(90deg,transparent 0,transparent calc(12.5% - 1px),rgba(0,0,0,.45) calc(12.5% - 1px),rgba(0,0,0,.45) 12.5%);
+  }
+  .audio-track{
+    height:64px;margin-top:8px;position:relative;overflow:hidden;
+    border:1px solid var(--media-border);border-radius:4px;background:var(--media-track);
+  }
+  .audio-track img{display:block;width:100%;height:100%;object-fit:fill;opacity:.8;padding:8px 0}
+  .track-name{
+    position:absolute;left:6px;top:5px;z-index:4;padding:2px 4px;border-radius:2px;
+    background:rgba(10,14,16,.55);font-size:9px;color:#c9d1d6;letter-spacing:.04em;
+  }
+  :root[data-theme="light"] .track-name{background:rgba(255,255,255,.7);color:var(--media-muted)}
+  .dim{position:absolute;top:0;bottom:0;background:rgba(6,9,11,.55);z-index:1;pointer-events:none}
+  :root[data-theme="light"] .dim{background:rgba(40,45,48,.14)}
+  .selection{
+    position:absolute;top:0;bottom:0;left:24%;width:54%;z-index:2;pointer-events:none;
+    border-left:2px solid var(--media-select-border);border-right:2px solid var(--media-select-border);
+    background:var(--media-select);
+  }
+  .handle{
+    position:absolute;top:-1px;bottom:-1px;width:7px;background:var(--media-select-border);
+    border-radius:2px;z-index:5;
+  }
+  .handle::after{
+    content:"";position:absolute;top:50%;left:2px;width:1px;height:16px;margin-top:-8px;
+    background:rgba(9,13,16,.55);
+  }
+  .handle.left{left:calc(24% - 4px)}.handle.right{left:calc(78% - 3px)}
+  .playhead{
+    position:absolute;top:0;bottom:0;left:32%;width:1px;background:#f5f2ec;z-index:6;pointer-events:none;
+    box-shadow:0 0 0 1px rgba(0,0,0,.25);
+  }
+  :root[data-theme="light"] .playhead{background:#1d252a;box-shadow:none}
+  .playhead::before{
+    content:"";position:absolute;top:-1px;left:-5px;width:11px;height:7px;
+    background:#f5f2ec;clip-path:polygon(0 0,100% 0,50% 100%);
+  }
+  :root[data-theme="light"] .playhead::before{background:#1d252a}
+  .tl-foot{
+    height:30px;flex:none;display:flex;align-items:center;gap:12px;padding:0 12px;
+    border-top:1px solid var(--media-border);font-size:10px;color:var(--media-muted);
+  }
+  .tl-foot .spacer{flex:1}
+  .tl-foot b{font-weight:500;color:var(--media-text);font-variant-numeric:tabular-nums}
+  .snap-on{display:flex;align-items:center;gap:5px;color:var(--media-blue-hi)}
+  .snap-on .ico{width:13px;height:13px}
+
+  /* right inspector */
+  .inspector{
+    min-height:0;overflow:auto;background:var(--media-panel);
+    border-left:1px solid var(--media-border);
+  }
+  .inspector-head{
+    height:42px;display:flex;align-items:center;gap:8px;padding:0 14px;
+    border-bottom:1px solid var(--media-border);
+  }
+  .inspector-head h2{flex:1;margin:0;font-size:14px;font-weight:500}
+  .inspector-body{padding:14px}
+  .section{margin:0 0 18px}
+  .section h3{
+    margin:0 0 8px;font-size:10px;font-weight:500;letter-spacing:.08em;
+    text-transform:uppercase;color:var(--media-dim);
+  }
+  .segwide{display:flex;width:100%;margin-bottom:8px;border:1px solid var(--media-border-strong);border-radius:4px;overflow:hidden}
+  .segwide button{
+    flex:1;height:30px;border:0;border-right:1px solid var(--media-border);background:transparent;
+    color:var(--media-muted);font-size:12px;
+  }
+  .segwide button:last-child{border-right:0}
+  .segwide button.active{background:var(--media-track);color:var(--media-text);font-weight:500;box-shadow:inset 0 -2px 0 var(--media-blue)}
+  .hint{margin:0 0 12px;font-size:11px;line-height:1.5;color:var(--media-dim)}
+  .field{display:block;margin:0 0 10px}
+  .field span{display:block;margin-bottom:4px;font-size:10px;color:var(--media-muted)}
+  .field input,.field select{
+    width:100%;height:34px;padding:0 9px;border:1px solid var(--media-border-strong);
+    border-radius:4px;background:var(--media-track);color:var(--media-text);
+    font-size:12px;font-variant-numeric:tabular-nums;
+  }
+  .field select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--media-muted) 50%),linear-gradient(135deg,var(--media-muted) 50%,transparent 50%);background-position:calc(100% - 13px) 14px,calc(100% - 8px) 14px;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:26px}
+  .field input:focus,.field select:focus{outline:2px solid var(--media-select-border);outline-offset:-1px}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .summary{
+    display:flex;align-items:baseline;justify-content:space-between;gap:8px;
+    padding:9px 10px;margin:6px 0 12px;border-radius:4px;background:var(--media-track);
+    font-size:10px;color:var(--media-muted);
+  }
+  .summary b{font-size:13px;color:var(--media-text);font-weight:500;font-variant-numeric:tabular-nums}
+  .primary{
+    width:100%;height:38px;display:flex;align-items:center;justify-content:center;gap:7px;
+    border:1px solid var(--media-blue);border-radius:4px;background:var(--media-blue);
+    color:#fff;font-size:13px;font-weight:500;
+  }
+  .primary:hover{background:var(--media-blue-hi);border-color:var(--media-blue-hi)}
+  .primary .ico{width:16px;height:16px}
+  .secondary{
+    width:100%;height:34px;display:flex;align-items:center;justify-content:center;gap:6px;
+    margin-top:6px;border:1px solid var(--media-border-strong);border-radius:4px;
+    background:transparent;color:var(--media-muted);font-size:12px;
+  }
+  .secondary:hover{background:var(--media-track);color:var(--media-text)}
+  .secondary .ico{width:15px;height:15px}
+  .note{margin:12px 0 0;font-size:10px;line-height:1.55;color:var(--media-dim)}
+  .history{margin-top:16px;padding-top:14px;border-top:1px solid var(--media-border)}
+  .history h3{margin-bottom:8px}
+  .history-row{display:flex;align-items:center;gap:7px;padding:5px 0;font-size:10px;color:var(--media-dim)}
+  .history-row .dot{width:5px;height:5px;box-shadow:none;background:var(--media-dim)}
+  .history-row.now{color:var(--media-text)}
+  .history-row.now .dot{background:var(--media-blue-hi)}
+  .history-row b{font-weight:500;color:var(--media-muted)}
+
+  /* footer */
+  .footer{
+    height:var(--footer-h);flex:none;display:flex;align-items:center;gap:12px;padding:0 12px;
+    border-top:1px solid var(--media-border);background:var(--media-panel);
+    color:var(--media-muted);font-size:11px;
+  }
+  .footer .fcell{display:flex;align-items:center;gap:5px;white-space:nowrap}
+  .footer .fcell b{font-weight:500;color:var(--media-text)}
+  .footer .right{margin-left:auto;display:flex;align-items:center;gap:12px}
+  .statusdot{width:6px;height:6px;border-radius:50%;background:#58b87a}
+
+  @media (max-width:1100px){
+    .workspace{grid-template-columns:200px minmax(0,1fr) 270px}
+    .search span,.search kbd{display:none}
+    .search{width:30px;padding:0;justify-content:center}
+  }
+  @media (max-width:900px){
+    .workspace{grid-template-columns:190px minmax(0,1fr)}
+    .inspector{display:none}
+    .docname{max-width:170px}
+    .save{display:none}
+  }
+  @media (max-width:720px){
+    body{padding:8px}
+    .window{width:100vw;height:100vh;border-radius:0;border:0}
+    .workspace{grid-template-columns:1fr}
+    .rail{display:none}
+    .traffic{width:44px;padding-left:10px}
+    .transport .tbtn:nth-of-type(n+5){display:none}
+  }
+</style>
+</head>
+<body>
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M7 5h3v14H7zm7 0h3v14h-3z" fill="currentColor"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M6 5h2v14H6zm12 0v14L9 12z" fill="currentColor"/></symbol>
+  <symbol id="i-forward" viewBox="0 0 24 24"><path d="M16 5h2v14h-2zM6 5v14l9-7z" fill="currentColor"/></symbol>
+  <symbol id="i-scissors" viewBox="0 0 24 24"><circle cx="6" cy="7" r="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="6" cy="17" r="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m8.2 8.7 11 6.8M8.2 15.3 19.2 8.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-crop" viewBox="0 0 24 24"><path d="M6 3v13h13M3 6h13v13" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-resize" viewBox="0 0 24 24"><path d="M4 9V4h5M20 15v5h-5M4 4l6 6M20 20l-6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-rotate" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.4-5.7L4 9m0-5v5h5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-speed" viewBox="0 0 24 24"><path d="M4 17a8 8 0 1 1 16 0" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="m12 13 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="12" cy="13" r="1.4" fill="currentColor"/></symbol>
+  <symbol id="i-compress" viewBox="0 0 24 24"><path d="M9 4v5H4m11 11v-5h5M4 4l6 6m10 10-6-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-audio" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M16 9a4 4 0 0 1 0 6m2-9a8 8 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-frame" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m7 16 3-4 3 3 2-2 2 3M8 9h.01" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-gif" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9 12h3v2.5H9a2.5 2.5 0 1 1 0-5m9 0h-3v5m0-2.5h2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-convert" viewBox="0 0 24 24"><path d="M4 8h13l-3-3m6 11H7l3 3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 10v4h4l5 4V6L8 10z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M16 9a4 4 0 0 1 0 6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 4l3 3-3 3M7 20l-3-3 3-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M20 7H8a4 4 0 0 0-4 4v1m0 5h12a4 4 0 0 0 4-4v-1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-zoomout" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 10.5h6M15 15l5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-zoomin" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7.5 10.5h6m-3-3v6M15 15l5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-snap" viewBox="0 0 24 24"><path d="M6 4v9a6 6 0 0 0 12 0V4M6 8h4m4 0h4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 4v5m6-5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m15 15 5 5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.3A8.5 8.5 0 0 1 9.7 4 8.5 8.5 0 1 0 20 14.3Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></symbol>
+  <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9.7 9a2.4 2.4 0 1 1 3.2 2.3c-.6.3-.9.8-.9 1.4v.3M12 16.5h.01" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 4 4L19 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7 4 12l5 5M4 12h9a6 6 0 0 1 0 12h-1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 7 5 5-5 5m5-5h-9a6 6 0 0 0 0 12h1" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="12" r="2.6" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.7"/></symbol>
+  <symbol id="i-file-video" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M7 5v14M17 5v14M3 9h4m10 0h4M3 15h4m10 0h4M10 9v6l4-3z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="i-audio-track" viewBox="0 0 24 24"><path d="M3 12h2l2-5 3 11 3-14 3 12 2-4h3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12m0-12 4 4m-4-4L8 7M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m8 10 4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<div class="window">
+  <!-- frozen shell -->
+  <header class="shell">
+    <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+    <nav class="nav" aria-label="Sections">
+      <button class="tab">File</button>
+      <button class="tab active">Media</button>
+      <button class="tab">Help</button>
+    </nav>
+    <div class="docname" title="sample-10s.mp4">
+      <svg class="ico" viewBox="0 0 24 24"><use href="#i-file-video"/></svg>
+      <span>sample-10s.mp4</span>
+    </div>
+    <div class="shell-actions">
+      <button class="iconbtn" title="Undo" aria-label="Undo"><svg class="ico" viewBox="0 0 24 24"><use href="#i-undo"/></svg></button>
+      <button class="iconbtn" title="Redo" aria-label="Redo"><svg class="ico" viewBox="0 0 24 24"><use href="#i-redo"/></svg></button>
+      <span class="save"><svg class="ico" viewBox="0 0 24 24"><use href="#i-check"/></svg>Working copy</span>
+      <button class="iconbtn" id="theme" title="Switch appearance" aria-label="Switch appearance">
+        <svg class="ico moon" viewBox="0 0 24 24"><use href="#i-moon"/></svg>
+        <svg class="ico sun" viewBox="0 0 24 24"><use href="#i-sun"/></svg>
+      </button>
+      <button class="iconbtn" title="Help" aria-label="Help"><svg class="ico" viewBox="0 0 24 24"><use href="#i-help"/></svg></button>
+      <button class="search" title="Search tools"><svg class="ico" viewBox="0 0 24 24"><use href="#i-search"/></svg><span>Search tools</span><kbd>⌘K</kbd></button>
+    </div>
+  </header>
+
+  <div class="workspace">
+    <!-- left rail -->
+    <aside class="rail">
+      <p class="rail-title">Media</p>
+      <div class="filemeta">
+        <b>sample-10s.mp4</b>
+        <span>00:10 · 102 KB</span>
+        <span>1200 × 800 · H.264 · AAC</span>
+        <div class="chips"><span class="chip">Video</span><span class="chip">Local</span></div>
+      </div>
+
+      <div class="toolgroup">
+        <h2>Edit</h2>
+        <button class="tool active"><svg class="ico" viewBox="0 0 24 24"><use href="#i-scissors"/></svg>Trim</button>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-crop"/></svg>Crop</button>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-resize"/></svg>Resize</button>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-rotate"/></svg>Rotate</button>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-speed"/></svg>Speed</button>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-compress"/></svg>Compress</button>
+      </div>
+
+      <div class="toolgroup">
+        <h2>Extract</h2>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-audio"/></svg>Audio</button>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-frame"/></svg>Frame</button>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-gif"/></svg>GIF</button>
+      </div>
+
+      <div class="toolgroup">
+        <h2>Convert</h2>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-convert"/></svg>Format</button>
+        <button class="tool"><svg class="ico" viewBox="0 0 24 24"><use href="#i-compress"/></svg>Batch</button>
+      </div>
+
+      <div class="rail-foot">
+        <div class="working"><span class="dot"></span>Working copy</div>
+        The original file is never overwritten. Exports write a new file.
+      </div>
+    </aside>
+
+    <!-- preview + timeline -->
+    <section class="center">
+      <div class="preview" id="preview">
+        <div class="preview-top">
+          <span class="preview-label">Preview</span>
+          <div class="seg">
+            <button class="active">Fit</button>
+            <button>100%</button>
+          </div>
+        </div>
+        <div class="stage">
+          <img src="media-assets/preview.jpg" alt="Video preview: EditFiles motion study" />
+          <button class="play-overlay" id="play" aria-label="Play preview">
+            <svg class="ico" viewBox="0 0 24 24"><use href="#i-play"/></svg>
+          </button>
+        </div>
+        <div class="transport">
+          <button class="iconbtn" title="Previous frame"><svg class="ico" viewBox="0 0 24 24"><use href="#i-back"/></svg></button>
+          <button class="iconbtn playbtn" id="transportPlay" title="Play/Pause">
+            <svg class="ico play-icon" viewBox="0 0 24 24"><use href="#i-play"/></svg>
+            <svg class="ico pause-icon" viewBox="0 0 24 24" hidden><use href="#i-pause"/></svg>
+          </button>
+          <button class="iconbtn" title="Next frame"><svg class="ico" viewBox="0 0 24 24"><use href="#i-forward"/></svg></button>
+          <span class="time">00:03:12 <span>/ 00:10:00</span></span>
+          <span class="spacer"></span>
+          <button class="tbtn" title="Volume"><svg class="ico" viewBox="0 0 24 24"><use href="#i-volume"/></svg></button>
+          <button class="tbtn on" title="Loop"><svg class="ico" viewBox="0 0 24 24"><use href="#i-loop"/></svg>Loop</button>
+          <button class="tbtn" title="Fullscreen"><svg class="ico" viewBox="0 0 24 24"><use href="#i-full"/></svg></button>
+        </div>
+      </div>
+
+      <div class="timeline">
+        <div class="tl-head">
+          <span class="tl-title">Timeline</span>
+          <span class="tl-sub">Selection 5.4s</span>
+          <span class="spacer"></span>
+          <button class="tl-tool" title="Zoom out"><svg class="ico" viewBox="0 0 24 24"><use href="#i-zoomout"/></svg></button>
+          <button class="tl-tool" title="Zoom in"><svg class="ico" viewBox="0 0 24 24"><use href="#i-zoomin"/></svg></button>
+          <button class="tl-tool" title="Fit timeline"><svg class="ico" viewBox="0 0 24 24"><use href="#i-fit"/></svg></button>
+          <button class="tl-tool on" title="Snap"><svg class="ico" viewBox="0 0 24 24"><use href="#i-snap"/></svg>Snap</button>
+        </div>
+
+        <div class="tl-body">
+          <div class="gutter">
+            <div style="height:24px"></div>
+            <div class="track-label"><svg class="ico" viewBox="0 0 24 24"><use href="#i-eye"/></svg><b>V1</b><svg class="ico" viewBox="0 0 24 24"><use href="#i-lock"/></svg></div>
+            <div class="track-label"><svg class="ico" viewBox="0 0 24 24"><use href="#i-audio-track"/></svg><b>A1</b><svg class="ico" viewBox="0 0 24 24"><use href="#i-lock"/></svg></div>
+          </div>
+          <div class="canvas-area">
+            <div class="ruler">
+              <span class="label" style="left:0%">0:00</span>
+              <span class="label" style="left:10%">0:01</span>
+              <span class="label" style="left:20%">0:02</span>
+              <span class="label" style="left:30%">0:03</span>
+              <span class="label" style="left:40%">0:04</span>
+              <span class="label" style="left:50%">0:05</span>
+              <span class="label" style="left:60%">0:06</span>
+              <span class="label" style="left:70%">0:07</span>
+              <span class="label" style="left:80%">0:08</span>
+              <span class="label" style="left:90%">0:09</span>
+              <span class="label" style="left:100%">0:10</span>
+            </div>
+
+            <div class="video-track">
+              <div class="filmstrip"></div>
+              <div class="dim" style="left:0;width:24%"></div>
+              <div class="dim" style="right:0;width:22%"></div>
+              <div class="selection"></div>
+              <div class="handle left"></div>
+              <div class="handle right"></div>
+              <span class="track-name">video</span>
+            </div>
+
+            <div class="audio-track">
+              <img src="media-assets/waveform.svg" alt="" />
+              <div class="dim" style="left:0;width:24%"></div>
+              <div class="dim" style="right:0;width:22%"></div>
+              <div class="selection"></div>
+              <div class="handle left"></div>
+              <div class="handle right"></div>
+              <span class="track-name">audio</span>
+            </div>
+
+            <div class="playhead"></div>
+          </div>
+        </div>
+
+        <div class="tl-foot">
+          <span>In <b>00:02.400</b></span>
+          <span>Out <b>00:07.800</b></span>
+          <span>Duration <b>00:05.400</b></span>
+          <span class="spacer"></span>
+          <span class="snap-on"><svg class="ico" viewBox="0 0 24 24"><use href="#i-snap"/></svg>Snap on</span>
+          <span>Drag the blue handles</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- inspector -->
+    <aside class="inspector">
+      <div class="inspector-head">
+        <h2>Trim</h2>
+        <button class="iconbtn" title="Close panel"><svg class="ico" viewBox="0 0 24 24"><use href="#i-close"/></svg></button>
+      </div>
+      <div class="inspector-body">
+        <div class="section">
+          <h3>Cut mode</h3>
+          <div class="segwide">
+            <button>Fast copy</button>
+            <button class="active">Accurate</button>
+          </div>
+          <p class="hint">Accurate re-encodes the selected range for frame-accurate cuts. Fast copy keeps the original streams.</p>
+        </div>
+
+        <div class="section">
+          <h3>Range</h3>
+          <div class="two">
+            <label class="field"><span>In</span><input value="00:02.400" /></label>
+            <label class="field"><span>Out</span><input value="00:07.800" /></label>
+          </div>
+          <div class="summary"><span>Selected duration</span><b>00:05.400</b></div>
+        </div>
+
+        <div class="section">
+          <h3>Output</h3>
+          <label class="field"><span>Format</span><select><option>MP4 · H.264</option><option>WebM · VP9</option><option>MOV · H.264</option></select></label>
+          <div class="two">
+            <label class="field"><span>Resolution</span><select><option>Keep original</option><option>1080p</option><option>720p</option></select></label>
+            <label class="field"><span>Quality</span><select><option>Balanced</option><option>Smaller file</option><option>Best quality</option></select></label>
+          </div>
+          <label class="field"><span>Audio</span><select><option>AAC · 160 kbps</option><option>Keep original</option><option>Remove audio</option></select></label>
+          <div class="summary"><span>Estimated size</span><b>—</b></div>
+        </div>
+
+        <button class="primary"><svg class="ico" viewBox="0 0 24 24"><use href="#i-export"/></svg>Export trimmed copy</button>
+        <button class="secondary"><svg class="ico" viewBox="0 0 24 24"><use href="#i-frame"/></svg>Save a frame instead</button>
+        <p class="note">A new file is written where you choose. The original sample-10s.mp4 stays untouched.</p>
+
+        <div class="history">
+          <h3>History</h3>
+          <div class="history-row now"><span class="dot"></span><b>Opened</b><span style="margin-left:auto">now</span></div>
+          <div class="history-row"><span class="dot"></span>Trim not applied yet</div>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <footer class="footer">
+    <span class="fcell"><b>Media</b></span>
+    <span class="fcell">00:10 · 102 KB</span>
+    <span class="fcell">Selection <b>5.4s</b></span>
+    <span class="right">
+      <span class="fcell"><span class="statusdot"></span>Offline</span>
+      <span class="fcell">100%</span>
+    </span>
+  </footer>
+</div>
+
+<script>
+  const root = document.documentElement;
+  const theme = document.getElementById('theme');
+  theme?.addEventListener('click', () => {
+    root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  });
+
+  const preview = document.getElementById('preview');
+  const play = document.getElementById('play');
+  const transportPlay = document.getElementById('transportPlay');
+  const playIcon = transportPlay?.querySelector('.play-icon');
+  const pauseIcon = transportPlay?.querySelector('.pause-icon');
+  function togglePlay() {
+    const playing = preview.classList.toggle('playing');
+    if (playIcon) playIcon.hidden = playing;
+    if (pauseIcon) pauseIcon.hidden = !playing;
+    preview.querySelector('.play-overlay')?.setAttribute('aria-label', playing ? 'Pause preview' : 'Play preview');
+  }
+  play?.addEventListener('click', togglePlay);
+  transportPlay?.addEventListener('click', togglePlay);
+</script>
+</body>
+</html>
