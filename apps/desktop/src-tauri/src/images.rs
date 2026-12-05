@@ -1,0 +1,506 @@
+use crate::files::canonical_file;
+use image::{DynamicImage, GenericImageView, ImageFormat, imageops::FilterType};
+use serde::Serialize;
+use std::fs::{self, File};
+use std::io::BufWriter;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+use tauri::{AppHandle, Manager};
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImageInfo {
+    pub path: String,
+    pub name: String,
+    pub format: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+    pub alpha: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ImageResult {
+    pub path: String,
+    pub format: String,
+    pub width: u32,
+    pub height: u32,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BatchResult {
+    pub source: String,
+    pub path: Option<String>,
+    pub error: Option<String>,
+    pub bytes: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
+fn parse_format(value: &str) -> Option<ImageFormat> {
+    match value.to_ascii_lowercase().as_str() {
+        "jpg" | "jpeg" => Some(ImageFormat::Jpeg),
+        "png" => Some(ImageFormat::Png),
+        "webp" => Some(ImageFormat::WebP),
+        "avif" => Some(ImageFormat::Avif),
+        "bmp" => Some(ImageFormat::Bmp),
+        "tif" | "tiff" => Some(ImageFormat::Tiff),
+        "gif" => Some(ImageFormat::Gif),
+        "ico" => Some(ImageFormat::Ico),
+        _ => None,
+    }
+}
+
+fn format_extension(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Jpeg => "jpg",
+        ImageFormat::Png => "png",
+        ImageFormat::WebP => "webp",
+        ImageFormat::Avif => "avif",
+        ImageFormat::Bmp => "bmp",
+        ImageFormat::Tiff => "tiff",
+        ImageFormat::Gif => "gif",
+        ImageFormat::Ico => "ico",
+        _ => "png",
+    }
+}
+
+fn format_name(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Jpeg => "JPEG",
+        ImageFormat::Png => "PNG",
+        ImageFormat::WebP => "WebP",
+        ImageFormat::Avif => "AVIF",
+        ImageFormat::Bmp => "BMP",
+        ImageFormat::Tiff => "TIFF",
+        ImageFormat::Gif => "GIF",
+        ImageFormat::Ico => "ICO",
+        _ => "Image",
+    }
+}
+
+fn source_format(path: &Path) -> Option<ImageFormat> {
+    ImageFormat::from_path(path).ok()
+}
+
+fn format_for(
+    requested: Option<String>,
+    destination: Option<&Path>,
+    source: &Path,
+) -> Result<ImageFormat, String> {
+    if let Some(requested) = requested {
+        return parse_format(&requested)
+            .ok_or_else(|| "That output format is not supported.".to_string());
+    }
+    if let Some(destination) = destination {
+        if let Some(format) = source_format(destination) {
+            return Ok(format);
+        }
+    }
+    source_format(source).ok_or_else(|| "The source format is not supported.".to_string())
+}
+
+fn image_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("Image")
+        .to_string()
+}
+
+fn load(path: &Path) -> Result<DynamicImage, String> {
+    image::open(path).map_err(|_| {
+        "This image could not be decoded. The format may need an optional codec.".to_string()
+    })
+}
+
+fn cache_path(app: &AppHandle, extension: &str) -> Result<PathBuf, String> {
+    let directory = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "The image work folder is unavailable.".to_string())?
+        .join("image-work");
+    fs::create_dir_all(&directory)
+        .map_err(|_| "The image work folder could not be created.".to_string())?;
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    Ok(directory.join(format!(
+        "work-{}-{stamp}.{extension}",
+        std::process::id()
+    )))
+}
+
+fn save_image(
+    image: &DynamicImage,
+    destination: &Path,
+    format: ImageFormat,
+    quality: u8,
+) -> Result<(), String> {
+    if let Some(parent) = destination.parent() {
+        if !parent.as_os_str().is_empty() && !parent.is_dir() {
+            return Err("The output folder does not exist.".into());
+        }
+    }
+
+    match format {
+        ImageFormat::Jpeg => {
+            let file =
+                File::create(destination).map_err(|_| "The image could not be written.".to_string())?;
+            let mut writer = BufWriter::new(file);
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(
+                &mut writer,
+                quality.clamp(1, 100),
+            );
+            encoder
+                .encode_image(image)
+                .map_err(|_| "The JPEG could not be encoded.".to_string())?;
+        }
+        ImageFormat::WebP => {
+            let rgba = image.to_rgba8();
+            let encoded = webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height());
+            let memory = encoded.encode(quality.clamp(1, 100) as f32);
+            fs::write(destination, &*memory)
+                .map_err(|_| "The WebP could not be written.".to_string())?;
+        }
+        _ => {
+            image
+                .save_with_format(destination, format)
+                .map_err(|_| "The image could not be encoded.".to_string())?;
+        }
+    }
+
+    Ok(())
+}
+
+fn finish(
+    app: &AppHandle,
+    image: DynamicImage,
+    destination: Option<String>,
+    requested_format: Option<String>,
+    quality: Option<u8>,
+    source: &Path,
+) -> Result<ImageResult, String> {
+    let destination_path = destination.as_ref().map(PathBuf::from);
+    let format = format_for(
+        requested_format,
+        destination_path.as_deref(),
+        source,
+    )?;
+
+    let path = match destination_path {
+        Some(path) => path,
+        None => cache_path(app, format_extension(format))?,
+    };
+
+    let source_canonical = canonical_file(source)?;
+    if let Ok(destination_canonical) = fs::canonicalize(&path) {
+        if destination_canonical == source_canonical {
+            return Err("Choose a new file. The original is never overwritten.".into());
+        }
+    }
+
+    let dimensions = image.dimensions();
+    save_image(&image, &path, format, quality.unwrap_or(84))?;
+    let bytes = fs::metadata(&path)
+        .map_err(|_| "The output size could not be read.".to_string())?
+        .len();
+
+    Ok(ImageResult {
+        path: path.to_string_lossy().to_string(),
+        format: format_name(format).into(),
+        width: dimensions.0,
+        height: dimensions.1,
+        bytes,
+    })
+}
+
+#[tauri::command]
+pub fn inspect_image(path: String) -> Result<ImageInfo, String> {
+    let canonical = canonical_file(Path::new(&path))?;
+    let image = load(&canonical)?;
+    let (width, height) = image.dimensions();
+    let format = source_format(&canonical)
+        .map(format_name)
+        .unwrap_or("Image")
+        .to_string();
+    let bytes = fs::metadata(&canonical)
+        .map_err(|_| "The image size could not be read.".to_string())?
+        .len();
+
+    Ok(ImageInfo {
+        path: canonical.to_string_lossy().to_string(),
+        name: image_name(&canonical),
+        format,
+        width,
+        height,
+        bytes,
+        alpha: image.color().has_alpha(),
+    })
+}
+
+#[tauri::command]
+pub fn resize_image(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    percent: Option<f64>,
+    preserve_aspect: Option<bool>,
+    format: Option<String>,
+    quality: Option<u8>,
+) -> Result<ImageResult, String> {
+    let source_path = canonical_file(Path::new(&source))?;
+    let mut image = load(&source_path)?;
+    let (original_width, original_height) = image.dimensions();
+
+    let (target_width, target_height) = if let Some(percent) = percent {
+        let factor = (percent / 100.0).clamp(0.01, 10.0);
+        (
+            ((original_width as f64 * factor).round() as u32).max(1),
+            ((original_height as f64 * factor).round() as u32).max(1),
+        )
+    } else if let (Some(width), Some(height)) = (width, height) {
+        if preserve_aspect.unwrap_or(true) {
+            let scale = (width as f64 / original_width as f64)
+                .min(height as f64 / original_height as f64);
+            (
+                ((original_width as f64 * scale).round() as u32).max(1),
+                ((original_height as f64 * scale).round() as u32).max(1),
+            )
+        } else {
+            (width.max(1), height.max(1))
+        }
+    } else if let Some(width) = width {
+        (
+            width.max(1),
+            ((original_height as f64 * width as f64 / original_width as f64).round() as u32)
+                .max(1),
+        )
+    } else if let Some(height) = height {
+        (
+            ((original_width as f64 * height as f64 / original_height as f64).round() as u32)
+                .max(1),
+            height.max(1),
+        )
+    } else {
+        return Err("Choose a width, a height or a percentage.".into());
+    };
+
+    if target_width != original_width || target_height != original_height {
+        if preserve_aspect.unwrap_or(true) && width.is_some() && height.is_some() {
+            image = image.resize(target_width, target_height, FilterType::Lanczos3);
+        } else {
+            image = image.resize_exact(target_width, target_height, FilterType::Lanczos3);
+        }
+    }
+
+    finish(&app, image, destination, format, quality, &source_path)
+}
+
+#[tauri::command]
+pub fn crop_image(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    format: Option<String>,
+    quality: Option<u8>,
+) -> Result<ImageResult, String> {
+    let source_path = canonical_file(Path::new(&source))?;
+    let image = load(&source_path)?;
+    let (image_width, image_height) = image.dimensions();
+    if width == 0 || height == 0 || x >= image_width || y >= image_height {
+        return Err("That crop rectangle is outside the image.".into());
+    }
+    if x.saturating_add(width) > image_width || y.saturating_add(height) > image_height {
+        return Err("That crop rectangle is outside the image.".into());
+    }
+    let cropped = image.crop_imm(x, y, width, height);
+    finish(&app, cropped, destination, format, quality, &source_path)
+}
+
+#[tauri::command]
+pub fn rotate_image(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    quarter_turns: u8,
+    flip_horizontal: bool,
+    flip_vertical: bool,
+    format: Option<String>,
+    quality: Option<u8>,
+) -> Result<ImageResult, String> {
+    let source_path = canonical_file(Path::new(&source))?;
+    let mut image = load(&source_path)?;
+    image = match quarter_turns % 4 {
+        1 => image.rotate90(),
+        2 => image.rotate180(),
+        3 => image.rotate270(),
+        _ => image,
+    };
+    if flip_horizontal {
+        image = image.fliph();
+    }
+    if flip_vertical {
+        image = image.flipv();
+    }
+    finish(&app, image, destination, format, quality, &source_path)
+}
+
+#[tauri::command]
+pub fn encode_image(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    format: String,
+    quality: Option<u8>,
+) -> Result<ImageResult, String> {
+    let source_path = canonical_file(Path::new(&source))?;
+    let image = load(&source_path)?;
+    finish(
+        &app,
+        image,
+        destination,
+        Some(format),
+        quality,
+        &source_path,
+    )
+}
+
+#[tauri::command]
+pub fn batch_resize_images(
+    sources: Vec<String>,
+    destination_directory: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    percent: Option<f64>,
+    format: String,
+    quality: Option<u8>,
+) -> Result<Vec<BatchResult>, String> {
+    let directory = PathBuf::from(&destination_directory);
+    fs::create_dir_all(&directory)
+        .map_err(|_| "The output folder could not be created.".to_string())?;
+
+    let requested_format = parse_format(&format)
+        .ok_or_else(|| "That output format is not supported.".to_string())?;
+    let extension = format_extension(requested_format);
+    let mut results = Vec::new();
+
+    for (index, source) in sources.iter().enumerate() {
+        let result = (|| -> Result<ImageResult, String> {
+            let source_path = canonical_file(Path::new(source))?;
+            let mut image = load(&source_path)?;
+            let (original_width, original_height) = image.dimensions();
+            let (target_width, target_height) = if let Some(percent) = percent {
+                let factor = (percent / 100.0).clamp(0.01, 10.0);
+                (
+                    ((original_width as f64 * factor).round() as u32).max(1),
+                    ((original_height as f64 * factor).round() as u32).max(1),
+                )
+            } else if let Some(width) = width {
+                (
+                    width.max(1),
+                    ((original_height as f64 * width as f64 / original_width as f64).round()
+                        as u32)
+                        .max(1),
+                )
+            } else if let Some(height) = height {
+                (
+                    ((original_width as f64 * height as f64 / original_height as f64).round()
+                        as u32)
+                        .max(1),
+                    height.max(1),
+                )
+            } else {
+                (original_width, original_height)
+            };
+
+            if target_width != original_width || target_height != original_height {
+                image = image.resize_exact(target_width, target_height, FilterType::Lanczos3);
+            }
+
+            let stem = source_path
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("image");
+            let mut destination = directory.join(format!("{stem}.{extension}"));
+            if destination.exists() {
+                destination = directory.join(format!("{stem}-{index}.{extension}"));
+            }
+            if let Ok(source_canonical) = fs::canonicalize(&source_path) {
+                if let Ok(destination_canonical) = fs::canonicalize(&destination) {
+                    if source_canonical == destination_canonical {
+                        return Err("The output would overwrite the source.".into());
+                    }
+                }
+            }
+
+            save_image(&image, &destination, requested_format, quality.unwrap_or(84))?;
+            let bytes = fs::metadata(&destination)
+                .map_err(|_| "The output size could not be read.".to_string())?
+                .len();
+            Ok(ImageResult {
+                path: destination.to_string_lossy().to_string(),
+                format: format_name(requested_format).into(),
+                width: target_width,
+                height: target_height,
+                bytes,
+            })
+        })();
+
+        match result {
+            Ok(result) => results.push(BatchResult {
+                source: source.clone(),
+                path: Some(result.path),
+                error: None,
+                bytes: result.bytes,
+                width: result.width,
+                height: result.height,
+            }),
+            Err(error) => results.push(BatchResult {
+                source: source.clone(),
+                path: None,
+                error: Some(error),
+                bytes: 0,
+                width: 0,
+                height: 0,
+            }),
+        }
+    }
+
+    Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/sample-image.png")
+    }
+
+    fn temp_path(extension: &str) -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        std::env::temp_dir().join(format!(
+            "editfiles-image-{}-{stamp}.{extension}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn inspects_the_image_fixture() {
+        let info = inspect_image(fixture().to_string_lossy().to_string()).expect("fixture");
+        assert_eq!(info.width, 1200);
+        assert_eq!(info.height, 800);
+        assert_eq!(info.format, "PNG");
+    }
+
+}

@@ -1,5 +1,6 @@
 mod documents;
 mod files;
+mod images;
 mod recents;
 
 use files::FileInfo;
@@ -374,6 +375,12 @@ pub fn run() {
             read_pdf_bytes,
             read_text_file,
             copy_file,
+            images::inspect_image,
+            images::resize_image,
+            images::crop_image,
+            images::rotate_image,
+            images::encode_image,
+            images::batch_resize_images,
             copy_pdf,
             compress_pdf,
             write_base64_file
@@ -409,6 +416,68 @@ pub fn run() {
             #[cfg(debug_assertions)]
             if let Ok(doc) = std::env::var("EF_OPEN_DOC") {
                 let _ = open_sample(app.handle(), &doc);
+            }
+            #[cfg(debug_assertions)]
+            if let Ok(source) = std::env::var("EF_IMAGE_TEST") {
+                let handle = app.handle().clone();
+                let output = std::env::temp_dir().join("editfiles-image-test");
+                let _ = std::fs::create_dir_all(&output);
+                let source = std::path::PathBuf::from(source);
+                let resized = output.join("resized.png");
+                let cropped = output.join("cropped.png");
+                let rotated = output.join("rotated.png");
+                let encoded = output.join("encoded.jpg");
+                let _ = images::resize_image(
+                    handle.clone(),
+                    source.to_string_lossy().to_string(),
+                    Some(resized.to_string_lossy().to_string()),
+                    Some(600),
+                    None,
+                    None,
+                    Some(true),
+                    Some("png".into()),
+                    None,
+                );
+                let _ = images::crop_image(
+                    handle.clone(),
+                    resized.to_string_lossy().to_string(),
+                    Some(cropped.to_string_lossy().to_string()),
+                    0,
+                    0,
+                    300,
+                    200,
+                    Some("png".into()),
+                    None,
+                );
+                let _ = images::rotate_image(
+                    handle.clone(),
+                    cropped.to_string_lossy().to_string(),
+                    Some(rotated.to_string_lossy().to_string()),
+                    1,
+                    false,
+                    false,
+                    Some("png".into()),
+                    None,
+                );
+                let _ = images::encode_image(
+                    handle.clone(),
+                    rotated.to_string_lossy().to_string(),
+                    Some(encoded.to_string_lossy().to_string()),
+                    "jpg".into(),
+                    Some(70),
+                );
+                let batch_dir = output.join("batch");
+                let batch_results = images::batch_resize_images(
+                    vec![source.to_string_lossy().to_string()],
+                    batch_dir.to_string_lossy().to_string(),
+                    Some(320),
+                    None,
+                    None,
+                    "webp".into(),
+                    Some(75),
+                );
+                eprintln!("EF_IMAGE_BATCH: {:?}", batch_results);
+                eprintln!("EF_IMAGE_TEST complete: {}", output.display());
             }
 
             // Developer hook for automated smoke tests. Normal launches ignore it.

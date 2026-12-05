@@ -42,7 +42,7 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn canonical_file(path: &Path) -> Result<PathBuf, String> {
+pub fn canonical_file(path: &Path) -> Result<PathBuf, String> {
     let canonical = fs::canonicalize(path)
         .map_err(|_| "This file could not be found.".to_string())?;
     let metadata = fs::metadata(&canonical)
