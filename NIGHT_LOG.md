@@ -167,3 +167,21 @@ Verified with generated fixtures:
 
 This is the cross-format foundation, not all 57 engines. Full edit/convert remains the
 multi-run engine program.
+
+## Workspace foundation release
+- Merged `workspaces` into `main`.
+- Release built at 7.21 MiB after `pnpm check` and 9 Rust tests.
+- Production image workspace verified from the bundle (asset protocol works).
+- The Start recents now include the generated fixtures: PDF, PNG, CSV, Markdown, ZIP, WAV.
+- Release is running with sample-image.png and the Start window.
+- All listed extensions now route to a window and workspace: PDF, image, table, text, media,
+  archive, font, or Inspector for formats whose engine is not written yet.
+
+Not done:
+- Full edit/convert for DOCX/XLSX/PPTX/ODF/EPUB (Inspector only).
+- Image crop/resize/convert/compress.
+- Media trim/transcode.
+- TAR/GZ/7Z/RAR extraction (ZIP listing only).
+- PDF forms/signing/OCR.
+- Generator and Utility.
+- The remaining 547-tool parity.
