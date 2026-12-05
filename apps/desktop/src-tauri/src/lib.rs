@@ -1,7 +1,9 @@
 mod documents;
+mod files;
 mod recents;
 
-use documents::{inspect_pdf, label_for_path, PdfInfo};
+use files::FileInfo;
+use documents::label_for_path;
 use recents::AppState;
 use std::path::Path;
 use std::sync::Mutex;
@@ -118,7 +120,7 @@ fn open_sample(app: &tauri::AppHandle, doc: &str) -> Result<(), String> {
 fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<(), String> {
     use tauri::Emitter;
 
-    let info: PdfInfo = inspect_pdf(path)?;
+    let info: FileInfo = files::inspect_file(path)?;
     let label = label_for_path(&info.path);
     if focus_existing(app, &label) {
         return Ok(());
@@ -129,14 +131,24 @@ fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<()
         "path": info.path,
         "name": info.name,
         "size": info.size,
-        "pages": info.pages
+        "fileKind": info.kind,
+        "extension": info.extension,
+        "pages": info.pages,
+        "entries": info.entries,
+        "detail": info.detail
     });
     let script = format!("window.__EF_DOC = {payload};");
 
     build_document_window(app, label, format!("EditFiles: {}", info.name), script)?;
 
     if let Ok(mut connection) = state.db.lock() {
-        let _ = recents::record(&mut connection, &info);
+        let _ = recents::record_meta(
+            &mut connection,
+            &info.path,
+            &info.name,
+            info.size,
+            info.pages,
+        );
     }
     let _ = app.emit("recents-updated", ());
     Ok(())
@@ -223,6 +235,16 @@ fn write_base64_file(destination: String, data: String) -> Result<u64, String> {
     std::fs::write(path, &bytes)
         .map_err(|_| "The export file could not be written.".to_string())?;
     Ok(bytes.len() as u64)
+}
+
+#[tauri::command]
+fn read_text_file(path: String) -> Result<String, String> {
+    files::read_text_file(Path::new(&path))
+}
+
+#[tauri::command]
+fn copy_file(source: String, destination: String) -> Result<u64, String> {
+    files::copy_file(Path::new(&source), Path::new(&destination))
 }
 
 #[tauri::command]
@@ -350,6 +372,8 @@ pub fn run() {
             open_document,
             list_recents,
             read_pdf_bytes,
+            read_text_file,
+            copy_file,
             copy_pdf,
             compress_pdf,
             write_base64_file
@@ -388,9 +412,12 @@ pub fn run() {
             }
 
             // Developer hook for automated smoke tests. Normal launches ignore it.
-            if let Ok(path) = std::env::var("EF_OPEN_PDF") {
+            // EF_OPEN_FILE accepts an OS path list; EF_OPEN_PDF is kept for compatibility.
+            if let Ok(paths) = std::env::var("EF_OPEN_FILE").or_else(|_| std::env::var("EF_OPEN_PDF")) {
                 let state = app.state::<AppState>();
-                let _ = open_file(app.handle(), state.inner(), Path::new(&path));
+                for path in std::env::split_paths(&paths) {
+                    let _ = open_file(app.handle(), state.inner(), &path);
+                }
             }
 
             Ok(())

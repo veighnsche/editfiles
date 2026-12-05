@@ -45,6 +45,13 @@ b,strong{font-weight:500}
 }
 .shell-docname .ico{width:16px;height:16px;flex:none;color:var(--file-pdf)}
 .shell-docname .ico.image{color:var(--file-image)}
+.shell-docname .ico.table{color:var(--file-sheet)}
+.shell-docname .ico.text{color:var(--file-text)}
+.shell-docname .ico.media{color:var(--file-audio)}
+.shell-docname .ico.archive{color:var(--file-archive)}
+.shell-docname .ico.font{color:var(--file-font)}
+.shell-docname .ico.document{color:var(--file-doc)}
+.shell-docname .ico.other{color:var(--file-unknown)}
 .shell-docname span{overflow:hidden;text-overflow:ellipsis}
 .tab{
   position:relative;display:flex;align-items:center;gap:7px;height:100%;
@@ -161,7 +168,14 @@ b,strong{font-weight:500}
 .file-row:hover{background:var(--bg-subtle)}
 .file-ico{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;flex:none;color:var(--file-unknown)}
 .file-ico.pdf{color:var(--file-pdf)}
-.file-ico.img{color:var(--file-image)}
+.file-ico.img,.file-ico.image{color:var(--file-image)}
+.file-ico.table{color:var(--file-sheet)}
+.file-ico.text{color:var(--file-text)}
+.file-ico.media{color:var(--file-audio)}
+.file-ico.archive{color:var(--file-archive)}
+.file-ico.font{color:var(--file-font)}
+.file-ico.document{color:var(--file-doc)}
+.file-ico.other{color:var(--file-unknown)}
 .file-ico .ico{width:20px;height:20px}
 .file-main{flex:1;min-width:0}
 .file-main b{display:block;font-size:var(--text-sm);font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

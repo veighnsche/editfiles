@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import ShellBar from "../lib/ShellBar.svelte";
+  import FileWorkspace from "../lib/FileWorkspace.svelte";
 
   type Op =
     | { type: "compress"; from: string; to: string }
@@ -9,19 +10,42 @@
   type Entry = Op | { type: "open" };
   type ExportOption = { id: string; format: string; size: string; desc: string };
   type Section = "file" | "home" | "pdf" | "view" | "help";
+  type FileKind =
+    | "pdf"
+    | "image"
+    | "table"
+    | "text"
+    | "media"
+    | "archive"
+    | "font"
+    | "document"
+    | "other";
   type Doc = {
     id: string;
     name: string;
-    kind: "pdf";
+    kind: FileKind;
+    ext: string;
     size: string;
     pages: number;
     modified: string;
     path?: string;
     sample?: boolean;
+    detail?: string;
+    entries?: string[];
   };
   type BootDoc =
     | { kind: "sample"; id: string }
-    | { kind: "file"; path: string; name: string; size: number; pages: number };
+    | {
+        kind: "file";
+        path: string;
+        name: string;
+        size: number;
+        fileKind: FileKind;
+        extension: string;
+        pages: number;
+        entries: string[];
+        detail: string;
+      };
   type RecentDoc = {
     path: string;
     name: string;
@@ -43,6 +67,7 @@
       id: "invoice-march",
       name: "Invoice-March.pdf",
       kind: "pdf",
+      ext: "pdf",
       size: "84 KB",
       pages: 3,
       modified: "Today, 12:03",
@@ -52,6 +77,7 @@
       id: "signed-contract",
       name: "Signed-contract.pdf",
       kind: "pdf",
+      ext: "pdf",
       size: "46 KB",
       pages: 1,
       modified: "Mar 8",
@@ -65,15 +91,85 @@
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
-  function docFromFile(info: { path: string; name: string; size: number; pages: number }): Doc {
+  const SUPPORTED_EXTENSIONS = [
+    "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "epub",
+    "xlsx", "xls", "ods", "csv", "tsv", "pptx", "ppt", "odp",
+    "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tiff", "tif", "bmp", "svg",
+    "ico", "psd",
+    "mp3", "wav", "ogg", "flac", "m4a", "aac", "mp4", "mov", "webm", "avi", "mkv",
+    "json", "xml", "yaml", "yml", "sql", "html", "htm", "css", "js", "ts", "py", "rs",
+    "zip", "rar", "7z", "tar", "gz", "ttf", "otf", "woff", "woff2",
+  ];
+
+  function extensionOf(name: string): string {
+    const dot = name.lastIndexOf(".");
+    return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+  }
+
+  function kindForExtension(extension: string): FileKind {
+    const ext = extension.toLowerCase();
+    if (ext === "pdf") return "pdf";
+    if (["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tiff", "tif", "bmp", "svg", "ico", "psd"].includes(ext)) return "image";
+    if (["csv", "tsv"].includes(ext)) return "table";
+    if (["docx", "doc", "odt", "rtf", "epub", "xlsx", "xls", "ods", "pptx", "ppt", "odp"].includes(ext)) return "document";
+    if (["mp3", "wav", "ogg", "flac", "m4a", "aac", "mp4", "mov", "webm", "avi", "mkv"].includes(ext)) return "media";
+    if (["zip", "rar", "7z", "tar", "gz"].includes(ext)) return "archive";
+    if (["ttf", "otf", "woff", "woff2"].includes(ext)) return "font";
+    if (SUPPORTED_EXTENSIONS.includes(ext)) return "text";
+    return "other";
+  }
+
+  function kindLabel(kind: FileKind): string {
+    return {
+      pdf: "PDF",
+      image: "Image",
+      table: "Table",
+      text: "Text",
+      media: "Media",
+      archive: "Archive",
+      font: "Font",
+      document: "Document",
+      other: "Inspector",
+    }[kind];
+  }
+
+  function iconForKind(kind: FileKind, extension = ""): string {
+    if (kind === "pdf") return "#i-file-pdf";
+    if (kind === "image") return extension === "svg" ? "#i-file-svg" : "#i-file-image";
+    if (kind === "table") return extension === "csv" || extension === "tsv" ? "#i-file-csv" : "#i-file-xls";
+    if (kind === "media") return ["mp3", "wav", "ogg", "flac", "m4a", "aac"].includes(extension) ? "#i-file-audio" : "#i-file-video";
+    if (kind === "archive") return "#i-file-zip";
+    if (kind === "font") return "#i-file-font";
+    if (kind === "document") return extension === "xlsx" || extension === "xls" || extension === "ods" ? "#i-file-xls" : extension === "pptx" || extension === "ppt" || extension === "odp" ? "#i-file-ppt" : "#i-file-doc";
+    if (kind === "text") return ["html", "htm", "css", "js", "ts", "json", "xml", "sql", "py", "rs"].includes(extension) ? "#i-file-code" : "#i-file-text";
+    return "#i-file";
+  }
+
+  function isSupportedPath(path: string): boolean {
+    return SUPPORTED_EXTENSIONS.includes(extensionOf(path));
+  }
+
+  function docFromFile(info: {
+    path: string;
+    name: string;
+    size: number;
+    fileKind: FileKind;
+    extension: string;
+    pages: number;
+    entries: string[];
+    detail: string;
+  }): Doc {
     return {
       id: info.path,
       name: info.name,
-      kind: "pdf",
+      kind: info.fileKind,
+      ext: info.extension,
       size: formatBytes(info.size),
       pages: info.pages,
       modified: "Opened just now",
       path: info.path,
+      entries: info.entries,
+      detail: info.detail,
     };
   }
 
@@ -281,12 +377,10 @@
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
         const unlistenDrop = await getCurrentWindow().onDragDropEvent((event) => {
           if (event.payload.type !== "drop") return;
-          const pdfs = event.payload.paths.filter((path) =>
-            path.toLowerCase().endsWith(".pdf"),
-          );
-          for (const path of pdfs) void openPath(path);
-          if (!pdfs.length && event.payload.paths.length) {
-            showToast("PDF files are the first format. More formats come next.");
+          const supported = event.payload.paths.filter(isSupportedPath);
+          for (const path of supported) void openPath(path);
+          if (!supported.length && event.payload.paths.length) {
+            showToast("That format is not supported yet.");
           }
         });
         if (cancelled) {
@@ -380,7 +474,17 @@
       const selected = await open({
         multiple: false,
         directory: false,
-        filters: [{ name: "PDF", extensions: ["pdf"] }],
+        filters: [
+          { name: "Supported files", extensions: SUPPORTED_EXTENSIONS },
+          { name: "PDF", extensions: ["pdf"] },
+          { name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "tiff", "bmp", "svg", "ico"] },
+          { name: "Tables", extensions: ["csv", "tsv"] },
+          { name: "Text", extensions: ["txt", "md", "json", "xml", "yaml", "yml", "html", "css", "js", "ts", "py", "rs", "sql"] },
+          { name: "Media", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "mp4", "mov", "webm", "avi", "mkv"] },
+          { name: "Archives", extensions: ["zip", "tar", "gz", "7z", "rar"] },
+          { name: "Fonts", extensions: ["ttf", "otf", "woff", "woff2"] },
+          { name: "Documents", extensions: ["docx", "doc", "odt", "rtf", "epub", "xlsx", "xls", "ods", "pptx", "ppt", "odp"] },
+        ],
       });
       if (typeof selected === "string") await openPath(selected);
     } catch {
@@ -980,6 +1084,10 @@
     active={activeSection}
     fileName={doc?.name ?? "Invoice-March.pdf"}
     fileKind={doc?.kind ?? "pdf"}
+    fileIcon={iconForKind(doc?.kind ?? "pdf", doc?.ext ?? "pdf")}
+    workspaceLabel={doc ? kindLabel(doc.kind) : "PDF"}
+    showHistory={doc?.kind === "pdf"}
+    showView={doc?.kind === "pdf"}
     {saved}
     {theme}
     onStart={goStart}
@@ -1023,14 +1131,16 @@
             <div class="filelist">
               {#if recents.length}
                 {#each recents as recent}
+                  {@const recentExt = extensionOf(recent.name)}
+                  {@const recentKind = kindForExtension(recentExt)}
                   <button class="file-row" onclick={() => openPath(recent.path)}>
-                    <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                    <span class="file-ico {recentKind}"><svg class="ico" viewBox="0 0 24 24"><use href={iconForKind(recentKind, recentExt)} /></svg></span>
                     <span class="file-main">
                       <b>{recent.name}</b>
                       <span class="meta">
-                        <span>PDF</span>
+                        <span>{kindLabel(recentKind)}</span>
                         <span>{formatBytes(recent.size)}</span>
-                        <span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>
+                        {#if recent.pages}<span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>{/if}
                       </span>
                     </span>
                     <span class="file-date">{formatRecentDate(recent.opened_at)}</span>
@@ -1079,6 +1189,8 @@
           </div>
         </div>
       </section>
+    {:else if doc && doc.kind !== "pdf" && doc.path}
+      <FileWorkspace doc={{ ...doc, path: doc.path }} onNotify={showToast} />
     {:else}
       <section class="workspace">
         <aside class="rail" aria-label="Pages and tools">
@@ -1153,7 +1265,7 @@
               </ol>
             </div>
 
-            {#if doc?.path}
+            {#if doc?.kind === "pdf"}
               {#if renderError}
                 <article class="page realdoc">
                   <div class="realdoc-head">
@@ -1371,7 +1483,7 @@
   </main>
 
   <footer class="footer">
-    <span class="fcell">{mode === "pdf" ? `Page ${page} of ${pageCount}` : "Ready"}</span>
+    <span class="fcell">{doc?.kind === "pdf" ? `Page ${page} of ${pageCount}` : doc ? kindLabel(doc.kind) : "Ready"}</span>
     {#if mode === "pdf"}<span class="fcell">{fileSize}</span>{/if}
     <span class="right">
       <span class="fcell">Offline</span>
@@ -1415,14 +1527,16 @@
           <div class="filelist">
             {#if recents.length}
               {#each recents as recent}
+                {@const recentExt = extensionOf(recent.name)}
+                {@const recentKind = kindForExtension(recentExt)}
                 <button class="file-row" onclick={() => openPath(recent.path)}>
-                  <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
+                  <span class="file-ico {recentKind}"><svg class="ico" viewBox="0 0 24 24"><use href={iconForKind(recentKind, recentExt)} /></svg></span>
                   <span class="file-main">
                     <b>{recent.name}</b>
                     <span class="meta">
-                      <span>PDF</span>
+                      <span>{kindLabel(recentKind)}</span>
                       <span>{formatBytes(recent.size)}</span>
-                      <span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>
+                      {#if recent.pages}<span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>{/if}
                     </span>
                   </span>
                   <span class="file-date">{formatRecentDate(recent.opened_at)}</span>

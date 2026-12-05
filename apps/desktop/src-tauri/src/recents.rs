@@ -1,4 +1,3 @@
-use crate::documents::PdfInfo;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::path::Path;
@@ -41,7 +40,14 @@ fn init_schema(connection: &Connection) -> rusqlite::Result<()> {
     )
 }
 
-pub fn record(connection: &mut Connection, info: &PdfInfo) -> rusqlite::Result<()> {
+
+pub fn record_meta(
+    connection: &mut Connection,
+    path: &str,
+    name: &str,
+    size: u64,
+    pages: usize,
+) -> rusqlite::Result<()> {
     let opened_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -56,10 +62,10 @@ pub fn record(connection: &mut Connection, info: &PdfInfo) -> rusqlite::Result<(
             pages = excluded.pages,
             opened_at = excluded.opened_at",
         params![
-            info.path,
-            info.name,
-            info.size as i64,
-            info.pages as i64,
+            path,
+            name,
+            size as i64,
+            pages as i64,
             opened_at as i64
         ],
     )?;
@@ -98,27 +104,18 @@ pub fn list(connection: &Connection) -> rusqlite::Result<Vec<RecentDoc>> {
 mod tests {
     use super::*;
 
-    fn fixture_info() -> PdfInfo {
-        PdfInfo {
-            path: "/tmp/fixture.pdf".into(),
-            name: "fixture.pdf".into(),
-            size: 1024,
-            pages: 3,
-        }
-    }
-
     #[test]
     fn records_and_updates_recents() {
         let mut connection = open_memory_db().expect("memory database");
-        record(&mut connection, &fixture_info()).expect("record");
+        record_meta(&mut connection, "/tmp/fixture.pdf", "fixture.pdf", 1024, 3)
+            .expect("record");
         let rows = list(&connection).expect("list");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "fixture.pdf");
         assert_eq!(rows[0].pages, 3);
 
-        let mut updated = fixture_info();
-        updated.name = "renamed.pdf".into();
-        record(&mut connection, &updated).expect("update");
+        record_meta(&mut connection, "/tmp/fixture.pdf", "renamed.pdf", 1024, 3)
+            .expect("update");
         let rows = list(&connection).expect("list");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].name, "renamed.pdf");
@@ -128,10 +125,14 @@ mod tests {
     fn keeps_only_twenty_recents() {
         let mut connection = open_memory_db().expect("memory database");
         for index in 0..24 {
-            let mut info = fixture_info();
-            info.path = format!("/tmp/{index}.pdf");
-            info.name = format!("{index}.pdf");
-            record(&mut connection, &info).expect("record");
+            record_meta(
+                &mut connection,
+                &format!("/tmp/{index}.pdf"),
+                &format!("{index}.pdf"),
+                1024,
+                3,
+            )
+            .expect("record");
         }
         assert_eq!(list(&connection).expect("list").len(), 20);
     }
