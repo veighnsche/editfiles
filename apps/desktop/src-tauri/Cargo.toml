@@ -32,6 +32,7 @@ rusqlite = { version = "0.43.0", features = ["bundled"] }
 base64 = "0.23.1"
 zip = "9.9.0"
 image = "0.25.10"
+avif-decode = "3"
 webp = "0.3.1"
 calamine = "0.39.0"
 csv = "1.4.0"

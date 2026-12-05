@@ -1,23 +1,105 @@
 {
-  "$schema": "https://schema.tauri.app/config/2",
-  "app": {
-    "windows": [
+  "bundle": {
+    "macOS": {
+      "minimumSystemVersion": "14.4"
+    },
+    "fileAssociations": [
       {
-        "label": "main",
-        "title": "EditFiles",
-        "width": 1280,
-        "height": 800,
-        "minWidth": 1000,
-        "minHeight": 650,
-        "resizable": true,
-        "decorations": true,
-        "shadow": true,
-        "titleBarStyle": "Overlay",
-        "hiddenTitle": true,
-        "trafficLightPosition": {
-          "x": 20,
-          "y": 24
-        }
+        "ext": ["pdf"],
+        "name": "PDF document",
+        "description": "PDF document",
+        "role": "Editor",
+        "mimeType": "application/pdf"
+      },
+      {
+        "ext": [
+          "png",
+          "jpg",
+          "jpeg",
+          "gif",
+          "webp",
+          "avif",
+          "bmp",
+          "tif",
+          "tiff",
+          "ico",
+          "svg",
+          "heic",
+          "heif"
+        ],
+        "name": "Image",
+        "description": "Image file",
+        "role": "Editor"
+      },
+      {
+        "ext": ["docx", "doc", "odt", "rtf", "epub", "pptx", "ppt", "odp"],
+        "name": "Document",
+        "description": "Document",
+        "role": "Editor"
+      },
+      {
+        "ext": ["xlsx", "xls", "ods", "csv", "tsv"],
+        "name": "Spreadsheet",
+        "description": "Spreadsheet or table",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "txt",
+          "md",
+          "json",
+          "xml",
+          "yaml",
+          "yml",
+          "html",
+          "css",
+          "js",
+          "ts",
+          "py",
+          "rs",
+          "sql"
+        ],
+        "name": "Text file",
+        "description": "Text or source file",
+        "role": "Editor"
+      },
+      {
+        "ext": ["zip", "tar", "gz", "tgz", "7z", "rar"],
+        "name": "Archive",
+        "description": "Compressed archive",
+        "role": "Editor"
+      },
+      {
+        "ext": [
+          "mp3",
+          "wav",
+          "ogg",
+          "flac",
+          "m4a",
+          "aac",
+          "opus",
+          "aiff",
+          "wma",
+          "mp4",
+          "mov",
+          "webm",
+          "avi",
+          "mkv",
+          "m4v",
+          "wmv",
+          "flv",
+          "mpeg",
+          "mpg"
+        ],
+        "name": "Media file",
+        "description": "Audio or video file",
+        "role": "Editor"
+      },
+      {
+        "ext": ["ttf", "otf", "woff", "woff2"],
+        "name": "Font",
+        "description": "Font file",
+        "role": "Editor"
       }
     ]
   }

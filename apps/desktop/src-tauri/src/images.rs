@@ -176,6 +176,76 @@ fn convert_heic(_app: &AppHandle, _path: &Path) -> Result<PathBuf, String> {
     Err("HEIC decoding needs the HEIC engine on this platform.".into())
 }
 
+fn decode_avif(path: &Path) -> Result<DynamicImage, String> {
+    let data = fs::read(path).map_err(|_| "This AVIF could not be read.".to_string())?;
+    let decoder = avif_decode::Decoder::from_avif(&data)
+        .map_err(|_| "This AVIF could not be parsed.".to_string())?;
+    let decoded = decoder
+        .to_image()
+        .map_err(|_| "This AVIF could not be decoded.".to_string())?;
+    match decoded {
+        avif_decode::Image::Rgb8(img) => {
+            let (width, height) = (img.width() as u32, img.height() as u32);
+            let mut raw = Vec::with_capacity((width * height * 3) as usize);
+            for px in img.pixels() {
+                raw.extend_from_slice(&[px.r, px.g, px.b]);
+            }
+            image::RgbImage::from_raw(width, height, raw)
+                .map(DynamicImage::ImageRgb8)
+                .ok_or_else(|| "This AVIF could not be decoded.".to_string())
+        }
+        avif_decode::Image::Rgba8(img) => {
+            let (width, height) = (img.width() as u32, img.height() as u32);
+            let mut raw = Vec::with_capacity((width * height * 4) as usize);
+            for px in img.pixels() {
+                raw.extend_from_slice(&[px.r, px.g, px.b, px.a]);
+            }
+            image::RgbaImage::from_raw(width, height, raw)
+                .map(DynamicImage::ImageRgba8)
+                .ok_or_else(|| "This AVIF could not be decoded.".to_string())
+        }
+        avif_decode::Image::Rgb16(img) => {
+            let (width, height) = (img.width() as u32, img.height() as u32);
+            let mut raw = Vec::with_capacity((width * height * 3) as usize);
+            for px in img.pixels() {
+                raw.extend_from_slice(&[(px.r >> 8) as u8, (px.g >> 8) as u8, (px.b >> 8) as u8]);
+            }
+            image::RgbImage::from_raw(width, height, raw)
+                .map(DynamicImage::ImageRgb8)
+                .ok_or_else(|| "This AVIF could not be decoded.".to_string())
+        }
+        avif_decode::Image::Rgba16(img) => {
+            let (width, height) = (img.width() as u32, img.height() as u32);
+            let mut raw = Vec::with_capacity((width * height * 4) as usize);
+            for px in img.pixels() {
+                raw.extend_from_slice(&[
+                    (px.r >> 8) as u8,
+                    (px.g >> 8) as u8,
+                    (px.b >> 8) as u8,
+                    (px.a >> 8) as u8,
+                ]);
+            }
+            image::RgbaImage::from_raw(width, height, raw)
+                .map(DynamicImage::ImageRgba8)
+                .ok_or_else(|| "This AVIF could not be decoded.".to_string())
+        }
+        avif_decode::Image::Gray8(img) => {
+            let (width, height) = (img.width() as u32, img.height() as u32);
+            let raw: Vec<u8> = img.pixels().map(|px| px.value()).collect();
+            image::GrayImage::from_raw(width, height, raw)
+                .map(DynamicImage::ImageLuma8)
+                .ok_or_else(|| "This AVIF could not be decoded.".to_string())
+        }
+        avif_decode::Image::Gray16(img) => {
+            let (width, height) = (img.width() as u32, img.height() as u32);
+            let raw: Vec<u8> = img.pixels().map(|px| (px.value() >> 8) as u8).collect();
+            image::GrayImage::from_raw(width, height, raw)
+                .map(DynamicImage::ImageLuma8)
+                .ok_or_else(|| "This AVIF could not be decoded.".to_string())
+        }
+    }
+}
+
 fn load(app: Option<&AppHandle>, path: &Path) -> Result<DynamicImage, String> {
     let extension = path
         .extension()
@@ -184,6 +254,9 @@ fn load(app: Option<&AppHandle>, path: &Path) -> Result<DynamicImage, String> {
         .to_ascii_lowercase();
     if extension == "svg" {
         return rasterize_svg(path);
+    }
+    if extension == "avif" {
+        return decode_avif(path);
     }
     if extension == "heic" || extension == "heif" {
         let app = app.ok_or_else(|| "HEIC preview needs the desktop app.".to_string())?;
@@ -220,6 +293,19 @@ fn save_image(
     format: ImageFormat,
     quality: u8,
 ) -> Result<(), String> {
+    save_image_cancellable(image, destination, format, quality, &|| false)
+}
+
+fn save_image_cancellable(
+    image: &DynamicImage,
+    destination: &Path,
+    format: ImageFormat,
+    quality: u8,
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    if is_cancelled() {
+        return Err("Canceled.".into());
+    }
     let temp = temp_sibling_with_ext(destination, format_extension(format))?;
     let write_result = match format {
         ImageFormat::Jpeg => (|| -> Result<(), String> {
@@ -269,6 +355,11 @@ fn save_image(
     if let Err(error) = write_result {
         let _ = fs::remove_file(&temp);
         return Err(error);
+    }
+
+    if is_cancelled() {
+        let _ = fs::remove_file(&temp);
+        return Err("Canceled.".into());
     }
 
     finish_atomic(&temp, destination)?;
@@ -374,6 +465,9 @@ fn inspect_image_core(app: Option<&AppHandle>, path: &Path) -> Result<ImageInfo,
         let image = image::open(&converted)
             .map_err(|_| "The HEIC image could not be decoded.".to_string())?;
         (image, converted)
+    } else if extension == "avif" {
+        let image = decode_avif(&canonical)?;
+        (image, canonical.clone())
     } else {
         let image = image::open(&canonical).map_err(|_| {
             "This image could not be decoded. The format may need an optional codec.".to_string()
@@ -618,9 +712,16 @@ fn process_image_batch_item(
     request: &ImageBatchRequest,
     directory: &Path,
     keep_source: bool,
+    is_cancelled: &dyn Fn() -> bool,
 ) -> Result<BatchResult, String> {
+    if is_cancelled() {
+        return Err("Canceled.".into());
+    }
     let source_path = canonical_file(Path::new(source))?;
     let mut image = load(app, &source_path)?;
+    if is_cancelled() {
+        return Err("Canceled.".into());
+    }
     let (original_width, original_height) = image.dimensions();
     let (target_width, target_height) = batch_target_dimensions(
         original_width,
@@ -634,6 +735,9 @@ fn process_image_batch_item(
 
     if target_width != original_width || target_height != original_height {
         image = image.resize_exact(target_width, target_height, FilterType::Lanczos3);
+    }
+    if is_cancelled() {
+        return Err("Canceled.".into());
     }
 
     let stem = source_path
@@ -659,11 +763,12 @@ fn process_image_batch_item(
         "converted"
     };
     let target = unique_batch_destination(directory, stem, suffix, extension);
-    save_image(
+    save_image_cancellable(
         &image,
         &target,
         requested_format,
         request.quality.unwrap_or(84),
+        is_cancelled,
     )?;
     let bytes = fs::metadata(&target)
         .map_err(|_| "The output size could not be read.".to_string())?
@@ -731,6 +836,7 @@ fn run_image_batch(
             request,
             &directory,
             keep_source,
+            &|| handle.is_cancelled(),
         );
 
         match result {
@@ -981,6 +1087,7 @@ mod tests {
             &request,
             &directory,
             false,
+            &|| false,
         )
         .expect("batch image");
         assert!(result.error.is_none());
@@ -988,6 +1095,100 @@ mod tests {
         let output = PathBuf::from(result.path.expect("path"));
         assert!(output.is_file());
         assert!(fs::metadata(&output).expect("meta").len() > 0);
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn decodes_and_converts_avif_fixture() {
+        let directory = std::env::temp_dir().join(format!(
+            "editfiles-avif-test-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).expect("dir");
+        let avif_path = directory.join("sample.avif");
+        let source_img = image::open(fixture()).expect("open png");
+        save_image(&source_img, &avif_path, ImageFormat::Avif, 70).expect("encode avif");
+        assert!(avif_path.is_file());
+
+        let decoded = load(None, &avif_path).expect("decode avif");
+        assert_eq!(decoded.dimensions(), (1200, 800));
+
+        let info = inspect_image_core(None, &avif_path).expect("inspect avif");
+        assert_eq!(info.format, "AVIF");
+        assert_eq!((info.width, info.height), (1200, 800));
+
+        let request = ImageBatchRequest {
+            sources: vec![avif_path.to_string_lossy().to_string()],
+            destination_directory: directory.to_string_lossy().to_string(),
+            width: Some(300),
+            height: None,
+            percent: None,
+            preserve_aspect: true,
+            allow_upscale: false,
+            format: "png".into(),
+            quality: Some(85),
+        };
+        let batch_item = process_image_batch_item(
+            None,
+            &request.sources[0],
+            &request,
+            &directory,
+            false,
+            &|| false,
+        )
+        .expect("batch avif");
+        assert_eq!((batch_item.width, batch_item.height), (300, 200));
+        let out_path = PathBuf::from(batch_item.path.expect("out path"));
+        assert!(out_path.is_file());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn cooperative_image_batch_cancel_writes_no_output() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let directory = std::env::temp_dir().join(format!(
+            "editfiles-image-cancel-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).expect("dir");
+        let request = ImageBatchRequest {
+            sources: vec![fixture().to_string_lossy().to_string()],
+            destination_directory: directory.to_string_lossy().to_string(),
+            width: Some(600),
+            height: None,
+            percent: None,
+            preserve_aspect: true,
+            allow_upscale: false,
+            format: "png".into(),
+            quality: Some(85),
+        };
+        // Trigger cancel right before the final atomic rename (after decode + resize + encode).
+        let checks = AtomicUsize::new(0);
+        let cancel_before_commit = || checks.fetch_add(1, Ordering::SeqCst) >= 4;
+        let err = process_image_batch_item(
+            None,
+            &request.sources[0],
+            &request,
+            &directory,
+            false,
+            &cancel_before_commit,
+        )
+        .expect_err("must cancel before commit");
+        assert_eq!(err, "Canceled.");
+        let remaining: Vec<_> = fs::read_dir(&directory)
+            .expect("read dir")
+            .flatten()
+            .collect();
+        assert!(remaining.is_empty(), "expected no output or temp files, found {remaining:?}");
         let _ = fs::remove_dir_all(directory);
     }
 
