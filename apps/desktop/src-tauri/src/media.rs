@@ -39,6 +39,7 @@ fn tool_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
             directory.join(name),
             directory.join("bin").join(name),
             directory.join(format!("{name}.exe")),
+            directory.join("bin").join(format!("{name}.exe")),
         ] {
             if candidate.is_file() {
                 return Ok(candidate);

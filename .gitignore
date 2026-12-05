@@ -9,3 +9,6 @@ resources/pdfium/
 *.app
 .env
 .env.*
+apps/desktop/src-tauri/resources/bin/
+
+dist/

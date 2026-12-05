@@ -247,7 +247,7 @@
   let theme: "light" | "dark" = "light";
   let toastMsg = "";
   let toastShow = false;
-  let toastTimer: ReturnType<typeof setTimeout> | undefined;
+  let toastTimer: number | undefined;
   let history: Entry[] = [{ type: "open" }];
   let pdfDoc: PdfDocumentProxy | null = null;
   let renderedPages: Record<number, string> = {};
@@ -456,7 +456,7 @@
     toastMsg = message;
     toastShow = true;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => (toastShow = false), 2600);
+    toastTimer = window.setTimeout(() => (toastShow = false), 2600);
   }
 
   async function loadRecents() {

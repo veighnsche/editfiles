@@ -630,6 +630,10 @@ pub fn run() {
                 db: Mutex::new(connection),
             });
 
+            if std::env::args().any(|argument| argument == "--generator") {
+                let _ = open_generator(app.handle().clone());
+            }
+
             let pending: Vec<std::path::PathBuf> = PENDING_OPEN_FILES
                 .lock()
                 .map(|mut paths| std::mem::take(&mut *paths))

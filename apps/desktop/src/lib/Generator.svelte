@@ -96,7 +96,7 @@
   let qrPreviewPath = "";
   let qrBytes = 0;
   let qrError = "";
-  let qrTimer: ReturnType<typeof setTimeout> | undefined;
+  let qrTimer: number | undefined;
 
   // vCard fields
   let cardName = "Avery Morgan";
@@ -116,10 +116,10 @@
   let generating = false;
   let previewCanvas: HTMLCanvasElement | undefined;
   let pdfDoc: PDFDocumentProxy | null = null;
-  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  let previewTimer: number | undefined;
   let previewSeq = 0;
   let lastSnapshot = "";
-  let resizeTimer: ReturnType<typeof setTimeout> | undefined;
+  let resizeTimer: number | undefined;
 
   $: isDocument =
     mode === "invoice" || mode === "receipt" || mode === "quote" || mode === "resume";
@@ -158,8 +158,8 @@
 
   function queuePreview() {
     if (!isDocument) return;
-    clearTimeout(previewTimer);
-    previewTimer = setTimeout(() => {
+    window.clearTimeout(previewTimer);
+    previewTimer = window.setTimeout(() => {
       if (!isDocument) return;
       generating = true;
       void generatePreview(mode, buildSnapshot());
@@ -167,8 +167,8 @@
   }
 
   function queueQrPreview() {
-    clearTimeout(qrTimer);
-    qrTimer = setTimeout(() => void generateQrPreview(), 320);
+    window.clearTimeout(qrTimer);
+    qrTimer = window.setTimeout(() => void generateQrPreview(), 320);
   }
 
   function onFormInput() {
@@ -196,17 +196,17 @@
     else if (mode === "qr") queueQrPreview();
 
     const onResize = () => {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => void renderCanvas(), 200);
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => void renderCanvas(), 200);
     };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
   });
 
   onDestroy(() => {
-    clearTimeout(previewTimer);
-    clearTimeout(qrTimer);
-    clearTimeout(resizeTimer);
+    window.clearTimeout(previewTimer);
+    window.clearTimeout(qrTimer);
+    window.clearTimeout(resizeTimer);
     void pdfDoc?.cleanup().catch(() => {});
   });
 

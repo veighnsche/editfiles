@@ -1,0 +1,47 @@
+# EditFiles 0.1.0 — macOS release candidate
+
+Built for Apple Silicon (arm64). Unsigned and not notarized.
+
+## Artifacts
+
+| File | Size | SHA-256 |
+|---|---:|---|
+| `EditFiles-0.1.0-aarch64.dmg` | 76 MB | `52afa947d1d19c7db94f262c893ba323125e37227e9503bc37161c19f44309c6` |
+| `EditFiles-0.1.0-aarch64.zip` | 69 MB | `a5754bb2b2d1d15e31566eefeaa8bba1eabfcc25fe29f75e80ecac9993f1ade5` |
+
+The app bundle itself is 174 MB because it carries Typst, ffmpeg and ffprobe.
+
+## Install
+
+1. Open the DMG and drag EditFiles to Applications.
+2. The build is unsigned. On first launch use right-click → Open, or
+   System Settings → Privacy & Security → Open Anyway.
+3. macOS 13 or newer, Apple Silicon.
+
+No account, network connection or extra engine install is needed. All processing
+stays on this computer.
+
+## What was verified
+
+- Release app and DMG launched from a mounted, read-only disk image.
+- Generator rendered a real Typst invoice from the bundled Typst 0.15.1.
+- Bundled ffmpeg produced a real 640×427 GIF from a fixture video.
+- File associations and Finder cold-start open of a PDF, 7Z and HEIC.
+- 27 Rust tests and `pnpm check` on the final tree.
+- PDF, Canvas, Table, Text, Timeline, Archive, Generator and Inspector flows from
+  earlier blocks; see `PROGRAM_LOG.md`.
+
+## Known limits
+
+- **Unsigned.** No Developer ID certificate is available. See `SIGNING.md`.
+- **Windows is configured, not verified.** CI and NSIS packaging are in the repo;
+  a Windows host or successful CI run is still required. See `WINDOWS.md`.
+- **DOC and PPT** need a LibreOffice headless engine; they open with an honest
+  read-only message. **RAR** needs the licensed unrar engine.
+- **HEIC** editing is macOS-only until a Windows codec is bundled.
+- PDF forms, annotations, digital signatures and OCR are not implemented; PDFium
+  remains the committed engine for those.
+- Office layout editing and Office → PDF conversion are not implemented.
+- The webview has `csp: null` and the asset protocol scope is open so arbitrary
+  local files can be previewed. There is no remote content, but hardening this is
+  still on the list.

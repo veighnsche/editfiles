@@ -19,7 +19,7 @@ Goal: all seven workspaces and all 57 file types, with real local engines.
 - [x] B06 Generator
 - [ ] B07 Windows — configured; needs a Windows host/CI run
 - [x] B08 Tool parity
-- [ ] B09 Release hardening
+- [x] B09 Release hardening — unsigned
 
 ## B01 Canvas image engine
 
@@ -196,3 +196,34 @@ Format coverage (the 57 listed types):
 - DOC and PPT still need a LibreOffice headless engine.
 - RAR still needs the licensed unrar engine.
 - HEIC is macOS-only until the Windows HEIC codec is bundled (B09).
+
+
+## B09 Release hardening
+
+Implemented:
+- Bundled sidecars in the app: Typst 0.15.1, static ffmpeg 6.0 and ffprobe 4.4 under
+  `Contents/Resources/bin`, mapped by `bundle.resources`.
+- `scripts/fetch-engines.mjs` copies ffmpeg/ffprobe from the pinned npm packages and
+  finds or downloads the matching Typst release. `beforeBuildCommand` runs it; dev
+  builds still use system tools. The Windows workflow uses the same script.
+- Tool lookup now checks `bin/<name>` and `bin/<name>.exe` first on both platforms.
+- Unsigned macOS release candidate: 174 MB app, 76 MB DMG, 69 MB ZIP, SHA-256 sums.
+- The Tauri DMG bundler timed out in Finder AppleScript, so the DMG was created with
+  `hdiutil` from the same app bundle and an Applications symlink.
+- `THIRD_PARTY_NOTICES.md`, `SIGNING.md`, `RELEASE.md` and `README.md`.
+- A `--generator` launch flag for release smoke tests.
+
+Verified:
+- Release app and the app inside the mounted DMG render an invoice with the bundled
+  Typst; the mounted DMG screenshot is `b09-dmg-generator`.
+- Bundled ffmpeg produced a real 640x427 GIF from the fixture video.
+- Finder opens PDF, 7Z and HEIC files into the release app, including cold start.
+- 27 Rust tests pass; `pnpm check` clean; release app 174.21 MiB.
+
+Not verified / blocked:
+- The build is unsigned and not notarized. No Developer ID certificate is available;
+  `SIGNING.md` has the exact steps. Gatekeeper will warn.
+- Windows installer and interactive checks still need the CI workflow and a VM.
+- DOC/PPT need LibreOffice; RAR needs unrar; HEIC on Windows needs a codec; PDF forms,
+  signatures and OCR need PDFium/Tesseract; Office layout conversion is not implemented.
+- CSP is still null and the asset protocol scope is broad. No remote content is loaded.
