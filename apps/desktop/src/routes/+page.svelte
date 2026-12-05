@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import ShellBar from "../lib/ShellBar.svelte";
 
   type Op =
@@ -30,6 +30,13 @@
     opened_at: number;
   };
   type PdfDocumentProxy = import("pdfjs-dist").PDFDocumentProxy;
+  type PaletteAction = {
+    id: string;
+    label: string;
+    detail?: string;
+    shortcut?: string;
+    run: () => void | Promise<void>;
+  };
 
   const docs: Doc[] = [
     {
@@ -134,6 +141,85 @@
   let thumbnails: Record<number, string> = {};
   let renderError = "";
   let zoom = 1;
+  let paletteOpen = false;
+  let paletteQuery = "";
+  let paletteIndex = 0;
+  let searchInput: HTMLInputElement | undefined;
+  $: isMac = (typeof document !== "undefined" ? document.documentElement.dataset.os : "macos") === "macos";
+  $: paletteActions = [
+    {
+      id: "open",
+      label: "Open a file…",
+      detail: "Choose a PDF from this computer",
+      shortcut: isMac ? "⌘O" : "Ctrl+O",
+      run: openFileDialog,
+    },
+    ...(mode === "pdf"
+      ? [
+          {
+            id: "export",
+            label: "Export a copy…",
+            detail: isRealDoc ? "PDF, PNG, JPG or text" : "Sample export",
+            shortcut: isMac ? "⇧⌘E" : "Ctrl+Shift+E",
+            run: openExport,
+          },
+          {
+            id: "close",
+            label: "Close this window",
+            detail: "The original stays untouched",
+            shortcut: isMac ? "⌘W" : "Ctrl+W",
+            run: closeFile,
+          },
+          ...(page > 1
+            ? [
+                {
+                  id: "previous-page",
+                  label: "Previous page",
+                  detail: `Page ${page - 1}`,
+                  run: () => selectPage(Math.max(1, page - 1)),
+                },
+              ]
+            : []),
+          ...(page < pageCount
+            ? [
+                {
+                  id: "next-page",
+                  label: "Next page",
+                  detail: `Page ${page + 1}`,
+                  run: () => selectPage(Math.min(pageCount, page + 1)),
+                },
+              ]
+            : []),
+          { id: "zoom-in", label: "Zoom in", run: zoomIn },
+          { id: "zoom-out", label: "Zoom out", run: zoomOut },
+          { id: "fit-page", label: "Fit page", run: fitPage },
+          ...(ops.length
+            ? [{ id: "undo", label: "Undo last step", run: undo }]
+            : []),
+          ...(redoOps.length
+            ? [{ id: "redo", label: "Redo last step", run: redo }]
+            : []),
+        ]
+      : []),
+    {
+      id: "theme",
+      label: "Switch appearance",
+      detail: theme === "dark" ? "Use the light theme" : "Use the dark theme",
+      run: toggleTheme,
+    },
+    { id: "help", label: "Help topics", run: openHelp },
+    { id: "shortcuts", label: "Keyboard shortcuts", run: openShortcuts },
+  ] as PaletteAction[];
+  $: filteredActions = paletteActions.filter((action) => {
+    const query = paletteQuery.trim().toLowerCase();
+    return (
+      !query ||
+      `${action.label} ${action.detail ?? ""}`.toLowerCase().includes(query)
+    );
+  });
+  $: if (paletteIndex >= filteredActions.length) {
+    paletteIndex = Math.max(0, filteredActions.length - 1);
+  }
 
   $: history = [{ type: "open" }, ...ops];
   $: activeSection = (filePanelOpen ? "file" : mode === "pdf" ? tab : "home") as Section;
@@ -192,11 +278,23 @@
         const { listen } = await import("@tauri-apps/api/event");
         const unlisten = await listen<string>("shell-menu", (event) => handleMenu(event.payload));
         const unlistenRecents = await listen("recents-updated", () => loadRecents());
+        const { getCurrentWindow } = await import("@tauri-apps/api/window");
+        const unlistenDrop = await getCurrentWindow().onDragDropEvent((event) => {
+          if (event.payload.type !== "drop") return;
+          const pdfs = event.payload.paths.filter((path) =>
+            path.toLowerCase().endsWith(".pdf"),
+          );
+          for (const path of pdfs) void openPath(path);
+          if (!pdfs.length && event.payload.paths.length) {
+            showToast("PDF files are the first format. More formats come next.");
+          }
+        });
         if (cancelled) {
           unlisten();
           unlistenRecents();
+          unlistenDrop();
         } else {
-          unlisteners.push(unlisten, unlistenRecents);
+          unlisteners.push(unlisten, unlistenRecents, unlistenDrop);
         }
       } catch {
         // Browser preview.
@@ -366,8 +464,38 @@
     }
   }
 
-  function searchStub() {
-    showToast("The search palette is the next build.");
+  async function openSearch() {
+    paletteQuery = "";
+    paletteIndex = 0;
+    paletteOpen = true;
+    await tick();
+    searchInput?.focus();
+  }
+
+  function closeSearch() {
+    paletteOpen = false;
+  }
+
+  function runPaletteAction(action: PaletteAction | undefined) {
+    if (!action) return;
+    paletteOpen = false;
+    void action.run();
+  }
+
+  function paletteKeydown(event: KeyboardEvent) {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      paletteIndex = Math.min(filteredActions.length - 1, paletteIndex + 1);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      paletteIndex = Math.max(0, paletteIndex - 1);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      runPaletteAction(filteredActions[paletteIndex]);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeSearch();
+    }
   }
 
   function openHelp() {
@@ -401,7 +529,7 @@
         else closeWindow();
         break;
       case "search":
-        searchStub();
+        openSearch();
         break;
       case "undo":
         undo();
@@ -422,6 +550,13 @@
   }
 
   function handleKeydown(event: KeyboardEvent) {
+    if (paletteOpen) {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeSearch();
+      }
+      return;
+    }
     if (event.key === "F11") {
       event.preventDefault();
       toggleFullscreen();
@@ -449,7 +584,7 @@
     const key = event.key.toLowerCase();
     if (key === "k") {
       event.preventDefault();
-      searchStub();
+      openSearch();
     } else if (key === "o") {
       event.preventDefault();
       openFileDialog();
@@ -815,7 +950,7 @@
     onUndo={undo}
     onRedo={redo}
     onTheme={toggleTheme}
-    onSearch={searchStub}
+    onSearch={openSearch}
     onHelp={openHelp}
   />
 
@@ -1271,6 +1406,71 @@
           </div>
         </div>
       </section>
+    </div>
+  {/if}
+
+  {#if paletteOpen}
+    <div
+      class="palette-scrim"
+      role="presentation"
+      onclick={closeSearch}
+      onkeydown={(event) => {
+        if (event.key === "Escape") closeSearch();
+      }}
+    >
+      <div
+        class="palette"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Search tools"
+        tabindex="-1"
+        onclick={(event) => event.stopPropagation()}
+        onkeydown={(event) => {
+          event.stopPropagation();
+          if (event.key === "Escape") closeSearch();
+        }}
+      >
+        <div class="palette-input">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search" /></svg>
+          <input
+            bind:this={searchInput}
+            bind:value={paletteQuery}
+            oninput={() => (paletteIndex = 0)}
+            onkeydown={paletteKeydown}
+            placeholder="Search tools and actions"
+            aria-label="Search tools and actions"
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <kbd>esc</kbd>
+        </div>
+        <div class="palette-list" role="listbox" aria-label="Actions">
+          {#if filteredActions.length}
+            {#each filteredActions as action, index}
+              <button
+                type="button"
+                class="palette-item"
+                class:selected={index === paletteIndex}
+                role="option"
+                aria-selected={index === paletteIndex}
+                onmouseenter={() => (paletteIndex = index)}
+                onclick={() => runPaletteAction(action)}
+              >
+                <span class="palette-label">{action.label}</span>
+                {#if action.detail}<span class="palette-detail">{action.detail}</span>{/if}
+                {#if action.shortcut}<kbd>{action.shortcut}</kbd>{/if}
+              </button>
+            {/each}
+          {:else}
+            <p class="palette-empty">No matching action. Try “export”, “page” or “theme”.</p>
+          {/if}
+        </div>
+        <div class="palette-foot">
+          <span><kbd>↑↓</kbd> move</span>
+          <span><kbd>↵</kbd> run</span>
+          <span><kbd>esc</kbd> close</span>
+        </div>
+      </div>
     </div>
   {/if}
 

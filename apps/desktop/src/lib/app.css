@@ -526,6 +526,47 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
 .btn2.primary:hover{background:var(--action-primary-hover);border-color:var(--action-primary-hover)}
 .btn2:disabled{color:var(--text-secondary);border-color:var(--border-subtle);cursor:default}
 
+/* ---------------- command palette ---------------- */
+.palette-scrim{
+  position:fixed;inset:0;z-index:80;display:flex;justify-content:center;align-items:flex-start;
+  padding:12vh 16px 16px;background:var(--scrim);
+}
+.palette{
+  width:min(560px,100%);overflow:hidden;background:var(--bg-surface);
+  border:1px solid var(--border-strong);border-radius:var(--radius-dialog);
+  box-shadow:var(--shadow-float);
+}
+.palette-input{
+  display:flex;align-items:center;gap:10px;height:52px;padding:0 14px;
+  border-bottom:1px solid var(--border-subtle);
+}
+.palette-input:focus-within{box-shadow:inset 0 -2px 0 var(--focus-ring)}
+.palette-input .ico{width:18px;height:18px;color:var(--text-secondary)}
+.palette-input input{
+  flex:1;min-width:0;height:100%;border:0;background:transparent;
+  font:400 var(--text-base)/1.4 var(--font-ui);color:var(--text-primary);outline:none;
+}
+.palette-input kbd{font:inherit;font-size:var(--text-xs);color:var(--text-secondary)}
+.palette-list{max-height:min(360px,52vh);overflow:auto;padding:6px}
+.palette-item{
+  display:flex;align-items:center;gap:12px;width:100%;padding:9px 10px;
+  border:0;border-radius:var(--radius-control);background:transparent;
+  text-align:left;cursor:pointer;
+}
+.palette-item.selected{background:var(--bg-hover)}
+.palette-label{flex:none;font-size:var(--text-sm);font-weight:500;color:var(--text-primary)}
+.palette-detail{
+  flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  font-size:var(--text-xs);color:var(--text-secondary);
+}
+.palette-item kbd{margin-left:auto;flex:none;font:inherit;font-size:var(--text-xs);color:var(--text-secondary)}
+.palette-empty{padding:18px 10px;font-size:var(--text-sm);color:var(--text-secondary)}
+.palette-foot{
+  display:flex;gap:16px;padding:8px 14px;border-top:1px solid var(--border-subtle);
+  font-size:var(--text-xs);color:var(--text-secondary);
+}
+.palette-foot kbd{font:inherit;color:var(--text-primary)}
+
 /* ---------------- toast ---------------- */
 .toast{
   position:fixed;left:50%;bottom:48px;z-index:70;max-width:min(520px,90vw);

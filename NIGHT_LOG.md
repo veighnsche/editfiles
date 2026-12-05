@@ -81,3 +81,21 @@ Still open:
 - Compress is still disabled for real PDFs; a real lopdf re-save is the next step.
 - Sign is still sample-only.
 - Text layer/selection is not implemented.
+
+### Phase 4 — command palette and drop
+Done:
+- `⌘K` / `Ctrl+K` and the Search button open a real command palette.
+- Actions are context-aware: open, export, close, page navigation, zoom, undo/redo when present,
+  theme, help and shortcuts.
+- Keyboard: arrow keys, Enter, Escape; mouse selection; focus starts in the input.
+- Real files can be dropped on any window; PDFs open in their own windows. Non-PDF drops show
+  an honest “PDF files are the first format” message.
+- Palette uses existing tokens; one floating surface, no new divider pattern.
+
+Verified:
+- Browser preview: palette opens, filters, Escape closes; document actions match the open doc.
+- No page errors.
+
+Still open:
+- Drag/drop needs a real Tauri smoke test in the release.
+- Search is deterministic substring matching, not the later embedding/reranker system.
