@@ -108,7 +108,7 @@ fn list_tar(reader: impl Read) -> Result<Vec<ArchiveEntry>, String> {
 }
 
 fn list_7z(path: &Path) -> Result<Vec<ArchiveEntry>, String> {
-    let reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
+    let reader = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())
         .map_err(|error| {
             let message = error.to_string().to_lowercase();
             if message.contains("password") {
@@ -131,7 +131,7 @@ fn list_7z(path: &Path) -> Result<Vec<ArchiveEntry>, String> {
 }
 
 fn extract_7z(path: &Path, destination: &Path) -> Result<ExtractResult, String> {
-    let mut reader = sevenz_rust::SevenZReader::open(path, sevenz_rust::Password::empty())
+    let mut reader = sevenz_rust2::ArchiveReader::open(path, sevenz_rust2::Password::empty())
         .map_err(|_| "The 7Z could not be read.".to_string())?;
     fs::create_dir_all(destination)
         .map_err(|_| "The output folder could not be created.".to_string())?;
@@ -370,12 +370,12 @@ fn add_zip_path(
 }
 
 fn add_7z_path(
-    writer: &mut sevenz_rust::SevenZWriter<File>,
+    writer: &mut sevenz_rust2::ArchiveWriter<File>,
     source: &Path,
     name: &Path,
 ) -> Result<(), String> {
     let entry_name = name.to_string_lossy().replace('\\', "/");
-    let entry = sevenz_rust::SevenZArchiveEntry::from_path(source, entry_name);
+    let entry = sevenz_rust2::ArchiveEntry::from_path(source, entry_name);
     if source.is_dir() {
         let _ = writer
             .push_archive_entry::<File>(entry, None)
@@ -402,7 +402,7 @@ pub fn create_7z(sources: &[String], destination: &Path) -> Result<u64, String> 
     }
     let temp = temp_sibling(destination)?;
     let result = (|| -> Result<(), String> {
-        let mut writer = sevenz_rust::SevenZWriter::create(&temp)
+        let mut writer = sevenz_rust2::ArchiveWriter::create(&temp)
             .map_err(|_| "The 7Z could not be created.".to_string())?;
 
         for source in sources {
