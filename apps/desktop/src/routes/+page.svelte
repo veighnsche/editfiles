@@ -960,9 +960,14 @@
     paletteOpen = false;
     await tick();
     try {
-      window.print();
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("print_window");
     } catch {
-      showToast("The system print dialog could not open.");
+      try {
+        window.print();
+      } catch {
+        showToast("The system print dialog could not open.");
+      }
     }
   }
 
@@ -978,6 +983,9 @@
         if (mode === "pdf") openExport();
         else if (mode === "media") mediaWorkspace?.exportCopy();
         else showToast("Open a file first.");
+        break;
+      case "print":
+        void printCurrent();
         break;
       case "close-file":
         if (batchMode) closeBatch();

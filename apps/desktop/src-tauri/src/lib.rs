@@ -458,6 +458,9 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     let export = MenuItemBuilder::with_id("export", "Export a copy…")
         .accelerator("CmdOrCtrl+Shift+E")
         .build(app)?;
+    let print = MenuItemBuilder::with_id("print", "Print…")
+        .accelerator("CmdOrCtrl+P")
+        .build(app)?;
     let close_file = MenuItemBuilder::with_id("close-file", "Close file")
         .accelerator("CmdOrCtrl+W")
         .build(app)?;
@@ -490,6 +493,8 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         .item(&open)
         .item(&save)
         .item(&export)
+        .separator()
+        .item(&print)
         .separator()
         .item(&close_file)
         .build()?;
@@ -536,6 +541,13 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 
     app.set_menu(menu)?;
     Ok(())
+}
+
+#[tauri::command]
+fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
+    window
+        .print()
+        .map_err(|_| "The system print dialog could not open.".to_string())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -604,7 +616,8 @@ pub fn run() {
             extract_pdf_pages,
             rotate_pdf,
             split_pdf,
-            write_base64_file
+            write_base64_file,
+            print_window
         ])
         .setup(|app| {
             use tauri::Manager;
@@ -1005,6 +1018,7 @@ pub fn run() {
                     "open"
                         | "save"
                         | "export"
+                        | "print"
                         | "close-file"
                         | "undo"
                         | "redo"
