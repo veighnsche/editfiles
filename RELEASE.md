@@ -6,8 +6,9 @@ Built for Apple Silicon (arm64). Unsigned and not notarized.
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-0.1.0-aarch64.dmg` | 77 MB | `1878c74ac993eda3ec37c6b4672b05148c290e200e11469cb0490a08fa6fbadf` |
-| `EditFiles-0.1.0-aarch64.zip` | 71 MB | `71d779cf9f4acafab76732d7d891ff5ae14d3d6a75b67cb3aefb89b9a3596b65` |
+| `EditFiles-0.1.0-aarch64.dmg` | 77 MB | `1c4a63d2b3532f7a2ad5e28491be4839ddcfab1faaf7b95bdaecfca8af5598bf` |
+| `EditFiles-0.1.0-aarch64.zip` | 71 MB | `a1db1eba235d6e29823d9e5914e55b466179a5987e7e081739fb3c34829d7ade` |
+| `EditFiles-Manual-Test-Kit.zip` | 2.4 MB | `43f71aa1c96db968bd8e234dccebfef5b42bc138edb29a800c91a0aac5a57929` |
 
 The app bundle itself is 176 MB because it carries Typst, ffmpeg and ffprobe.
 
@@ -21,9 +22,16 @@ The app bundle itself is 176 MB because it carries Typst, ffmpeg and ffprobe.
 No account, network connection or extra engine install is needed. All processing
 stays on this computer.
 
+## Manual test kit
+
+`dist/EditFiles-Manual-Test-Kit.zip` contains documents, tables, images, audio, video,
+archives, text and fonts, a launch script and a checklist. Unzip it and double-click
+`Launch EditFiles.command`. All files are generated; no personal documents.
+
 ## What was verified
 
 - Release app and DMG launched from a mounted, read-only disk image.
+- Manual test kit includes 75 generated files across every workspace, plus a checklist.
 - macOS resolves the app icon to Diamond Fold, including the 16/32px folded cut.
 - Generator rendered a real Typst invoice from the bundled Typst 0.15.1.
 - Bundled ffmpeg produced a real 640×427 GIF from a fixture video.
