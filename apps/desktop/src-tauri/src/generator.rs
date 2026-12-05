@@ -1,0 +1,383 @@
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use tauri::{AppHandle, Manager};
+
+const TEMPLATE: &str = include_str!("../templates/generator.typ");
+const MAX_DATA_BYTES: usize = 256 * 1024;
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GeneratorPreview {
+    pub path: String,
+    pub bytes: u64,
+    pub pages: usize,
+    pub engine: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct QrResult {
+    pub path: String,
+    pub bytes: u64,
+}
+
+fn tool_path(app: &AppHandle, name: &str) -> Option<PathBuf> {
+    let environment_key = format!("EDITFILES_{}", name.to_ascii_uppercase());
+    if let Ok(value) = std::env::var(&environment_key) {
+        let path = PathBuf::from(value);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+
+    if let Ok(directory) = app.path().resource_dir() {
+        for candidate in [
+            directory.join(name),
+            directory.join("bin").join(name),
+            directory.join(format!("{name}.exe")),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    for candidate in [
+        format!("/opt/homebrew/bin/{name}"),
+        format!("/usr/local/bin/{name}"),
+        format!("/usr/bin/{name}"),
+    ] {
+        let path = PathBuf::from(&candidate);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+
+    // Last resort: let the process search PATH.
+    Some(PathBuf::from(name))
+}
+
+fn cache_root(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "The generator cache folder is unavailable.".to_string())?
+        .join("generator");
+    fs::create_dir_all(&directory)
+        .map_err(|_| "The generator cache folder could not be created.".to_string())?;
+    Ok(directory)
+}
+
+fn engine_version(typst: &Path) -> String {
+    Command::new(typst)
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| {
+            let raw = String::from_utf8_lossy(&output.stdout).trim().to_string();
+            let short = raw.split(" (").next().unwrap_or(&raw).to_string();
+            short.replacen("typst", "Typst", 1)
+        })
+        .filter(|version| !version.is_empty())
+        .unwrap_or_else(|| "Typst".into())
+}
+
+fn prune_work_directories(root: &Path, keep: &Path) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == keep {
+            continue;
+        }
+        let is_work = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| name.starts_with("work-"))
+            .unwrap_or(false);
+        if is_work {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn generate_preview(
+    app: AppHandle,
+    kind: String,
+    data: String,
+) -> Result<GeneratorPreview, String> {
+    if !matches!(kind.as_str(), "invoice" | "receipt" | "quote" | "resume") {
+        return Err("That document type is not supported.".into());
+    }
+    if data.len() > MAX_DATA_BYTES {
+        return Err("The document data is too large.".into());
+    }
+    let parsed: serde_json::Value =
+        serde_json::from_str(&data).map_err(|_| "The document data is not valid JSON.".to_string())?;
+    if !parsed.is_object() {
+        return Err("The document data must be a JSON object.".into());
+    }
+
+    let mut hasher = Sha256::new();
+    hasher.update(kind.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(data.as_bytes());
+    let mut digest = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        use std::fmt::Write;
+        let _ = write!(digest, "{byte:02x}");
+    }
+    let key = &digest[..24];
+
+    let root = cache_root(&app)?;
+    let work = root.join(format!("work-{key}"));
+    let output = work.join("preview.pdf");
+    let typst = tool_path(&app, "typst")
+        .ok_or_else(|| "The Typst engine could not be found.".to_string())?;
+
+    if !output.is_file() {
+        fs::create_dir_all(&work)
+            .map_err(|_| "The generator workspace could not be created.".to_string())?;
+        fs::write(work.join("data.json"), &data)
+            .map_err(|_| "The document data could not be written.".to_string())?;
+        fs::write(work.join("main.typ"), TEMPLATE)
+            .map_err(|_| "The document template could not be written.".to_string())?;
+
+        let result = Command::new(&typst)
+            .arg("compile")
+            .arg("--ignore-system-fonts")
+            .arg("--root")
+            .arg(&work)
+            .arg(work.join("main.typ"))
+            .arg(&output)
+            .output()
+            .map_err(|_| {
+                "The Typst engine is not installed on this computer. Install it or set EDITFILES_TYPST."
+                    .to_string()
+            })?;
+        if !result.status.success() {
+            let error = String::from_utf8_lossy(&result.stderr);
+            let message = error
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or("the template did not compile");
+            let _ = fs::remove_dir_all(&work);
+            return Err(format!("The document could not be generated: {message}"));
+        }
+    }
+
+    prune_work_directories(&root, &work);
+
+    let info = crate::documents::inspect_pdf(&output)?;
+    Ok(GeneratorPreview {
+        path: output.to_string_lossy().to_string(),
+        bytes: info.size,
+        pages: info.pages,
+        engine: engine_version(&typst),
+    })
+}
+
+fn write_qr(text: &str, format: &str, path: &Path, size: u32) -> Result<u64, String> {
+    if text.trim().is_empty() {
+        return Err("Type something to encode first.".into());
+    }
+    if text.len() > 4096 {
+        return Err("The QR text is limited to 4 KB.".into());
+    }
+    if !matches!(format, "png" | "svg") {
+        return Err("Choose PNG or SVG.".into());
+    }
+
+    let pixels = size.clamp(128, 2048);
+    let code = qrcode::QrCode::new(text.as_bytes())
+        .map_err(|_| "This text is too long for a QR code.".to_string())?;
+
+    if format == "svg" {
+        let svg = code
+            .render::<qrcode::render::svg::Color>()
+            .min_dimensions(pixels, pixels)
+            .quiet_zone(true)
+            .build();
+        fs::write(path, svg)
+            .map_err(|_| "The QR image could not be written.".to_string())?;
+    } else {
+        let image = code
+            .render::<image::Luma<u8>>()
+            .min_dimensions(pixels, pixels)
+            .quiet_zone(true)
+            .build();
+        image
+            .save(path)
+            .map_err(|_| "The QR image could not be written.".to_string())?;
+    }
+
+    fs::metadata(path)
+        .map_err(|_| "The QR image size could not be read.".to_string())
+        .map(|metadata| metadata.len())
+}
+
+#[tauri::command]
+pub fn generate_qr(
+    text: String,
+    format: String,
+    destination: String,
+    size: u32,
+) -> Result<QrResult, String> {
+    let mut path = PathBuf::from(&destination);
+    if path.extension().is_none() {
+        path.set_extension(&format);
+    }
+    let bytes = write_qr(&text, &format, &path, size)?;
+    Ok(QrResult {
+        path: path.to_string_lossy().to_string(),
+        bytes,
+    })
+}
+
+#[tauri::command]
+pub fn preview_qr(app: AppHandle, text: String, size: u32) -> Result<QrResult, String> {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(size.to_le_bytes());
+    let mut digest = String::with_capacity(64);
+    for byte in hasher.finalize() {
+        use std::fmt::Write;
+        let _ = write!(digest, "{byte:02x}");
+    }
+    let path = cache_root(&app)?.join(format!("qr-{}.png", &digest[..24]));
+    let bytes = write_qr(&text, "png", &path, size)?;
+    Ok(QrResult {
+        path: path.to_string_lossy().to_string(),
+        bytes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir() -> PathBuf {
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!(
+            "editfiles-generator-{}-{stamp}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&path).expect("temp dir");
+        path
+    }
+
+    fn sample_data(kind: &str) -> String {
+        serde_json::json!({
+            "kind": kind,
+            "title": "Invoice",
+            "number": "INV-1042",
+            "date": "March 14, 2026",
+            "due": "April 14, 2026",
+            "currency": "$",
+            "from": {"name": "Northwind Studio", "lines": ["1200 Market Street"]},
+            "to": {"name": "Acme Corporation", "lines": ["Accounts Payable"]},
+            "items": [
+                {"description": "Discovery workshop", "quantity": 2, "rate": 450},
+                {"description": "Logo system", "quantity": 1, "rate": 1800}
+            ],
+            "discount": 5,
+            "taxRate": 8.5,
+            "notes": "Payment by bank transfer.",
+            "resume": {
+                "name": "Avery Morgan",
+                "role": "Product Designer",
+                "email": "avery@example.com",
+                "phone": "+1 415 555 0134",
+                "location": "San Francisco, CA",
+                "summary": "Product designer with eight years of experience.",
+                "experience": [
+                    {"role": "Senior Product Designer", "company": "Northwind Studio", "period": "2022 — present", "details": "Led the design system."}
+                ]
+            }
+        })
+        .to_string()
+    }
+
+    #[test]
+    fn generates_document_pdfs() {
+        let Some(typst) = tool_path_for_test() else {
+            eprintln!("Typst is not installed; generator compile check skipped.");
+            return;
+        };
+        for kind in ["invoice", "receipt", "quote", "resume"] {
+            let directory = temp_dir().join(kind);
+            fs::create_dir_all(&directory).expect("work dir");
+            fs::write(directory.join("data.json"), sample_data(kind)).expect("data");
+            fs::write(directory.join("main.typ"), TEMPLATE).expect("template");
+            let output = directory.join("preview.pdf");
+            let result = Command::new(&typst)
+                .arg("compile")
+                .arg("--ignore-system-fonts")
+                .arg("--root")
+                .arg(&directory)
+                .arg(directory.join("main.typ"))
+                .arg(&output)
+                .output()
+                .expect("typst run");
+            assert!(
+                result.status.success(),
+                "{kind} failed: {}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let info = crate::documents::inspect_pdf(&output).expect("inspect");
+            assert_eq!(info.pages, 1);
+            let _ = fs::remove_dir_all(directory);
+        }
+    }
+
+    fn tool_path_for_test() -> Option<PathBuf> {
+        for candidate in [
+            "/opt/homebrew/bin/typst",
+            "/usr/local/bin/typst",
+            "/usr/bin/typst",
+        ] {
+            let path = PathBuf::from(candidate);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        Command::new("typst")
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|_| PathBuf::from("typst"))
+    }
+
+    #[test]
+    fn writes_qr_png_and_svg() {
+        let directory = temp_dir();
+        let png = directory.join("code.png");
+        let svg = directory.join("code.svg");
+        let code = qrcode::QrCode::new(b"https://example.com").expect("qr");
+        let image = code
+            .render::<image::Luma<u8>>()
+            .min_dimensions(256, 256)
+            .quiet_zone(true)
+            .build();
+        image.save(&png).expect("png");
+        let svg_text = code
+            .render::<qrcode::render::svg::Color>()
+            .min_dimensions(256, 256)
+            .quiet_zone(true)
+            .build();
+        fs::write(&svg, svg_text).expect("svg");
+        assert!(fs::metadata(&png).expect("png meta").len() > 0);
+        assert!(fs::metadata(&svg).expect("svg meta").len() > 0);
+        let _ = fs::remove_dir_all(directory);
+    }
+}

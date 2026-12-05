@@ -2,6 +2,7 @@
   import { onMount, tick } from "svelte";
   import ShellBar from "../lib/ShellBar.svelte";
   import FileWorkspace from "../lib/FileWorkspace.svelte";
+  import Generator from "../lib/Generator.svelte";
 
   type Op =
     | { type: "compress"; from: string; to: string }
@@ -210,6 +211,10 @@
 
   const initialDoc = bootDoc();
 
+  const generatorMode =
+    typeof window !== "undefined" &&
+    (window as { __EF_GENERATOR?: unknown }).__EF_GENERATOR === true;
+
   function bootPdfTool(): "combine" | "split" | "rotate" | null {
     if (typeof window === "undefined") return null;
     const tool = (window as { __EF_PDF_TOOL?: unknown }).__EF_PDF_TOOL;
@@ -262,6 +267,16 @@
       shortcut: isMac ? "⌘O" : "Ctrl+O",
       run: openFileDialog,
     },
+    ...(!generatorMode && mode === "start"
+      ? [
+          {
+            id: "generator",
+            label: "Create a document…",
+            detail: "Invoice, receipt, quote, résumé, QR or contact",
+            run: openGenerator,
+          },
+        ]
+      : []),
     ...(mode === "pdf"
       ? [
           {
@@ -461,6 +476,19 @@
       return `Today, ${date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
     }
     return date.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
+  async function openGenerator() {
+    if (!("__TAURI_INTERNALS__" in window)) {
+      showToast("Open the desktop app to use the generator.");
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_generator");
+    } catch {
+      showToast("The generator window could not open.");
+    }
   }
 
   async function openPath(path: string) {
@@ -1268,18 +1296,18 @@
 
 <div class="app">
   <ShellBar
-    {mode}
+    mode={generatorMode ? "generator" : mode}
     active={activeSection}
-    fileName={doc?.name ?? "Invoice-March.pdf"}
+    fileName={generatorMode ? "Generator" : doc?.name ?? "Invoice-March.pdf"}
     fileKind={doc?.kind ?? "pdf"}
     fileIcon={iconForKind(doc?.kind ?? "pdf", doc?.ext ?? "pdf")}
-    workspaceLabel={doc ? kindLabel(doc.kind) : "PDF"}
+    workspaceLabel={generatorMode ? "Generator" : doc ? kindLabel(doc.kind) : "PDF"}
     showHistory={doc?.kind === "pdf"}
     showView={doc?.kind === "pdf"}
-    {saved}
+    saved={generatorMode ? "Live preview" : saved}
     {theme}
-    onStart={goStart}
-    onFile={toggleFilePanel}
+    onStart={generatorMode ? () => {} : goStart}
+    onFile={generatorMode ? openFileDialog : toggleFilePanel}
     onTab={setTab}
     onUndo={undo}
     onRedo={redo}
@@ -1289,7 +1317,9 @@
   />
 
   <main class="main">
-    {#if mode === "start"}
+    {#if generatorMode}
+      <Generator onNotify={showToast} />
+    {:else if mode === "start"}
       <section class="start">
         <div class="start-inner">
           <h1>What do you want to do?</h1>
@@ -1365,9 +1395,9 @@
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>
                 <span><b>Make a photo smaller</b><span>For email or the web</span></span>
               </button>
-              <button class="task" onclick={() => showToast("Word and Excel conversion is a later engine.")}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-convert" /></svg>
-                <span><b>Turn into PDF</b><span>Word, Excel or a photo</span></span>
+              <button class="task" onclick={openGenerator}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-file" /></svg>
+                <span><b>Create a document</b><span>Invoice, quote, résumé or QR</span></span>
               </button>
               <button class="task" onclick={() => openDocument("signed-contract")}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-sign" /></svg>
@@ -1754,11 +1784,11 @@
   </main>
 
   <footer class="footer">
-    <span class="fcell">{doc?.kind === "pdf" ? `Page ${page} of ${pageCount}` : doc ? kindLabel(doc.kind) : "Ready"}</span>
+    <span class="fcell">{generatorMode ? "Generator" : doc?.kind === "pdf" ? `Page ${page} of ${pageCount}` : doc ? kindLabel(doc.kind) : "Ready"}</span>
     {#if mode === "pdf"}<span class="fcell">{fileSize}</span>{/if}
     <span class="right">
       <span class="fcell">Offline</span>
-      <span class="fcell">{Math.round(zoom * 100)}%</span>
+      {#if !generatorMode}<span class="fcell">{Math.round(zoom * 100)}%</span>{/if}
     </span>
   </footer>
 

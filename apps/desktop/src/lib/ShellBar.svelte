@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
 
   type Platform = "macos" | "windows" | "linux";
-  type Mode = "start" | "pdf";
+  type Mode = "start" | "pdf" | "generator";
   type Section = "file" | "home" | "pdf" | "view" | "help";
 
   export let mode: Mode = "start";
@@ -145,6 +145,19 @@
           aria-current={active === "view" ? "page" : undefined}>View</button
         >
       {/if}
+      <button
+        class="tab"
+        class:active={active === "help"}
+        onclick={onHelp}
+        aria-current={active === "help" ? "page" : undefined}>Help</button
+      >
+    {:else if mode === "generator"}
+      <button
+        class="tab"
+        class:active={active === "home"}
+        onclick={onStart}
+        aria-current={active === "home" ? "page" : undefined}>Generator</button
+      >
       <button
         class="tab"
         class:active={active === "help"}

@@ -1,6 +1,7 @@
 mod archives;
 mod documents;
 mod files;
+mod generator;
 mod images;
 mod media;
 mod office;
@@ -232,6 +233,34 @@ fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), Strin
         .len();
 
     Ok((before, after))
+}
+
+fn generator_script() -> String {
+    #[cfg(debug_assertions)]
+    if let Ok(mode) = std::env::var("EF_GENERATOR_MODE") {
+        if matches!(
+            mode.as_str(),
+            "invoice" | "receipt" | "quote" | "resume" | "qr" | "vcard"
+        ) {
+            return format!(
+                "window.__EF_GENERATOR = true; window.__EF_GENERATOR_MODE = {mode:?};"
+            );
+        }
+    }
+    "window.__EF_GENERATOR = true;".into()
+}
+
+#[tauri::command]
+fn open_generator(app: tauri::AppHandle) -> Result<(), String> {
+    if focus_existing(&app, "generator") {
+        return Ok(());
+    }
+    build_document_window(
+        &app,
+        "generator".into(),
+        "EditFiles: Generator".into(),
+        generator_script(),
+    )
 }
 
 #[tauri::command]
@@ -481,6 +510,10 @@ pub fn run() {
             images::rotate_image,
             images::encode_image,
             images::batch_resize_images,
+            open_generator,
+            generator::generate_preview,
+            generator::generate_qr,
+            generator::preview_qr,
             media::inspect_media,
             media::trim_media,
             media::extract_audio,
@@ -527,6 +560,26 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             install_menu(app.handle())?;
 
+            #[cfg(debug_assertions)]
+            if std::env::var("EF_GENERATOR_TEST").is_ok() {
+                let _ = open_generator(app.handle().clone());
+            }
+            #[cfg(debug_assertions)]
+            if std::env::var("EF_GENERATOR_EDIT").is_ok() {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(4));
+                    if let Some(window) = handle.get_webview_window("generator") {
+                        let _ = window.eval(
+                            r#"const input = document.querySelector('.gen-form input');
+                            if (input) {
+                              input.value = 'Reactive Test Studio';
+                              input.dispatchEvent(new Event('input', { bubbles: true }));
+                            }"#,
+                        );
+                    }
+                });
+            }
             #[cfg(debug_assertions)]
             if let Ok(doc) = std::env::var("EF_OPEN_DOC") {
                 let _ = open_sample(app.handle(), &doc);

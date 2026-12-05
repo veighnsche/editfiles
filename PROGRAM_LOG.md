@@ -16,7 +16,7 @@ Goal: all seven workspaces and all 57 file types, with real local engines.
 - [x] B03 Archive
 - [x] B04 Media
 - [x] B05 PDF advanced
-- [ ] B06 Generator
+- [x] B06 Generator
 - [ ] B07 Windows
 - [ ] B08 Tool parity
 - [ ] B09 Release hardening
@@ -114,3 +114,29 @@ Limits:
 - Form fields, annotations, digital signatures and text editing still need PDFium.
   Sign remains an honest "next phase" boundary; nothing is simulated.
 - Password-protected PDFs stay read-only until unlocked.
+
+
+## B06 Generator
+
+Implemented:
+- A real Generator window: form on the left, live PDF page in the centre, export on the right.
+- Invoice, receipt and quote from the same form: parties, number, dates, currency,
+  line items, discount, tax and notes. Totals are computed by the template.
+- Résumé with identity, profile and repeatable experience entries.
+- Typst compiles the actual PDF; the preview is that PDF rendered with PDF.js.
+  Edits regenerate after a short debounce, and the shown size and pages are real.
+- Save PDF and save document data (JSON) to a chosen location.
+- QR codes: real encoder, live PNG preview, PNG or SVG export at 256/512/1024 px.
+- Contact cards: vCard 3.0 preview and .vcf export.
+- Entered from the Start task "Create a document" and the command palette.
+
+Verified:
+- Invoice, receipt, quote and résumé each compiled to a valid one-page PDF.
+- A scripted edit of the From field updated both the form and the rendered PDF.
+- QR PNG and SVG outputs are non-empty; vCard text preview matches the form.
+- 22 Rust tests pass; pnpm check clean; five generator screenshots.
+
+Limits:
+- Typst is resolved from the system for now; bundling and licensing are B09.
+  Without the engine the preview shows the error instead of a fake document.
+- There is one US Letter layout per document type; custom themes and barcodes are later.
