@@ -12,7 +12,7 @@ Goal: all seven workspaces and all 57 file types, with real local engines.
 ## Status
 
 - [x] B01 Canvas image engine — core
-- [ ] B02 Table/Office
+- [x] B02 Table/Office
 - [ ] B03 Archive
 - [ ] B04 Media
 - [ ] B05 PDF advanced
@@ -40,3 +40,20 @@ Verified:
 Limits:
 - SVG transforms, animated GIF, HEIC and PSD need extra engines; preview/read-only for now.
 - AVIF encode uses the image crate default quality; explicit quality later.
+
+
+## B02 Table/Office
+
+Implemented:
+- CSV/TSV loaded into a real editable grid; save active sheet as a CSV copy.
+- XLSX/XLS/ODS read through calamine, sheet tabs, cells and real row/column counts.
+- Active sheet can be saved as CSV; the original workbook is untouched.
+- DOCX, PPTX, ODT, ODP and EPUB text extraction through the ZIP/XML package.
+- Document text preview is read-only; legacy DOC/PPT/RTF and layout/editing remain an engine block.
+- Table import limits: 200 rows, 30 columns per sheet, with a visible truncation note.
+
+Verified:
+- sample.xlsx: 2 sheets (People, Totals), real cells.
+- sample.csv: editable table, 4 columns.
+- sample.docx: real paragraph extraction.
+- 14 Rust tests pass; pnpm check clean.

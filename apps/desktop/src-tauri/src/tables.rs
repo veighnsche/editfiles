@@ -5,8 +5,8 @@ use std::fs::{self, File};
 use std::io::BufWriter;
 use std::path::Path;
 
-const MAX_ROWS: usize = 500;
-const MAX_COLUMNS: usize = 50;
+const MAX_ROWS: usize = 200;
+const MAX_COLUMNS: usize = 30;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SheetData {
