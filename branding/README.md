@@ -4,7 +4,28 @@ A first identity pass: generated concept drafts, then clean vector marks. The br
 changed during review: **no letterform as the logo**. The recommendation below follows
 that constraint.
 
-## Folded window, 2026 — selected direction
+## Selected mark: Diagonal Mullion
+
+The continuous fold with one diagonal mullion is now the selected direction.
+
+- A single folded paper frame with a top-right lap.
+- A diagonal mullion, sapphire above the midpoint and amber below.
+- No letterform, no Office four-square, no gloss.
+- A dedicated 16px cut with a thicker mullion and no fold detail.
+- App icon on the graphite tile, with the dark opening reading as a window.
+
+![Diagonal Mullion](diagonal-mullion.png)
+
+Open **[`diagonal-mullion.html`](diagonal-mullion.html)** for the production sheet.
+
+- Master: [`vector/mark-diagonal-mullion.svg`](vector/mark-diagonal-mullion.svg)
+- App icon: [`vector/app-icon-diagonal-mullion.svg`](vector/app-icon-diagonal-mullion.svg)
+- Small cuts: [`vector/mark-diagonal-mullion-small.svg`](vector/mark-diagonal-mullion-small.svg),
+  [`vector/app-icon-diagonal-mullion-small.svg`](vector/app-icon-diagonal-mullion-small.svg)
+- macOS: [`app-icons/DiagonalMullion.icns`](app-icons/DiagonalMullion.icns)
+- Windows: [`app-icons/DiagonalMullion.ico`](app-icons/DiagonalMullion.ico)
+
+## Alternate: Folded window, 2026
 
 The folded-window idea is back as the lead, modernised rather than reproduced.
 
@@ -22,7 +43,7 @@ Open **[`folded-window-2026/contact-sheet.png`](folded-window-2026/contact-sheet
 for the four 2026 studies and the vector. The **Continuous Fold** in that sheet is the
 more differentiated alternate if the window still feels too close to Office.
 
-## Continuous fold — iteration 02
+## Exploration: continuous fold, iteration 02
 
 The continuous-fold idea got a second round. The goal was to stop it reading as an O.
 

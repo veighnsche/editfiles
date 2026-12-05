@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <defs>
+    <filter id="paper" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="0" dy="7" stdDeviation="7" flood-color="#1c1c1e" flood-opacity=".22"/>
+    </filter>
+    <clipPath id="frame">
+      <path clip-rule="evenodd" fill-rule="evenodd" d="M128 80H384A48 48 0 0 1 432 128V384A48 48 0 0 1 384 432H128A48 48 0 0 1 80 384V128A48 48 0 0 1 128 80ZM188 152H340A28 28 0 0 1 368 180V332A28 28 0 0 1 340 360H188A28 28 0 0 1 160 332V180A28 28 0 0 1 188 152Z"/>
+    </clipPath>
+    <clipPath id="opening">
+      <rect x="160" y="152" width="208" height="208" rx="28"/>
+    </clipPath>
+  </defs>
+
+  <!-- the paper frame, with a soft paper shadow -->
+  <path filter="url(#paper)" clip-rule="evenodd" fill-rule="evenodd" d="M128 80H384A48 48 0 0 1 432 128V384A48 48 0 0 1 384 432H128A48 48 0 0 1 80 384V128A48 48 0 0 1 128 80ZM188 152H340A28 28 0 0 1 368 180V332A28 28 0 0 1 340 360H188A28 28 0 0 1 160 332V180A28 28 0 0 1 188 152Z" fill="#f5f2ec"/>
+
+  <!-- the lap fold at the top-right, clipped to the frame -->
+  <g clip-path="url(#frame)">
+    <path d="M320 80H432V192Z" fill="#fbf8f1"/>
+    <path d="M320 80L432 192" fill="none" stroke="#b9b5aa" stroke-width="3"/>
+    <path d="M330 92L424 186" fill="none" stroke="#8e8a80" stroke-width="10" opacity=".13"/>
+  </g>
+
+  <!-- the diagonal mullion, clipped to the opening -->
+  <g clip-path="url(#opening)">
+    <path d="M156 148L268 260" fill="none" stroke="#1c1c1e" stroke-width="40" opacity=".10" transform="translate(3 6)"/>
+    <path d="M156 148L268 260" fill="none" stroke="#2f74bd" stroke-width="36"/>
+    <path d="M268 260L372 364" fill="none" stroke="#e8a23a" stroke-width="36"/>
+  </g>
+
+  <!-- a hairline inside edge; the shadow does the rest -->
+  <path clip-rule="evenodd" fill-rule="evenodd" d="M188 152H340A28 28 0 0 1 368 180V332A28 28 0 0 1 340 360H188A28 28 0 0 1 160 332V180A28 28 0 0 1 188 152Z" fill="none" stroke="#b9b5aa" stroke-width="2" opacity=".55"/>
+</svg>
