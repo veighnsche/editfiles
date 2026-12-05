@@ -29,6 +29,7 @@
     pages: number;
     opened_at: number;
   };
+  type PdfDocumentProxy = import("pdfjs-dist").PDFDocumentProxy;
 
   const docs: Doc[] = [
     {
@@ -128,6 +129,11 @@
   let toastShow = false;
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let history: Entry[] = [{ type: "open" }];
+  let pdfDoc: PdfDocumentProxy | null = null;
+  let renderedPages: Record<number, string> = {};
+  let thumbnails: Record<number, string> = {};
+  let renderError = "";
+  let zoom = 1;
 
   $: history = [{ type: "open" }, ...ops];
   $: activeSection = (filePanelOpen ? "file" : mode === "pdf" ? tab : "home") as Section;
@@ -152,6 +158,7 @@
     applyTheme();
     updateTitle();
     loadRecents();
+    if (doc?.path) void initPdfRendering();
 
     const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
     const onSystemTheme = () => {
@@ -194,6 +201,7 @@
       unlisteners.forEach((fn) => fn());
       systemTheme.removeEventListener("change", onSystemTheme);
       window.removeEventListener("storage", onStorage);
+      void pdfDoc?.cleanup();
     };
   });
 
@@ -272,6 +280,82 @@
       if (typeof selected === "string") await openPath(selected);
     } catch {
       showToast("The file dialog could not open.");
+    }
+  }
+
+  async function initPdfRendering() {
+    if (!doc?.path || !("__TAURI_INTERNALS__" in window)) return;
+    renderError = "";
+    try {
+      const pdfjs = await import("pdfjs-dist");
+      const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
+      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+
+      const { invoke } = await import("@tauri-apps/api/core");
+      const data = await invoke<ArrayBuffer>("read_pdf_bytes", { path: doc.path });
+      const loaded = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
+
+      pdfDoc = loaded;
+      if (doc.pages !== loaded.numPages) {
+        doc = { ...doc, pages: loaded.numPages };
+      }
+
+      await renderPage(page);
+      void renderThumbnails();
+    } catch (error) {
+      renderError =
+        error instanceof Error ? error.message : "This PDF could not be rendered.";
+    }
+  }
+
+  async function renderPage(pageNumber: number) {
+    if (!pdfDoc || renderedPages[pageNumber]) return;
+    try {
+      const pdfPage = await pdfDoc.getPage(pageNumber);
+      const base = pdfPage.getViewport({ scale: 1 });
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const scale = (760 / base.width) * dpr;
+      const viewport = pdfPage.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas rendering is unavailable.");
+      await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
+      renderedPages = {
+        ...renderedPages,
+        [pageNumber]: canvas.toDataURL("image/png"),
+      };
+    } catch (error) {
+      renderError =
+        error instanceof Error ? error.message : "This page could not be rendered.";
+    }
+  }
+
+  async function renderThumbnails() {
+    if (!pdfDoc) return;
+    const total = Math.min(pdfDoc.numPages, 24);
+    for (let index = 1; index <= total; index += 1) {
+      if (thumbnails[index]) continue;
+      try {
+        const pdfPage = await pdfDoc.getPage(index);
+        const base = pdfPage.getViewport({ scale: 1 });
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const viewport = pdfPage.getViewport({ scale: (160 / base.width) * dpr });
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.ceil(viewport.width);
+        canvas.height = Math.ceil(viewport.height);
+        const context = canvas.getContext("2d");
+        if (!context) return;
+        await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
+        thumbnails = {
+          ...thumbnails,
+          [index]: canvas.toDataURL("image/jpeg", 0.72),
+        };
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      } catch {
+        return;
+      }
     }
   }
 
@@ -574,6 +658,19 @@
 
   function selectPage(n: number) {
     page = n;
+    if (doc?.path) void renderPage(n);
+  }
+
+  function zoomIn() {
+    zoom = Math.min(2, zoom + 0.25);
+  }
+
+  function zoomOut() {
+    zoom = Math.max(0.5, zoom - 0.25);
+  }
+
+  function fitPage() {
+    zoom = 1;
   }
 
   function saveNow() {
@@ -713,10 +810,20 @@
         <aside class="rail" aria-label="Pages and tools">
           <p class="rail-title">Pages</p>
           {#each Array.from({ length: pageCount }, (_, i) => i + 1) as n}
-            <button class="thumb" class:selected={page === n} onclick={() => selectPage(n)} aria-label={`Page ${n}`}>
-              <span class="tl w70"></span><span class="tl w45"></span>
-              <span class="tb"></span>
-              <span class="tl"></span><span class="tl w70"></span><span class="tl w45"></span>
+            <button
+              class="thumb"
+              class:selected={page === n}
+              class:has-image={!!thumbnails[n]}
+              onclick={() => selectPage(n)}
+              aria-label={`Page ${n}`}
+            >
+              {#if thumbnails[n]}
+                <img class="thumb-img" src={thumbnails[n]} alt="" />
+              {:else}
+                <span class="tl w70"></span><span class="tl w45"></span>
+                <span class="tb"></span>
+                <span class="tl"></span><span class="tl w70"></span><span class="tl w45"></span>
+              {/if}
               <span class="tn">{n}</span>
             </button>
           {/each}
@@ -742,13 +849,13 @@
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Export
             </button>
           {:else if tab === "view"}
-            <button class="rail-tool" onclick={() => showToast("Zoom changes the preview, not the file.")}>
+            <button class="rail-tool" onclick={zoomIn}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-zoom" /></svg>Zoom in
             </button>
-            <button class="rail-tool" onclick={() => showToast("Zoom changes the preview, not the file.")}>
+            <button class="rail-tool" onclick={zoomOut}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-zoom" /></svg>Zoom out
             </button>
-            <button class="rail-tool" onclick={() => showToast("Fit page is the next view control.")}>
+            <button class="rail-tool" onclick={fitPage}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-fit" /></svg>Fit page
             </button>
           {:else}
@@ -762,7 +869,7 @@
         </aside>
 
         <div class="canvas">
-          <div class="docview">
+          <div class="docview" style={`--doc-scale:${zoom}`}>
             <div class="docbar" aria-label="Document history">
               <span class="docbar-label">History</span>
               <ol class="history" aria-live="polite">
@@ -773,23 +880,41 @@
             </div>
 
             {#if doc?.path}
-              <article class="page realdoc">
-                <div class="realdoc-head">
-                  <span>PDF opened</span>
-                  <span>{fileSize} · {pageCount} {pageCount === 1 ? "page" : "pages"}</span>
-                </div>
-                <div class="realdoc-rule"></div>
-                <svg class="realdoc-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file-pdf" /></svg>
-                <h1>{doc.name}</h1>
-                <p class="inv-sub">Page {page} of {pageCount}</p>
-                <p class="realdoc-note">The file is open and its metadata is real. Page rendering is the next phase.</p>
-                <dl class="realdoc-facts">
-                  <div><dt>File</dt><dd>{doc.name}</dd></div>
-                  <div><dt>Size</dt><dd>{fileSize}</dd></div>
-                  <div><dt>Pages</dt><dd>{pageCount}</dd></div>
-                  <div><dt>Source</dt><dd>Local file. The original is untouched.</dd></div>
-                </dl>
-              </article>
+              {#if renderError}
+                <article class="page realdoc">
+                  <div class="realdoc-head">
+                    <span>PDF opened</span>
+                    <span>{fileSize} · {pageCount} {pageCount === 1 ? "page" : "pages"}</span>
+                  </div>
+                  <div class="realdoc-rule"></div>
+                  <svg class="realdoc-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file-pdf" /></svg>
+                  <h1>Could not render this page</h1>
+                  <p class="realdoc-note">{renderError}</p>
+                  <p class="realdoc-note">The file is still open. The original is untouched.</p>
+                </article>
+              {:else if renderedPages[page]}
+                <article class="page renderpage">
+                  <img src={renderedPages[page]} alt={`Page ${page} of ${doc.name}`} />
+                </article>
+              {:else}
+                <article class="page realdoc">
+                  <div class="realdoc-head">
+                    <span>PDF opened</span>
+                    <span>{fileSize} · {pageCount} {pageCount === 1 ? "page" : "pages"}</span>
+                  </div>
+                  <div class="realdoc-rule"></div>
+                  <svg class="realdoc-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file-pdf" /></svg>
+                  <h1>{doc.name}</h1>
+                  <p class="inv-sub">Rendering page {page} of {pageCount}…</p>
+                  <p class="realdoc-note">Reading the page from this computer. Nothing is uploaded.</p>
+                  <dl class="realdoc-facts">
+                    <div><dt>File</dt><dd>{doc.name}</dd></div>
+                    <div><dt>Size</dt><dd>{fileSize}</dd></div>
+                    <div><dt>Pages</dt><dd>{pageCount}</dd></div>
+                    <div><dt>Source</dt><dd>Local file. The original is untouched.</dd></div>
+                  </dl>
+                </article>
+              {/if}
             {:else if doc?.id === "signed-contract"}
               <article class="page contract">
                 <div class="inv-top">
@@ -968,7 +1093,7 @@
     {#if mode === "pdf"}<span class="fcell">{fileSize}</span>{/if}
     <span class="right">
       <span class="fcell">Offline</span>
-      <span class="fcell">100%</span>
+      <span class="fcell">{Math.round(zoom * 100)}%</span>
     </span>
   </footer>
 

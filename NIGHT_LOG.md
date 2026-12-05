@@ -51,3 +51,18 @@ Still fake:
 - Page content is a metadata placeholder until Phase 2.
 - Sample thumbnails are skeleton art; real thumbnails come in Phase 2.
 - Sample docs still use simulated compress/sign/export.
+
+### Phase 2 — real rendering
+Done:
+- PDF.js (pdfjs-dist 6.5.438) renders real pages in the document window. This is the planned
+  PDF.js fallback, chosen to get actual pages working tonight. PDFium remains the target for
+  forms/annotations; the interface is isolated in the page component for a later swap.
+- Real page image and thumbnails; page rail, page selection, zoom in/out/fit.
+- Loading and render-error states; no fake document content for real files.
+- Verified with `fixtures/sample-3-page.pdf`: page 1 renders, 3 real thumbnails, 27 KB,
+  Page 1 of 3.
+
+Still open:
+- Text layer/selection is not implemented.
+- Compress, Sign and Export are still disabled for real files until Phase 3.
+- Worker uses the bundled PDF.js worker; no network.

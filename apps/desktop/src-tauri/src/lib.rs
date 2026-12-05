@@ -159,6 +159,14 @@ fn open_document(
 }
 
 #[tauri::command]
+fn read_pdf_bytes(path: String) -> Result<tauri::ipc::Response, String> {
+    let canonical = documents::canonical_pdf(Path::new(&path))?;
+    let bytes = std::fs::read(&canonical)
+        .map_err(|_| "This PDF could not be read from disk.".to_string())?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[tauri::command]
 fn list_recents(state: tauri::State<'_, AppState>) -> Result<Vec<recents::RecentDoc>, String> {
     let connection = state
         .db
@@ -270,7 +278,12 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .invoke_handler(tauri::generate_handler![os_name, open_document, list_recents])
+        .invoke_handler(tauri::generate_handler![
+            os_name,
+            open_document,
+            list_recents,
+            read_pdf_bytes
+        ])
         .setup(|app| {
             use tauri::Manager;
 
