@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>EditFiles — recommended mark</title>
+    <style>
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("fonts/source-sans-3-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: "Source Sans 3";
+        src: url("fonts/source-sans-3-500.woff2") format("woff2");
+        font-weight: 500;
+      }
+      @font-face {
+        font-family: "Source Serif 4";
+        src: url("fonts/source-serif-4-400.woff2") format("woff2");
+        font-weight: 400;
+      }
+      :root {
+        --paper: #f5f2ec;
+        --card: #ffffff;
+        --ink: #1c1c1e;
+        --muted: #6e6e73;
+        --line: #ddd9d0;
+        --blue: #2f74bd;
+        --amber: #f3a81b;
+        --copper: #d75b1f;
+        --graphite: #14181b;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font-family: "Source Sans 3", -apple-system, sans-serif;
+      }
+      .page { width: 1600px; margin: 0 auto; padding: 56px 64px 64px; }
+      header {
+        display: flex;
+        align-items: flex-end;
+        justify-content: space-between;
+        gap: 32px;
+        padding-bottom: 28px;
+        border-bottom: 1px solid var(--line);
+      }
+      .kicker {
+        margin: 0 0 10px;
+        font-size: 12px;
+        letter-spacing: 0.14em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      h1 {
+        margin: 0;
+        font-family: "Source Serif 4", Georgia, serif;
+        font-size: 56px;
+        line-height: 1;
+        font-weight: 400;
+        letter-spacing: -0.02em;
+      }
+      header p {
+        max-width: 500px;
+        margin: 0;
+        font-size: 15px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      .hero {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 20px;
+        margin-top: 30px;
+      }
+      .card {
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 18px;
+        overflow: hidden;
+      }
+      .card.tint { background: #fffaf0; }
+      .card img {
+        display: block;
+        width: 100%;
+        aspect-ratio: 1;
+        object-fit: contain;
+        padding: 40px;
+      }
+      .card.dark { background: var(--graphite); }
+      .caption { padding: 18px 20px 20px; border-top: 1px solid var(--line); }
+      .dark .caption { border-top-color: #2a3037; }
+      .caption b { display: block; margin-bottom: 5px; font-size: 18px; font-weight: 500; }
+      .caption p { margin: 0; font-size: 13px; line-height: 1.55; color: var(--muted); }
+      .dark .caption b { color: var(--paper); }
+      .dark .caption p { color: #a7abb0; }
+      .tag {
+        display: inline-block;
+        margin-bottom: 9px;
+        padding: 3px 8px;
+        border: 1px solid #b9d3e8;
+        border-radius: 99px;
+        background: #eef7ff;
+        font-size: 10px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #245f99;
+      }
+      .dark .tag { border-color: #314f6b; background: #172a3d; color: #9cc7ef; }
+      .reasons {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin-top: 20px;
+      }
+      .reason {
+        padding: 18px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+      }
+      .reason b { display: block; margin-bottom: 4px; font-size: 14px; font-weight: 500; }
+      .reason span { display: block; font-size: 12px; line-height: 1.55; color: var(--muted); }
+      h2 {
+        margin: 44px 0 6px;
+        font-size: 13px;
+        font-weight: 500;
+        letter-spacing: 0.1em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .note { margin: 0 0 18px; font-size: 13px; line-height: 1.55; color: var(--muted); }
+      .sizes {
+        display: flex;
+        align-items: flex-end;
+        gap: 34px;
+        padding: 28px 32px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .sizes figure { margin: 0; text-align: center; }
+      .sizes img { display: block; margin: 0 auto; background: transparent; }
+      .sizes figcaption { margin-top: 10px; font-size: 11px; color: var(--muted); }
+      .sizes .paper { background: var(--paper); padding: 18px; border-radius: 12px; }
+      .sizes .ink { background: var(--graphite); padding: 18px; border-radius: 12px; }
+      .system {
+        display: grid;
+        grid-template-columns: 420px 1fr;
+        gap: 24px;
+        align-items: center;
+        padding: 24px;
+        background: var(--card);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+      }
+      .system img { width: 100%; border-radius: 12px; }
+      .system h3 { margin: 0 0 8px; font-size: 20px; font-weight: 500; }
+      .system p { margin: 0 0 12px; font-size: 13px; line-height: 1.6; color: var(--muted); }
+      .system ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.7; color: var(--muted); }
+      .system li b { color: var(--ink); font-weight: 500; }
+      .palette { display: flex; gap: 10px; margin-top: 12px; }
+      .swatch {
+        flex: 1;
+        padding: 14px;
+        border-radius: 10px;
+        border: 1px solid var(--line);
+        font-size: 11px;
+        line-height: 1.5;
+      }
+      .swatch b { display: block; font-weight: 500; }
+      .swatch code { opacity: 0.65; }
+      footer {
+        margin-top: 40px;
+        padding-top: 18px;
+        border-top: 1px solid var(--line);
+        font-size: 12px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="page">
+      <header>
+        <div>
+          <p class="kicker">Recommended direction · no letterform</p>
+          <h1>Edited Page</h1>
+        </div>
+        <p>
+          One sheet. One blue edit stroke. One warm fold from the Office 2010 study.
+          The mark is a file and an action at the same time — no E, no monogram.
+        </p>
+      </header>
+
+      <div class="hero">
+        <article class="card tint">
+          <img src="png/mark-edited-page-1024.png" alt="Edited Page mark on paper" />
+          <div class="caption">
+            <span class="tag">Primary mark</span>
+            <b>Edited Page</b>
+            <p>A single page cut by a blue edit stroke. The amber fold is the only warm
+            cue that survives at 16px. Works for documents, images, tables and PDFs —
+            it does not narrow EditFiles to text files.</p>
+          </div>
+        </article>
+        <article class="card dark">
+          <img src="png/app-icon-edited-page-1024.png" alt="Edited Page app icon" />
+          <div class="caption">
+            <span class="tag">App icon</span>
+            <b>Graphite tile</b>
+            <p>Paper, amber and sapphire on graphite. The contrast is high enough for
+            the Dock without a glossy 2010 bevel; the warmth lives in the fold, not in
+            a gradient across the whole tile.</p>
+          </div>
+        </article>
+      </div>
+
+      <div class="reasons">
+        <div class="reason"><b>No letters</b><span>The mark is a sheet and a stroke, not an initial or a monogram.</span></div>
+        <div class="reason"><b>Reads at 16px</b><span>The silhouette and the blue diagonal survive when the fold disappears.</span></div>
+        <div class="reason"><b>Broader than text</b><span>A page plus an edit stroke fits PDF, image, table, archive and generator work.</span></div>
+        <div class="reason"><b>Office cue, restrained</b><span>The amber fold and warm paper echo the study without the four-square mark or full gloss.</span></div>
+      </div>
+
+      <h2>01 · Size test</h2>
+      <p class="note">The same geometry at production sizes. The 16px version is the hard test, not the 1024px one.</p>
+      <div class="sizes">
+        <figure class="paper"><img src="png/small/mark-edited-page-32.png" width="32" height="32" alt="" /><figcaption>32 px</figcaption></figure>
+        <figure class="paper"><img src="png/small/mark-edited-page-16.png" width="16" height="16" alt="" /><figcaption>16 px</figcaption></figure>
+        <figure class="paper"><img src="png/mark-edited-page-256.png" width="128" height="128" alt="" /><figcaption>128 px</figcaption></figure>
+        <figure class="ink"><img src="png/small/app-icon-edited-page-32.png" width="32" height="32" alt="" /><figcaption>Icon 32</figcaption></figure>
+        <figure class="ink"><img src="png/small/app-icon-edited-page-16.png" width="16" height="16" alt="" /><figcaption>Icon 16</figcaption></figure>
+        <figure class="ink"><img src="png/app-icon-edited-page-256.png" width="128" height="128" alt="" /><figcaption>Icon 128</figcaption></figure>
+      </div>
+
+      <h2>02 · Optional system</h2>
+      <div class="system">
+        <img src="office-inspired/03-suite-tiles.jpg" alt="Suite of workspace tiles" />
+        <div>
+          <h3>Suite tiles, still no letters</h3>
+          <p>The Office 2010 tile family works if we keep the glyphs symbolic: page,
+          image, table, text, timeline, archive, generator. No letters anywhere.</p>
+          <ul>
+            <li><b>Main tile</b> — Edited Page on graphite.</li>
+            <li><b>Workspace tiles</b> — one color each, white glyphs, flat in-app.</li>
+            <li><b>Marketing only</b> — enamel and gloss can live on the website tiles, not in the editor.</li>
+          </ul>
+        </div>
+      </div>
+
+      <h2>03 · Palette</h2>
+      <div class="palette">
+        <div class="swatch" style="background:#f5f2ec"><b>Paper</b><code>#F5F2EC</code></div>
+        <div class="swatch" style="background:#fff3d6"><b>Warm highlight</b><code>#FFF3D6</code></div>
+        <div class="swatch" style="background:#f3a81b;color:#3a2100"><b>Amber</b><code>#F3A81B</code></div>
+        <div class="swatch" style="background:#d75b1f;color:#fff"><b>Copper</b><code>#D75B1F</code></div>
+        <div class="swatch" style="background:#2f74bd;color:#fff"><b>Sapphire</b><code>#2F74BD</code></div>
+        <div class="swatch" style="background:#14181b;color:#f5f2ec"><b>Graphite</b><code>#14181B</code></div>
+      </div>
+
+      <footer>
+        Recommended mark: <code>branding/vector/mark-edited-page.svg</code> ·
+        icon: <code>branding/vector/app-icon-edited-page.svg</code> ·
+        ready-to-try: <code>branding/app-icons/EditedPage.icns / .ico</code>.
+        E marks and the four-pane window are out.
+      </footer>
+    </div>
+  </body>
+</html>

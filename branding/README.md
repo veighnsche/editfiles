@@ -1,70 +1,90 @@
 # EditFiles — logo exploration
 
-A first identity pass: six generated concept drafts, then five marks redrawn as clean
-vectors. Everything uses the app's existing paper / ink / blue palette.
+A first identity pass: generated concept drafts, then clean vector marks. The brief
+changed during review: **no letterform as the logo**. The recommendation below follows
+that constraint.
 
-Open **[`contact-sheet.png`](contact-sheet.png)** for the overview, or
-[`contact-sheet.html`](contact-sheet.html) in a browser.
+## Recommended: Edited Page
 
+![Edited Page](recommendation.png)
+
+- **Primary mark:** a single sheet cut by one blue edit stroke, with a warm amber fold.
+- **App icon:** paper, amber and sapphire on graphite.
+- **No letterform:** not an E, not a monogram.
+- **Why it works:** it reads as a file and an edit at once, it is broader than text
+  documents, and the silhouette plus blue diagonal still read at 16px.
+- **Warm cue:** the amber fold is the one Office 2010 cue that survives small sizes
+  without the full 2010 gloss.
+
+Files: [`vector/mark-edited-page.svg`](vector/mark-edited-page.svg),
+[`vector/app-icon-edited-page.svg`](vector/app-icon-edited-page.svg).
+Ready-to-try icons: [`app-icons/EditedPage.icns`](app-icons/EditedPage.icns) and
+[`app-icons/EditedPage.ico`](app-icons/EditedPage.ico).
+
+Open **[`recommendation.html`](recommendation.html)** for the full recommendation sheet.
 
 ## Office 2010 study
 
-We also studied the Microsoft Office 2010 four-pane mark and its glossy app tiles,
-then made original EditFiles directions from the material language. See
+We studied the Microsoft Office 2010 four-pane mark and its glossy app tiles, then
+made original EditFiles directions from the material language. See
 **[`office-inspired/contact-sheet.png`](office-inspired/contact-sheet.png)**.
 
-- The **Ribbon E** is the strongest expressive mark: warm enamel, sharp folds, one
-  sapphire accent. It is original geometry, not the Office mark.
-- The **Suite tiles** are the strongest system: one tile per workspace, color-coded,
-  with white paper glyphs.
-- The **Folded window** study is deliberately marked *too close to the reference*; do
-  not take it forward as-is.
-- No Microsoft artwork is stored in this repository. The study only describes the
-  reference marks.
+What we kept:
 
-**Recommended hybrid:** Ribbon E for the brand and app icon; Suite tiles for the
-website, docs and workspace identity; keep the flat paper/ink/blue system inside the
-working UI.
+- warm enamel gradients and a thin light rim;
+- one soft top highlight rather than a hard bevel;
+- a color-coded square tile family with white paper glyphs;
+- the idea of a suite that feels like a family.
 
-## The shortlist
+What we rejected:
+
+- the **Ribbon E** and **Paper E** — both are letterforms, so they are out;
+- the **Folded window** — too close to the Office four-square composition;
+- the **File shelf** — reads like a chart;
+- full 2010 gloss inside the app — it fights the quiet paper/ink shell.
+
+No Microsoft artwork is stored in this repository. The study only describes the
+reference marks.
+
+## Shortlist after the no-letter constraint
 
 | Use | Direction | Why |
 |---|---|---|
-| App icon, favicon, tiny sizes | **Paper E** | A strong letterform first, a folded page second. Still reads at 16px. |
-| Product mark, docs, social | **Selected line** | A page with one blue selected line and an I-beam. Says “edit” without a cursor cliché. |
-| Warmer / more physical alternate | **Solid stack** | Three documents and a pen stroke. Better at 64px than 16px. |
-| Secondary graphic | **File shelf** | Seven tabs for seven workspaces. Do not use as the app icon. |
-| Exploratory | **Selection box** | The clearest “editing” signal, but too busy below 24px. |
-
-**Recommended pairing:** Paper E as the app icon and small-size mark; Selected line as
-the product mark in the app, site and documentation. They share the same page fold,
-blue accent and stroke weight, so they can live in one system.
+| Primary mark + app icon | **Edited Page** | Page + edit stroke. No letter. Reads at 16px. |
+| Workspace system | **Suite tiles** | One color-coded tile per workspace, symbolic glyphs, no letters. |
+| Secondary illustration | **Selected line** | A page with a selected line and I-beam for empty states and docs. |
+| Alternate | **Stacked pages** | Three documents and a stroke; better at 64px than 16px. |
+| Not using | **E / Ribbon E / Paper E** | Letterform logos are excluded. |
+| Not using | **Folded window** | Too close to the Office 2010 mark. |
+| Not using | **File shelf** | Too chart-like. |
 
 ## Files
 
 ```
 branding/
-  contact-sheet.png        overview image, 1600 × 3520
-  contact-sheet.html       live overview
+  recommendation.png       recommended direction, 1600 × 2400
+  recommendation.html      live recommendation sheet
+  contact-sheet.png        first exploration overview
+  contact-sheet.html       live exploration overview
   logos/                   six generated raster concepts (exploration only)
+  office-inspired/         four original Office 2010-inspired studies
   vector/                  SVG masters, 512 grid, transparent background
-    mark-selected-line.svg
-    mark-selected-line-mono.svg
-    mark-e-monogram.svg
-    mark-e-monogram-mono.svg
-    mark-e-monogram-reverse.svg
+    mark-edited-page.svg         recommended mark
+    app-icon-edited-page.svg     recommended app icon
+    mark-selected-line.svg       secondary illustration
     mark-stacked-pages.svg
     mark-stacked-pages-solid.svg
     mark-selection-box.svg
     mark-file-shelf.svg
-    app-icon-e-monogram.svg
+    mark-e-monogram*.svg         archived: no longer recommended
+    app-icon-e-monogram.svg      archived: no longer recommended
     app-icon-selected-line.svg
   png/                     1024 and 256 px renders, plus 16/32 px tests
-  app-icons/               PaperE.icns / .ico and SelectedLine.icns / .ico
-  fonts/                   Source Sans 3 / Source Serif 4 for the live sheet
+  app-icons/               EditedPage.icns/.ico plus earlier candidates
+  fonts/                   Source Sans 3 / Source Serif 4 for the live sheets
 ```
 
-App icon SVGs use a 1024 canvas with an 824 px graphite tile, leaving the macOS safe
+App icon SVGs use a 1024 canvas with an 824px graphite tile, leaving the macOS safe
 area. The `.icns` and `.ico` files are ready to try; the app's current icons have
 **not** been replaced.
 
@@ -75,18 +95,20 @@ area. The `.icns` and `.ico` files are ready to try; the app's current icons hav
 | Paper | `#F5F2EC` |
 | Ink | `#1C1C1E` |
 | Action blue | `#2F74BD` |
+| Amber | `#F3A81B` |
+| Copper | `#D75B1F` |
 | Graphite | `#14181B` |
-| Warm grey | `#B9B5AA` |
 
 Source Sans 3 and Source Serif 4 are used under the SIL Open Font License; see
 `../THIRD_PARTY_NOTICES.md`.
 
 ## What to refine next
 
-1. Pick a direction (or mix the E icon with the selected-line product mark).
-2. Set the wordmark in Source Serif 4 or Source Sans 3 and make a horizontal lockup.
-3. Tune the chosen icon at 16, 32, 48 and 128 px, then produce the full iconset.
-4. Add light/dark and one-colour versions; test on paper, graphite and photography.
+1. Redraw the Edited Page mark at 16/24/32px optical sizes.
+2. Set the “EditFiles” wordmark in Source Sans 3 or Source Serif 4 and make a
+   horizontal lockup. The wordmark is type; the logo mark remains non-letter.
+3. Build the seven workspace tiles on one grid, flat in-app.
+4. Produce the full macOS `.icns`, Windows `.ico`, favicon and monochrome variants.
 5. Replace `apps/desktop/src-tauri/icons/` only after the direction is approved.
 
 The generated drafts in `logos/` are for choosing a direction; the SVGs are the
