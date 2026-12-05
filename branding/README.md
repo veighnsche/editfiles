@@ -6,6 +6,26 @@ vectors. Everything uses the app's existing paper / ink / blue palette.
 Open **[`contact-sheet.png`](contact-sheet.png)** for the overview, or
 [`contact-sheet.html`](contact-sheet.html) in a browser.
 
+
+## Office 2010 study
+
+We also studied the Microsoft Office 2010 four-pane mark and its glossy app tiles,
+then made original EditFiles directions from the material language. See
+**[`office-inspired/contact-sheet.png`](office-inspired/contact-sheet.png)**.
+
+- The **Ribbon E** is the strongest expressive mark: warm enamel, sharp folds, one
+  sapphire accent. It is original geometry, not the Office mark.
+- The **Suite tiles** are the strongest system: one tile per workspace, color-coded,
+  with white paper glyphs.
+- The **Folded window** study is deliberately marked *too close to the reference*; do
+  not take it forward as-is.
+- No Microsoft artwork is stored in this repository. The study only describes the
+  reference marks.
+
+**Recommended hybrid:** Ribbon E for the brand and app icon; Suite tiles for the
+website, docs and workspace identity; keep the flat paper/ink/blue system inside the
+working UI.
+
 ## The shortlist
 
 | Use | Direction | Why |
