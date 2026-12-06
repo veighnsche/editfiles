@@ -64,6 +64,18 @@
     const bounds = win.bounds;
     return bounds.x < 112 && bounds.y < 300 && bounds.x + bounds.w > 20 && bounds.y + bounds.h > 24;
   });
+  $: sponsorsCovered =
+    deskW > 0 &&
+    $windows.some((win) => {
+      if (win.minimized) return false;
+      const bounds = win.bounds;
+      return (
+        bounds.x < deskW - 12 &&
+        bounds.x + bounds.w > deskW - 286 &&
+        bounds.y < 270 &&
+        bounds.y + bounds.h > 12
+      );
+    });
   $: desktopFiles = Object.entries($icons)
     .map(([docId, position]) => ({ doc: $docs.find((item) => item.id === docId), position, docId }))
     .filter((entry): entry is { doc: Doc; position: Point; docId: string } => !!entry.doc);
@@ -595,7 +607,7 @@
         </button>
       {/each}
 
-      <section class="desk-sponsors" aria-label="Sponsored by">
+      <section class="desk-sponsors" class:covered={sponsorsCovered} aria-label="Sponsored by">
         <div class="desk-sponsors-head">
           <span>Sponsored by</span>
           <span>Our sites</span>
@@ -611,7 +623,7 @@
       </section>
     </main>
 
-    <div class="desk-windows" id="desk-active" tabindex="-1" aria-label="Open windows">
+    <div class="desk-windows" id="desk-active" role="region" tabindex="-1" aria-label="Open windows">
       {#each visibleWindows as win (win.id)}
         <DeskWindow win={win} active={win.id === $activeId} deskW={deskW} deskH={deskH} />
       {/each}
@@ -665,7 +677,7 @@
       <button type="button" class="desk-dock-btn icon-only" title="Download EditFiles" aria-label="Download EditFiles" onclick={() => shortcut("download")}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
       </button>
-      <button type="button" class="desk-dock-btn icon-only" title="Switch appearance" aria-label="Switch appearance" onclick={toggleTheme}>
+      <button type="button" class="desk-dock-btn icon-only" title="Switch appearance" aria-label={$prefs.theme === "dark" ? "Use light appearance" : "Use dark appearance"} onclick={toggleTheme}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={$prefs.theme === "dark" ? "#i-sun" : "#i-moon"}></use></svg>
       </button>
       <button type="button" class="desk-dock-btn icon-only" title="Help" aria-label="Help" onclick={openHelp}>

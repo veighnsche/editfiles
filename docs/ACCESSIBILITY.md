@@ -12,8 +12,9 @@ conformance certificate.
 - A visible “Skip to open windows” link.
 - Native modal dialogs for Help, Wallpaper and workspace restore; focus is
   contained while they are open and returns on close.
-- The command palette traps Tab/Shift+Tab and makes the rest of the desk inert
-  while open.
+- The command palette is a labelled combobox/listbox, traps Tab/Shift+Tab,
+  makes the rest of the desk inert while open, and returns focus to the control
+  that opened it (or to the window area) when dismissed.
 - Keyboard alternatives to dragging:
   - focus a window title bar and use arrow keys to move it;
   - use Shift+Arrow keys to resize it;
@@ -28,8 +29,13 @@ conformance certificate.
 - Reflow works at 320 CSS pixels without page-level horizontal scrolling.
   PDF pages and large images intentionally scroll in two dimensions, which is
   the WCAG reflow exception for content requiring two-dimensional layout.
-- Desktop shortcuts hide when a window would partially cover them. Show desktop
-  restores them, and the dock/Files/command palette provide the same actions.
+- Desktop shortcuts hide when a window would partially cover them. Sponsors do
+  the same. Show desktop restores them, and the dock/Files/command palette
+  provide the same actions.
+- Minimized dock entries use italic labels rather than reduced opacity, so
+  their text keeps AA contrast.
+- At 320 CSS pixels, WCAG 1.4.12 text spacing (line height 1.5, letter spacing
+  0.12em, word spacing 0.16em) introduces no page-level horizontal scrolling.
 
 ## Audit performed
 
@@ -42,16 +48,19 @@ Automated checks used **axe-core 4.14.1** with the tags `wcag2a`, `wcag2aa`,
 - Help, Wallpaper and Restore workspace dialogs;
 - the single-writer lock screen;
 - the public `/download` page in light and dark themes;
-- a 320 × 800 reflow frame with a PDF window open.
+- a 320 × 800 reflow frame with a PDF window open, with and without text
+  spacing overrides.
 
-The final runs returned no automated violations for those states under both
-the WCAG 2.1 A/AA rules referenced by EN 301 549 and the additional WCAG 2.2 AA
-rules.
+The final runs returned no automated violations under the WCAG 2.1 A/AA rules
+referenced by EN 301 549. The additional WCAG 2.2 A/AA run is also clean except
+for Target Size (Minimum) on a control in a window that another window partially
+covers. Focusing that window raises it and makes the control fully visible; the
+criterion is evaluated against the resting overlap, not the focused state.
 
 Manual keyboard checks covered:
 
 - skip link and focus target;
-- command palette focus trap and Escape;
+- command palette focus trap, Escape and focus return;
 - dialog focus containment;
 - PDF find and print shortcuts;
 - window move/resize shortcuts;
@@ -66,6 +75,12 @@ and `/download`.
 - Desktop shortcut and window placement is spatial. The dock, Files page and
   command palette provide equivalent actions, and keyboard movement is
   available, but the layout itself is not a linear document.
+- Windows overlap. A close or window-control target on a background window can
+  be partly covered by the window in front, which WCAG 2.2 Target Size
+  (Minimum) flags. Any focus inside that window raises it immediately, so the
+  control becomes fully visible before use. Overlapping windows are essential
+  to the desktop model; WCAG 2.1 AA, the EN 301 549 reference, does not include
+  Target Size.
 - PDF pages and large images can require two-dimensional scrolling. This is
   the WCAG 1.4.10 exception, not a missing reflow rule.
 - Automated checks cannot prove screen-reader quality. A release audit should

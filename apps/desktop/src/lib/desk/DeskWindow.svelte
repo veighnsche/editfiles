@@ -208,13 +208,13 @@
   >
     <nav class="desk-tabs" aria-label="Sections">
       {#if win.kind === "page"}
-        <button type="button" class="desk-tab active">{win.title}</button>
+        <span class="desk-tab active" aria-current="true">{win.title}</span>
         <button type="button" class="desk-tab desk-tab-optional" onclick={openHelp}>Help</button>
       {:else}
-        <button type="button" class="desk-tab" onclick={fileMenu}>File</button>
-        <button type="button" class="desk-tab active">{workspaceLabel}</button>
+        <button type="button" class="desk-tab" aria-haspopup="menu" onclick={fileMenu}>File</button>
+        <span class="desk-tab active" aria-current="true">{workspaceLabel}</span>
         {#if doc?.kind === "pdf" || doc?.kind === "image"}
-          <button type="button" class="desk-tab desk-tab-optional" onclick={viewMenu}>View</button>
+          <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={viewMenu}>View</button>
         {/if}
         <button type="button" class="desk-tab desk-tab-optional" onclick={openHelp}>Help</button>
       {/if}

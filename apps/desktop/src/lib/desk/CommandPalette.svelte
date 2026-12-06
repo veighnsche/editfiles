@@ -10,6 +10,7 @@
   let active = 0;
   let inputEl: HTMLInputElement | undefined;
   let panelEl: HTMLDivElement | undefined;
+  let previousFocus: HTMLElement | null = null;
 
   $: filtered = items.filter((item) => {
     const needle = query.trim().toLowerCase();
@@ -21,15 +22,26 @@
   $: if ($commandOpen) {
     query = "";
     active = 0;
+    const activeElement = document.activeElement;
+    previousFocus =
+      activeElement instanceof HTMLElement && activeElement !== document.body
+        ? activeElement
+        : null;
     tick().then(() => inputEl?.focus());
   }
 
-  function close() {
+  function close(restoreFocus = true) {
     commandOpen.set(false);
+    if (!restoreFocus) return;
+    tick().then(() => {
+      const target =
+        previousFocus?.isConnected ? previousFocus : document.getElementById("desk-active");
+      target?.focus();
+    });
   }
 
   function run(item: CommandItem) {
-    close();
+    close(false);
     item.run();
   }
 
@@ -86,16 +98,22 @@
         bind:value={query}
         class="desk-command-input"
         placeholder="Type a command…"
+        role="combobox"
+        aria-autocomplete="list"
+        aria-expanded="true"
+        aria-controls="desk-command-list"
+        aria-activedescendant={filtered[active] ? `desk-command-${active}` : undefined}
         aria-label="Search commands"
         spellcheck="false"
         onkeydown={onKeydown}
       />
-      <div class="desk-command-list" role="listbox" aria-label="Commands">
+      <div class="desk-command-list" id="desk-command-list" role="listbox" aria-label="Commands">
         {#each filtered as item, index (item.label)}
           <button
             type="button"
             class="desk-command-item"
             class:active={index === active}
+            id={`desk-command-${index}`}
             role="option"
             aria-selected={index === active}
             onpointerenter={() => (active = index)}

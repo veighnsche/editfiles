@@ -147,6 +147,7 @@
 }
 
 /* sponsored by */
+.desk-sponsors.covered { display: none; }
 .desk-sponsors {
   position: absolute;
   top: 24px;
@@ -561,7 +562,7 @@
   font-size: 15px;
   font-weight: 500;
 }
-.desk-dropcard span {
+.desk-dropcard-copy span {
   display: block;
   margin-top: 2px;
   color: var(--text-secondary);
@@ -1115,7 +1116,7 @@
 .desk-dock-item:hover { background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary); }
 .desk-dock-item.active { background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary); }
 .desk-dock-item.active .desk-dock-focus span { font-weight: 600; }
-.desk-dock-item.minimized { opacity: 0.7; }
+.desk-dock-item.minimized .desk-dock-focus { font-style: italic; }
 .desk-dock-close {
   width: 24px;
   height: 24px;

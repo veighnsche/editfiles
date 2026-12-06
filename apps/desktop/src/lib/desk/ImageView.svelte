@@ -314,8 +314,8 @@
     <div class="desk-image-bar">
       <span>Rendered from the local file. Nothing is uploaded.</span>
       <span class="desk-seg">
-        <button type="button" class:active={mode === "fit"} onclick={() => (mode = "fit")}>Fit</button>
-        <button type="button" class:active={mode === "actual"} onclick={() => (mode = "actual")}>Actual</button>
+        <button type="button" class:active={mode === "fit"} aria-pressed={mode === "fit"} onclick={() => (mode = "fit")}>Fit</button>
+        <button type="button" class:active={mode === "actual"} aria-pressed={mode === "actual"} onclick={() => (mode = "actual")}>Actual</button>
       </span>
     </div>
     {#if tool}
