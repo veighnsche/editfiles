@@ -19,7 +19,10 @@
   import HelpDialog from "../lib/HelpDialog.svelte";
   import MediaWorkspace from "../lib/workspaces/media/MediaWorkspace.svelte";
   import { createTauriMediaHost } from "../lib/platform/tauri/mediaHost";
-  import { addCloseGuard, confirmDiscard } from "../lib/platform/tauri/closeGuard";
+  import { addCloseGuard, confirmDiscard, unsavedState } from "../lib/platform/tauri/closeGuard";
+  import { besideSource, folderOf, revealPath, writtenFileActions } from "../lib/platform/tauri/paths";
+  import { revealLabel } from "../lib/vocabulary";
+  import type { ToastAction } from "../lib/workspaces/capabilities";
   import type { MediaHost } from "../lib/workspaces/media/contracts";
   import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
   import { createTauriPdfHost } from "../lib/platform/tauri/pdfHost";
@@ -287,6 +290,7 @@
   let recents: RecentDoc[] = [];
   let theme: "light" | "dark" = "light";
   let toastMsg = "";
+  let toastActions: ToastAction[] = [];
   let toastShow = false;
   let toastTimer: number | undefined;
   let history: Entry[] = [{ type: "open" }];
@@ -439,7 +443,7 @@
           },
           {
             id: "close",
-            label: "Close this window",
+            label: "Close window",
             detail: "The original stays untouched",
             shortcut: isMac ? "⌘W" : "Ctrl+W",
             run: closeFile,
@@ -479,7 +483,7 @@
       ? [
           {
             id: "close",
-            label: "Close this window",
+            label: "Close window",
             detail: "The original stays untouched",
             shortcut: isMac ? "⌘W" : "Ctrl+W",
             run: closeFile,
@@ -497,7 +501,7 @@
           },
           {
             id: "close",
-            label: "Close this window",
+            label: "Close window",
             detail: "The original stays untouched",
             shortcut: isMac ? "⌘W" : "Ctrl+W",
             run: closeFile,
@@ -708,11 +712,14 @@
   }
 
   async function updateTitle() {
+    // A document window is titled by its file name alone, like every Mac document app.
     const title = batchMode
-      ? "EditFiles: Batch"
-      : (mode === "pdf" || mode === "media") && doc
-        ? `EditFiles: ${doc.name}`
-        : "EditFiles";
+      ? "Batch"
+      : generatorMode
+        ? "Templates"
+        : (mode === "pdf" || mode === "media") && doc
+          ? doc.name
+          : "EditFiles";
     document.title = title;
     try {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
@@ -722,11 +729,22 @@
     }
   }
 
-  function showToast(message: string) {
+  /** Show a status message; `actions` (such as Open or Show in Finder) say what comes next. */
+  function showToast(message: string, actions: ToastAction[] = []) {
     toastMsg = message;
+    toastActions = actions;
     toastShow = true;
+    scheduleToastHide();
+  }
+
+  function scheduleToastHide() {
     clearTimeout(toastTimer);
-    toastTimer = window.setTimeout(() => (toastShow = false), 2600);
+    toastTimer = window.setTimeout(() => (toastShow = false), toastActions.length ? 8000 : 2600);
+  }
+
+  function runToastAction(action: ToastAction) {
+    toastShow = false;
+    action.run();
   }
 
   async function loadRecents() {
@@ -1281,7 +1299,7 @@
         { label: "Redo", icon: "redo", action: () => mediaWorkspace?.redo() },
         { separator: true },
         { label: "File info", icon: "info", action: () => openFilePanel("info") },
-        { label: "Close file", icon: "close", action: () => void closeFile() },
+        { label: "Close window", icon: "close", action: () => void closeFile() },
       ];
     }
     const row = target?.closest(".file-row") as HTMLElement | null;
@@ -1297,7 +1315,7 @@
         { label: "Print", icon: "print", action: () => void printCurrent() },
         { separator: true },
         { label: "File info", icon: "info", action: () => openFilePanel("info") },
-        { label: "Close file", icon: "close", action: () => void closeFile() },
+        { label: "Close window", icon: "close", action: () => void closeFile() },
       ];
     }
     return [
@@ -1589,10 +1607,10 @@
       const { save } = await import("@tauri-apps/plugin-dialog");
       const stem = doc.name.replace(/\.pdf$/i, "");
       const destination = await save({
-        defaultPath: `${stem}-compressed.pdf`,
+        defaultPath: besideSource(doc.path, `${stem}-compressed.pdf`),
         filters: [{ name: "PDF", extensions: ["pdf"] }],
       });
-      if (!destination) return;
+      if (typeof destination !== "string") return;
 
       const { invoke } = await import("@tauri-apps/api/core");
       const [before, after] = await invoke<[number, number]>("compress_pdf", {
@@ -1610,10 +1628,12 @@
         saved = "Copy saved";
         showToast(
           `Compressed ${formatBytes(before)} to ${formatBytes(after)}. The original is untouched.`,
+          writtenFileActions(destination, { onError: showToast }),
         );
       } else {
         showToast(
           `No reduction: ${formatBytes(before)} before, ${formatBytes(after)} after. The copy is on disk; the original is untouched.`,
+          writtenFileActions(destination, { onError: showToast }),
         );
       }
     } catch (error) {
@@ -1672,7 +1692,7 @@
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
-        defaultPath: "Combined.pdf",
+        defaultPath: besideSource(combinePaths[0], "Combined.pdf"),
         filters: [{ name: "PDF", extensions: ["pdf"] }],
       });
       if (typeof destination !== "string") return;
@@ -1687,6 +1707,7 @@
       saved = "Copy saved";
       showToast(
         `Combined ${pages} pages (${formatBytes(bytes)}). Every original is untouched.`,
+        writtenFileActions(destination, { onError: showToast }),
       );
     } catch (error) {
       showToast(
@@ -1723,7 +1744,7 @@
       const stem = doc.name.replace(/\.pdf$/i, "");
       if (splitMode === "each") {
         const { open } = await import("@tauri-apps/plugin-dialog");
-        const destination = await open({ directory: true });
+        const destination = await open({ directory: true, defaultPath: folderOf(doc.path) || undefined });
         if (typeof destination !== "string") return;
         const [files, bytes] = await invoke<[number, number]>("split_pdf", {
           source: doc.path,
@@ -1735,12 +1756,13 @@
         saved = "Copy saved";
         showToast(
           `Wrote ${files} single-page PDFs (${formatBytes(bytes)}). The original is untouched.`,
+          [{ label: revealLabel(document.documentElement.dataset.os ?? "macos"), run: () => void revealPath(destination, showToast) }],
         );
       } else {
         const pages = parsePageRange(splitRange, pageCount);
         const { save } = await import("@tauri-apps/plugin-dialog");
         const destination = await save({
-          defaultPath: `${stem}-pages.pdf`,
+          defaultPath: besideSource(doc.path, `${stem}-pages.pdf`),
           filters: [{ name: "PDF", extensions: ["pdf"] }],
         });
         if (typeof destination !== "string") return;
@@ -1755,6 +1777,7 @@
         saved = "Copy saved";
         showToast(
           `Wrote ${pages.length} ${pages.length === 1 ? "page" : "pages"} (${formatBytes(bytes)}). The original is untouched.`,
+          writtenFileActions(destination, { onError: showToast }),
         );
       }
     } catch (error) {
@@ -1777,7 +1800,7 @@
       const { save } = await import("@tauri-apps/plugin-dialog");
       const stem = doc.name.replace(/\.pdf$/i, "");
       const destination = await save({
-        defaultPath: `${stem}-rotated.pdf`,
+        defaultPath: besideSource(doc.path, `${stem}-rotated.pdf`),
         filters: [{ name: "PDF", extensions: ["pdf"] }],
       });
       if (typeof destination !== "string") return;
@@ -1795,6 +1818,7 @@
       saved = "Copy saved";
       showToast(
         `Rotated ${rotateAllPages ? "every page" : `page ${page}`} by ${rotateAngle}° (${formatBytes(bytes)}). The original is untouched.`,
+        writtenFileActions(destination, { onError: showToast }),
       );
     } catch (error) {
       showToast(
@@ -1865,10 +1889,10 @@
               : [{ name: "Text", extensions: ["txt"] }];
 
       const destination = await save({
-        defaultPath: `${stem}.${extension}`,
+        defaultPath: besideSource(doc.path, `${stem}.${extension}`),
         filters,
       });
-      if (!destination) return;
+      if (typeof destination !== "string") return;
 
       const { invoke } = await import("@tauri-apps/api/core");
       let bytes = 0;
@@ -1907,6 +1931,7 @@
       saved = "Copy saved";
       showToast(
         `Saved ${label} copy (${formatBytes(bytes)}). The original is untouched.`,
+        writtenFileActions(destination, { onError: showToast }),
       );
     } catch (error) {
       showToast(
@@ -2053,6 +2078,7 @@
     fileIcon={iconForKind(doc?.kind ?? "pdf", doc?.ext ?? "pdf")}
     workspaceLabel={batchMode ? "Batch" : generatorMode ? "Generator" : doc ? kindLabel(doc.kind) : "PDF"}
     showHistory={!batchMode && doc?.kind === "media"}
+    edited={$unsavedState}
     showView={doc?.kind === "pdf"}
     showTheme={!batchMode && !generatorMode && mode === "start"}
     canUndo={doc?.kind === "media" ? mediaCanUndo : ops.length > 0}
@@ -2671,7 +2697,7 @@
           <button class="fnav" onclick={printCurrent}><svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>Print</button>
           <button class="fnav" class:active={fileTab === "info"} onclick={() => (fileTab = "info")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-info" /></svg>Info</button>
           {#if mode === "pdf" || mode === "media"}
-            <button class="fnav" onclick={closeFile}><svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>Close file</button>
+            <button class="fnav" onclick={closeFile}><svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>Close window</button>
           {/if}
         </nav>
         <div class="fpanel-bottom">Local only. Originals stay untouched.</div>
@@ -2812,7 +2838,7 @@
         class="palette"
         role="dialog"
         aria-modal="true"
-        aria-label="Search tools"
+        aria-label="Search"
         tabindex="-1"
         onclick={(event) => event.stopPropagation()}
         onkeydown={(event) => {
@@ -2827,8 +2853,8 @@
             bind:value={paletteQuery}
             oninput={() => (paletteIndex = 0)}
             onkeydown={paletteKeydown}
-            placeholder="Search tools and actions"
-            aria-label="Search tools and actions"
+            placeholder="Search commands"
+            aria-label="Search commands"
             autocomplete="off"
             spellcheck="false"
           />
@@ -2864,5 +2890,24 @@
     </div>
   {/if}
 
-  <div class="toast" class:show={toastShow} role="status" aria-live="polite">{toastMsg}</div>
+  <div
+    class="toast"
+    class:show={toastShow}
+    class:has-actions={toastActions.length > 0}
+    role="status"
+    aria-live="polite"
+    onmouseenter={() => clearTimeout(toastTimer)}
+    onmouseleave={scheduleToastHide}
+    onfocusin={() => clearTimeout(toastTimer)}
+    onfocusout={scheduleToastHide}
+  >
+    <span>{toastMsg}</span>
+    {#if toastActions.length}
+      <span class="toast-actions">
+        {#each toastActions as action (action.label)}
+          <button type="button" onclick={() => runToastAction(action)}>{action.label}</button>
+        {/each}
+      </span>
+    {/if}
+  </div>
 </div>

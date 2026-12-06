@@ -5,6 +5,8 @@
 // guard (busy batch, unsaved edits) and every close-time cleanup (media working copies)
 // goes through this module instead, which installs a single listener.
 
+import { writable } from "svelte/store";
+
 type Guard = () => boolean | Promise<boolean>;
 type Cleanup = () => unknown;
 
@@ -13,6 +15,9 @@ const cleanups = new Set<Cleanup>();
 const unsavedSources = new Set<string>();
 let installing: Promise<void> | null = null;
 let reportedUnsaved = false;
+
+/** True while this window holds edits that are not in a file: drives "Edited" in the shell. */
+export const unsavedState = writable(false);
 
 async function invoke(command: string, args?: Record<string, unknown>) {
   try {
@@ -82,6 +87,7 @@ export function setUnsaved(source: string, unsaved: boolean) {
   const now = unsavedSources.size > 0;
   if (now !== reportedUnsaved) {
     reportedUnsaved = now;
+    unsavedState.set(now);
     void invoke("set_window_unsaved", { unsaved: now });
   }
   void install();
@@ -108,6 +114,7 @@ export async function confirmDiscard(what = "this file"): Promise<boolean> {
     if (discard) {
       unsavedSources.clear();
       reportedUnsaved = false;
+      unsavedState.set(false);
       void invoke("set_window_unsaved", { unsaved: false });
     }
     return discard;

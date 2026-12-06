@@ -3,6 +3,7 @@ import type { Doc } from "../../desk/types";
 import { readDocBlob } from "../../desk/storage";
 import { addGeneratedDoc, deskMetrics, openDoc } from "../../desk/state";
 import { showToast } from "../../desk/ui";
+import { setEdited } from "../../desk/edited";
 import {
   cancelMediaOperation,
   convertMedia,
@@ -441,6 +442,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
     },
 
     async applyEdit(ref, edit, options) {
+      setEdited(doc.id, true);
       const entry = entryFor(ref);
       const info = buildInfo(entry.ext, entry.bytes.length, {
         duration: 0,

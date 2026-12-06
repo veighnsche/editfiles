@@ -3,10 +3,11 @@ import { browser } from "$app/environment";
 import type { Bounds, DeskWin, Doc, DocKind, PageKind, Point, Prefs } from "./types";
 import { WALLPAPERS, DEFAULT_WALLPAPER } from "./sponsors";
 import {
-  listDocs, saveDoc, saveDocBlob, loadWorkspace, saveWorkspace, removeDoc,
+  listDocs, listWorking, saveDoc, saveDocBlob, loadWorkspace, saveWorkspace, removeDoc,
   setStorageWritable, isStorageWritable, NOT_WRITER_MESSAGE,
 } from "./storage";
 import { kindForExtension } from "./fileTypes";
+import { initEdited } from "./edited";
 
 const PREFS_KEY = "ef-desk-prefs";
 const SAMPLE_DOCS: Doc[] = [
@@ -561,7 +562,7 @@ export async function addGeneratedDoc(name: string, blob: Blob, kind: DocKind, e
   let finalName = name;
   let suffix = 2;
   while (names.has(finalName)) {
-    finalName = `${base} (${suffix}).${ext}`;
+    finalName = `${base} ${suffix}.${ext}`;
     suffix += 1;
   }
   const doc: Doc = {
@@ -649,6 +650,8 @@ export async function initDesk(deskW: number, deskH: number) {
   const stored = await listDocs();
   const all = [...SAMPLE_DOCS, ...stored.filter((doc) => !SAMPLE_DOCS.some((sample) => sample.id === doc.id))];
   docs.set(all);
+
+  initEdited(await listWorking().catch(() => []));
 
   const workspace = await loadWorkspace();
   if (workspace) {

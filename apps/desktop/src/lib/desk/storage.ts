@@ -272,6 +272,8 @@ export interface WorkingCopy {
   sheets?: { name: string; rows: string[][]; truncated: boolean }[];
   activeSheet?: number;
   format?: string;
+  /** False when the working copy matches the imported file. */
+  edited?: boolean;
   updatedAt: number;
 }
 

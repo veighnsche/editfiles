@@ -53,6 +53,8 @@ b,strong{font-weight:500}
 .shell-docname .ico.document{color:var(--file-doc)}
 .shell-docname .ico.other{color:var(--file-unknown)}
 .shell-docname span{overflow:hidden;text-overflow:ellipsis}
+.shell-docname .shell-edited{flex:none;color:var(--text-secondary)}
+.shell-docname .shell-edited::before{content:"\2014\00a0"}
 .tab{
   position:relative;display:flex;align-items:center;gap:7px;height:100%;
   padding:0 12px;border:0;background:transparent;
@@ -636,6 +638,15 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
   transition:opacity 180ms ease,transform 180ms ease;
 }
 .toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.show.has-actions{pointer-events:auto}
+.toast.has-actions{display:flex;align-items:center;gap:16px}
+.toast-actions{display:flex;gap:4px;flex:none}
+.toast-actions button{
+  height:28px;padding:0 10px;border:0;border-radius:var(--radius-control);
+  background:transparent;color:inherit;font:inherit;font-weight:500;cursor:pointer;
+}
+.toast-actions button:hover{background:color-mix(in srgb,currentColor 14%,transparent)}
+.toast-actions button:focus-visible{outline:2px solid currentColor;outline-offset:1px}
 
 /* ---------------- responsive ---------------- */
 @media (max-width:1180px){

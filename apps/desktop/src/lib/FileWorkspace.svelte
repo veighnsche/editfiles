@@ -20,6 +20,9 @@
     TableData,
   } from "./workspaces/contracts";
   import { setUnsaved } from "./platform/tauri/closeGuard";
+  import { besideSource, describeWrite, folderOf, revealPath, writtenFileActions } from "./platform/tauri/paths";
+  import { revealLabel } from "./vocabulary";
+  import type { ToastAction } from "./workspaces/capabilities";
 
   type Props = {
     path: string;
@@ -32,7 +35,10 @@
   };
 
   export let doc: Props;
-  export let onNotify: (message: string) => void = () => {};
+  export let onNotify: (message: string, actions?: ToastAction[]) => void = () => {};
+
+  /** Toast actions after writing `path`: Open and Show in Finder. */
+  const after = (path: string) => writtenFileActions(path, { onError: (message) => onNotify(message) });
 
   let tableWorkspace: { exportActive: () => Promise<void> } | undefined;
   let textWorkspace: { saveActive: () => Promise<void> } | undefined;
@@ -177,7 +183,7 @@
       const stem = doc.name.replace(/\.[^.]+$/, "");
       const extension = base.ext === "jpeg" ? "jpg" : base.ext;
       const destination = await save({
-        defaultPath: `${stem}-clean.${extension}`,
+        defaultPath: besideSource(doc.path, `${stem}-clean.${extension}`),
         filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
       });
       if (typeof destination !== "string") return null;
@@ -205,7 +211,7 @@
     async saveCopy(base, suggestedName) {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
-        defaultPath: suggestedName,
+        defaultPath: besideSource(doc.path, suggestedName),
       });
       if (typeof destination !== "string") return;
       const { invoke } = await import("@tauri-apps/api/core");
@@ -214,7 +220,7 @@
         destination,
       });
       setUnsaved("image", false);
-      onNotify(`Saved the working image (${formatBytes(bytes)}). The original is untouched.`);
+      onNotify(`Saved ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
     },
     showMenu(x, y, items) {
       openMenu(x, y, items);
@@ -252,10 +258,10 @@
     async exportCsv(rows, _delimiter, suggestedName, sheet) {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
-        defaultPath: suggestedName.replace(/\.(tsv|csv)$/, ".csv"),
+        defaultPath: besideSource(doc.path, suggestedName.replace(/\.(tsv|csv)$/, ".csv")),
         filters: [{ name: "CSV", extensions: ["csv"] }],
       });
-      if (!destination) return false;
+      if (typeof destination !== "string") return false;
       const { invoke } = await import("@tauri-apps/api/core");
       const bytes = await invoke<number>("write_table_csv", {
         destination,
@@ -265,7 +271,7 @@
       });
       tableBaseline = tableCurrent;
       setUnsaved("table", false);
-      onNotify(`Saved the active sheet as CSV (${formatBytes(bytes)}). The original is untouched.`);
+      onNotify(`Saved the active sheet as ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
       return true;
     },
     showMenu(x, y, items) {
@@ -296,7 +302,7 @@
     },
     async saveCopy(text, suggestedName) {
       const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({ defaultPath: suggestedName });
+      const destination = await save({ defaultPath: besideSource(doc.path, suggestedName) });
       if (typeof destination !== "string") return;
       const bytes = new TextEncoder().encode(text);
       let binary = "";
@@ -312,7 +318,7 @@
       });
       textBaseline = text;
       setUnsaved("text", false);
-      onNotify(`Saved an edited copy (${formatBytes(written)}). The original is untouched.`);
+      onNotify(`Saved ${describeWrite(destination)} (${formatBytes(written)}).`, after(destination));
     },
     showMenu(x, y, items) {
       openMenu(x, y, items);
@@ -351,7 +357,7 @@
     },
     async extract() {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const destination = await open({ directory: true });
+      const destination = await open({ directory: true, defaultPath: folderOf(doc.path) || undefined });
       if (typeof destination !== "string") {
         throw new DOMException("Cancelled", "AbortError");
       }
@@ -360,7 +366,13 @@
         "extract_archive",
         { path: doc.path, destination },
       );
-      return `Extracted ${result.files} file${result.files === 1 ? "" : "s"} (${formatBytes(result.bytes)}). The original archive is untouched.`;
+      const summary = `Extracted ${result.files} file${result.files === 1 ? "" : "s"} (${formatBytes(result.bytes)}) to ${describeWrite(destination)}.`;
+      const reveal: ToastAction = {
+        label: revealLabel(document.documentElement.dataset.os ?? "macos"),
+        run: () => void revealPath(destination, (message) => onNotify(message)),
+      };
+      onNotify(summary, [reveal]);
+      return summary;
     },
     async create(format: ArchiveCreateFormat, folder: boolean) {
       const { open, save } = await import("@tauri-apps/plugin-dialog");
@@ -376,7 +388,7 @@
       const extension = format === "tgz" ? "tar.gz" : format;
       const stem = doc.name.replace(/\.[^.]+$/, "") || "archive";
       const destination = await save({
-        defaultPath: `${stem}-archive.${extension}`,
+        defaultPath: besideSource(sources[0], `${stem}-archive.${extension}`),
       });
       if (typeof destination !== "string") return null;
       const { invoke } = await import("@tauri-apps/api/core");
@@ -397,6 +409,7 @@
           destination,
         });
       }
+      onNotify(`Created ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
       return `Created a ${format.toUpperCase()} archive (${formatBytes(bytes)}). The originals are untouched.`;
     },
     async saveCopy() {
@@ -411,15 +424,15 @@
       const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
       const extension = dot >= 0 ? doc.name.slice(dot + 1) : "bin";
       const destination = await save({
-        defaultPath: `${stem}-copy.${extension}`,
+        defaultPath: besideSource(doc.path, `${stem}-copy.${extension}`),
       });
-      if (!destination) return;
+      if (typeof destination !== "string") return;
       const { invoke } = await import("@tauri-apps/api/core");
       const bytes = await invoke<number>("copy_file", {
         source: doc.path,
         destination,
       });
-      onNotify(`Saved a copy (${formatBytes(bytes)}). The original is untouched.`);
+      onNotify(`Saved ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
     } catch (error) {
       onNotify(
         typeof error === "string" ? error : "The copy could not be written.",

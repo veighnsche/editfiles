@@ -4,6 +4,7 @@ mod documents;
 mod files;
 mod generator;
 mod images;
+mod macos_window;
 mod media;
 mod media_batch;
 mod media_edit;
@@ -11,6 +12,7 @@ mod media_jobs;
 mod media_preview;
 mod office;
 mod recents;
+mod reveal;
 mod tables;
 
 use files::FileInfo;
@@ -215,7 +217,10 @@ fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<()
     });
     let script = document_script(&payload);
 
-    build_document_window(app, label, format!("EditFiles: {}", info.name), script)?;
+    build_document_window(app, label.clone(), info.name.clone(), script)?;
+    if let Some(window) = app.get_webview_window(&label) {
+        macos_window::set_represented_file(&window, &info.path);
+    }
 
     if let Ok(mut connection) = state.db.lock() {
         let _ = recents::record_meta(
@@ -256,6 +261,7 @@ fn unsaved_windows() -> &'static std::sync::Mutex<std::collections::HashSet<Stri
 
 #[tauri::command]
 fn set_window_unsaved(window: tauri::Window, unsaved: bool) {
+    macos_window::set_document_edited(&window, unsaved);
     if let Ok(mut set) = unsaved_windows().lock() {
         if unsaved {
             set.insert(window.label().to_string());
@@ -366,7 +372,7 @@ fn open_generator(app: tauri::AppHandle) -> Result<(), String> {
     build_document_window(
         &app,
         "generator".into(),
-        "EditFiles: Generator".into(),
+        "Templates".into(),
         generator_script(),
     )
 }
@@ -565,7 +571,7 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     let print = MenuItemBuilder::with_id("print", "Print…")
         .accelerator("CmdOrCtrl+P")
         .build(app)?;
-    let close_file = MenuItemBuilder::with_id("close-file", "Close file")
+    let close_file = MenuItemBuilder::with_id("close-file", "Close Window")
         .accelerator("CmdOrCtrl+W")
         .build(app)?;
     let undo = MenuItemBuilder::with_id("undo", "Undo")
@@ -574,7 +580,7 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     let redo = MenuItemBuilder::with_id("redo", "Redo")
         .accelerator("CmdOrCtrl+Shift+Z")
         .build(app)?;
-    let search = MenuItemBuilder::with_id("search", "Search tools…")
+    let search = MenuItemBuilder::with_id("search", "Search…")
         .accelerator("CmdOrCtrl+K")
         .build(app)?;
     let theme = MenuItemBuilder::with_id("toggle-theme", "Switch appearance").build(app)?;
@@ -728,7 +734,9 @@ pub fn run() {
             write_base64_file,
             print_window,
             set_window_unsaved,
-            cancel_quit
+            cancel_quit,
+            reveal::reveal_in_finder,
+            reveal::open_with_default_app
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {

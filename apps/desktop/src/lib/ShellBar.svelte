@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { APPEARANCE, PLACES, WORKSPACE_NAMES } from "./vocabulary";
 
   type Platform = "macos" | "windows" | "linux";
   type Mode = "start" | "pdf" | "media" | "generator" | "batch";
@@ -17,6 +18,8 @@
   export let canUndo = true;
   export let canRedo = true;
   export let saved = "Saved 12:03";
+  /** The open document has edits that are not in its file yet. */
+  export let edited = false;
   export let theme: "light" | "dark" = "light";
   export let onStart: () => void = () => {};
   export let onFile: () => void = () => {};
@@ -173,7 +176,7 @@
         class="tab"
         class:active={active === "home"}
         onclick={onStart}
-        aria-current={active === "home" ? "page" : undefined}>Generator</button
+        aria-current={active === "home" ? "page" : undefined}>{WORKSPACE_NAMES.generator}</button
       >
       <button
         class="tab"
@@ -203,6 +206,7 @@
         <use href={fileIcon} />
       </svg>
       <span>{fileName}</span>
+      {#if edited}<span class="shell-edited">Edited</span>{/if}
     </div>
   {/if}
 
@@ -221,7 +225,12 @@
     {/if}
 
     {#if showTheme}
-      <button class="iconbtn" onclick={onTheme} title="Switch appearance" aria-label="Switch appearance">
+      <button
+        class="iconbtn"
+        onclick={onTheme}
+        title={`${APPEARANCE.label}: ${theme === "dark" ? APPEARANCE.dark : APPEARANCE.light}`}
+        aria-label={`${APPEARANCE.label}: ${theme === "dark" ? APPEARANCE.dark : APPEARANCE.light}`}
+      >
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
           <use href={theme === "dark" ? "#i-sun" : "#i-moon"} />
         </svg>
@@ -230,9 +239,9 @@
     <button class="iconbtn" onclick={onHelp} title="Help" aria-label="Help">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-help" /></svg>
     </button>
-    <button class="searchbtn" onclick={onSearch} title={`Search tools (${shortcut})`} aria-label="Search tools">
+    <button class="searchbtn" onclick={onSearch} title={`${PLACES.search} (${shortcut})`} aria-label={PLACES.search}>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-search" /></svg>
-      <span class="search-label">Search tools</span>
+      <span class="search-label">{PLACES.search}</span>
       <kbd>{shortcut}</kbd>
     </button>
   </div>

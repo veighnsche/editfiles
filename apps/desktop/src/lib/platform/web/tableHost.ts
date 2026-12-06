@@ -2,6 +2,7 @@ import type { Doc } from "../../desk/types";
 import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
 import { openMenu } from "../../desk/menu";
 import { showToast } from "../../desk/ui";
+import { setEdited } from "../../desk/edited";
 import { readTable, rowsForExport } from "../../desk/tableCore";
 import type {
   TableData,
@@ -31,10 +32,16 @@ function downloadCsv(rows: string[][], delimiter: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
+const signature = (sheets: { rows: string[][] }[]) => JSON.stringify(sheets.map((sheet) => sheet.rows));
+
 export function createWebTableHost(doc: Doc): TableHost {
+  let original: string | null = null;
+  const isEdited = (working: TableWorking) => original === null || signature(working.sheets) !== original;
   return {
     async readTable(): Promise<TableData> {
-      return readTable(await readDocBytes(doc), doc.ext);
+      const data = await readTable(await readDocBytes(doc), doc.ext);
+      original = signature(data.sheets);
+      return data;
     },
 
     async loadWorking(): Promise<TableWorking | null> {
@@ -60,8 +67,15 @@ export function createWebTableHost(doc: Doc): TableHost {
       return null;
     },
 
+    noteChange(working: TableWorking) {
+      setEdited(doc.id, isEdited(working));
+    },
+
     async saveWorking(working: TableWorking): Promise<void> {
+      const edited = isEdited(working);
+      setEdited(doc.id, edited);
       await saveWorking({
+        edited,
         docId: doc.id,
         kind: "table",
         rows: working.sheets[working.activeSheet]?.rows ?? [],

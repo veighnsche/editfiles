@@ -12,6 +12,8 @@ import type {
   MediaWaveform,
 } from "../../workspaces/media/contracts";
 import { onWindowClosing, setUnsaved } from "./closeGuard";
+import { besideSource, writtenFileActions } from "./paths";
+import type { ToastAction } from "../../workspaces/capabilities";
 
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
@@ -78,7 +80,7 @@ export interface TauriMediaHostOptions {
   path: string;
   name: string;
   ext?: string;
-  notify(message: string): void;
+  notify(message: string, actions?: ToastAction[]): void;
 }
 
 function toArtifact(result: NativeArtifact): MediaArtifact {
@@ -95,7 +97,17 @@ function toArtifact(result: NativeArtifact): MediaArtifact {
 }
 
 export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost {
-  const { path, name, notify } = options;
+  const { path, name } = options;
+  // Next steps for the file just written; attached to the workspace's own result message.
+  let pending: ToastAction[] | null = null;
+  const written = (destination: string) => {
+    pending = writtenFileActions(destination, { onError: (message) => options.notify(message) });
+  };
+  const notify = (message: string) => {
+    const actions = pending ?? undefined;
+    pending = null;
+    options.notify(message, actions);
+  };
   const sourceExtension = (
     options.ext ||
     name.split(".").pop() ||
@@ -172,7 +184,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
   ): Promise<string | null> {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const destination = await save({
-      defaultPath: suggestedName,
+      defaultPath: besideSource(path, suggestedName),
       filters: extension
         ? [
             {
@@ -305,6 +317,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
           },
         });
         setUnsaved("media", false);
+        written(result.path);
         return {
           name: basename(result.path),
           bytes: result.bytes,
@@ -326,6 +339,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         "extract_frame",
         { source: ref, destination, time },
       );
+      written(result.path);
       return {
         name: basename(result.path),
         bytes: result.bytes,
@@ -343,6 +357,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         "extract_audio",
         { source: ref, destination },
       );
+      written(result.path);
       return {
         name: basename(result.path),
         bytes: result.bytes,
@@ -361,6 +376,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         { source: ref, destination, format },
       );
       setUnsaved("media", false);
+      written(result.path);
       return {
         name: basename(result.path),
         bytes: result.bytes,
@@ -380,6 +396,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         destination,
       });
       setUnsaved("media", false);
+      written(destination);
       return {
         name: basename(destination),
         bytes,

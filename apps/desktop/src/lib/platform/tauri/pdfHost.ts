@@ -1,5 +1,8 @@
 import type { PdfHost, PdfSource } from "../../workspaces/contracts";
 import { openMenu } from "../../menu";
+import type { ToastAction } from "../../workspaces/capabilities";
+import { besideSource, folderOf, revealPath, writtenFileActions } from "./paths";
+import { revealLabel } from "../../vocabulary";
 
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
@@ -22,7 +25,7 @@ function toBase64(bytes: Uint8Array): string {
 export interface TauriPdfHostOptions {
   path: string;
   name: string;
-  notify(message: string): void;
+  notify(message: string, actions?: ToastAction[]): void;
   initialPage?: number;
   initialZoom?: number;
   onView?(page: number, zoom: number): void;
@@ -30,7 +33,17 @@ export interface TauriPdfHostOptions {
 }
 
 export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
-  const { path, name, notify } = options;
+  const { path, name } = options;
+  // Next steps for the file just written; attached to the workspace's own result message.
+  let pending: ToastAction[] | null = null;
+  const written = (destination: string) => {
+    pending = writtenFileActions(destination, { onError: (message) => options.notify(message) });
+  };
+  const notify = (message: string) => {
+    const actions = pending ?? undefined;
+    pending = null;
+    options.notify(message, actions);
+  };
 
   async function writeFile(destination: string, bytes: Uint8Array): Promise<void> {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -50,10 +63,11 @@ export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
 
     async saveCopy() {
       const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({ defaultPath: name });
+      const destination = await save({ defaultPath: besideSource(path, name) });
       if (typeof destination !== "string") return;
       const { invoke } = await import("@tauri-apps/api/core");
       const bytes = await invoke<number>("copy_file", { source: path, destination });
+      written(destination);
       notify(`Saved a copy (${Math.round(bytes / 1024)} KB). The original is untouched.`);
     },
 
@@ -61,32 +75,40 @@ export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const extension = extensionOf(suggestedName);
       const destination = await save({
-        defaultPath: suggestedName,
+        defaultPath: besideSource(path, suggestedName),
         filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
       });
       if (typeof destination !== "string") return "";
       await writeFile(destination, bytes);
+      written(destination);
       return basename(destination);
     },
 
     async saveFiles(files: PdfSource[]) {
       const { open } = await import("@tauri-apps/plugin-dialog");
-      const directory = await open({ directory: true });
+      const directory = await open({ directory: true, defaultPath: folderOf(path) || undefined });
       if (typeof directory !== "string") return "";
       for (const file of files) {
         await writeFile(`${directory}/${file.name}`, file.bytes);
       }
+      pending = [
+        {
+          label: revealLabel(document.documentElement.dataset.os ?? "macos"),
+          run: () => void revealPath(directory, (message) => options.notify(message)),
+        },
+      ];
       return basename(directory);
     },
 
     async savePageImage(suggestedName, bytes) {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
-        defaultPath: suggestedName,
+        defaultPath: besideSource(path, suggestedName),
         filters: [{ name: "PNG", extensions: ["png"] }],
       });
       if (typeof destination !== "string") return false;
       await writeFile(destination, bytes);
+      written(destination);
       return true;
     },
 

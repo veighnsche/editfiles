@@ -23,7 +23,7 @@
   import { closeMenu, openMenu } from "./menu";
   import { editMenuItems } from "./editMenu";
   import { linkMenuItems, windowMenuItems } from "./menus";
-  import { commandOpen, helpOpen, wallpaperOpen, toast, showToast, openHelp, closeHelp, openWallpaperPicker, closeWallpaperPicker } from "./ui";
+  import { commandOpen, helpOpen, wallpaperOpen, toast, showToast, holdToast, runToastAction, openHelp, closeHelp, openWallpaperPicker, closeWallpaperPicker } from "./ui";
   import ContextMenu from "../ContextMenu.svelte";
   import DeskWindow from "./DeskWindow.svelte";
   import CommandPalette from "./CommandPalette.svelte";
@@ -772,7 +772,24 @@
 {/if}
 
 {#if $toast}
-  <div class="desk-toast" role="status">{$toast}</div>
+  <div
+    class="desk-toast"
+    class:has-actions={$toast.actions.length > 0}
+    role="status"
+    onmouseenter={() => holdToast(true)}
+    onmouseleave={() => holdToast(false)}
+    onfocusin={() => holdToast(true)}
+    onfocusout={() => holdToast(false)}
+  >
+    <span>{$toast.message}</span>
+    {#if $toast.actions.length}
+      <span class="desk-toast-actions">
+        {#each $toast.actions as action (action.label)}
+          <button type="button" onclick={() => runToastAction(action)}>{action.label}</button>
+        {/each}
+      </span>
+    {/if}
+  </div>
 {/if}
 
 

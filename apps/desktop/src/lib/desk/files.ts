@@ -1,6 +1,7 @@
 import { get } from "svelte/store";
 import { deskMetrics, importFiles, importSummary } from "./state";
 import { showToast } from "./ui";
+import { editedDocs } from "./edited";
 import { ACCEPT_ATTRIBUTE } from "./fileTypes";
 
 export function selectFiles(accept: string, multiple = false): Promise<File[]> {
@@ -44,5 +45,9 @@ export async function downloadOriginal(doc: import("./types").Doc): Promise<void
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
-  showToast("Saved a copy. The original stays untouched.");
+  showToast(
+    get(editedDocs).has(doc.id)
+      ? `Downloaded the original ${doc.name}, without your edits.`
+      : `Downloaded ${doc.name}.`,
+  );
 }

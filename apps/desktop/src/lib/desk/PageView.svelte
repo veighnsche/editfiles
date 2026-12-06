@@ -11,6 +11,7 @@
   import GeneratorView from "./GeneratorView.svelte";
   import BatchView from "./BatchView.svelte";
   import { docIcon, docKindLabel, formatBytes } from "./labels";
+  import { editedDocs } from "./edited";
 
   export let win: DeskWin;
 
@@ -149,7 +150,7 @@
             <b>{doc.name}</b>
             <span>{docKindLabel(doc.kind)} · {formatBytes(doc.size)}{doc.pages ? ` · ${doc.pages} pages` : ""}</span>
           </span>
-          <span class="desk-row-side">{doc.source === "sample" ? "Sample" : "Imported"}</span>
+          <span class="desk-row-side">{doc.source === "sample" ? "Example" : $editedDocs.has(doc.id) ? "Edited" : "Imported"}</span>
         </button>
       {/each}
     </div>

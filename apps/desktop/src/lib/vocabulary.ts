@@ -1,0 +1,129 @@
+// The words EditFiles uses for its features and actions, shared by the native shell, the
+// browser desk, the workspaces and Help. See docs/REDESIGN.md, section 4.
+//
+// Rule: a word never means two things, and a thing never has two words. Add a term here
+// before using it in UI copy, and add the words it replaces to RETIRED.
+
+/** Places and features. */
+export const PLACES = {
+  home: "Home",
+  desktop: "Desktop",
+  files: "Files",
+  recentFiles: "Recent files",
+  newChooser: "New",
+  templates: "Templates",
+  batch: "Batch",
+  search: "Search",
+  help: "Help",
+  settings: "Settings",
+} as const;
+
+/** User-facing workspace names, keyed by internal kind. */
+export const WORKSPACE_NAMES = {
+  pdf: "PDF",
+  image: "Image",
+  media: "Video & audio",
+  table: "Spreadsheet",
+  text: "Text",
+  document: "Document",
+  font: "Font",
+  archive: "Archive",
+  batch: "Batch",
+  generator: "Templates",
+} as const;
+
+export type WorkspaceKind = keyof typeof WORKSPACE_NAMES;
+
+export function workspaceName(kind: string | undefined): string {
+  return kind && kind in WORKSPACE_NAMES ? WORKSPACE_NAMES[kind as WorkspaceKind] : "File";
+}
+
+/** Actions. An ellipsis means a dialog or chooser follows. */
+export const ACTIONS = {
+  new: "New…",
+  open: "Open…",
+  openFile: "Open",
+  save: "Save",
+  saveCopy: "Save a Copy…",
+  export: "Export…",
+  download: "Download",
+  downloadOriginal: "Download original",
+  revert: "Revert to Original",
+  print: "Print…",
+  rename: "Rename…",
+  duplicate: "Duplicate",
+  getInfo: "Get info",
+  showInFinder: "Show in Finder",
+  showInFiles: "Show in Files",
+  addToDesktop: "Add to desktop",
+  removeFromDesktop: "Remove from desktop",
+  deleteFromEditFiles: "Delete from EditFiles…",
+  combinePdfs: "Combine PDFs…",
+  compressFiles: "Compress files…",
+  batch: "Batch…",
+  extract: "Extract",
+  extractTo: "Extract to…",
+  closeWindow: "Close window",
+  undo: "Undo",
+  redo: "Redo",
+  find: "Find…",
+  findReplace: "Find and Replace…",
+  backUp: "Back up workspace…",
+  restore: "Restore from backup…",
+} as const;
+
+export const APPEARANCE = {
+  label: "Appearance",
+  system: "Match system",
+  light: "Light",
+  dark: "Dark",
+} as const;
+
+/** "Undo Crop", "Redo Rotate", or the bare verb when there is nothing to name. */
+export function undoLabel(kind: "undo" | "redo", action?: string | null): string {
+  const verb = kind === "undo" ? ACTIONS.undo : ACTIONS.redo;
+  return action ? `${verb} ${action}` : verb;
+}
+
+/** The word for revealing a written file on this platform. */
+export function revealLabel(platform: string): string {
+  if (platform === "macos") return ACTIONS.showInFinder;
+  if (platform === "windows") return "Show in File Explorer";
+  return "Show in folder";
+}
+
+/**
+ * Words and phrases that UI copy must no longer use, with what replaces them. Matching is
+ * case-sensitive and whole-phrase, so "Save a copy" is retired while "Save a Copy…" is not.
+ */
+export const RETIRED: Record<string, string> = {
+  "Save an edited copy": ACTIONS.save,
+  "Save a copy": ACTIONS.saveCopy,
+  "Save an exact copy": ACTIONS.saveCopy,
+  "Export a copy": ACTIONS.export,
+  "Export a trimmed copy": ACTIONS.export,
+  "Export trimmed copy": ACTIONS.export,
+  "Save sheet as CSV": ACTIONS.export,
+  "Save the document": ACTIONS.save,
+  "Create a document": ACTIONS.new,
+  "Search tools": PLACES.search,
+  "Switch appearance": APPEARANCE.label,
+  "Close file": ACTIONS.closeWindow,
+  "Close this window": ACTIONS.closeWindow,
+  "Close current window": ACTIONS.closeWindow,
+  "Open files": PLACES.files,
+  "Export workspace backup": ACTIONS.backUp,
+  "Import workspace backup": ACTIONS.restore,
+  "Batch process files": ACTIONS.batch,
+  "Generator": PLACES.templates,
+  "Inspector": WORKSPACE_NAMES.document,
+  "Canvas": WORKSPACE_NAMES.image,
+};
+
+/** Retired phrases found in `text`, matched as whole words. */
+export function retiredPhrasesIn(text: string): string[] {
+  return Object.keys(RETIRED).filter((phrase) => {
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`(^|[^A-Za-z])${escaped}($|[^A-Za-z])`).test(text);
+  });
+}

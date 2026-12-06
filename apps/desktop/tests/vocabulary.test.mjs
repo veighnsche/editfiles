@@ -1,0 +1,77 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import {
+  ACTIONS,
+  PLACES,
+  RETIRED,
+  WORKSPACE_NAMES,
+  retiredPhrasesIn,
+  undoLabel,
+  workspaceName,
+} from "../src/lib/vocabulary.ts";
+
+// Files whose UI copy has moved to the shared vocabulary. Each redesign phase adds the
+// files it sweeps; the test keeps retired words from creeping back in.
+const MIGRATED = [
+  "src/lib/ShellBar.svelte",
+  "src/lib/desk/ui.ts",
+  "src/lib/workspaces/capabilities.ts",
+  "src/lib/platform/tauri/paths.ts",
+];
+
+/** String literals and Svelte markup text: the places UI copy lives. */
+function uiStrings(source) {
+  const withoutComments = source
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:"'`])\/\/.*$/gm, "$1");
+  const literals = withoutComments.match(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g) ?? [];
+  const markup = [...withoutComments.matchAll(/>([^<>{}]+)</g)].map((match) => match[1]);
+  return [...literals, ...markup];
+}
+
+test("the vocabulary itself uses no retired word", () => {
+  const terms = [...Object.values(ACTIONS), ...Object.values(PLACES), ...Object.values(WORKSPACE_NAMES)];
+  for (const term of terms) {
+    assert.deepEqual(retiredPhrasesIn(term), [], `${term} is retired`);
+  }
+  for (const replacement of Object.values(RETIRED)) {
+    assert.deepEqual(retiredPhrasesIn(replacement), [], `${replacement} is retired`);
+  }
+});
+
+test("retired phrases match whole words and exact case", () => {
+  assert.deepEqual(retiredPhrasesIn("Save a copy"), ["Save a copy"]);
+  assert.deepEqual(retiredPhrasesIn("Save a Copy…"), []);
+  assert.deepEqual(retiredPhrasesIn("GeneratorWorkspace.svelte"), []);
+  assert.deepEqual(retiredPhrasesIn("EditFiles: Generator"), ["Generator"]);
+});
+
+test("workspace names and undo labels read as on screen", () => {
+  assert.equal(workspaceName("table"), "Spreadsheet");
+  assert.equal(workspaceName("media"), "Video & audio");
+  assert.equal(workspaceName("generator"), "Templates");
+  assert.equal(workspaceName(undefined), "File");
+  assert.equal(undoLabel("undo", "Crop"), "Undo Crop");
+  assert.equal(undoLabel("redo"), "Redo");
+});
+
+test("migrated files use no retired word in their UI copy", () => {
+  for (const path of MIGRATED) {
+    const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+    for (const text of uiStrings(source)) {
+      assert.deepEqual(retiredPhrasesIn(text), [], `${path}: ${text.trim()}`);
+    }
+  }
+});
+
+test("native save panels open next to the source file", async () => {
+  const { besideSource, describeWrite, folderOf } = await import("../src/lib/platform/tauri/paths.ts");
+  assert.equal(besideSource("/Users/a/Documents/Budget.csv", "Budget copy.csv"), "/Users/a/Documents/Budget copy.csv");
+  assert.equal(besideSource("C:\\Docs\\Budget.csv", "Budget copy.csv"), "C:\\Docs\\Budget copy.csv");
+  assert.equal(besideSource("/Budget.csv", "x.csv"), "/x.csv");
+  assert.equal(besideSource(undefined, "x.csv"), "x.csv");
+  assert.equal(folderOf("Budget.csv"), "");
+  assert.equal(describeWrite("/Users/a/Documents/Budget copy.csv"), "Budget copy.csv in Documents");
+});

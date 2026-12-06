@@ -4,6 +4,7 @@
   import { openMenu } from "./menu";
   import { openHelp, showToast } from "./ui";
   import { downloadOriginal } from "./files";
+  import { editedDocs } from "./edited";
   import PageView from "./PageView.svelte";
   import { docIcon, docKindLabel, pageIcon } from "./labels";
   import PdfView from "./PdfWorkspace.svelte";
@@ -228,12 +229,13 @@
       <div class="desk-docname">
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${iconName}`}></use></svg>
         <span>{win.title}</span>
+        {#if doc && $editedDocs.has(doc.id)}<span class="desk-edited">Edited</span>{/if}
       </div>
     {/if}
 
     <div class="desk-shell-actions">
       {#if win.kind === "doc"}
-        <span class="desk-saved">{doc?.source === "sample" ? "Sample" : "Saved"}</span>
+        {#if doc?.source === "sample"}<span class="desk-saved">Example</span>{/if}
       {/if}
       <button type="button" class="desk-iconbtn" title="Help" aria-label="Help" onclick={openHelp}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>

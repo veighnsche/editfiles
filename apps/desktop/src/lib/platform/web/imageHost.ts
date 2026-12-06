@@ -7,6 +7,7 @@ import {
 } from "../../desk/imageCore";
 import type { TransformSpec } from "../../desk/imageCoreWasm";
 import { showToast } from "../../desk/ui";
+import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
 import type {
   ImageEdit,
@@ -306,6 +307,7 @@ export function createWebImageHost(doc: Doc): ImageHost {
     },
 
     async edit(base, edit) {
+      setEdited(doc.id, true);
       const source = await sourceFor(base);
       const workingExt = source.ext;
       if (edit.kind === "resize") {
@@ -376,6 +378,7 @@ export function createWebImageHost(doc: Doc): ImageHost {
     },
 
     async stripMetadata(base) {
+      setEdited(doc.id, true);
       const source = await sourceFor(base);
       if (!["jpg", "jpeg", "png", "webp"].includes(source.ext)) {
         throw new Error("Metadata stripping supports JPEG, PNG and WebP files.");

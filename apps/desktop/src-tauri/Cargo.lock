@@ -1305,6 +1305,8 @@ dependencies = [
  "image",
  "img-parts",
  "lopdf",
+ "objc2",
+ "objc2-foundation",
  "qrcode",
  "resvg",
  "rusqlite",
