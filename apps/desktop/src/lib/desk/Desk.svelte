@@ -27,6 +27,7 @@
   import ContextMenu from "./ContextMenu.svelte";
   import DeskWindow from "./DeskWindow.svelte";
   import CommandPalette from "./CommandPalette.svelte";
+  import DeskDialog from "./DeskDialog.svelte";
 
   let deskAreaEl: HTMLDivElement | undefined;
   let deskW = 0;
@@ -36,9 +37,6 @@
   let dropActive = false;
   let dropTitle = "Drop to add to the desktop";
   let dropCopy = "The file icon lands where you drop it.";
-  let helpDialogEl: HTMLDialogElement | undefined;
-  let wallpaperDialogEl: HTMLDialogElement | undefined;
-  let importDialogEl: HTMLDialogElement | undefined;
   let pendingBackup: WorkspaceBackup | null = null;
   let backupBusy = false;
   let storageText = "Checking this browser’s storage…";
@@ -84,21 +82,8 @@
     { label: "Help", icon: "help", hint: "?", run: openHelp },
   ];
 
-  $: if (helpDialogEl) {
-    if ($helpOpen && !helpDialogEl.open) {
-      helpDialogEl.showModal();
-      void readStorage();
-    }
-    if (!$helpOpen && helpDialogEl.open) helpDialogEl.close();
-  }
-  $: if (wallpaperDialogEl) {
-    if ($wallpaperOpen && !wallpaperDialogEl.open) wallpaperDialogEl.showModal();
-    if (!$wallpaperOpen && wallpaperDialogEl.open) wallpaperDialogEl.close();
-  }
-  $: if (importDialogEl) {
-    if (pendingBackup && !importDialogEl.open) importDialogEl.showModal();
-    if (!pendingBackup && importDialogEl.open) importDialogEl.close();
-  }
+  $: if ($helpOpen) void readStorage();
+
 
   function metrics() {
     return { w: deskW || 1024, h: deskH || 768 };
@@ -672,56 +657,64 @@
 
 <ContextMenu />
 
-<dialog class="desk-dialog" bind:this={helpDialogEl} onclose={closeHelp}>
-  <div class="desk-dialog-head"><b>EditFiles</b><button type="button" onclick={closeHelp} aria-label="Close">×</button></div>
-  <div class="desk-dialog-body">
-    <p class="desk-kicker">Help</p>
-    <h2>Edit and convert files on this computer.</h2>
-    <p class="desk-lede">Open a file from Files, or drop it on the background to keep it close. Everything stays in this browser on this device.</p>
-    <h3>Add files</h3>
-    <ul>
-      <li>Drop files on the background to keep their icons here.</li>
-      <li>Drop files on a window to open them without keeping an icon.</li>
-      <li>Use “Add files to desktop…” in Files to pin without opening.</li>
-    </ul>
-    <h3>Where files live</h3>
-    <p>The browser keeps your workspace on this device. Clearing browser data or a storage cleanup can remove it. The desktop app keeps a real folder on your computer.</p>
-    <p class="desk-note">{storageText}</p>
-    <button type="button" class="btn-outline" onclick={keepStorage}>Ask this browser to keep my files</button>
-    <div class="desk-backup-actions">
-      <button type="button" class="btn-outline" disabled={backupBusy} onclick={exportBackup}>Export a backup</button>
-      <button type="button" class="btn-outline" disabled={backupBusy} onclick={chooseBackup}>Restore a backup…</button>
-    </div>
-    <p class="desk-note">A backup keeps your files, edits, layout and desktop icons in one file you can move to another browser.</p>
-    <h3>Shortcuts</h3>
-    <p><kbd>⌘K</kbd> commands · <kbd>⌘F</kbd> find in PDF · <kbd>⌘P</kbd> print PDF · <kbd>Alt W</kbd> close focused · <kbd>Alt M</kbd> minimize focused · <kbd>Shift F10</kbd> menu on a control</p>
-    <p class="desk-note">On a touch screen, press and hold for the same menu. PDF, image, table and text files open here. Video, audio and archives open in the desktop app.</p>
+<DeskDialog open={$helpOpen} title="EditFiles" onClose={closeHelp}>
+  <p class="desk-kicker">Help</p>
+  <h2>Edit and convert files on this computer.</h2>
+  <p class="desk-lede">Open a file from Files, or drop it on the background to keep it close. Everything stays in this browser on this device.</p>
+  <h3>Add files</h3>
+  <ul>
+    <li>Drop files on the background to keep their icons here.</li>
+    <li>Drop files on a window to open them without keeping an icon.</li>
+    <li>Use “Add files to desktop…” in Files to pin without opening.</li>
+  </ul>
+  <h3>Where files live</h3>
+  <p>The browser keeps your workspace on this device. Clearing browser data or a storage cleanup can remove it. The desktop app keeps a real folder on your computer.</p>
+  <p class="desk-note">{storageText}</p>
+  <button type="button" class="btn-outline" onclick={keepStorage}>Ask this browser to keep my files</button>
+  <div class="desk-backup-actions">
+    <button type="button" class="btn-outline" disabled={backupBusy} onclick={exportBackup}>Export a backup</button>
+    <button type="button" class="btn-outline" disabled={backupBusy} onclick={chooseBackup}>Restore a backup…</button>
   </div>
-  <div class="desk-dialog-actions">
+  <p class="desk-note">A backup keeps your files, edits, layout and desktop icons in one file you can move to another browser.</p>
+  <h3>Shortcuts</h3>
+  <p><kbd>⌘K</kbd> commands · <kbd>⌘F</kbd> find in PDF · <kbd>⌘P</kbd> print PDF · <kbd>Alt W</kbd> close focused · <kbd>Alt M</kbd> minimize focused · <kbd>Shift F10</kbd> menu on a control</p>
+  <p class="desk-note">On a touch screen, press and hold for the same menu. PDF, image, table and text files open here. Video, audio and archives open in the desktop app.</p>
+
+  <svelte:fragment slot="actions">
     <button type="button" class="btn-outline" onclick={() => { closeHelp(); openWallpaperPicker(); }}>Wallpaper…</button>
     <button type="button" class="btn-outline" onclick={doReset}>Reset desk</button>
     <button type="button" class="btn-primary" onclick={closeHelp}>Done</button>
-  </div>
-</dialog>
+  </svelte:fragment>
+</DeskDialog>
 
-<dialog class="desk-dialog desk-wallpaper-dialog" bind:this={wallpaperDialogEl} onclose={closeWallpaperPicker}>
-  <div class="desk-dialog-head"><b>Wallpaper</b><button type="button" onclick={closeWallpaperPicker} aria-label="Close">×</button></div>
-  <div class="desk-dialog-body">
-    <p class="desk-kicker">Background</p>
-    <h2>Choose a desk background.</h2>
-    <div class="desk-wallpaper-grid">
-      {#each WALLPAPERS as wallpaper}
-        <button type="button" class:selected={$prefs.wallpaper === wallpaper.id} onclick={() => selectWallpaper(wallpaper.id)}>
-          <span style={`background-image:url(${DESK_WALLPAPER_ROOT}/thumbs/${wallpaper.id}.jpg)`}></span>
-          <b>{wallpaper.name}</b>
-        </button>
-      {/each}
-    </div>
+<DeskDialog open={pendingBackup !== null} title="Restore workspace" onClose={cancelImport}>
+  <p class="desk-kicker">Backup</p>
+  <h2>Replace this workspace?</h2>
+  <p class="desk-lede">This restores {pendingBackup?.docs.length ?? 0} file{(pendingBackup?.docs.length ?? 0) === 1 ? "" : "s"} and {pendingBackup?.workspace.windows.length ?? 0} open window{(pendingBackup?.workspace.windows.length ?? 0) === 1 ? "" : "s"} from the backup. Files already in this browser will be replaced.</p>
+  <p class="desk-note">The backup is kept where you chose it. Nothing is uploaded.</p>
+
+  <svelte:fragment slot="actions">
+    <button type="button" class="btn-outline" onclick={cancelImport}>Cancel</button>
+    <button type="button" class="btn-primary" disabled={backupBusy} onclick={restoreBackup}>{backupBusy ? "Restoring…" : "Replace workspace"}</button>
+  </svelte:fragment>
+</DeskDialog>
+
+<DeskDialog open={$wallpaperOpen} title="Wallpaper" extraClass="desk-wallpaper-dialog" onClose={closeWallpaperPicker}>
+  <p class="desk-kicker">Background</p>
+  <h2>Choose a desk background.</h2>
+  <div class="desk-wallpaper-grid">
+    {#each WALLPAPERS as wallpaper}
+      <button type="button" class:selected={$prefs.wallpaper === wallpaper.id} onclick={() => selectWallpaper(wallpaper.id)}>
+        <span style={`background-image:url(${DESK_WALLPAPER_ROOT}/thumbs/${wallpaper.id}.jpg)`}></span>
+        <b>{wallpaper.name}</b>
+      </button>
+    {/each}
   </div>
-  <div class="desk-dialog-actions">
+
+  <svelte:fragment slot="actions">
     <button type="button" class="btn-primary" onclick={closeWallpaperPicker}>Done</button>
-  </div>
-</dialog>
+  </svelte:fragment>
+</DeskDialog>
 
 {#if $toast}
   <div class="desk-toast" role="status">{$toast}</div>
