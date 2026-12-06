@@ -3,7 +3,8 @@
   import ShellBar from "../lib/ShellBar.svelte";
   import { formatBytes } from "../lib/format";
   import FileWorkspace from "../lib/FileWorkspace.svelte";
-  import Generator from "../lib/Generator.svelte";
+  import GeneratorWorkspace from "../lib/workspaces/generator/GeneratorWorkspace.svelte";
+  import { createTauriGeneratorHost } from "../lib/platform/tauri/generatorHost";
   import {
     createPdfTextLayer,
     highlightPdfTextLayer,
@@ -237,6 +238,7 @@
   let batchSeedPaths: string[] = [];
   let batchBusy = false;
   const batchHost = createTauriBatchHost((message) => showToast(message));
+  const generatorHost = createTauriGeneratorHost((message) => showToast(message));
   let batchWorkspace:
     | { addPaths: (paths: string[]) => Promise<void> }
     | undefined;
@@ -1989,7 +1991,7 @@
         onBusyChange={(busy: boolean) => (batchBusy = busy)}
       />
     {:else if generatorMode}
-      <Generator bind:this={generatorRef} onNotify={showToast} />
+      <GeneratorWorkspace bind:this={generatorRef} host={generatorHost} />
     {:else if mode === "start"}
       <section class="start">
         <div class="start-inner">

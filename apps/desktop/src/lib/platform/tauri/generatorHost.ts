@@ -1,0 +1,86 @@
+import { convertFileSrc } from "@tauri-apps/api/core";
+import type { GeneratorHost, GeneratorMode } from "../../workspaces/generator/contracts";
+
+type PreviewResult = {
+  path: string;
+  bytes: number;
+  pages: number;
+  engine: string;
+};
+
+function basename(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "bin";
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+export function createTauriGeneratorHost(notify: (message: string) => void): GeneratorHost {
+  return {
+    async renderDocument(mode: GeneratorMode, data: string) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke<PreviewResult>("generate_preview", { kind: mode, data });
+      const bytes = await invoke<ArrayBuffer>("read_pdf_bytes", { path: result.path });
+      return { bytes: new Uint8Array(bytes), engine: result.engine };
+    },
+
+    async renderQrPreview(text, size) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke<{ path: string; bytes: number }>("preview_qr", {
+        text,
+        size,
+      });
+      return { url: convertFileSrc(result.path), bytes: result.bytes };
+    },
+
+    async saveQr(text, format, size, suggestedName) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const destination = await save({
+        defaultPath: suggestedName,
+        filters: [
+          format === "svg"
+            ? { name: "SVG", extensions: ["svg"] }
+            : { name: "PNG", extensions: ["png"] },
+        ],
+      });
+      if (typeof destination !== "string") return "";
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke<{ bytes: number }>("generate_qr", {
+        text,
+        format,
+        destination,
+        size,
+      });
+      return basename(destination);
+    },
+
+    async saveBytes(suggestedName, bytes) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const extension = extensionOf(suggestedName);
+      const destination = await save({
+        defaultPath: suggestedName,
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+      });
+      if (typeof destination !== "string") return "";
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke<number>("write_base64_file", {
+        destination,
+        data: toBase64(bytes),
+      });
+      return basename(destination);
+    },
+
+    notify,
+  };
+}

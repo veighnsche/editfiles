@@ -1,18 +1,12 @@
 <script lang="ts">
   import { onMount, onDestroy, tick } from "svelte";
-  import { formatBytes as formatByteSize } from "./format";
+  import { formatBytes as formatByteSize } from "../../format";
   import type { PDFDocumentProxy } from "pdfjs-dist";
-  import { convertFileSrc } from "@tauri-apps/api/core";
+  import type { GeneratorHost, GeneratorMode } from "./contracts";
 
-  type Mode = "invoice" | "receipt" | "quote" | "resume" | "qr" | "vcard";
-  type PreviewResult = {
-    path: string;
-    bytes: number;
-    pages: number;
-    engine: string;
-  };
+  type Mode = GeneratorMode;
 
-  export let onNotify: (message: string) => void = () => {};
+  export let host: GeneratorHost;
 
   const modes: Array<{ id: Mode; label: string }> = [
     { id: "invoice", label: "Invoice" },
@@ -109,7 +103,7 @@
   let cardNote = "";
 
   // Preview state
-  let previewPath = "";
+  let previewData: Uint8Array | null = null;
   let previewBytes = 0;
   let previewPages = 0;
   let engine = "";
@@ -262,36 +256,29 @@
     generating = true;
     previewError = "";
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<PreviewResult>("generate_preview", {
-        kind,
-        data: value,
-      });
+      const result = await host.renderDocument(kind, value);
       if (seq !== previewSeq) return;
-      previewPath = result.path;
-      previewBytes = result.bytes;
-      previewPages = result.pages;
-      engine = result.engine;
+      previewData = result.bytes;
+      previewBytes = result.bytes.length;
+      engine = result.engine ?? "Typst";
       lastSnapshot = value;
-      await loadPdf(result.path);
+      await loadPdf(result.bytes);
     } catch (error) {
       if (seq === previewSeq) {
         previewError =
-          typeof error === "string" ? error : "The preview could not be generated.";
+          error instanceof Error ? error.message : "The preview could not be generated.";
       }
     } finally {
       if (seq === previewSeq) generating = false;
     }
   }
 
-  async function loadPdf(path: string) {
+  async function loadPdf(data: Uint8Array) {
     const pdfjs = await import("pdfjs-dist");
     const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
     pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
 
-    const { invoke } = await import("@tauri-apps/api/core");
-    const data = await invoke<ArrayBuffer>("read_pdf_bytes", { path });
-    const loaded = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
+    const loaded = await pdfjs.getDocument({ data: data.slice() }).promise;
     await pdfDoc?.loadingTask.destroy().catch(() => {});
     pdfDoc = loaded;
     previewPages = loaded.numPages;
@@ -331,17 +318,13 @@
       return;
     }
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ path: string; bytes: number }>("preview_qr", {
-        text: qrText,
-        size: qrSize,
-      });
-      qrPreviewPath = convertFileSrc(result.path);
+      const result = await host.renderQrPreview(qrText, qrSize);
+      qrPreviewPath = result.url;
       qrBytes = result.bytes;
     } catch (error) {
       qrPreviewPath = "";
       qrBytes = 0;
-      qrError = typeof error === "string" ? error : "The QR preview failed.";
+      qrError = error instanceof Error ? error.message : "The QR preview failed.";
     }
   }
 
@@ -382,83 +365,47 @@
   async function savePdf() {
     if (generating) return;
     const currentSnapshot = buildSnapshot();
-    if (previewTimer !== undefined || currentSnapshot !== lastSnapshot || !previewPath) {
+    if (previewTimer !== undefined || currentSnapshot !== lastSnapshot || !previewData) {
       window.clearTimeout(previewTimer);
       previewTimer = undefined;
       await generatePreview(mode, currentSnapshot);
     }
-    if (!previewPath) return;
+    if (!previewData) return;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `${documentFileName()}.pdf`,
-        filters: [{ name: "PDF", extensions: ["pdf"] }],
-      });
-      if (typeof destination !== "string") return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const bytes = await invoke<number>("copy_file", {
-        source: previewPath,
-        destination,
-      });
-      onNotify(`Saved ${documentFileName()}.pdf (${formatBytes(bytes)}). Nothing was uploaded.`);
+      const name = await host.saveBytes(`${documentFileName()}.pdf`, previewData);
+      if (!name) return;
+      host.notify(`Saved ${name} (${formatBytes(previewBytes)}). Nothing was uploaded.`);
     } catch (error) {
-      onNotify(typeof error === "string" ? error : "The PDF could not be saved.");
+      host.notify(error instanceof Error ? error.message : "The PDF could not be saved.");
     }
-  }
-
-  function bytesToBase64(bytes: Uint8Array): string {
-    let binary = "";
-    const chunk = 0x8000;
-    for (let index = 0; index < bytes.length; index += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-    }
-    return btoa(binary);
   }
 
   async function saveJson() {
     if (!lastSnapshot) return;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `${documentFileName()}.json`,
-        filters: [{ name: "JSON", extensions: ["json"] }],
-      });
-      if (typeof destination !== "string") return;
       const pretty = JSON.stringify(JSON.parse(lastSnapshot), null, 2);
-      const { invoke } = await import("@tauri-apps/api/core");
-      const bytes = await invoke<number>("write_base64_file", {
-        destination,
-        data: bytesToBase64(new TextEncoder().encode(pretty)),
-      });
-      onNotify(`Saved the document data (${formatBytes(bytes)}).`);
+      const bytes = new TextEncoder().encode(pretty);
+      const name = await host.saveBytes(`${documentFileName()}.json`, bytes);
+      if (!name) return;
+      host.notify(`Saved the document data (${formatBytes(bytes.length)}).`);
     } catch (error) {
-      onNotify(typeof error === "string" ? error : "The data could not be saved.");
+      host.notify(error instanceof Error ? error.message : "The data could not be saved.");
     }
   }
 
   async function saveQr() {
     if (!qrText.trim()) return;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `QR-code.${qrFormat}`,
-        filters: [
-          qrFormat === "svg"
-            ? { name: "SVG", extensions: ["svg"] }
-            : { name: "PNG", extensions: ["png"] },
-        ],
-      });
-      if (typeof destination !== "string") return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("generate_qr", {
-        text: qrText,
-        format: qrFormat,
-        destination,
-        size: qrSize,
-      });
-      onNotify(`Saved the QR ${qrFormat.toUpperCase()} (${formatBytes(result.bytes)}).`);
+      const name = await host.saveQr(
+        qrText,
+        qrFormat,
+        qrSize,
+        `QR-code.${qrFormat}`,
+      );
+      if (!name) return;
+      host.notify(`Saved the QR ${qrFormat.toUpperCase()}.`);
     } catch (error) {
-      onNotify(typeof error === "string" ? error : "The QR image could not be saved.");
+      host.notify(error instanceof Error ? error.message : "The QR image could not be saved.");
     }
   }
 
@@ -473,20 +420,12 @@
   async function saveVcard() {
     if (!cardName.trim()) return;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `${safeName(cardName, "Contact")}.vcf`,
-        filters: [{ name: "vCard", extensions: ["vcf"] }],
-      });
-      if (typeof destination !== "string") return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const bytes = await invoke<number>("write_base64_file", {
-        destination,
-        data: bytesToBase64(new TextEncoder().encode(`${vcard}\r\n`)),
-      });
-      onNotify(`Saved the contact card (${formatBytes(bytes)}).`);
+      const bytes = new TextEncoder().encode(`${vcard}\r\n`);
+      const name = await host.saveBytes(`${safeName(cardName, "Contact")}.vcf`, bytes);
+      if (!name) return;
+      host.notify(`Saved the contact card (${formatBytes(bytes.length)}).`);
     } catch (error) {
-      onNotify(typeof error === "string" ? error : "The contact card could not be saved.");
+      host.notify(error instanceof Error ? error.message : "The contact card could not be saved.");
     }
   }
 </script>
@@ -670,7 +609,7 @@
     {#if isDocument}
       <p class="file-detail">Real PDF from Typst</p>
       <p class="file-detail">{formatBytes(previewBytes)} · {previewPages} {previewPages === 1 ? "page" : "pages"}</p>
-      <button class="btn-primary btn-block" onclick={savePdf} disabled={!previewPath || generating}>
+      <button class="btn-primary btn-block" onclick={savePdf} disabled={!previewData || generating}>
         Save PDF…
       </button>
       <button class="gen-secondary" onclick={saveJson} disabled={!lastSnapshot}>Save data (JSON)…</button>
