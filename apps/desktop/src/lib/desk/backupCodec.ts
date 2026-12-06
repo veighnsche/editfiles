@@ -1,0 +1,89 @@
+import type { Doc, Prefs, Workspace } from "./types";
+import type { WorkingCopy } from "./storage";
+
+export interface BackupDoc {
+  meta: Doc;
+  data: string;
+}
+
+export interface WorkspaceBackup {
+  format: "editfiles-workspace";
+  version: 1;
+  exportedAt: string;
+  prefs: Prefs;
+  workspace: Workspace;
+  docs: BackupDoc[];
+  working: WorkingCopy[];
+}
+
+export function bytesToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+export function base64ToBytes(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes;
+}
+
+export function mimeFor(doc: Doc): string {
+  if (doc.kind === "pdf") return "application/pdf";
+  if (doc.kind === "table") return doc.ext === "tsv" ? "text/tab-separated-values" : "text/csv";
+  if (doc.kind === "text") return "text/plain";
+  if (doc.ext === "jpg" || doc.ext === "jpeg") return "image/jpeg";
+  if (doc.ext === "svg") return "image/svg+xml";
+  if (doc.ext === "avif") return "image/avif";
+  if (doc.ext === "webp") return "image/webp";
+  if (doc.ext === "gif") return "image/gif";
+  if (doc.ext === "bmp") return "image/bmp";
+  return "image/png";
+}
+
+export function backupFileName(): string {
+  const date = new Date().toISOString().slice(0, 10);
+  return `editfiles-workspace-${date}.json`;
+}
+
+export function parseWorkspaceBackupData(value: unknown): WorkspaceBackup {
+  if (!value || typeof value !== "object") throw new Error("That file is not an EditFiles workspace backup.");
+  const backup = value as Partial<WorkspaceBackup>;
+  if (backup.format !== "editfiles-workspace" || backup.version !== 1) {
+    throw new Error("That backup was made by a different EditFiles version.");
+  }
+  if (
+    !Array.isArray(backup.docs)
+    || !Array.isArray(backup.working)
+    || !backup.workspace
+    || !Array.isArray(backup.workspace.windows)
+    || typeof backup.workspace.icons !== "object"
+    || !backup.prefs
+  ) {
+    throw new Error("That backup is incomplete.");
+  }
+  for (const entry of backup.docs) {
+    if (!entry || typeof entry.data !== "string" || !entry.meta || typeof entry.meta.id !== "string" || typeof entry.meta.name !== "string") {
+      throw new Error("That backup contains an invalid file entry.");
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(entry.meta.id)) {
+      throw new Error("That backup contains an unsafe file identifier.");
+    }
+  }
+  return backup as WorkspaceBackup;
+}
+
+export async function parseWorkspaceBackup(file: File): Promise<WorkspaceBackup> {
+  if (file.size > 512 * 1024 * 1024) throw new Error("That backup is larger than 512 MB.");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(await file.text());
+  } catch {
+    throw new Error("That file is not an EditFiles workspace backup.");
+  }
+  return parseWorkspaceBackupData(parsed);
+}
