@@ -12,7 +12,7 @@
   } from "./state";
   import { pickFiles, selectFiles } from "./files";
   import { docIcon, formatBytes, pageIcon } from "./labels";
-  import { installPrompt, promptInstall } from "./pwa";
+  import { isStandalone, promptInstall } from "./pwa";
   import {
     downloadWorkspaceBackup,
     parseWorkspaceBackup,
@@ -70,9 +70,7 @@
     { label: "Open Welcome", icon: "info", run: () => shortcut("welcome") },
     { label: "Download EditFiles", icon: "download", run: () => shortcut("download") },
     { label: "Change wallpaper…", icon: "image", run: openWallpaperPicker },
-    ...($installPrompt
-      ? [{ label: "Install EditFiles", icon: "install", run: installApp }]
-      : []),
+    ...(!isStandalone() ? [{ label: "Install EditFiles", icon: "install", run: installApp }] : []),
     { label: "Switch appearance", icon: $prefs.theme === "dark" ? "sun" : "moon", run: toggleTheme },
     { label: "Show desktop", icon: "window", run: showDesktop },
     { label: "Export workspace backup", icon: "download", run: exportBackup },
@@ -399,7 +397,7 @@
     const result = await promptInstall();
     if (result === "accepted") showToast("Installing EditFiles.");
     else if (result === "dismissed") showToast("Install was cancelled. You can keep using the web app.");
-    else showToast("Use your browser menu and choose “Install app” to add EditFiles.");
+    else showToast("Use your browser’s install option, or add EditFiles from the browser menu.");
   }
 
   function doReset() {
