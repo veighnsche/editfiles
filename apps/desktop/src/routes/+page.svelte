@@ -23,6 +23,8 @@
   import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
   import { createTauriPdfHost } from "../lib/platform/tauri/pdfHost";
   import ContextMenu from "../lib/ContextMenu.svelte";
+  import { openMenu } from "../lib/menu";
+  import { editMenuItems } from "../lib/desk/editMenu";
   import type { MediaStatus } from "../lib/media/media";
   import {
     batchKindForPath,
@@ -1253,6 +1255,33 @@
     }
   }
 
+  function nativeMenuItems() {
+    if (doc) {
+      return [
+        { label: "Save a copy", icon: "save", action: () => saveNow() },
+        { label: "Print", icon: "print", action: () => void printCurrent() },
+        { separator: true },
+        { label: "File info", icon: "info", action: () => openFilePanel("info") },
+        { label: "Close file", icon: "close", action: () => void closeFile() },
+      ];
+    }
+    return [
+      { label: "Open a file…", icon: "open", action: () => openFileDialog() },
+      { label: "Create a document", icon: "file", action: openGenerator },
+      { separator: true },
+      { label: "Batch images", icon: "image", action: () => openBatch("images") },
+      { label: "Batch media", icon: "waveform", action: () => openBatch("media") },
+    ];
+  }
+
+  function handleNativeContextMenu(event: MouseEvent) {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    event.preventDefault();
+    const editable = target.closest("input, textarea, [contenteditable='true']") as HTMLElement | null;
+    openMenu(event.clientX, event.clientY, editable ? editMenuItems(editable) : nativeMenuItems());
+  }
+
   function handleKeydown(event: KeyboardEvent) {
     if (paletteOpen) {
       if (event.key === "Escape") {
@@ -1269,6 +1298,14 @@
     if (event.key === "F1") {
       event.preventDefault();
       openHelp();
+      return;
+    }
+    if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+      event.preventDefault();
+      const target = event.target as HTMLElement | null;
+      const rect = target?.getBoundingClientRect();
+      const editable = target?.matches("input, textarea, [contenteditable='true']") ? target : null;
+      openMenu(rect ? rect.left + 8 : 24, rect ? rect.top + 8 : 24, editable ? editMenuItems(editable) : nativeMenuItems());
       return;
     }
 
@@ -1971,7 +2008,8 @@
 <svelte:window onkeydown={handleKeydown} />
 <ContextMenu />
 
-<div class="app">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="app" oncontextmenu={handleNativeContextMenu}>
   <ShellBar
     mode={batchMode ? "batch" : generatorMode ? "generator" : mode}
     active={activeSection}
