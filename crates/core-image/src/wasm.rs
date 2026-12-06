@@ -1,4 +1,4 @@
-use crate::{TransformSpec, inspect, parse_format, transform};
+use crate::{TransformSpec, inspect, parse_format, strip_metadata, transform};
 use wasm_bindgen::prelude::*;
 
 fn error(message: String) -> JsValue {
@@ -34,4 +34,9 @@ pub fn transform_image_js(
         None => None,
     };
     transform(bytes, extension, &spec, output_format, quality).map_err(error)
+}
+
+#[wasm_bindgen(js_name = stripImageMetadata)]
+pub fn strip_image_metadata_js(bytes: &[u8], extension: &str) -> Result<Vec<u8>, JsValue> {
+    strip_metadata(bytes, extension).map_err(error)
 }

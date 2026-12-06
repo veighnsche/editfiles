@@ -7,7 +7,7 @@
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
   import { formatBytes } from "./labels";
-  import { CORE_INPUT_FORMATS, CORE_OUTPUT_FORMATS, transformImage as transformImageCore } from "./imageCore";
+  import { CORE_INPUT_FORMATS, CORE_OUTPUT_FORMATS, stripImageMetadata, transformImage as transformImageCore } from "./imageCore";
 
   export let doc: Doc;
 
@@ -276,6 +276,29 @@
     }
   }
 
+  async function stripMetadata() {
+    if (working || !rawBytes) return;
+    if (!["jpg", "jpeg", "png", "webp"].includes(doc.ext)) return;
+    working = true;
+    try {
+      const cleaned = await stripImageMetadata(rawBytes, doc.ext);
+      const base = doc.name.replace(/\.[^.]+$/, "");
+      const next = await addGeneratedDoc(
+        `${base}-clean.${doc.ext}`,
+        new Blob([cleaned.slice().buffer as ArrayBuffer], { type: mimeForExt(doc.ext) }),
+        "image",
+        doc.ext,
+      );
+      const { w, h } = get(deskMetrics);
+      openDoc(next.id, w, h);
+      showToast(`Removed metadata and saved ${next.name}. The original is unchanged.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "The metadata could not be removed.");
+    } finally {
+      working = false;
+    }
+  }
+
   function transformMenu(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
@@ -478,6 +501,11 @@
     <button type="button" class="desk-rail-tool" onclick={transformMenu}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate / flip
     </button>
+    {#if ["jpg", "jpeg", "png", "webp"].includes(doc.ext)}
+      <button type="button" class="desk-rail-tool" onclick={stripMetadata} disabled={working}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-shield"></use></svg>Strip metadata
+      </button>
+    {/if}
   </aside>
 
   <section class="desk-image-stage">

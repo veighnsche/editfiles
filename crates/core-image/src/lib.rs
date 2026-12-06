@@ -250,6 +250,62 @@ fn encode(image: DynamicImage, format: ImageFormat, quality: u8) -> Result<Vec<u
     Ok(output.into_inner())
 }
 
+pub fn strip_metadata(bytes: &[u8], extension: &str) -> Result<Vec<u8>, String> {
+    let ext = extension
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+        return Err("Lossless metadata stripping supports JPEG, PNG and WebP files.".into());
+    }
+    let source = bytes.to_vec();
+    let output = match ext.as_str() {
+        "jpg" | "jpeg" => {
+            let mut jpeg = img_parts::jpeg::Jpeg::from_bytes(source.into())
+                .map_err(|_| "The JPEG could not be parsed.".to_string())?;
+            jpeg.segments_mut()
+                .retain(|segment| !matches!(segment.marker(), 0xE1 | 0xED | 0xFE));
+            let mut out = Vec::new();
+            jpeg.encoder()
+                .write_to(&mut out)
+                .map_err(|_| "The JPEG could not be written.".to_string())?;
+            out
+        }
+        "png" => {
+            let mut png = img_parts::png::Png::from_bytes(source.into())
+                .map_err(|_| "The PNG could not be parsed.".to_string())?;
+            png.chunks_mut().retain(|chunk| {
+                !matches!(
+                    chunk.kind(),
+                    [b'e', b'X', b'I', b'f']
+                        | [b't', b'E', b'X', b't']
+                        | [b'i', b'T', b'X', b't']
+                        | [b'z', b'T', b'X', b't']
+                )
+            });
+            let mut out = Vec::new();
+            png.encoder()
+                .write_to(&mut out)
+                .map_err(|_| "The PNG could not be written.".to_string())?;
+            out
+        }
+        "webp" => {
+            use img_parts::ImageEXIF;
+            let mut webp = img_parts::webp::WebP::from_bytes(source.into())
+                .map_err(|_| "The WebP could not be parsed.".to_string())?;
+            webp.remove_chunks_by_id(*b"XMP ");
+            webp.set_exif(None);
+            let mut out = Vec::new();
+            webp.encoder()
+                .write_to(&mut out)
+                .map_err(|_| "The WebP could not be written.".to_string())?;
+            out
+        }
+        _ => unreachable!(),
+    };
+    Ok(output)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -319,8 +375,14 @@ mod tests {
 
     #[test]
     fn encodes_avif_bmp_tiff_gif_ico() {
-        let avif = transform(&png(), "png", &TransformSpec::None, Some(ImageFormat::Avif), 80)
-            .expect("avif");
+        let avif = transform(
+            &png(),
+            "png",
+            &TransformSpec::None,
+            Some(ImageFormat::Avif),
+            80,
+        )
+        .expect("avif");
         assert!(avif.len() > 16);
         for (ext, format) in [
             ("bmp", ImageFormat::Bmp),
@@ -333,5 +395,13 @@ mod tests {
             let info = inspect(&bytes, ext).expect(ext);
             assert_eq!((info.width, info.height), (40, 20), "{ext}");
         }
+    }
+    #[test]
+    fn strips_plain_png_without_losing_pixels() {
+        let bytes = png();
+        let cleaned = strip_metadata(&bytes, "png").expect("strip png");
+        let info = inspect(&cleaned, "png").expect("inspect cleaned");
+        assert_eq!((info.width, info.height), (40, 20));
+        assert!(strip_metadata(&bytes, "gif").is_err());
     }
 }

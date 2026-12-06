@@ -5,6 +5,8 @@ export function inspectImage(bytes: Uint8Array, extension: string): string;
 
 export function start(): void;
 
+export function stripImageMetadata(bytes: Uint8Array, extension: string): Uint8Array;
+
 export function transformImage(bytes: Uint8Array, extension: string, spec: string, format: string | null | undefined, quality: number): Uint8Array;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -13,6 +15,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly inspectImage: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly start: () => void;
+    readonly stripImageMetadata: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly transformImage: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

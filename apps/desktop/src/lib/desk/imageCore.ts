@@ -3,7 +3,7 @@ export { CORE_INPUT_FORMATS, CORE_OUTPUT_FORMATS } from "./imageCoreWasm";
 
 interface WorkerRequest {
   id: number;
-  op: "inspect" | "transform";
+  op: "inspect" | "transform" | "strip";
   bytes: Uint8Array;
   extension: string;
   spec?: TransformSpec;
@@ -60,6 +60,11 @@ function request<T>(payload: Omit<WorkerRequest, "id">, transfer: Transferable[]
 export function inspectImage(bytes: Uint8Array, extension: string): Promise<ImageInfo> {
   const copy = new Uint8Array(bytes);
   return request<ImageInfo>({ op: "inspect", bytes: copy, extension }, [copy.buffer as ArrayBuffer]);
+}
+
+export function stripImageMetadata(bytes: Uint8Array, extension: string): Promise<Uint8Array> {
+  const copy = new Uint8Array(bytes);
+  return request<Uint8Array>({ op: "strip", bytes: copy, extension }, [copy.buffer as ArrayBuffer]);
 }
 
 export function transformImage(

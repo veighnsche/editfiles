@@ -1,8 +1,15 @@
-import { inspectImage, transformImage, type ImageInfo, type TransformSpec } from "./imageCoreWasm";
+import { inspectImage, stripImageMetadata, transformImage, type ImageInfo, type TransformSpec } from "./imageCoreWasm";
 
 interface InspectRequest {
   id: number;
   op: "inspect";
+  bytes: Uint8Array;
+  extension: string;
+}
+
+interface StripRequest {
+  id: number;
+  op: "strip";
   bytes: Uint8Array;
   extension: string;
 }
@@ -17,7 +24,7 @@ interface TransformRequest {
   quality: number;
 }
 
-type WorkerRequest = InspectRequest | TransformRequest;
+type WorkerRequest = InspectRequest | StripRequest | TransformRequest;
 
 interface WorkerResponse {
   id: number;
@@ -42,6 +49,11 @@ scope.onmessage = (event) => {
       if (request.op === "inspect") {
         const result = await inspectImage(request.bytes, request.extension);
         scope.postMessage({ id: request.id, ok: true, result });
+        return;
+      }
+      if (request.op === "strip") {
+        const result = await stripImageMetadata(request.bytes, request.extension);
+        scope.postMessage({ id: request.id, ok: true, result }, [result.buffer as ArrayBuffer]);
         return;
       }
       if (request.op === "transform") {

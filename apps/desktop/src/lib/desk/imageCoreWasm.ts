@@ -1,5 +1,6 @@
 import init, {
   inspectImage as wasmInspectImage,
+  stripImageMetadata as wasmStripImageMetadata,
   transformImage as wasmTransformImage,
 } from "./image-core/core_image.js";
 import { createWasmLoader } from "./wasm";
@@ -47,3 +48,8 @@ export const CORE_OUTPUT_FORMATS = new Set(["avif", "bmp", "tiff", "gif", "ico"]
 export const CORE_INPUT_FORMATS = new Set([
   "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico",
 ]);
+
+export async function stripImageMetadata(bytes: Uint8Array, extension: string): Promise<Uint8Array> {
+  await load();
+  return wasmStripImageMetadata(bytes, extension);
+}
