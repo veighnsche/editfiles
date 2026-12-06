@@ -20,7 +20,8 @@ Working now:
 - Text working copies and CSV working copies; PDF page/zoom restore.
 - Image crop, resize, convert, rotate and flip through a small Canvas browser adapter.
 - PDF text layer, selection, find, print, rotate, combine, extract, split and
-  compress in the browser through the shared `crates/core-pdf` crate compiled to WebAssembly.
+  compress in the browser through the shared `crates/core-pdf` crate compiled to
+  WebAssembly and run in a dedicated worker.
   Native PDF merge, split, extract, rotate and compress call the same byte-oriented
   crate, and both PDF viewers share PDF.js load/render/thumbnail/text-layer/search
   helpers in `src/lib/pdf/pdfjs.ts`.

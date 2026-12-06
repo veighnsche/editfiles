@@ -288,9 +288,10 @@
     showToast("Compressing a copy…");
     try {
       const bytes = await readDocBytes(doc);
+      const before = bytes.byteLength;
       const output = await compressPdf(bytes);
       const name = await saveCopy(output, "compressed");
-      showToast(`Saved ${name} · ${Math.round(bytes.byteLength / 1024)} KB → ${Math.round(output.byteLength / 1024)} KB.`);
+      showToast(`Saved ${name} · ${Math.round(before / 1024)} KB → ${Math.round(output.byteLength / 1024)} KB.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : "This PDF could not be compressed.");
     } finally {
