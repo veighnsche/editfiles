@@ -1,16 +1,14 @@
-import { readTable } from "./tableCoreWasm";
+import { readTable, rowsForExport } from "./tableCoreWasm";
 import type { TableData } from "./tableCoreWasm";
 
-interface WorkerRequest {
-  id: number;
-  bytes: Uint8Array;
-  extension: string;
-}
+type WorkerRequest =
+  | { id: number; op: "read"; bytes: Uint8Array; extension: string }
+  | { id: number; op: "export"; bytes: Uint8Array; extension: string; sheet: number; edited: string[][] };
 
 interface WorkerResponse {
   id: number;
   ok: boolean;
-  result?: TableData;
+  result?: TableData | string[][];
   error?: string;
 }
 
@@ -27,7 +25,9 @@ scope.onmessage = (event) => {
   const request = event.data;
   void (async () => {
     try {
-      const result = await readTable(request.bytes, request.extension);
+      const result = request.op === "export"
+        ? await rowsForExport(request.bytes, request.extension, request.sheet, request.edited)
+        : await readTable(request.bytes, request.extension);
       scope.postMessage({ id: request.id, ok: true, result });
     } catch (error) {
       scope.postMessage({ id: request.id, ok: false, error: messageOf(error) });

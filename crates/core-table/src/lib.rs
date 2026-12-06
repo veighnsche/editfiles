@@ -144,6 +144,105 @@ pub fn read_table(bytes: &[u8], extension: &str) -> Result<TableData, String> {
     })
 }
 
+/// Largest delimited file a full export will read into memory.
+pub const MAX_EXPORT_DELIMITED_BYTES: usize = 512 * 1024 * 1024;
+
+fn full_delimited_rows(bytes: &[u8], delimiter: u8) -> Result<Vec<Vec<String>>, String> {
+    if bytes.len() > MAX_EXPORT_DELIMITED_BYTES {
+        return Err("This table is larger than the 512 MB export limit.".into());
+    }
+    let text = decode_text_bytes(bytes)?;
+    let mut reader = csv::ReaderBuilder::new()
+        .delimiter(delimiter)
+        .has_headers(false)
+        .flexible(true)
+        .from_reader(text.as_bytes());
+    reader
+        .records()
+        .map(|record| {
+            record
+                .map(|record| record.iter().map(|cell| cell.to_string()).collect())
+                .map_err(|_| "The table could not be parsed.".to_string())
+        })
+        .collect()
+}
+
+fn full_sheet_rows(bytes: &[u8], extension: &str, sheet: usize) -> Result<Vec<Vec<String>>, String> {
+    if extension == "csv" || extension == "tsv" {
+        return full_delimited_rows(bytes, if extension == "tsv" { b'\t' } else { b',' });
+    }
+    if bytes.len() > MAX_WORKBOOK_BYTES {
+        return Err("This workbook is larger than the 64 MB preview limit.".into());
+    }
+    let mut workbook = open_workbook_auto_from_rs(Cursor::new(bytes))
+        .map_err(|_| "The workbook could not be opened.".to_string())?;
+    let name = workbook
+        .sheet_names()
+        .get(sheet)
+        .cloned()
+        .ok_or_else(|| "That sheet is no longer in the workbook.".to_string())?;
+    let range = workbook
+        .worksheet_range(&name)
+        .map_err(|_| format!("Sheet “{name}” could not be read."))?;
+    Ok(range
+        .rows()
+        .map(|row| row.iter().map(|cell| cell.to_string()).collect())
+        .collect())
+}
+
+/// Build the rows to export for one sheet.
+///
+/// The editor only loads the first `MAX_ROWS` rows and `MAX_COLUMNS` columns. When the sheet
+/// was truncated, the edited preview replaces the loaded part and every row and column that
+/// was never loaded is taken from the source unchanged, so nothing is silently dropped.
+pub fn rows_for_export(
+    bytes: &[u8],
+    extension: &str,
+    sheet: usize,
+    edited: &[Vec<String>],
+) -> Result<Vec<Vec<String>>, String> {
+    let extension = extension
+        .trim()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    let preview = read_table(bytes, &extension)?;
+    let loaded_sheet = preview
+        .sheets
+        .get(sheet)
+        .ok_or_else(|| "That sheet is no longer in the workbook.".to_string())?;
+    if !loaded_sheet.truncated {
+        return Ok(edited.to_vec());
+    }
+    let full = full_sheet_rows(bytes, &extension, sheet)?;
+    let loaded = loaded_sheet.rows.len().min(full.len());
+    let wide = full.iter().take(loaded).any(|row| row.len() > MAX_COLUMNS);
+
+    let mut rows = Vec::with_capacity(edited.len() + full.len().saturating_sub(loaded));
+    if wide {
+        let same_shape = edited.len() == loaded
+            && edited
+                .iter()
+                .zip(&loaded_sheet.rows)
+                .all(|(edited_row, loaded_row)| edited_row.len() == loaded_row.len());
+        if !same_shape {
+            return Err(format!(
+                "This sheet has more than {MAX_COLUMNS} columns and only the first {MAX_COLUMNS} are loaded. \
+                 After inserting or deleting rows or columns the hidden columns can no longer be matched up, \
+                 so nothing was exported. Reopen the file to discard those changes, then edit cells only."
+            ));
+        }
+        for (index, edited_row) in edited.iter().enumerate() {
+            let mut row = edited_row.clone();
+            row.extend(full[index].iter().skip(MAX_COLUMNS).cloned());
+            rows.push(row);
+        }
+    } else {
+        rows.extend(edited.iter().cloned());
+    }
+    rows.extend(full.into_iter().skip(loaded));
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,6 +278,55 @@ mod tests {
         assert_eq!(table.sheets[0].name, "People");
         assert_eq!(table.sheets[0].rows[0], vec!["Name", "Role", "Projects"]);
         assert_eq!(table.sheets[0].rows[1][0], "Avery Morgan");
+    }
+
+    fn big_csv(rows: usize, columns: usize) -> Vec<u8> {
+        let mut text = String::new();
+        for row in 0..rows {
+            let cells: Vec<String> = (0..columns).map(|column| format!("r{row}c{column}")).collect();
+            text.push_str(&cells.join(","));
+            text.push('\n');
+        }
+        text.into_bytes()
+    }
+
+    #[test]
+    fn export_keeps_rows_beyond_the_preview() {
+        let bytes = big_csv(1000, 4);
+        let preview = read_table(&bytes, "csv").expect("csv");
+        let mut edited = preview.sheets[0].rows.clone();
+        assert_eq!(edited.len(), MAX_ROWS);
+        edited[5][1] = "changed".into();
+        edited.insert(10, vec!["new".into()]);
+        let rows = rows_for_export(&bytes, "csv", 0, &edited).expect("export");
+        assert_eq!(rows.len(), 1001);
+        assert_eq!(rows[5][1], "changed");
+        assert_eq!(rows[10], vec!["new".to_string()]);
+        assert_eq!(rows[1000][0], "r999c0");
+    }
+
+    #[test]
+    fn export_keeps_hidden_columns_when_only_cells_change() {
+        let bytes = big_csv(10, 40);
+        let preview = read_table(&bytes, "csv").expect("csv");
+        let mut edited = preview.sheets[0].rows.clone();
+        assert_eq!(edited[0].len(), MAX_COLUMNS);
+        edited[2][3] = "x".into();
+        let rows = rows_for_export(&bytes, "csv", 0, &edited).expect("export");
+        assert_eq!(rows.len(), 10);
+        assert_eq!(rows[2].len(), 40);
+        assert_eq!(rows[2][3], "x");
+        assert_eq!(rows[2][39], "r2c39");
+
+        edited.remove(0);
+        assert!(rows_for_export(&bytes, "csv", 0, &edited).is_err());
+    }
+
+    #[test]
+    fn export_of_a_small_table_is_the_edited_rows() {
+        let bytes = big_csv(3, 2);
+        let edited = vec![vec!["a".to_string()]];
+        assert_eq!(rows_for_export(&bytes, "csv", 0, &edited).expect("export"), edited);
     }
 
     #[test]

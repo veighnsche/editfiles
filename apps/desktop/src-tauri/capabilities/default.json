@@ -2,7 +2,11 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Capability for the main window",
-  "windows": ["main", "doc-*", "generator"],
+  "windows": [
+    "main",
+    "doc-*",
+    "generator"
+  ],
   "permissions": [
     "core:default",
     "dialog:default",
@@ -11,6 +15,7 @@
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
-    "core:window:allow-set-fullscreen"
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-destroy"
   ]
 }

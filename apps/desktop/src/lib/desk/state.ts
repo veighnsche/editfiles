@@ -2,7 +2,10 @@ import { get, writable } from "svelte/store";
 import { browser } from "$app/environment";
 import type { Bounds, DeskWin, Doc, DocKind, PageKind, Point, Prefs } from "./types";
 import { WALLPAPERS, DEFAULT_WALLPAPER } from "./sponsors";
-import { listDocs, saveDoc, saveDocBlob, loadWorkspace, saveWorkspace } from "./storage";
+import {
+  listDocs, saveDoc, saveDocBlob, loadWorkspace, saveWorkspace, removeDoc,
+  setStorageWritable, isStorageWritable, NOT_WRITER_MESSAGE,
+} from "./storage";
 import { kindForExtension } from "./fileTypes";
 
 const PREFS_KEY = "ef-desk-prefs";
@@ -434,6 +437,7 @@ export function showDesktop() {
 }
 
 export function resetDesk(deskW: number, deskH: number) {
+  if (!isStorageWritable()) throw new Error(NOT_WRITER_MESSAGE);
   windows.set([]);
   icons.set({});
   activeId.set(null);
@@ -472,19 +476,36 @@ export function clampAllWindows(deskW: number, deskH: number) {
   }));
 }
 
+export interface ImportResult {
+  /** Files now on the desk (newly stored or already there). */
+  count: number;
+  /** Supported files that could not be stored. */
+  failed: number;
+  /** Files whose type is not supported. */
+  skipped: number;
+  /** Why the first failure happened, when there was one. */
+  error?: string;
+}
+
 export async function importFiles(
   files: File[],
   options: { mode: "open" | "desktop"; point?: Point | null; deskW: number; deskH: number },
-): Promise<number> {
-  let count = 0;
+): Promise<ImportResult> {
+  const result: ImportResult = { count: 0, failed: 0, skipped: 0 };
+  if (!isStorageWritable()) {
+    return { ...result, failed: files.length, error: NOT_WRITER_MESSAGE };
+  }
   for (const file of files) {
     const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
     const kind = kindForExtension(ext);
-    if (!kind) continue;
+    if (!kind) {
+      result.skipped += 1;
+      continue;
+    }
     const duplicate = get(docs).find((doc) => doc.name === file.name && doc.size === file.size);
     let doc = duplicate;
     if (!doc) {
-      doc = {
+      const fresh: Doc = {
         id: createId("doc"),
         name: file.name,
         kind,
@@ -494,18 +515,44 @@ export async function importFiles(
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
-      await saveDocBlob(doc.id, file);
-      await saveDoc(doc);
-      docs.update((list) => [...list, doc!]);
+      try {
+        await saveDocBlob(fresh.id, file);
+        await saveDoc(fresh);
+      } catch (error) {
+        // Only list a file once both its bytes and its record are stored.
+        await removeDoc(fresh.id).catch(() => undefined);
+        result.failed += 1;
+        result.error ??= error instanceof Error ? error.message : "Browser storage refused this file.";
+        continue;
+      }
+      doc = fresh;
+      docs.update((list) => [...list, fresh]);
     }
     if (options.mode === "desktop") {
       placeIcon(doc.id, options.point ?? null, options.deskW, options.deskH);
     } else {
       openDoc(doc.id, options.deskW, options.deskH);
     }
-    count += 1;
+    result.count += 1;
   }
-  return count;
+  return result;
+}
+
+/** One toast line describing an import, including what was skipped or failed. */
+export function importSummary(result: ImportResult, mode: "open" | "desktop"): string {
+  const parts: string[] = [];
+  if (result.count) {
+    parts.push(`${result.count} file${result.count === 1 ? "" : "s"} ${mode === "desktop" ? "added to the desktop" : "opened"}.`);
+  }
+  if (result.failed) {
+    parts.push(`${result.failed} could not be saved: ${result.error ?? "browser storage refused them."}`);
+  }
+  if (result.skipped) {
+    parts.push(result.skipped === 1 && !result.count && !result.failed
+      ? "This file type is not supported yet."
+      : `${result.skipped} skipped (type not supported yet).`);
+  }
+  return parts.join(" ") || "Nothing was added.";
 }
 
 export async function addGeneratedDoc(name: string, blob: Blob, kind: DocKind, ext: string): Promise<Doc> {
@@ -527,21 +574,31 @@ export async function addGeneratedDoc(name: string, blob: Blob, kind: DocKind, e
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
-  await saveDocBlob(doc.id, blob);
-  await saveDoc(doc);
+  try {
+    await saveDocBlob(doc.id, blob);
+    await saveDoc(doc);
+  } catch (error) {
+    await removeDoc(doc.id).catch(() => undefined);
+    throw error;
+  }
   docs.update((list) => [...list, doc]);
   return doc;
 }
 
 
 export function saveSoon() {
-  if (!browser) return;
+  if (!browser || !canPersist()) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => void persistWorkspace(), 240);
 }
 
+/** Only a booted desk that holds the writer lock may persist its layout. */
+function canPersist(): boolean {
+  return get(booted) && isStorageWritable();
+}
+
 export async function persistWorkspace() {
-  if (!browser) return;
+  if (!browser || !canPersist()) return;
   const workspace = {
     version: 1 as const,
     windows: get(windows),
@@ -549,14 +606,22 @@ export async function persistWorkspace() {
     activeId: get(activeId),
     savedAt: Date.now(),
   };
-  await saveWorkspace(workspace);
+  try {
+    await saveWorkspace(workspace);
+  } catch {
+    // The layout is saved again on the next change; a failed save must not break the desk.
+  }
 }
 
 let writerLock: Promise<unknown> | null = null;
 
 export function claimDeskWriter(): Promise<boolean> {
-  if (!browser || !("locks" in navigator)) return Promise.resolve(true);
-  if (writerLock) return Promise.resolve(true);
+  if (!browser || !("locks" in navigator)) {
+    // Without Web Locks there is no way to coordinate tabs; behave as before.
+    if (browser) setStorageWritable(true);
+    return Promise.resolve(true);
+  }
+  if (writerLock) return Promise.resolve(isStorageWritable());
   return new Promise<boolean>((resolve) => {
     writerLock = navigator.locks
       .request("editfiles-desk-writer", { mode: "exclusive", ifAvailable: true }, async (lock) => {
@@ -564,10 +629,14 @@ export function claimDeskWriter(): Promise<boolean> {
           resolve(false);
           return;
         }
+        setStorageWritable(true);
         resolve(true);
         await new Promise<void>(() => {});
       })
-      .catch(() => resolve(true));
+      .catch(() => {
+        setStorageWritable(true);
+        resolve(true);
+      });
   });
 }
 

@@ -2,10 +2,72 @@ use crate::documents::inspect_pdf;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 static ATOMIC_TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Files the user opened this session. No command may write over one of them, even when
+/// the write comes from a working copy in the app cache rather than from the file itself.
+static PROTECTED_ORIGINALS: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+
+fn protected_originals() -> &'static Mutex<HashSet<PathBuf>> {
+    PROTECTED_ORIGINALS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Remember an opened file so later exports can never replace it.
+pub fn protect_original(path: &Path) {
+    if let Ok(canonical) = fs::canonicalize(path) {
+        if let Ok(mut set) = protected_originals().lock() {
+            set.insert(canonical);
+        }
+    }
+}
+
+#[cfg(unix)]
+fn same_file(a: &Path, b: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (fs::metadata(a), fs::metadata(b)) {
+        (Ok(left), Ok(right)) => left.dev() == right.dev() && left.ino() == right.ino(),
+        _ => false,
+    }
+}
+
+#[cfg(not(unix))]
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(left), Ok(right)) => left == right,
+        _ => false,
+    }
+}
+
+/// True when `destination` would land on `original`: the same file on disk, or (for a
+/// destination that does not exist yet) the same folder and the same name ignoring case.
+fn lands_on(original: &Path, destination: &Path) -> bool {
+    if destination.exists() {
+        return same_file(original, destination);
+    }
+    let (Some(dst_name), Some(dst_parent), Some(src_name), Some(src_parent)) = (
+        destination.file_name(),
+        destination.parent(),
+        original.file_name(),
+        original.parent(),
+    ) else {
+        return false;
+    };
+    let parent = if dst_parent.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        dst_parent
+    };
+    let Ok(dst_parent_canonical) = fs::canonicalize(parent) else {
+        return false;
+    };
+    dst_parent_canonical == src_parent
+        && dst_name.to_string_lossy().to_lowercase() == src_name.to_string_lossy().to_lowercase()
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct FileInfo {
@@ -181,23 +243,14 @@ pub fn read_text_file(path: &Path) -> Result<String, String> {
 }
 
 pub fn refuse_same_path(source: &Path, destination: &Path) -> Result<(), String> {
+    const REFUSAL: &str = "Choose a new file. The original is never overwritten.";
     let source_canonical = canonical_file(source)?;
-    if let Ok(destination_canonical) = fs::canonicalize(destination) {
-        if destination_canonical == source_canonical {
-            return Err("Choose a new file. The original is never overwritten.".into());
-        }
-    } else if let (Some(src_name), Some(dst_name), Some(src_parent), Some(dst_parent)) = (
-        source_canonical.file_name(),
-        destination.file_name(),
-        source_canonical.parent(),
-        destination.parent(),
-    ) {
-        if src_name == dst_name {
-            if let Ok(dst_parent_canonical) = fs::canonicalize(dst_parent) {
-                if dst_parent_canonical == src_parent {
-                    return Err("Choose a new file. The original is never overwritten.".into());
-                }
-            }
+    if lands_on(&source_canonical, destination) {
+        return Err(REFUSAL.into());
+    }
+    if let Ok(set) = protected_originals().lock() {
+        if set.iter().any(|original| lands_on(original, destination)) {
+            return Err(REFUSAL.into());
         }
     }
     Ok(())
@@ -310,6 +363,30 @@ mod tests {
         assert_eq!(bytes, 11);
         assert_eq!(fs::read_to_string(&target).expect("read"), "local-first");
         assert!(refuse_same_path(&target, &target).is_err());
+        let upper = target.with_file_name(
+            target.file_name().unwrap().to_string_lossy().to_uppercase(),
+        );
+        if !upper.exists() {
+            // Not-yet-existing destinations are compared by folder and case-folded name.
+            assert!(refuse_same_path(&target, &upper).is_err());
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn refuses_writes_over_protected_originals_from_any_source() {
+        let dir = std::env::temp_dir().join(format!("editfiles-protect-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let original = dir.join("photo.jpg");
+        let working = dir.join("working-copy.jpg");
+        fs::write(&original, b"original").expect("original");
+        fs::write(&working, b"edited").expect("working");
+        assert!(refuse_same_path(&working, &original).is_ok());
+        protect_original(&original);
+        assert!(refuse_same_path(&working, &original).is_err());
+        assert!(copy_file(&working, &original).is_err());
+        assert_eq!(fs::read(&original).expect("read"), b"original");
+        assert!(refuse_same_path(&working, &dir.join("photo-edited.jpg")).is_ok());
         let _ = fs::remove_dir_all(&dir);
     }
 

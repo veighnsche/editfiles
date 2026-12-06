@@ -1,5 +1,5 @@
 import { get } from "svelte/store";
-import { deskMetrics, importFiles } from "./state";
+import { deskMetrics, importFiles, importSummary } from "./state";
 import { showToast } from "./ui";
 import { ACCEPT_ATTRIBUTE } from "./fileTypes";
 
@@ -25,9 +25,8 @@ export async function pickFiles(mode: "open" | "desktop", point?: { x: number; y
   const files = await selectFiles(ACCEPT_ATTRIBUTE, true);
   if (!files.length) return;
   const metrics = get(deskMetrics);
-  const count = await importFiles(files, { mode, point, deskW: metrics.w, deskH: metrics.h });
-  if (count) showToast(`${count} file${count === 1 ? "" : "s"} ${mode === "desktop" ? "added to the desktop" : "opened"}.`);
-  else showToast("This file type is not supported yet.");
+  const result = await importFiles(files, { mode, point, deskW: metrics.w, deskH: metrics.h });
+  showToast(importSummary(result, mode));
 }
 
 export async function downloadOriginal(doc: import("./types").Doc): Promise<void> {

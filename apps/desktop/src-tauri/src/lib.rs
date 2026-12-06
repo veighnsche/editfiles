@@ -195,6 +195,7 @@ fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<()
     use tauri::{Emitter, Manager};
 
     let info: FileInfo = files::inspect_file(path)?;
+    files::protect_original(Path::new(&info.path));
     let _ = app.asset_protocol_scope().allow_file(Path::new(&info.path));
     let label = label_for_path(&info.path);
     if focus_existing(app, &label) {
@@ -244,6 +245,67 @@ fn open_document(
         Err("No document specified.".into())
     }
 }
+
+/// Labels of windows whose workspace holds edits that were not saved to a file.
+static UNSAVED_WINDOWS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+fn unsaved_windows() -> &'static std::sync::Mutex<std::collections::HashSet<String>> {
+    UNSAVED_WINDOWS.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()))
+}
+
+#[tauri::command]
+fn set_window_unsaved(window: tauri::Window, unsaved: bool) {
+    if let Ok(mut set) = unsaved_windows().lock() {
+        if unsaved {
+            set.insert(window.label().to_string());
+        } else {
+            set.remove(window.label());
+        }
+    }
+}
+
+/// Quit, but let every window with unsaved edits ask first. Each of those windows runs its
+/// close guard; once the last of them has closed the app exits. Cancelling any prompt
+/// (`cancel_quit`) abandons the quit and leaves every window as it was.
+fn request_quit(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let dirty: Vec<String> = unsaved_windows()
+        .lock()
+        .map(|set| set.iter().cloned().collect())
+        .unwrap_or_default();
+    if dirty.is_empty() {
+        app.exit(0);
+        return;
+    }
+    QUITTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    for label in dirty {
+        if let Some(window) = app.get_webview_window(&label) {
+            let _ = window.set_focus();
+            let _ = window.close();
+        }
+    }
+}
+
+#[tauri::command]
+fn cancel_quit() {
+    QUITTING.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn window_destroyed(app: &tauri::AppHandle, label: &str) {
+    let now_clean = unsaved_windows()
+        .lock()
+        .map(|mut set| {
+            set.remove(label);
+            set.is_empty()
+        })
+        .unwrap_or(true);
+    if now_clean && QUITTING.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        app.exit(0);
+    }
+}
+
+static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[tauri::command]
 fn copy_pdf(source: String, destination: String) -> Result<u64, String> {
@@ -450,13 +512,20 @@ fn write_table_csv(
     destination: String,
     rows: Vec<Vec<String>>,
     source: Option<String>,
+    sheet: Option<usize>,
 ) -> Result<u64, String> {
     let destination_path = Path::new(&destination);
-    if let Some(source) = source {
-        if let Ok(canonical_source) = std::fs::canonicalize(Path::new(&source)) {
+    if let Some(source) = &source {
+        if let Ok(canonical_source) = std::fs::canonicalize(Path::new(source)) {
             files::refuse_same_path(&canonical_source, destination_path)?;
         }
     }
+    // A sheet index means the editor holds only a preview of that sheet: merge the edits
+    // with the rows and columns that were never loaded, read fresh from the source.
+    let rows = match (&source, sheet) {
+        (Some(source), Some(sheet)) => tables::rows_for_export(Path::new(source), sheet, &rows)?,
+        _ => rows,
+    };
     tables::write_table_csv(destination_path, &rows)
 }
 
@@ -511,6 +580,9 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     let theme = MenuItemBuilder::with_id("toggle-theme", "Switch appearance").build(app)?;
     let help = MenuItemBuilder::with_id("help", "EditFiles help").build(app)?;
     let shortcuts = MenuItemBuilder::with_id("shortcuts", "Keyboard shortcuts").build(app)?;
+    let quit = MenuItemBuilder::with_id("quit", "Quit EditFiles")
+        .accelerator("CmdOrCtrl+Q")
+        .build(app)?;
 
     let app_menu = SubmenuBuilder::new(app, "EditFiles")
         .about(Some(about))
@@ -521,7 +593,7 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         .hide_others()
         .show_all()
         .separator()
-        .quit()
+        .item(&quit)
         .build()?;
 
     let file_menu = SubmenuBuilder::new(app, "File")
@@ -654,8 +726,16 @@ pub fn run() {
             rotate_pdf,
             split_pdf,
             write_base64_file,
-            print_window
+            print_window,
+            set_window_unsaved,
+            cancel_quit
         ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Destroyed = event {
+                use tauri::Manager;
+                window_destroyed(window.app_handle(), window.label());
+            }
+        })
         .setup(|app| {
             use tauri::Manager;
 
@@ -1076,6 +1156,10 @@ pub fn run() {
                 use tauri::{Emitter, Manager};
 
                 let id = event.id().as_ref();
+                if id == "quit" {
+                    request_quit(app);
+                    return;
+                }
                 if matches!(
                     id,
                     "open"
@@ -1222,6 +1306,7 @@ mod tests {
                 same_dest.clone(),
                 vec![vec!["a".into()]],
                 Some(same_dest),
+                None,
             )
             .is_err()
         );

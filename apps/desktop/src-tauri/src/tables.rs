@@ -1,6 +1,7 @@
 use crate::files::{canonical_file, finish_atomic, temp_sibling};
 use editfiles_core_table::{
-    MAX_DELIMITED_READ_BYTES, MAX_WORKBOOK_BYTES, read_table as read_table_bytes,
+    MAX_DELIMITED_READ_BYTES, MAX_EXPORT_DELIMITED_BYTES, MAX_WORKBOOK_BYTES,
+    read_table as read_table_bytes, rows_for_export as rows_for_export_bytes,
 };
 use std::fs::{self, File};
 use std::io::{BufWriter, Read};
@@ -35,6 +36,33 @@ pub fn read_table(path: &Path) -> Result<TableData, String> {
     };
 
     read_table_bytes(&bytes, &extension)
+}
+
+/// Rows to export for `sheet` of the table at `source`, keeping everything the preview
+/// did not load.
+pub fn rows_for_export(
+    source: &Path,
+    sheet: usize,
+    edited: &[Vec<String>],
+) -> Result<Vec<Vec<String>>, String> {
+    let canonical = canonical_file(source)?;
+    let extension = canonical
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let limit = if extension == "csv" || extension == "tsv" {
+        MAX_EXPORT_DELIMITED_BYTES
+    } else {
+        MAX_WORKBOOK_BYTES
+    };
+    let metadata =
+        fs::metadata(&canonical).map_err(|_| "The table could not be opened.".to_string())?;
+    if metadata.len() > limit as u64 {
+        return Err("This table is too large to export in full.".into());
+    }
+    let bytes = fs::read(&canonical).map_err(|_| "The table could not be read.".to_string())?;
+    rows_for_export_bytes(&bytes, &extension, sheet, edited)
 }
 
 pub fn write_table_csv(destination: &Path, rows: &[Vec<String>]) -> Result<u64, String> {

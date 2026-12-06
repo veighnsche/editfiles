@@ -7,7 +7,7 @@
     docs, windows, icons, activeId, prefs,
     initDesk, setDeskMetrics, openDoc, openPage, closeWindow, minimizeWindow,
     placeIcon, removeIcon, showDesktop,
-    resetDesk, setWallpaper, toggleTheme, focusWindow, importFiles, persistWorkspace,
+    resetDesk, setWallpaper, toggleTheme, focusWindow, importFiles, importSummary, persistWorkspace,
     tileWindows, cascadeWindows, claimDeskWriter,
   } from "./state";
   import { pickFiles, selectFiles } from "./files";
@@ -296,6 +296,8 @@
 
   function onContextMenu(event: MouseEvent) {
     event.preventDefault();
+    // A tab blocked by the writer lock offers nothing that could change the desk.
+    if (blocked) return;
     if (event.target instanceof Element && event.target.closest(".desk-context-menu")) return;
     const target = event.target as Element;
     const editable = target.closest("input, textarea, [contenteditable='true']") as HTMLElement | null;
@@ -344,6 +346,7 @@
   function onDragOver(event: DragEvent) {
     if (!event.dataTransfer?.types?.includes("Files")) return;
     event.preventDefault();
+    if (blocked) return;
     const overWindow = event.target instanceof Element && !!event.target.closest(".desk-window");
     dropTitle = overWindow ? "Drop to open" : "Drop to add to the desktop";
     dropCopy = overWindow ? "The file opens in a window. It won't be added to the desktop." : "The file icon lands where you drop it.";
@@ -358,14 +361,16 @@
   async function onDrop(event: DragEvent) {
     event.preventDefault();
     dropActive = false;
+    if (blocked) return;
     const files = [...(event.dataTransfer?.files ?? [])];
     if (!files.length) return;
     const overWindow = event.target instanceof Element && !!event.target.closest(".desk-window");
     const rect = deskAreaEl?.getBoundingClientRect();
     const point = overWindow || !rect ? null : { x: event.clientX - rect.left, y: event.clientY - rect.top };
     const { w, h } = metrics();
-    const count = await importFiles(files, { mode: overWindow ? "open" : "desktop", point, deskW: w, deskH: h });
-    showToast(count ? `${count} file${count === 1 ? "" : "s"} ${overWindow ? "opened" : "added to the desktop"}.` : "This file type is not supported yet.");
+    const mode = overWindow ? "open" : "desktop";
+    const result = await importFiles(files, { mode, point, deskW: w, deskH: h });
+    showToast(importSummary(result, mode));
   }
 
   async function exportBackup() {
@@ -398,7 +403,7 @@
   }
 
   async function restoreBackup() {
-    if (!pendingBackup || backupBusy) return;
+    if (!pendingBackup || backupBusy || blocked) return;
     backupBusy = true;
     try {
       await restoreWorkspaceBackup(pendingBackup);
@@ -420,8 +425,12 @@
   function doReset() {
     const { w, h } = metrics();
     closeHelp();
-    resetDesk(w, h);
-    showToast("Workspace reset.");
+    try {
+      resetDesk(w, h);
+      showToast("Workspace reset.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "The workspace could not be reset.");
+    }
   }
 
   function selectWallpaper(id: string) {
@@ -430,6 +439,7 @@
   }
 
   function onWindowKeydown(event: KeyboardEvent) {
+    if (blocked) return;
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       const focused = document.activeElement;
       const target = focused instanceof HTMLElement && focused !== document.body ? focused : deskAreaEl;
@@ -573,6 +583,7 @@
     </div>
   {/if}
 
+  {#if !blocked}
   <div class="desk-area" bind:this={deskAreaEl} bind:clientWidth={deskW} bind:clientHeight={deskH} inert={$commandOpen}>
     <main class="desk-surface">
       <nav class="desk-shortcuts" class:covered={shortcutsCovered} aria-label="Desktop">
@@ -693,8 +704,10 @@
   </nav>
 
   <CommandPalette items={commandItems} />
+  {/if}
 </div>
 
+{#if !blocked}
 <ContextMenu />
 
 <DeskDialog open={$helpOpen} title="EditFiles" onClose={closeHelp}>
@@ -755,6 +768,8 @@
     <button type="button" class="btn-primary" onclick={closeWallpaperPicker}>Done</button>
   </svelte:fragment>
 </DeskDialog>
+
+{/if}
 
 {#if $toast}
   <div class="desk-toast" role="status">{$toast}</div>

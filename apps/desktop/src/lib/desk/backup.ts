@@ -1,18 +1,7 @@
 import { get } from "svelte/store";
 import type { Doc, Workspace } from "./types";
 import { activeId, docs, icons, prefs, setPrefs, windows } from "./state";
-import {
-  clearWorkspace,
-  clearWorking,
-  listDocs,
-  listWorking,
-  readDocBlob,
-  removeDoc,
-  saveDoc,
-  saveDocBlob,
-  saveWorking,
-  saveWorkspace,
-} from "./storage";
+import { listWorking, readDocBlob, replaceAllStored } from "./storage";
 import {
   backupFileName,
   base64ToBytes,
@@ -64,18 +53,30 @@ export async function downloadWorkspaceBackup(): Promise<void> {
 }
 
 export async function restoreWorkspaceBackup(backup: WorkspaceBackup): Promise<void> {
-  for (const doc of await listDocs()) await removeDoc(doc.id);
-  await clearWorking();
-  await clearWorkspace();
+  // Decode and check everything before touching storage, so a damaged backup leaves the
+  // current desk exactly as it was.
+  const restoredDocs: Doc[] = [];
+  const blobs = new Map<string, Blob>();
   for (const entry of backup.docs) {
-    const meta: Doc = { ...entry.meta, source: "imported" };
-    await saveDocBlob(meta.id, new Blob([base64ToBytes(entry.data) as unknown as BlobPart], { type: mimeFor(meta) }));
-    await saveDoc(meta);
+    let bytes: Uint8Array;
+    try {
+      bytes = base64ToBytes(entry.data);
+    } catch {
+      throw new Error(`That backup is damaged: ${entry.meta.name} could not be decoded. Nothing was changed.`);
+    }
+    const meta: Doc = { ...entry.meta, size: bytes.length, source: "imported" };
+    restoredDocs.push(meta);
+    blobs.set(meta.id, new Blob([bytes as unknown as BlobPart], { type: mimeFor(meta) }));
   }
-  for (const working of backup.working) await saveWorking(working);
-  await saveWorkspace(backup.workspace);
+  // One transaction: it either commits completely or fails and changes nothing.
+  await replaceAllStored({
+    docs: restoredDocs,
+    blobs,
+    working: backup.working,
+    workspace: backup.workspace,
+  });
   const samples = get(docs).filter((doc) => doc.source === "sample");
-  docs.set([...samples, ...backup.docs.map((entry) => ({ ...entry.meta, source: "imported" as const }))]);
+  docs.set([...samples, ...restoredDocs]);
   windows.set(backup.workspace.windows);
   icons.set(backup.workspace.icons);
   activeId.set(backup.workspace.activeId);

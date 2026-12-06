@@ -17,7 +17,9 @@
     ArchiveCreateFormat,
     ImageHost,
     ImageSnapshot,
+    TableData,
   } from "./workspaces/contracts";
+  import { setUnsaved } from "./platform/tauri/closeGuard";
 
   type Props = {
     path: string;
@@ -115,6 +117,7 @@
       };
     },
     async edit(base, edit) {
+      setUnsaved("image", true);
       const { invoke } = await import("@tauri-apps/api/core");
       let result: {
         path: string;
@@ -166,6 +169,7 @@
       return imageSnapshot(result);
     },
     async stripMetadata(base) {
+      setUnsaved("image", true);
       if (!["jpg", "jpeg", "png", "webp"].includes(base.ext)) {
         throw new Error("Metadata stripping supports JPEG, PNG and WebP files.");
       }
@@ -209,6 +213,7 @@
         source: base.originalRef ?? base.saveRef,
         destination,
       });
+      setUnsaved("image", false);
       onNotify(`Saved the working image (${formatBytes(bytes)}). The original is untouched.`);
     },
     showMenu(x, y, items) {
@@ -219,31 +224,49 @@
     },
   };
 
+  // Native tables and text are read from disk each time and edits are exported
+  // explicitly, so the close guard compares the live content with what was last read
+  // or saved to know whether closing would lose anything.
+  let tableBaseline = "";
+  let tableCurrent = "";
+  const tableSignature = (sheets: { rows: string[][] }[]) =>
+    JSON.stringify(sheets.map((sheet) => sheet.rows));
+
   const tableHost: TableHost = {
     async readTable() {
       const { invoke } = await import("@tauri-apps/api/core");
-      return invoke("read_table", { path: doc.path });
+      const data = await invoke<TableData>("read_table", { path: doc.path });
+      tableBaseline = tableCurrent = tableSignature(data.sheets);
+      return data;
     },
     async loadWorking() {
       return null;
     },
-    async saveWorking() {
-      // Native tables are read from disk each time; edits are exported explicitly.
+    async saveWorking(working) {
+      tableHost.noteChange?.(working);
     },
-    async exportCsv(rows, _delimiter, suggestedName) {
+    noteChange(working) {
+      tableCurrent = tableSignature(working.sheets);
+      setUnsaved("table", tableCurrent !== tableBaseline);
+    },
+    async exportCsv(rows, _delimiter, suggestedName, sheet) {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
         defaultPath: suggestedName.replace(/\.(tsv|csv)$/, ".csv"),
         filters: [{ name: "CSV", extensions: ["csv"] }],
       });
-      if (!destination) return;
+      if (!destination) return false;
       const { invoke } = await import("@tauri-apps/api/core");
       const bytes = await invoke<number>("write_table_csv", {
         destination,
         rows,
         source: doc.path,
+        sheet,
       });
+      tableBaseline = tableCurrent;
+      setUnsaved("table", false);
       onNotify(`Saved the active sheet as CSV (${formatBytes(bytes)}). The original is untouched.`);
+      return true;
     },
     showMenu(x, y, items) {
       openMenu(x, y, items);
@@ -253,16 +276,23 @@
     },
   };
 
+  let textBaseline = "";
+
   const textHost: TextHost = {
     async readText() {
       const { invoke } = await import("@tauri-apps/api/core");
-      return invoke<string>("read_text_file", { path: doc.path });
+      const text = await invoke<string>("read_text_file", { path: doc.path });
+      textBaseline = text;
+      return text;
     },
     async loadWorking() {
       return null;
     },
-    async saveWorking() {
-      // Native text files are read from disk each time; edits are exported explicitly.
+    async saveWorking(text) {
+      setUnsaved("text", text !== textBaseline);
+    },
+    noteChange(text) {
+      setUnsaved("text", text !== textBaseline);
     },
     async saveCopy(text, suggestedName) {
       const { save } = await import("@tauri-apps/plugin-dialog");
@@ -280,6 +310,8 @@
         data: btoa(binary),
         source: doc.path,
       });
+      textBaseline = text;
+      setUnsaved("text", false);
       onNotify(`Saved an edited copy (${formatBytes(written)}). The original is untouched.`);
     },
     showMenu(x, y, items) {

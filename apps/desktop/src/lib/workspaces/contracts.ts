@@ -36,7 +36,14 @@ export interface TableHost {
   readTable(): Promise<TableData>;
   loadWorking(): Promise<TableWorking | null>;
   saveWorking(working: TableWorking): Promise<void>;
-  exportCsv(rows: string[][], delimiter: string, suggestedName: string): Promise<void>;
+  /** Called synchronously on every edit, before the debounced saveWorking. */
+  noteChange?(working: TableWorking): void;
+  /**
+   * Save `rows` as CSV. `sheet` is set when that sheet was only partly loaded: the host then
+   * merges the edits with every row and column of the source that was not loaded.
+   * Resolves false when the user cancelled.
+   */
+  exportCsv(rows: string[][], delimiter: string, suggestedName: string, sheet?: number): Promise<boolean | void>;
   notify(message: string): void;
   showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
 }
@@ -51,6 +58,8 @@ export interface TextHost {
   readText(): Promise<string>;
   loadWorking(): Promise<string | null>;
   saveWorking(text: string): Promise<void>;
+  /** Called synchronously on every edit, before the debounced saveWorking. */
+  noteChange?(text: string): void;
   saveCopy(text: string, suggestedName: string): Promise<void>;
   notify(message: string): void;
   copyText?(text: string): Promise<boolean>;

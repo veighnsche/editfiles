@@ -9,7 +9,37 @@ const BLOBS = "blobs";
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 let opfsRoot: Promise<FileSystemDirectoryHandle> | null = null;
+// Set only when OPFS itself cannot be opened. A single failed write (for example a quota
+// error) must never stop reads of files that are already stored there.
 let opfsUnavailable = false;
+// Only the tab holding the desk writer lock may change stored data. Every write below
+// refuses until the desk has claimed that lock, so a blocked second tab can never
+// overwrite the live tab's files or layout.
+let writable = false;
+
+export class StorageWriteError extends Error {}
+
+export const NOT_WRITER_MESSAGE =
+  "EditFiles is open in another tab. Close that tab, then reload this one to make changes here.";
+
+export function setStorageWritable(value: boolean) {
+  writable = value;
+}
+
+export function isStorageWritable(): boolean {
+  return writable;
+}
+
+function assertWritable() {
+  if (!writable) throw new StorageWriteError(NOT_WRITER_MESSAGE);
+}
+
+function quotaMessage(error: unknown): string {
+  const name = (error as { name?: string } | null)?.name ?? "";
+  return name === "QuotaExceededError"
+    ? "Browser storage is full. Remove some files from the desk, or use the desktop app for large files."
+    : "Browser storage refused to save this file.";
+}
 
 function hasBrowserStorage(): boolean {
   return typeof window !== "undefined" && typeof indexedDB !== "undefined";
@@ -29,33 +59,61 @@ function openDb(): Promise<IDBDatabase> {
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
+  // Let a later call retry after a failed open instead of caching the failure.
+  dbPromise.catch(() => {
+    dbPromise = null;
+  });
   return dbPromise;
 }
 
-async function withStore<T>(
+/** Read from one store. Read failures resolve to null so callers can fall back. */
+async function readStore<T>(
   store: string,
-  mode: IDBTransactionMode,
-  run: (objectStore: IDBObjectStore) => IDBRequest<T> | void,
+  run: (objectStore: IDBObjectStore) => IDBRequest<T>,
 ): Promise<T | null> {
   if (!hasBrowserStorage()) return null;
   try {
     const db = await openDb();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(store, mode);
-      const objectStore = tx.objectStore(store);
-      const request = run(objectStore);
-      if (request) {
-        request.onsuccess = () => resolve(request.result ?? null);
-        request.onerror = () => reject(request.error);
-      }
-      tx.oncomplete = () => {
-        if (!request) resolve(null);
-      };
-      tx.onerror = () => reject(tx.error);
+    return await new Promise<T | null>((resolve, reject) => {
+      const tx = db.transaction(store, "readonly");
+      const request = run(tx.objectStore(store));
+      request.onsuccess = () => resolve(request.result ?? null);
+      request.onerror = () => reject(request.error);
     });
   } catch {
     return null;
   }
+}
+
+/**
+ * Write to one or more stores in a single transaction. Resolves only once the transaction
+ * has committed (quota is often enforced at commit) and throws a StorageWriteError otherwise.
+ */
+async function writeStores(
+  stores: string | string[],
+  run: (tx: IDBTransaction) => void,
+): Promise<void> {
+  assertWritable();
+  if (!hasBrowserStorage()) throw new StorageWriteError("This browser has no storage for the desk.");
+  let db: IDBDatabase;
+  try {
+    db = await openDb();
+  } catch (error) {
+    throw new StorageWriteError(quotaMessage(error));
+  }
+  await new Promise<void>((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(stores, "readwrite");
+      run(tx);
+    } catch (error) {
+      reject(new StorageWriteError(quotaMessage(error)));
+      return;
+    }
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(new StorageWriteError(quotaMessage(tx.error)));
+    tx.onabort = () => reject(new StorageWriteError(quotaMessage(tx.error)));
+  });
 }
 
 async function opfsDirectory(): Promise<FileSystemDirectoryHandle | null> {
@@ -71,27 +129,44 @@ async function opfsDirectory(): Promise<FileSystemDirectoryHandle | null> {
   }
 }
 
+function opfsCanWrite(): boolean {
+  // Some Safari versions expose OPFS but not createWritable on the main thread. Detect that
+  // before creating a file handle, so no empty file is left behind.
+  return typeof FileSystemFileHandle !== "undefined"
+    && typeof (FileSystemFileHandle.prototype as { createWritable?: unknown }).createWritable === "function";
+}
+
 async function writeBlobOpfs(id: string, blob: Blob): Promise<boolean> {
+  if (!opfsCanWrite()) return false;
   const directory = await opfsDirectory();
   if (!directory) return false;
   try {
     const handle = await directory.getFileHandle(id, { create: true });
     const writable = await handle.createWritable();
-    await writable.write(blob);
-    await writable.close();
+    try {
+      await writable.write(blob);
+      await writable.close();
+    } catch (error) {
+      await writable.abort?.().catch(() => undefined);
+      throw error;
+    }
     return true;
   } catch {
-    opfsUnavailable = true;
+    // Never leave a partial or empty file: it would shadow the IndexedDB copy on read.
+    await directory.removeEntry(id).catch(() => undefined);
     return false;
   }
 }
 
-async function readBlobOpfs(id: string): Promise<Blob | null> {
+async function readBlobOpfs(id: string, expectedSize?: number): Promise<Blob | null> {
   const directory = await opfsDirectory();
   if (!directory) return null;
   try {
     const handle = await directory.getFileHandle(id);
-    return await handle.getFile();
+    const file = await handle.getFile();
+    // An empty or short file is a leftover from a failed write, not the stored document.
+    if (expectedSize !== undefined && expectedSize > 0 && file.size !== expectedSize) return null;
+    return file;
   } catch {
     return null;
   }
@@ -108,25 +183,30 @@ async function deleteBlobOpfs(id: string): Promise<void> {
 }
 
 export async function listDocs(): Promise<Doc[]> {
-  const docs = await withStore<Doc[]>(DOCS, "readonly", (store) => store.getAll());
+  const docs = await readStore<Doc[]>(DOCS, (store) => store.getAll());
   return docs ?? [];
 }
 
 export async function saveDoc(doc: Doc): Promise<void> {
   const { ...meta } = doc;
-  await withStore(DOCS, "readwrite", (store) => store.put(meta));
+  await writeStores(DOCS, (tx) => tx.objectStore(DOCS).put(meta));
 }
 
 export async function removeDoc(id: string): Promise<void> {
-  await withStore(DOCS, "readwrite", (store) => store.delete(id));
+  await writeStores(DOCS, (tx) => tx.objectStore(DOCS).delete(id));
   await deleteBlob(id);
 }
 
+/** Store a document's bytes. Throws a StorageWriteError when nothing could be stored. */
 export async function saveDocBlob(id: string, blob: Blob): Promise<void> {
+  assertWritable();
   const written = await writeBlobOpfs(id, blob);
-  if (!written) {
-    await withStore(BLOBS, "readwrite", (store) => store.put(blob, id));
+  if (written) {
+    // Drop any older IndexedDB copy so the two stores never disagree.
+    await writeStores(BLOBS, (tx) => tx.objectStore(BLOBS).delete(id)).catch(() => undefined);
+    return;
   }
+  await writeStores(BLOBS, (tx) => tx.objectStore(BLOBS).put(blob, id));
 }
 
 export async function readDocBlob(doc: Doc): Promise<Blob | null> {
@@ -140,9 +220,9 @@ export async function readDocBlob(doc: Doc): Promise<Blob | null> {
       return null;
     }
   }
-  const opfs = await readBlobOpfs(doc.id);
+  const opfs = await readBlobOpfs(doc.id, doc.size);
   if (opfs) return opfs;
-  return withStore<Blob>(BLOBS, "readonly", (store) => store.get(doc.id));
+  return readStore<Blob>(BLOBS, (store) => store.get(doc.id));
 }
 
 export async function readDocBytes(doc: Doc): Promise<Uint8Array> {
@@ -165,21 +245,22 @@ export async function readDocUrl(doc: Doc): Promise<string> {
 }
 
 export async function deleteBlob(id: string): Promise<void> {
+  assertWritable();
   await deleteBlobOpfs(id);
-  await withStore(BLOBS, "readwrite", (store) => store.delete(id));
+  await writeStores(BLOBS, (tx) => tx.objectStore(BLOBS).delete(id));
 }
 
 export async function loadWorkspace(): Promise<Workspace | null> {
-  const record = await withStore<{ key: string; value: Workspace }>(WORKSPACE, "readonly", (store) => store.get("main"));
+  const record = await readStore<{ key: string; value: Workspace }>(WORKSPACE, (store) => store.get("main"));
   return record?.value ?? null;
 }
 
 export async function saveWorkspace(workspace: Workspace): Promise<void> {
-  await withStore(WORKSPACE, "readwrite", (store) => store.put({ key: "main", value: workspace }));
+  await writeStores(WORKSPACE, (tx) => tx.objectStore(WORKSPACE).put({ key: "main", value: workspace }));
 }
 
 export async function clearWorkspace(): Promise<void> {
-  await withStore(WORKSPACE, "readwrite", (store) => store.delete("main"));
+  await writeStores(WORKSPACE, (tx) => tx.objectStore(WORKSPACE).delete("main"));
 }
 
 export interface WorkingCopy {
@@ -195,20 +276,53 @@ export interface WorkingCopy {
 }
 
 export async function loadWorking(docId: string): Promise<WorkingCopy | null> {
-  return withStore<WorkingCopy>(WORKING, "readonly", (store) => store.get(docId));
+  return readStore<WorkingCopy>(WORKING, (store) => store.get(docId));
 }
 
 export async function saveWorking(copy: WorkingCopy): Promise<void> {
-  await withStore(WORKING, "readwrite", (store) => store.put(copy));
+  await writeStores(WORKING, (tx) => tx.objectStore(WORKING).put(copy));
 }
 
 export async function listWorking(): Promise<WorkingCopy[]> {
-  const working = await withStore<WorkingCopy[]>(WORKING, "readonly", (store) => store.getAll());
+  const working = await readStore<WorkingCopy[]>(WORKING, (store) => store.getAll());
   return working ?? [];
 }
 
 export async function clearWorking(): Promise<void> {
-  await withStore(WORKING, "readwrite", (store) => store.clear());
+  await writeStores(WORKING, (tx) => tx.objectStore(WORKING).clear());
+}
+
+/**
+ * Replace every stored document, working copy and the layout in one IndexedDB transaction,
+ * so a restore either fully commits or leaves the current desk exactly as it was.
+ * `blobs` are written to IndexedDB inside the same transaction; OPFS copies of the old
+ * documents are removed only after the commit succeeded.
+ */
+export async function replaceAllStored(next: {
+  docs: Doc[];
+  blobs: Map<string, Blob>;
+  working: WorkingCopy[];
+  workspace: Workspace;
+}): Promise<void> {
+  const previous = await listDocs();
+  await writeStores([DOCS, BLOBS, WORKING, WORKSPACE], (tx) => {
+    const docsStore = tx.objectStore(DOCS);
+    const blobsStore = tx.objectStore(BLOBS);
+    const workingStore = tx.objectStore(WORKING);
+    docsStore.clear();
+    blobsStore.clear();
+    workingStore.clear();
+    for (const doc of next.docs) docsStore.put(doc);
+    for (const [id, blob] of next.blobs) blobsStore.put(blob, id);
+    for (const copy of next.working) workingStore.put(copy);
+    tx.objectStore(WORKSPACE).put({ key: "main", value: next.workspace });
+  });
+  const kept = new Set(next.docs.map((doc) => doc.id));
+  for (const doc of previous) {
+    if (!kept.has(doc.id)) await deleteBlobOpfs(doc.id);
+  }
+  // A restored id may still have an old OPFS file; remove it so the new IndexedDB blob wins.
+  for (const id of kept) await deleteBlobOpfs(id);
 }
 
 export async function requestPersistentStorage(): Promise<boolean> {

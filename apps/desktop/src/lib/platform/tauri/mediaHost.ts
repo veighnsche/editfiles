@@ -11,6 +11,7 @@ import type {
   MediaTrimRequest,
   MediaWaveform,
 } from "../../workspaces/media/contracts";
+import { onWindowClosing, setUnsaved } from "./closeGuard";
 
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
@@ -128,18 +129,11 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         } catch {
           // Progress events are optional.
         }
-        try {
-          const { getCurrentWindow } = await import("@tauri-apps/api/window");
-          const stopClose = await getCurrentWindow().onCloseRequested(
-            async () => {
-              await dispose();
-            },
-          );
-          if (disposed) stopClose();
-          else unlistenClose = stopClose;
-        } catch {
-          // The window API is unavailable outside the desktop app.
-        }
+        // Working copies are removed only once the window is really closing, after any
+        // unsaved-edits prompt has been answered.
+        const stopClose = onWindowClosing(() => dispose());
+        if (disposed) stopClose();
+        else unlistenClose = stopClose;
       })();
     }
     return ready;
@@ -206,6 +200,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
       }
       await call("clear_media_session", { session }).catch(() => undefined);
       progressHandlers.clear();
+      setUnsaved("media", false);
     })();
     return disposing;
   }
@@ -276,6 +271,9 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
           bytes: result.bytes,
           previewKind: "direct",
         } satisfies MediaSnapshot;
+      }).then((snapshot) => {
+        setUnsaved("media", true);
+        return snapshot;
       });
     },
 
@@ -306,6 +304,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
             audio: request.audio,
           },
         });
+        setUnsaved("media", false);
         return {
           name: basename(result.path),
           bytes: result.bytes,
@@ -361,6 +360,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         "convert_media",
         { source: ref, destination, format },
       );
+      setUnsaved("media", false);
       return {
         name: basename(result.path),
         bytes: result.bytes,
@@ -379,6 +379,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         source: ref,
         destination,
       });
+      setUnsaved("media", false);
       return {
         name: basename(destination),
         bytes,

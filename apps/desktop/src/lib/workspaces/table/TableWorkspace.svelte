@@ -39,6 +39,7 @@
   }
 
   function queueSave() {
+    host.noteChange?.(workingCopy());
     clearTimeout(timer);
     timer = setTimeout(() => {
       void host.saveWorking(workingCopy());
@@ -147,7 +148,17 @@
     const suffix = sheets.length > 1 && sheet ? `-${sheet.name.replace(/[^a-z0-9._-]+/gi, "-").toLowerCase()}` : "";
     const extension = delimiter === "\t" ? "tsv" : "csv";
     const suggested = `${doc.name.replace(/\.[^.]+$/, "")}${suffix}-edited.${extension}`;
-    await host.exportCsv(rows, delimiter, suggested);
+    // A partly loaded sheet is exported in full: the host merges these edits with every
+    // row and column of the source that the preview did not load.
+    const partial = sheet?.truncated ? activeSheet : undefined;
+    let saved: boolean | void;
+    try {
+      saved = await host.exportCsv(rows, delimiter, suggested, partial);
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The copy could not be saved."));
+      return;
+    }
+    if (saved === false) return;
     host.notify(sheets.length > 1 || !DELIMITED
       ? "Saved the active sheet as CSV. The original stays untouched."
       : "Saved a copy. The original stays untouched.");
@@ -193,7 +204,7 @@
   <div class="desk-workspace-tools">
     <SheetTabs {sheets} active={activeSheet} onSelect={switchSheet} compact />
     {#if sheets[activeSheet]?.truncated}
-      <span class="desk-table-truncated">Preview limited to 200 rows × 30 columns</span>
+      <span class="desk-table-truncated">Showing the first 200 rows × 30 columns. Saving a copy keeps every row and column.</span>
     {/if}
     <span class="desk-footer-right">
       <button type="button" class="btn-outline" onclick={saveCopy}>

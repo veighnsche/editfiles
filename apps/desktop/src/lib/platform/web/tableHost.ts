@@ -2,7 +2,7 @@ import type { Doc } from "../../desk/types";
 import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
 import { openMenu } from "../../desk/menu";
 import { showToast } from "../../desk/ui";
-import { readTable } from "../../desk/tableCore";
+import { readTable, rowsForExport } from "../../desk/tableCore";
 import type {
   TableData,
   TableHost,
@@ -73,8 +73,12 @@ export function createWebTableHost(doc: Doc): TableHost {
       });
     },
 
-    async exportCsv(rows, delimiter, suggestedName): Promise<void> {
-      downloadCsv(rows, delimiter, suggestedName);
+    async exportCsv(rows, delimiter, suggestedName, sheet): Promise<boolean> {
+      const full = sheet === undefined
+        ? rows
+        : await rowsForExport(await readDocBytes(doc), doc.ext, sheet, rows);
+      downloadCsv(full, delimiter, suggestedName);
+      return true;
     },
 
     notify(message: string): void {

@@ -112,6 +112,11 @@ export function parseWorkspaceBackupData(value: unknown): WorkspaceBackup {
       throw new Error("That backup contains an unsafe file identifier.");
     }
   }
+  for (const copy of backup.working) {
+    if (!copy || typeof copy.docId !== "string" || (copy.kind !== "text" && copy.kind !== "table")) {
+      throw new Error("That backup contains an invalid edit entry.");
+    }
+  }
   return backup as WorkspaceBackup;
 }
 

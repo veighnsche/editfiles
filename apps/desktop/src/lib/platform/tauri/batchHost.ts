@@ -1,3 +1,4 @@
+import { addCloseGuard } from "./closeGuard";
 import {
   IMAGE_EXTENSIONS,
   MEDIA_EXTENSIONS,
@@ -217,22 +218,11 @@ export function createTauriBatchHost(notify: (message: string) => void): BatchHo
     notify,
 
     guardClose(isBusy, warn) {
-      let unlisten: (() => void) | undefined;
-      let stopped = false;
-      void import("@tauri-apps/api/window").then(async ({ getCurrentWindow }) => {
-        const stop = await getCurrentWindow().onCloseRequested((event) => {
-          if (isBusy()) {
-            event.preventDefault();
-            warn("Cancel the batch before closing this window.");
-          }
-        });
-        if (stopped) stop();
-        else unlisten = stop;
-      }).catch(() => undefined);
-      return () => {
-        stopped = true;
-        unlisten?.();
-      };
+      return addCloseGuard(() => {
+        if (!isBusy()) return true;
+        warn("Cancel the batch before closing this window.");
+        return false;
+      });
     },
   };
 }

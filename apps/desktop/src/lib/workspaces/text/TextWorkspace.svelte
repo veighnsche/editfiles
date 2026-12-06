@@ -12,6 +12,7 @@
   let timer: ReturnType<typeof setTimeout> | undefined;
 
   function queueSave() {
+    host.noteChange?.(text);
     clearTimeout(timer);
     timer = setTimeout(() => {
       void host.saveWorking(text);

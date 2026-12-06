@@ -3,6 +3,8 @@
 
 export function readTable(bytes: Uint8Array, extension: string): string;
 
+export function rowsForExport(bytes: Uint8Array, extension: string, sheet: number, edited_json: string): string;
+
 export function start(): void;
 
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
@@ -10,6 +12,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly readTable: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly rowsForExport: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly start: () => void;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;

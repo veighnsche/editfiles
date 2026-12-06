@@ -19,6 +19,7 @@
   import HelpDialog from "../lib/HelpDialog.svelte";
   import MediaWorkspace from "../lib/workspaces/media/MediaWorkspace.svelte";
   import { createTauriMediaHost } from "../lib/platform/tauri/mediaHost";
+  import { addCloseGuard, confirmDiscard } from "../lib/platform/tauri/closeGuard";
   import type { MediaHost } from "../lib/workspaces/media/contracts";
   import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
   import { createTauriPdfHost } from "../lib/platform/tauri/pdfHost";
@@ -656,6 +657,8 @@
 
     let cancelled = false;
     const unlisteners: Array<() => void> = [];
+    // Ask before Cmd-W, the close button, Close file or Quit discard unsaved edits.
+    unlisteners.push(addCloseGuard(() => confirmDiscard(doc?.name ? `“${doc.name}”` : "this file")));
 
     (async () => {
       try {

@@ -1,20 +1,18 @@
 import type { TableData } from "./tableCoreWasm";
 
-interface WorkerRequest {
-  id: number;
-  bytes: Uint8Array;
-  extension: string;
-}
+type WorkerRequest =
+  | { id: number; op: "read"; bytes: Uint8Array; extension: string }
+  | { id: number; op: "export"; bytes: Uint8Array; extension: string; sheet: number; edited: string[][] };
 
 interface WorkerResponse {
   id: number;
   ok: boolean;
-  result?: TableData;
+  result?: unknown;
   error?: string;
 }
 
 interface Pending {
-  resolve: (value: TableData) => void;
+  resolve: (value: unknown) => void;
   reject: (error: Error) => void;
 }
 
@@ -43,11 +41,29 @@ function ensureWorker(): Worker {
   return worker;
 }
 
-export function readTable(bytes: Uint8Array, extension: string): Promise<TableData> {
+type RequestBody =
+  | { op: "read"; bytes: Uint8Array; extension: string }
+  | { op: "export"; bytes: Uint8Array; extension: string; sheet: number; edited: string[][] };
+
+function send<T>(body: RequestBody): Promise<T> {
   const instance = ensureWorker();
   const id = ++sequence;
-  return new Promise<TableData>((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    instance.postMessage({ id, bytes, extension } satisfies WorkerRequest, [bytes.buffer as ArrayBuffer]);
+  return new Promise<T>((resolve, reject) => {
+    pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+    instance.postMessage({ id, ...body } satisfies WorkerRequest, [body.bytes.buffer as ArrayBuffer]);
   });
+}
+
+export function readTable(bytes: Uint8Array, extension: string): Promise<TableData> {
+  return send<TableData>({ op: "read", bytes, extension });
+}
+
+/** Edited preview rows merged with every row and column the preview did not load. */
+export function rowsForExport(
+  bytes: Uint8Array,
+  extension: string,
+  sheet: number,
+  edited: string[][],
+): Promise<string[][]> {
+  return send<string[][]>({ op: "export", bytes, extension, sheet, edited });
 }

@@ -4,7 +4,7 @@
   import { COPY } from "./copy";
   import { pickFiles } from "./files";
   import { docs, deskMetrics, openDoc, openPage, closeWindow, markWelcomeSeen, placeIcon } from "./state";
-  import { importFiles } from "./state";
+  import { importFiles, importSummary } from "./state";
   import { openHelp, showToast } from "./ui";
   import { openMenu } from "./menu";
   import DownloadContent from "./DownloadContent.svelte";
@@ -44,9 +44,8 @@
     const files = [...(event.dataTransfer?.files ?? [])];
     if (!files.length) return;
     const { w, h } = metrics();
-    const count = await importFiles(files, { mode: "open", deskW: w, deskH: h });
-    if (count) showToast(`${count} file${count === 1 ? "" : "s"} opened.`);
-    else showToast("This file type is not supported yet.");
+    const result = await importFiles(files, { mode: "open", deskW: w, deskH: h });
+    showToast(importSummary(result, "open"));
   }
 
   function addToDesktop(doc: Doc) {
