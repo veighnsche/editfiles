@@ -54,6 +54,9 @@ jobs:
       - name: Run frontend unit tests
         working-directory: apps/desktop
         run: pnpm test
+      - name: Build the web app
+        working-directory: apps/desktop
+        run: pnpm build:web
 
       - name: Install native build tools (rav1d/avif decoder)
         run: brew install cmake ninja pkgconf meson nasm

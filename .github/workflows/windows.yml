@@ -53,6 +53,9 @@ jobs:
       - name: Run frontend unit tests
         working-directory: apps/desktop
         run: pnpm test
+      - name: Build the web app
+        working-directory: apps/desktop
+        run: pnpm build:web
 
       - name: Set up MSYS2 MinGW64 toolchain for sidecars
         uses: msys2/setup-msys2@v2
