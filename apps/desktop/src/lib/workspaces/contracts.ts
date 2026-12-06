@@ -81,3 +81,31 @@ export interface DocumentHost {
   saveCopy(): Promise<void>;
   notify(message: string): void;
 }
+
+export interface ArchiveDoc {
+  id: string;
+  name: string;
+  ext: string;
+  size?: number;
+}
+
+export interface ArchiveEntry {
+  name: string;
+  size: number;
+  is_dir: boolean;
+}
+
+export interface ArchiveData {
+  format: string;
+  entries: ArchiveEntry[];
+  truncated: boolean;
+}
+
+export type ArchiveCreateFormat = "zip" | "7z" | "tar" | "tgz" | "gz";
+
+export interface ArchiveHost {
+  list(): Promise<ArchiveData>;
+  extract(): Promise<string>;
+  create(format: ArchiveCreateFormat, folder: boolean): Promise<string | null>;
+  saveCopy(): Promise<void>;
+}

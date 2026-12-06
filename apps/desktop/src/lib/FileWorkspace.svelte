@@ -6,11 +6,14 @@
   import TextWorkspace from "./workspaces/text/TextWorkspace.svelte";
   import FontWorkspace from "./workspaces/font/FontWorkspace.svelte";
   import DocumentWorkspace from "./workspaces/document/DocumentWorkspace.svelte";
+  import ArchiveWorkspace from "./workspaces/archive/ArchiveWorkspace.svelte";
   import type {
     TableHost,
     TextHost,
     FontHost,
     DocumentHost,
+    ArchiveHost,
+    ArchiveCreateFormat,
   } from "./workspaces/contracts";
 
   type Props = {
@@ -69,13 +72,6 @@
   let outputQuality = 82;
   let tableWorkspace: { exportActive: () => Promise<void> } | undefined;
   let textWorkspace: { saveActive: () => Promise<void> } | undefined;
-  type ArchiveEntry = { name: string; size: number; is_dir: boolean };
-  type ArchiveData = { format: string; entries: ArchiveEntry[]; truncated: boolean };
-
-  let archiveEntries: ArchiveEntry[] = [];
-  let archiveFormat = "";
-  let archiveError = "";
-  let archiveLoading = false;
 
   $: ext = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
   $: workExt = ((workPath || doc.path || "").split(".").pop() || ext).toLowerCase();
@@ -102,9 +98,6 @@
 
     if (doc.kind === "image") {
       void loadImageInfo();
-    }
-    if (doc.kind === "archive") {
-      void loadArchive();
     }
   });
 
@@ -403,93 +396,65 @@
     },
   };
 
-  async function loadArchive() {
-    archiveLoading = true;
-    archiveError = "";
-    try {
+  const archiveHost: ArchiveHost = {
+    async list() {
       const { invoke } = await import("@tauri-apps/api/core");
-      const data = await invoke<ArchiveData>("list_archive", { path: doc.path });
-      archiveEntries = data.entries;
-      archiveFormat = data.format;
-    } catch (error) {
-      archiveError =
-        typeof error === "string" ? error : "This archive could not be read.";
-      archiveEntries = [];
-    } finally {
-      archiveLoading = false;
-    }
-  }
-
-  async function extractArchive() {
-    try {
+      return invoke("list_archive", { path: doc.path });
+    },
+    async extract() {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const destination = await open({ directory: true });
-      if (typeof destination !== "string") return;
+      if (typeof destination !== "string") {
+        throw new DOMException("Cancelled", "AbortError");
+      }
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<{ files: number; bytes: number }>(
         "extract_archive",
         { path: doc.path, destination },
       );
-      onNotify(
-        `Extracted ${result.files} files (${formatBytes(result.bytes)}). The original archive is untouched.`,
-      );
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The archive could not be extracted.");
-    }
-  }
-
-  async function createArchive(format: "zip" | "7z" | "tar" | "tgz") {
-    try {
+      return `Extracted ${result.files} file${result.files === 1 ? "" : "s"} (${formatBytes(result.bytes)}). The original archive is untouched.`;
+    },
+    async create(format: ArchiveCreateFormat, folder: boolean) {
       const { open, save } = await import("@tauri-apps/plugin-dialog");
-      const selected = await open({ multiple: true });
-      if (!selected) return;
+      const selected = folder
+        ? await open({ directory: true })
+        : await open({ multiple: format !== "gz" });
+      if (!selected) return null;
       const sources = Array.isArray(selected) ? selected : [selected];
-      const extension = format === "tgz" ? "tgz" : format;
+      if (!sources.length) return null;
+      if (format === "gz" && sources.length !== 1) {
+        throw new Error("GZ compresses one file. Choose TAR.GZ for several files.");
+      }
+      const extension = format === "tgz" ? "tar.gz" : format;
+      const stem = doc.name.replace(/\.[^.]+$/, "") || "archive";
       const destination = await save({
-        defaultPath: `Archive.${extension}`,
-        filters: [{ name: format === "tgz" ? "TAR.GZ" : format.toUpperCase(), extensions: [extension] }],
+        defaultPath: `${stem}-archive.${extension}`,
       });
-      if (typeof destination !== "string") return;
+      if (typeof destination !== "string") return null;
       const { invoke } = await import("@tauri-apps/api/core");
-      const bytes =
-        format === "zip"
-          ? await invoke<number>("create_zip", { sources, destination })
-          : format === "7z"
-            ? await invoke<number>("create_7z", { sources, destination })
-            : await invoke<number>("create_tar", {
-                sources,
-                destination,
-                gzip: format === "tgz",
-              });
-      onNotify(
-        `Created a ${format.toUpperCase()} (${formatBytes(bytes)}). The originals are untouched.`,
-      );
-    } catch (error) {
-      onNotify(
-        typeof error === "string" ? error : "The archive could not be created.",
-      );
-    }
-  }
-
-  async function compressGzCopy() {
-    try {
-      const { open, save } = await import("@tauri-apps/plugin-dialog");
-      const source = await open({ multiple: false });
-      if (typeof source !== "string") return;
-      const name = source.split(/[\\/]/).pop() ?? "file";
-      const destination = await save({
-        defaultPath: `${name}.gz`,
-        filters: [{ name: "GZ", extensions: ["gz"] }],
-      });
-      if (typeof destination !== "string") return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const bytes = await invoke<number>("compress_gz", { source, destination });
-      onNotify(`Compressed a GZ copy (${formatBytes(bytes)}). The original is untouched.`);
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The GZ copy could not be written.");
-    }
-  }
-
+      let bytes = 0;
+      if (format === "zip") {
+        bytes = await invoke<number>("create_zip", { sources, destination });
+      } else if (format === "7z") {
+        bytes = await invoke<number>("create_7z", { sources, destination });
+      } else if (format === "tar" || format === "tgz") {
+        bytes = await invoke<number>("create_tar", {
+          sources,
+          destination,
+          gzip: format === "tgz",
+        });
+      } else {
+        bytes = await invoke<number>("compress_gz", {
+          source: sources[0],
+          destination,
+        });
+      }
+      return `Created a ${format.toUpperCase()} archive (${formatBytes(bytes)}). The originals are untouched.`;
+    },
+    async saveCopy() {
+      await copyFile();
+    },
+  };
 
   async function stripImageMetadata() {
     if (!doc.path) return;
@@ -579,9 +544,6 @@
       <p class="file-detail">{imageWidth} × {imageHeight}</p>
     {/if}
     {#if imageNote}<p class="file-detail">{imageNote}</p>{/if}
-    {#if doc.kind === "archive"}
-      <p class="file-detail">{archiveEntries.length} entries</p>
-    {/if}
 
     <div class="file-actions">
       {#if doc.kind === "image"}
@@ -659,26 +621,11 @@
         showFooter={false}
       />
     {:else if doc.kind === "archive"}
-      <div class="archivewrap">
-        {#if archiveLoading}
-          <p class="status">Reading the archive…</p>
-        {:else if archiveEntries.length}
-          <ul class="entry-list">
-            {#each archiveEntries as entry}
-              <li>
-                <span class="entry-name">{entry.name}</span>
-                {#if !entry.is_dir}<span class="entry-size">{formatBytes(entry.size)}</span>{/if}
-              </li>
-            {/each}
-          </ul>
-          <p class="status">{archiveFormat} · {archiveEntries.length} entries{["ZIP", "TAR", "TGZ", "TAR.GZ", "GZ", "7Z", "RAR"].includes(archiveFormat) ? " · extraction is real" : ""}</p>
-        {:else}
-          <div class="empty">
-            <p class="empty-title">Archive</p>
-            <p>{archiveError || "This archive has no readable entries."}</p>
-          </div>
-        {/if}
-      </div>
+      <ArchiveWorkspace
+        doc={{ id: doc.path || doc.name, name: doc.name, ext }}
+        host={archiveHost}
+        showFooter={false}
+      />
     {:else if doc.kind === "font"}
       <FontWorkspace
         doc={{ id: doc.path || doc.name, name: doc.name, ext, size: doc.size }}
@@ -796,16 +743,6 @@
   .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px}
   .imagewrap{display:flex;justify-content:center;align-items:flex-start;min-height:100%}
   .imagewrap img{display:block;max-width:none;height:auto;border:1px solid var(--border-strong);background:var(--paper)}
-  .archivewrap{max-width:720px}
-  .entry-list{
-    list-style:none;margin:0;padding:6px;background:var(--bg-surface);
-    border:1px solid var(--border-subtle);border-radius:var(--radius-panel);
-    font-size:var(--text-xs);color:var(--text-primary);
-  }
-  .entry-list li{display:flex;align-items:center;gap:12px;padding:7px 8px;border-radius:var(--radius-control)}
-  .entry-list li:hover{background:var(--bg-subtle)}
-  .entry-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-  .entry-size{flex:none;font-size:var(--text-xs);color:var(--text-secondary);font-variant-numeric:tabular-nums}
   .status{margin:12px 0 0;font-size:var(--text-xs);color:var(--text-secondary)}
   .empty{
     max-width:560px;margin:8vh auto;padding:24px;
