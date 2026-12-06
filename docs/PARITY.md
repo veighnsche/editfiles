@@ -62,6 +62,8 @@ These are mechanics, not missing capabilities:
 ## Remaining architecture work
 
 Feature parity is complete. Table, text, font, document, archive, image, PDF,
-batch and generator workspaces now have one shared view each, with native and
-browser adapters for file access, dialogs and engine calls. Media is the
-remaining workspace family with separate native and browser implementations.
+batch, generator and media workspaces now have one shared view each, with native
+and browser adapters for file access, dialogs and engine calls. What remains is
+release verification, the native PDF sample-page cleanup and the documented
+media adapter differences (browser metadata is probed from media elements and
+some native extract/convert commands are not cancelable).

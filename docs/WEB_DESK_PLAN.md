@@ -70,6 +70,12 @@ Still open:
   `MediaCropOverlay` and `Waveform` through an opaque `MediaHost` contract.
   Native paths and browser in-memory refs never leak into the view; previews,
   proxy, waveform, filmstrip, edits and exports all go through the host.
+- Media adapter differences are documented and intentional: browser metadata is
+  inferred from media-element probes, web edits keep both a working copy and a
+  generated desk document, and native extract/convert commands are not
+  cancelable because they expose no job handle.
+- The native media host is type-checked and built but still needs a live Tauri
+  smoke test.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
 
