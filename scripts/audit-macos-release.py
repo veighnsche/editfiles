@@ -2,6 +2,7 @@
 """Audit a macOS EditFiles.app for architecture, linkage, license, and engine provenance."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import subprocess
@@ -32,7 +33,15 @@ def sha256_file(path: Path) -> str:
 
 
 def main() -> None:
-    app = Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("app", nargs="?", default=str(DEFAULT), help="Path to EditFiles.app")
+    parser.add_argument(
+        "--signed",
+        action="store_true",
+        help="Verify signed Mach-O bundles with codesign instead of matching unsigned sidecar SHA-256s",
+    )
+    args = parser.parse_args()
+    app = Path(args.app)
     if not app.is_dir():
         raise SystemExit(f"App not found: {app}")
 
@@ -68,10 +77,37 @@ def main() -> None:
             failures.append(f"Missing bundled engine: Contents/Resources/bin/{target['outputName']}")
             continue
         expected_sha = target.get("binarySha256", "")
-        actual_sha = sha256_file(bin_path)
-        if expected_sha and expected_sha != "TBD" and actual_sha != expected_sha:
+        if args.signed:
+            verify = subprocess.run(
+                ["codesign", "--verify", "--strict", str(bin_path)],
+                capture_output=True,
+                text=True,
+            )
+            if verify.returncode != 0:
+                failures.append(f"{target['outputName']}: codesign verification failed: {verify.stderr.strip()}")
+        else:
+            actual_sha = sha256_file(bin_path)
+            if expected_sha and expected_sha != "TBD" and actual_sha != expected_sha:
+                failures.append(
+                    f"{target['outputName']}: SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
+                )
+
+    if args.signed:
+        verify_app = subprocess.run(
+            ["codesign", "--verify", "--deep", "--strict", str(app)],
+            capture_output=True,
+            text=True,
+        )
+        if verify_app.returncode != 0:
+            failures.append(f"EditFiles.app: codesign --verify --deep --strict failed: {verify_app.stderr.strip()}")
+
+    macos_conf_path = ROOT / "apps/desktop/src-tauri/tauri.macos.conf.json"
+    if macos_conf_path.is_file():
+        macos_conf = json.loads(macos_conf_path.read_text(encoding="utf-8"))
+        mac_windows = macos_conf.get("app", {}).get("windows", [])
+        if not mac_windows or not mac_windows[0].get("decorations") or mac_windows[0].get("titleBarStyle") != "Overlay":
             failures.append(
-                f"{target['outputName']}: SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
+                "tauri.macos.conf.json: missing macOS Overlay window decorations/traffic-light config"
             )
 
     legal_dir = app / "Contents/Resources/legal"

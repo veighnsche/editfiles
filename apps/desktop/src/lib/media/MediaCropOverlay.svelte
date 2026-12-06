@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import type { CropRect } from "./media";
 
   export let rect: CropRect = { x: 0, y: 0, width: 1, height: 1 };
@@ -91,11 +92,15 @@
         const pixelAspect = (next.width * bounds.width) / (next.height * bounds.height);
         if (pixelAspect > aspect) {
           const targetWidth = (next.height * bounds.height * aspect) / bounds.width;
-          if (drag === "nw") next.x = next.x + next.width - targetWidth;
+          if (drag === "nw" || drag === "sw") {
+            next.x = right - targetWidth;
+          }
           next.width = targetWidth;
         } else {
           const targetHeight = (next.width * bounds.width) / aspect / bounds.height;
-          if (drag === "nw") next.y = next.y + next.height - targetHeight;
+          if (drag === "nw" || drag === "ne") {
+            next.y = bottom - targetHeight;
+          }
           next.height = targetHeight;
         }
         next = normalized(next);
@@ -111,6 +116,10 @@
     window.removeEventListener("pointermove", moveDrag);
     window.removeEventListener("pointerup", endDrag);
   }
+
+  onDestroy(() => {
+    endDrag();
+  });
 
   function edge(value: number): string {
     return `clamp(7px, ${value * 100}%, calc(100% - 7px))`;
@@ -131,18 +140,15 @@
   }
 </script>
 
-<div
-  class="crop-root"
-  bind:this={root}
-  style:left={`${rect.x * 100}%`}
-  style:top={`${rect.y * 100}%`}
-  style:width={`${rect.width * 100}%`}
-  style:height={`${rect.height * 100}%`}
->
+<div class="crop-root" bind:this={root}>
   <div
     class="crop-box"
     role="application"
     aria-label="Crop area"
+    style:left={`${rect.x * 100}%`}
+    style:top={`${rect.y * 100}%`}
+    style:width={`${rect.width * 100}%`}
+    style:height={`${rect.height * 100}%`}
     onpointerdown={(event) => startDrag(event, "move")}
   >
     <span class="third v one"></span>
@@ -166,16 +172,18 @@
 <style>
   .crop-root {
     position: absolute;
+    inset: 0;
     z-index: 4;
-    pointer-events: auto;
+    overflow: hidden;
+    pointer-events: none;
   }
   .crop-box {
     position: absolute;
-    inset: 0;
     box-shadow: 0 0 0 9999px rgb(0 0 0 / 52%);
     border: 1px solid rgb(255 255 255 / 80%);
     cursor: move;
     touch-action: none;
+    pointer-events: auto;
   }
   .crop-box:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   .third {
@@ -213,6 +221,7 @@
     transform: translate(-50%, -50%);
     cursor: nwse-resize;
     touch-action: none;
+    pointer-events: auto;
   }
   .crop-handle.ne,
   .crop-handle.sw { cursor: nesw-resize; }

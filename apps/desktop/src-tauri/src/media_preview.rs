@@ -127,18 +127,9 @@ fn write_manifest(app: &AppHandle, directory: &Path, source: &Path) -> Result<()
 }
 
 fn write_atomic(path: &Path, data: &[u8]) -> Result<(), String> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| "The preview cache path is invalid.".to_string())?;
-    let temp = parent.join(format!(
-        ".{}-{}.tmp",
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .unwrap_or("preview"),
-        std::process::id()
-    ));
-    fs::write(&temp, data).map_err(|_| "The preview cache could not be written.".to_string())?;
-    fs::rename(&temp, path).map_err(|_| "The preview cache could not be written.".to_string())
+    crate::files::write_atomic(path, data)
+        .map(|_| ())
+        .map_err(|_| "The preview cache could not be written.".to_string())
 }
 
 fn temp_output(directory: &Path, job: &str, extension: &str) -> PathBuf {
@@ -361,15 +352,18 @@ fn filmstrip_blocking(app: &AppHandle, source: &str, job: &str) -> Result<MediaA
     );
     let temp = temp_output(&directory, job, "jpg");
     let mut command = engine_command(app, "ffmpeg")?;
+    command.args([
+        "-y",
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+    ]);
+    if info.duration > 120.0 {
+        command.args(["-skip_frame", "nokey"]);
+    }
     command
-        .args([
-            "-y",
-            "-nostdin",
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-i",
-        ])
+        .arg("-i")
         .arg(&source_path)
         .args(["-vf", &filter, "-frames:v", "1", "-q:v", "4"])
         .args(["-progress", "pipe:1", "-nostats"])

@@ -41,10 +41,20 @@ const DOCUMENT_EXTENSIONS: &[&str] = &[
 const SPREADSHEET_EXTENSIONS: &[&str] = &["xlsx", "xls", "ods"];
 
 pub(crate) fn extension(path: &Path) -> String {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
+    if let Some(ext) = path.extension().and_then(|extension| extension.to_str()) {
+        return ext.to_ascii_lowercase();
+    }
+    if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+        if let Some(dotfile) = name.strip_prefix('.') {
+            if !dotfile.is_empty() && !dotfile.contains('.') {
+                let lower = dotfile.to_ascii_lowercase();
+                if TEXT_EXTENSIONS.contains(&lower.as_str()) {
+                    return lower;
+                }
+            }
+        }
+    }
+    String::new()
 }
 
 pub(crate) fn is_image_extension(extension: &str) -> bool {
@@ -73,20 +83,16 @@ fn list_zip_entries(path: &Path) -> Vec<String> {
     let Ok(file) = fs::File::open(path) else {
         return Vec::new();
     };
-    let Ok(mut archive) = zip::ZipArchive::new(file) else {
+    let Ok(archive) = zip::ZipArchive::new(file) else {
         return Vec::new();
     };
-    let mut entries = Vec::new();
-    for index in 0..archive.len().min(200) {
-        if let Ok(entry) = archive.by_index(index) {
-            if !entry.is_dir() {
-                if let Ok(name) = entry.name() {
-                    entries.push(name.to_string());
-                }
-            }
-        }
-    }
-    entries
+    archive
+        .file_names()
+        .filter_map(|name| name.ok())
+        .filter(|name| !name.ends_with('/'))
+        .take(200)
+        .map(|name| name.into_owned())
+        .collect()
 }
 
 pub fn inspect_file(path: &Path) -> Result<FileInfo, String> {
@@ -159,7 +165,7 @@ pub fn inspect_file(path: &Path) -> Result<FileInfo, String> {
     })
 }
 
-fn decode_text_bytes(bytes: &[u8]) -> Result<String, String> {
+pub(crate) fn decode_text_bytes(bytes: &[u8]) -> Result<String, String> {
     if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
         let (decoded, _, _) = encoding.decode(&bytes[bom_len..]);
         return Ok(decoded.into_owned());
@@ -251,12 +257,30 @@ pub fn finish_atomic(temp: &Path, destination: &Path) -> Result<u64, String> {
 }
 
 pub fn write_atomic(destination: &Path, bytes: &[u8]) -> Result<u64, String> {
-    let temp = temp_sibling(destination)?;
-    if let Err(_) = fs::write(&temp, bytes) {
-        let _ = fs::remove_file(&temp);
-        return Err("The output file could not be written.".into());
+    use std::io::Write;
+
+    let mut attempts = 0;
+    loop {
+        let temp = temp_sibling(destination)?;
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(mut file) => {
+                if file.write_all(bytes).is_err() || file.flush().is_err() {
+                    let _ = fs::remove_file(&temp);
+                    return Err("The output file could not be written.".into());
+                }
+                drop(file);
+                return finish_atomic(&temp, destination);
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists && attempts < 8 => {
+                attempts += 1;
+            }
+            Err(_) => return Err("The output file could not be written.".into()),
+        }
     }
-    finish_atomic(&temp, destination)
 }
 
 pub fn copy_file(source: &Path, destination: &Path) -> Result<u64, String> {
@@ -317,5 +341,28 @@ mod tests {
 
         // Binary with NUL byte and no UTF-16 BOM must still be rejected
         assert!(decode_text_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00").is_err());
+    }
+
+    #[test]
+    fn recognizes_dotfiles_as_text() {
+        let dir = std::env::temp_dir().join(format!(
+            "editfiles-dotfiles-test-{}",
+            std::process::id()
+        ));
+        let _ = fs::create_dir_all(&dir);
+        let env_file = dir.join(".env");
+        let ignore_file = dir.join(".gitignore");
+        fs::write(&env_file, "KEY=value\n").expect("write .env");
+        fs::write(&ignore_file, "target/\n").expect("write .gitignore");
+
+        let env_info = inspect_file(&env_file).expect("inspect .env");
+        assert_eq!(env_info.kind, "text");
+        assert_eq!(env_info.extension, "env");
+
+        let ignore_info = inspect_file(&ignore_file).expect("inspect .gitignore");
+        assert_eq!(ignore_info.kind, "text");
+        assert_eq!(ignore_info.extension, "gitignore");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

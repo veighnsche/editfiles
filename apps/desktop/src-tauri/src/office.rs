@@ -18,21 +18,86 @@ fn local_name(name: &str) -> String {
     name.rsplit(':').next().unwrap_or(name).to_string()
 }
 
-fn xml_text(xml: &str, break_tags: &[&str]) -> String {
+fn decode_entity(entity: &str) -> Option<String> {
+    if let Some(hex) = entity.strip_prefix("#x").or_else(|| entity.strip_prefix("#X")) {
+        let code = u32::from_str_radix(hex, 16).ok()?;
+        return char::from_u32(code).map(|ch| ch.to_string());
+    }
+    if let Some(dec) = entity.strip_prefix('#') {
+        let code = dec.parse::<u32>().ok()?;
+        return char::from_u32(code).map(|ch| ch.to_string());
+    }
+    let resolved = match entity {
+        "amp" => "&",
+        "lt" => "<",
+        "gt" => ">",
+        "quot" => "\"",
+        "apos" => "'",
+        "nbsp" => "\u{00A0}",
+        "ndash" => "–",
+        "mdash" => "—",
+        "hellip" => "…",
+        "lsquo" => "‘",
+        "rsquo" => "’",
+        "ldquo" => "“",
+        "rdquo" => "”",
+        "copy" => "©",
+        "reg" => "®",
+        "trade" => "™",
+        _ => return None,
+    };
+    Some(resolved.to_string())
+}
+
+fn xml_text(xml: &str, break_tags: &[&str], skip_tags: &[&str]) -> String {
     let mut reader = Reader::from_str(xml);
-    reader.config_mut().trim_text(true);
     let mut output = String::new();
+    let mut skip_depth = 0usize;
 
     loop {
         match reader.read_event() {
+            Ok(Event::Start(start)) => {
+                let name = local_name(start.name().as_ref()).to_ascii_lowercase();
+                if skip_tags.contains(&name.as_str()) {
+                    skip_depth += 1;
+                }
+            }
+            Ok(Event::Empty(empty)) => {
+                if skip_depth == 0 {
+                    let name = local_name(empty.name().as_ref()).to_ascii_lowercase();
+                    if name == "br" {
+                        output.push('\n');
+                    } else if name == "tab" {
+                        output.push('\t');
+                    }
+                }
+            }
             Ok(Event::Text(text)) => {
-                if let Ok(decoded) = quick_xml::escape::unescape(text.as_ref()) {
-                    output.push_str(&decoded);
+                if skip_depth == 0 {
+                    if let Ok(decoded) = quick_xml::escape::unescape(text.as_ref()) {
+                        output.push_str(&decoded);
+                    } else {
+                        output.push_str(text.as_ref());
+                    }
+                }
+            }
+            Ok(Event::CData(cdata)) => {
+                if skip_depth == 0 {
+                    output.push_str(cdata.as_ref());
+                }
+            }
+            Ok(Event::GeneralRef(entity)) => {
+                if skip_depth == 0 {
+                    if let Some(decoded) = decode_entity(entity.as_ref()) {
+                        output.push_str(&decoded);
+                    }
                 }
             }
             Ok(Event::End(end)) => {
-                let name = local_name(end.name().as_ref());
-                if break_tags.contains(&name.as_str()) {
+                let name = local_name(end.name().as_ref()).to_ascii_lowercase();
+                if skip_tags.contains(&name.as_str()) {
+                    skip_depth = skip_depth.saturating_sub(1);
+                } else if skip_depth == 0 && break_tags.contains(&name.as_str()) {
                     output.push('\n');
                 }
             }
@@ -41,17 +106,41 @@ fn xml_text(xml: &str, break_tags: &[&str]) -> String {
         }
     }
 
-    while output.contains("\n\n\n") {
-        output = output.replace("\n\n\n", "\n\n");
+    let mut normalized = String::with_capacity(output.len());
+    let mut blank_run = 0usize;
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            if !normalized.is_empty() && blank_run == 0 {
+                normalized.push('\n');
+                blank_run += 1;
+            }
+            continue;
+        }
+        blank_run = 0;
+        if !normalized.is_empty() && !normalized.ends_with('\n') {
+            normalized.push('\n');
+        }
+        normalized.push_str(trimmed);
+        normalized.push('\n');
     }
-    output.trim().to_string()
+    normalized.trim().to_string()
 }
 
-fn zip_entry_text(archive: &mut zip::ZipArchive<File>, name: &str) -> Option<String> {
-    let mut entry = archive.by_name(name).ok()?;
+fn zip_entry_text(archive: &mut zip::ZipArchive<File>, name: &str) -> Result<Option<String>, String> {
+    let Ok(entry) = archive.by_name(name) else {
+        return Ok(None);
+    };
+    let limit = (MAX_TEXT_BYTES * 4) as u64;
     let mut bytes = Vec::new();
-    entry.read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).to_string())
+    entry
+        .take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "This document could not be read.".to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err("This document has more content than the preview limit.".into());
+    }
+    Ok(Some(String::from_utf8_lossy(&bytes).to_string()))
 }
 
 fn cp1252(byte: u8) -> char {
@@ -91,6 +180,10 @@ fn skip_rtf_group(chars: &[char], mut index: usize) -> usize {
     let mut depth = 0usize;
     while index < chars.len() {
         match chars[index] {
+            '\\' => {
+                index += 2;
+                continue;
+            }
             '{' => depth += 1,
             '}' => {
                 if depth == 0 {
@@ -165,10 +258,16 @@ fn rtf_text(bytes: &[u8]) -> String {
             index = skip_rtf_group(&chars, index + 1);
             continue;
         }
-        if next == 'u' {
+        if next == 'u'
+            && index + 1 < chars.len()
+            && (chars[index + 1].is_ascii_digit() || chars[index + 1] == '-')
+        {
             index += 1;
             let (value, next_index) = read_rtf_number(&chars, index);
             index = next_index;
+            if index < chars.len() && chars[index] == ' ' {
+                index += 1;
+            }
             if let Some(number) = value {
                 let code = if number < 0 {
                     (number + 65536) as u32
@@ -182,6 +281,14 @@ fn rtf_text(bytes: &[u8]) -> String {
             let mut skipped = 0usize;
             while index < chars.len() && skipped < unicode_skip {
                 if chars[index] == '\\' {
+                    if index + 3 < chars.len() && chars[index + 1] == '\'' {
+                        index += 4;
+                        skipped += 1;
+                        continue;
+                    }
+                    break;
+                }
+                if chars[index] == '{' || chars[index] == '}' {
                     break;
                 }
                 index += 1;
@@ -271,13 +378,13 @@ pub fn read_document_text(path: &Path) -> Result<String, String> {
 
     match extension.as_str() {
         "docx" => {
-            if let Some(xml) = zip_entry_text(&mut archive, "word/document.xml") {
-                text = xml_text(&xml, &["p"]);
+            if let Some(xml) = zip_entry_text(&mut archive, "word/document.xml")? {
+                text = xml_text(&xml, &["p"], &[]);
             }
         }
         "odt" | "odp" => {
-            if let Some(xml) = zip_entry_text(&mut archive, "content.xml") {
-                text = xml_text(&xml, &["p", "h", "li"]);
+            if let Some(xml) = zip_entry_text(&mut archive, "content.xml")? {
+                text = xml_text(&xml, &["p", "h", "li"], &[]);
             }
         }
         "pptx" => {
@@ -289,11 +396,14 @@ pub fn read_document_text(path: &Path) -> Result<String, String> {
                 .collect();
             slides.sort_by_key(|name| slide_sort_key(name));
             for name in slides {
-                if let Some(xml) = zip_entry_text(&mut archive, &name) {
-                    let slide_text = xml_text(&xml, &["p"]);
+                if let Some(xml) = zip_entry_text(&mut archive, &name)? {
+                    let slide_text = xml_text(&xml, &["p"], &[]);
                     if !slide_text.is_empty() {
                         text.push_str(&slide_text);
                         text.push_str("\n\n");
+                        if text.len() > MAX_TEXT_BYTES {
+                            return Err("This document has more text than the preview limit.".into());
+                        }
                     }
                 }
             }
@@ -304,18 +414,30 @@ pub fn read_document_text(path: &Path) -> Result<String, String> {
                 .filter_map(|name| name.ok())
                 .map(|name| name.into_owned())
                 .filter(|name| {
-                    (name.ends_with(".xhtml") || name.ends_with(".html"))
-                        && !name.contains("nav")
-                        && !name.contains("toc")
+                    let lower = name.to_ascii_lowercase();
+                    let is_html = lower.ends_with(".xhtml") || lower.ends_with(".html");
+                    let base = lower.rsplit('/').next().unwrap_or(lower.as_str());
+                    let is_nav = matches!(
+                        base,
+                        "nav.xhtml" | "nav.html" | "toc.xhtml" | "toc.html" | "ncx.xhtml"
+                    );
+                    is_html && !is_nav
                 })
                 .collect();
             pages.sort();
             for name in pages {
-                if let Some(xml) = zip_entry_text(&mut archive, &name) {
-                    let page_text = xml_text(&xml, &["p", "div", "h1", "h2", "h3", "li"]);
+                if let Some(xml) = zip_entry_text(&mut archive, &name)? {
+                    let page_text = xml_text(
+                        &xml,
+                        &["p", "div", "h1", "h2", "h3", "h4", "li"],
+                        &["head", "style", "script"],
+                    );
                     if !page_text.is_empty() {
                         text.push_str(&page_text);
                         text.push_str("\n\n");
+                        if text.len() > MAX_TEXT_BYTES {
+                            return Err("This document has more text than the preview limit.".into());
+                        }
                     }
                 }
             }
@@ -355,5 +477,19 @@ mod tests {
         let text = read_document_text(&fixture).expect("docx text");
         assert!(text.contains("EditFiles Office fixture"));
         assert!(text.contains("second paragraph"));
+    }
+
+    #[test]
+    fn xml_text_preserves_entities_and_run_spaces() {
+        let xml = r#"<w:document><w:body><w:p><w:r><w:t xml:space="preserve">R&amp;D </w:t></w:r><w:r><w:t>&lt;2026&gt; &#x2019;ok&#8217;</w:t></w:r></w:p></w:body></w:document>"#;
+        let text = xml_text(xml, &["p"], &[]);
+        assert_eq!(text, "R&D <2026> ’ok’");
+    }
+
+    #[test]
+    fn rtf_handles_uc_ulnone_and_unicode_fallbacks() {
+        let sample = br#"{\rtf1\ansi\uc1 \ul Hello\ulnone  \u8364\'80 world}"#;
+        let text = rtf_text(sample);
+        assert_eq!(text, "Hello € world");
     }
 }

@@ -2,7 +2,9 @@
 """Fixture-only smoke harness for the built macOS EditFiles.app and DMG."""
 from __future__ import annotations
 
+import argparse
 import json
+import os
 import subprocess
 import tempfile
 import time
@@ -10,7 +12,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
-DMG = ROOT / "dist/EditFiles-1.0.0-unsigned-aarch64.dmg"
+VERSION = os.environ.get("EDITFILES_RELEASE_VERSION", "1.0.0-unsigned")
+DMG = ROOT / f"dist/EditFiles-{VERSION}-aarch64.dmg"
 FIXTURES = ROOT / "fixtures"
 
 
@@ -115,9 +118,16 @@ def verify_app_launch(binary: Path, args: list[str], label: str) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--signed", action="store_true", help="Audit the bundle as already code-signed")
+    args = parser.parse_args()
+
     if not APP.is_dir():
         raise SystemExit(f"App bundle not found: {APP}")
-    run("python3", str(ROOT / "scripts/audit-macos-release.py"), str(APP))
+    audit_args = ["python3", str(ROOT / "scripts/audit-macos-release.py"), str(APP)]
+    if args.signed:
+        audit_args.append("--signed")
+    run(*audit_args)
     verify_sidecars(APP)
 
     # Exercise release app directly with real fixtures

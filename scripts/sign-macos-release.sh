@@ -47,7 +47,7 @@ xcrun stapler staple "$APP"
 spctl --assess --type execute --verbose=4 "$APP"
 
 echo "Rebuilding signed ZIP and DMG..."
-python3 "$ROOT/scripts/package-macos-release.py"
+python3 "$ROOT/scripts/package-macos-release.py" --signed
 
 echo "Signing and notarizing DMG..."
 codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$DMG"

@@ -157,7 +157,12 @@ fn rasterize_svg(path: &Path) -> Result<DynamicImage, String> {
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    let buffer = image::RgbaImage::from_raw(width, height, pixmap.data().to_vec())
+    let mut straight = Vec::with_capacity((width as usize) * (height as usize) * 4);
+    for pixel in pixmap.pixels() {
+        let color = pixel.demultiply();
+        straight.extend_from_slice(&[color.red(), color.green(), color.blue(), color.alpha()]);
+    }
+    let buffer = image::RgbaImage::from_raw(width, height, straight)
         .ok_or_else(|| "This SVG could not be rasterized.".to_string())?;
     Ok(DynamicImage::ImageRgba8(buffer))
 }
@@ -185,6 +190,17 @@ fn convert_heic(_app: &AppHandle, _path: &Path) -> Result<PathBuf, String> {
     Err("HEIC decoding needs the HEIC engine on this platform.".into())
 }
 
+fn checked_pixel_capacity(width: u32, height: u32, channels: usize) -> Result<usize, String> {
+    let bytes = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|pixels| pixels.checked_mul(channels))
+        .ok_or_else(|| "This AVIF is too large to decode.".to_string())?;
+    if bytes > 512 * 1024 * 1024 {
+        return Err("This AVIF is too large to decode.".into());
+    }
+    Ok(bytes)
+}
+
 fn decode_avif(path: &Path) -> Result<DynamicImage, String> {
     let data = fs::read(path).map_err(|_| "This AVIF could not be read.".to_string())?;
     let decoder = avif_decode::Decoder::from_avif(&data)
@@ -195,7 +211,7 @@ fn decode_avif(path: &Path) -> Result<DynamicImage, String> {
     match decoded {
         avif_decode::Image::Rgb8(img) => {
             let (width, height) = (img.width() as u32, img.height() as u32);
-            let mut raw = Vec::with_capacity((width * height * 3) as usize);
+            let mut raw = Vec::with_capacity(checked_pixel_capacity(width, height, 3)?);
             for px in img.pixels() {
                 raw.extend_from_slice(&[px.r, px.g, px.b]);
             }
@@ -205,7 +221,7 @@ fn decode_avif(path: &Path) -> Result<DynamicImage, String> {
         }
         avif_decode::Image::Rgba8(img) => {
             let (width, height) = (img.width() as u32, img.height() as u32);
-            let mut raw = Vec::with_capacity((width * height * 4) as usize);
+            let mut raw = Vec::with_capacity(checked_pixel_capacity(width, height, 4)?);
             for px in img.pixels() {
                 raw.extend_from_slice(&[px.r, px.g, px.b, px.a]);
             }
@@ -215,7 +231,7 @@ fn decode_avif(path: &Path) -> Result<DynamicImage, String> {
         }
         avif_decode::Image::Rgb16(img) => {
             let (width, height) = (img.width() as u32, img.height() as u32);
-            let mut raw = Vec::with_capacity((width * height * 3) as usize);
+            let mut raw = Vec::with_capacity(checked_pixel_capacity(width, height, 3)?);
             for px in img.pixels() {
                 raw.extend_from_slice(&[(px.r >> 8) as u8, (px.g >> 8) as u8, (px.b >> 8) as u8]);
             }
@@ -225,7 +241,7 @@ fn decode_avif(path: &Path) -> Result<DynamicImage, String> {
         }
         avif_decode::Image::Rgba16(img) => {
             let (width, height) = (img.width() as u32, img.height() as u32);
-            let mut raw = Vec::with_capacity((width * height * 4) as usize);
+            let mut raw = Vec::with_capacity(checked_pixel_capacity(width, height, 4)?);
             for px in img.pixels() {
                 raw.extend_from_slice(&[
                     (px.r >> 8) as u8,
@@ -270,8 +286,10 @@ fn load(app: Option<&AppHandle>, path: &Path) -> Result<DynamicImage, String> {
     if extension == "heic" || extension == "heif" {
         let app = app.ok_or_else(|| "HEIC preview needs the desktop app.".to_string())?;
         let converted = convert_heic(app, path)?;
-        return image::open(&converted)
+        let decoded = image::open(&converted)
             .map_err(|_| "The HEIC image could not be decoded.".to_string());
+        let _ = fs::remove_file(&converted);
+        return decoded;
     }
     image::open(path).map_err(|_| {
         "This image could not be decoded. The format may need an optional codec.".to_string()
@@ -525,6 +543,9 @@ pub fn resize_image(
     let (original_width, original_height) = image.dimensions();
 
     let (target_width, target_height) = if let Some(percent) = percent {
+        if !percent.is_finite() || percent <= 0.0 {
+            return Err("Choose a resize percentage between 1 and 1000.".into());
+        }
         let factor = (percent / 100.0).clamp(0.01, 10.0);
         (
             ((original_width as f64 * factor).round() as u32).max(1),
@@ -655,6 +676,9 @@ fn batch_target_dimensions(
     }
 
     let (mut target_width, mut target_height) = if let Some(percent) = percent {
+        if !percent.is_finite() || percent <= 0.0 {
+            return Err("Choose a resize percentage between 1 and 1000.".into());
+        }
         let factor = (percent / 100.0).clamp(0.01, 10.0);
         (
             ((original_width as f64 * factor).round() as u32).max(1),

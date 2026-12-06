@@ -131,6 +131,8 @@
       : "Batch complete";
   $: resultSummary = `${written} of ${results.length} files written${failed ? ` · ${failed} failed` : ""}${canceled ? " · canceled" : ""}.`;
 
+  let destroyed = false;
+
   onMount(() => {
     void initialize();
     void listenForProgress();
@@ -138,6 +140,7 @@
   });
 
   onDestroy(() => {
+    destroyed = true;
     unlisten?.();
     unlistenClose?.();
   });
@@ -157,13 +160,15 @@
   async function listenForProgress() {
     try {
       const { listen } = await import("@tauri-apps/api/event");
-      unlisten = await listen<MediaProgress>("media-progress", (event) => {
+      const stop = await listen<MediaProgress>("media-progress", (event) => {
         if (!job || event.payload.job !== job) return;
         progress = event.payload.percent;
         progressLabel = event.payload.label ?? "";
         progressIndex = event.payload.index ?? 0;
         progressTotal = event.payload.total ?? 0;
       });
+      if (destroyed) stop();
+      else unlisten = stop;
     } catch {
       // Progress events are optional.
     }
@@ -172,12 +177,14 @@
   async function listenForClose() {
     try {
       const { getCurrentWindow } = await import("@tauri-apps/api/window");
-      unlistenClose = await getCurrentWindow().onCloseRequested((event) => {
+      const stop = await getCurrentWindow().onCloseRequested((event) => {
         if (busy) {
           event.preventDefault();
           onNotify("Cancel the batch before closing this window.");
         }
       });
+      if (destroyed) stop();
+      else unlistenClose = stop;
     } catch {
       // Browser preview, or the window API is not available.
     }
@@ -204,13 +211,14 @@
 
   /** Called by the parent window when files are dropped while this workspace is open. */
   export async function addPaths(paths: string[]) {
-    if (!paths.length) return;
+    const uniquePaths = [...new Set(paths)];
+    if (!uniquePaths.length) return;
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      const infos = await invoke<BatchFileInfo[]>("batch_files_info", { paths });
+      const infos = await invoke<BatchFileInfo[]>("batch_files_info", { paths: uniquePaths });
       addInfos(infos);
-      if (infos.length < paths.length) {
-        const skipped = paths.length - infos.length;
+      if (infos.length < uniquePaths.length) {
+        const skipped = uniquePaths.length - infos.length;
         onNotify(
           `${skipped} file${skipped === 1 ? "" : "s"} skipped because the format is not supported in a batch.`,
         );

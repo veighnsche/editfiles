@@ -38,12 +38,27 @@ fn open_paths(app: &tauri::AppHandle, paths: &[std::path::PathBuf]) {
     }
 }
 
-fn paths_from_arguments(arguments: impl Iterator<Item = String>) -> Vec<std::path::PathBuf> {
+fn paths_from_arguments_in_cwd(
+    arguments: impl Iterator<Item = String>,
+    cwd: Option<&Path>,
+) -> Vec<std::path::PathBuf> {
     arguments
         .filter(|argument| !argument.starts_with('-'))
-        .map(std::path::PathBuf::from)
+        .map(|argument| {
+            let candidate = std::path::PathBuf::from(argument);
+            if candidate.is_relative() {
+                if let Some(base) = cwd {
+                    return base.join(candidate);
+                }
+            }
+            candidate
+        })
         .filter(|path| path.is_file())
         .collect()
+}
+
+fn paths_from_arguments(arguments: impl Iterator<Item = String>) -> Vec<std::path::PathBuf> {
+    paths_from_arguments_in_cwd(arguments, None)
 }
 
 fn open_argument_files(app: &tauri::AppHandle) {
@@ -249,8 +264,13 @@ fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), Strin
     let destination_path = Path::new(&destination);
     files::refuse_same_path(&source_path, destination_path)?;
 
-    let mut document = lopdf::Document::load(&source_path)
-        .map_err(|_| "This PDF could not be read for compression.".to_string())?;
+    let mut document = match lopdf::Document::load(&source_path) {
+        Ok(document) => document,
+        Err(lopdf::Error::Decryption(_)) => {
+            return Err("This PDF is password-protected. Unlock it first.".into());
+        }
+        Err(_) => return Err("This PDF could not be read for compression.".into()),
+    };
     if document.is_encrypted() {
         return Err("This PDF is password-protected. Unlock it first.".into());
     }
@@ -301,14 +321,11 @@ fn open_generator(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn merge_pdfs(sources: Vec<String>, destination: String) -> Result<(usize, u64), String> {
     let destination_path = Path::new(&destination);
-    let canonical_destination = std::fs::canonicalize(destination_path).ok();
     let mut canonical_sources = Vec::with_capacity(sources.len());
     for source in &sources {
         let canonical = documents::canonical_pdf(Path::new(source))?;
-        if canonical_destination.as_ref() == Some(&canonical) {
-            return Err("Choose a new file. Originals are never overwritten.".into());
-        }
-        canonical_sources.push(canonical.to_string_lossy().to_string());
+        files::refuse_same_path(&canonical, destination_path)?;
+        canonical_sources.push(canonical);
     }
     documents::merge_pdfs(&canonical_sources, destination_path)
 }
@@ -321,11 +338,7 @@ fn extract_pdf_pages(
 ) -> Result<u64, String> {
     let source_path = documents::canonical_pdf(Path::new(&source))?;
     let destination_path = Path::new(&destination);
-    if let Ok(canonical_destination) = std::fs::canonicalize(destination_path) {
-        if canonical_destination == source_path {
-            return Err("Choose a new file. The original is never overwritten.".into());
-        }
-    }
+    files::refuse_same_path(&source_path, destination_path)?;
     documents::extract_pdf_pages(&source_path, destination_path, &pages)
 }
 
@@ -338,11 +351,7 @@ fn rotate_pdf(
 ) -> Result<u64, String> {
     let source_path = documents::canonical_pdf(Path::new(&source))?;
     let destination_path = Path::new(&destination);
-    if let Ok(canonical_destination) = std::fs::canonicalize(destination_path) {
-        if canonical_destination == source_path {
-            return Err("Choose a new file. The original is never overwritten.".into());
-        }
-    }
+    files::refuse_same_path(&source_path, destination_path)?;
     documents::rotate_pdf_pages(&source_path, destination_path, &pages, degrees)
 }
 
@@ -352,15 +361,36 @@ fn split_pdf(source: String, destination: String) -> Result<(usize, u64), String
     documents::split_pdf(&source_path, Path::new(&destination))
 }
 
+const MAX_BASE64_EXPORT_BYTES: usize = 128 * 1024 * 1024;
+const MAX_BASE64_ENCODED_LEN: usize = 180 * 1024 * 1024;
+
 #[tauri::command]
-fn write_base64_file(destination: String, data: String) -> Result<u64, String> {
+fn write_base64_file(
+    destination: String,
+    data: String,
+    source: Option<String>,
+) -> Result<u64, String> {
     use base64::Engine;
+
+    let destination_path = Path::new(&destination);
+    if let Some(source) = source {
+        if let Ok(canonical_source) = std::fs::canonicalize(Path::new(&source)) {
+            files::refuse_same_path(&canonical_source, destination_path)?;
+        }
+    }
+
+    if data.len() > MAX_BASE64_ENCODED_LEN {
+        return Err("The export payload is too large to write safely.".into());
+    }
 
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|_| "The export data was invalid.".to_string())?;
+    if bytes.len() > MAX_BASE64_EXPORT_BYTES {
+        return Err("The export payload is too large to write safely.".into());
+    }
 
-    files::write_atomic(Path::new(&destination), &bytes)
+    files::write_atomic(destination_path, &bytes)
 }
 
 #[tauri::command]
@@ -425,8 +455,18 @@ fn read_table(path: String) -> Result<tables::TableData, String> {
 }
 
 #[tauri::command]
-fn write_table_csv(destination: String, rows: Vec<Vec<String>>) -> Result<u64, String> {
-    tables::write_table_csv(Path::new(&destination), &rows)
+fn write_table_csv(
+    destination: String,
+    rows: Vec<Vec<String>>,
+    source: Option<String>,
+) -> Result<u64, String> {
+    let destination_path = Path::new(&destination);
+    if let Some(source) = source {
+        if let Ok(canonical_source) = std::fs::canonicalize(Path::new(&source)) {
+            files::refuse_same_path(&canonical_source, destination_path)?;
+        }
+    }
+    tables::write_table_csv(destination_path, &rows)
 }
 
 #[tauri::command]
@@ -559,13 +599,14 @@ pub fn run() {
     let builder = tauri::Builder::default();
 
     #[cfg(any(target_os = "windows", target_os = "linux"))]
-    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
         use tauri::Manager;
 
         let Some(state) = app.try_state::<AppState>() else {
             return;
         };
-        for path in paths_from_arguments(argv.iter().skip(1).cloned()) {
+        let cwd_path = (!cwd.is_empty()).then(|| Path::new(&cwd));
+        for path in paths_from_arguments_in_cwd(argv.iter().skip(1).cloned(), cwd_path) {
             let _ = open_file(app, state.inner(), &path);
         }
     }));
@@ -639,7 +680,16 @@ pub fn run() {
                     if let Some(parent) = path.parent() {
                         let _ = std::fs::create_dir_all(parent);
                     }
-                    recents::open_db(path).ok()
+                    match recents::open_db(path) {
+                        Ok(conn) => Some(conn),
+                        Err(error) => {
+                            eprintln!(
+                                "Warning: could not open recents database at {}: {error}",
+                                path.display()
+                            );
+                            None
+                        }
+                    }
                 })
                 .unwrap_or_else(|| {
                     recents::open_memory_db().expect("in-memory recents database")
@@ -757,17 +807,17 @@ pub fn run() {
                         audio: "keep".into(),
                     },
                 ));
-                let _ = media::extract_audio(
+                let _ = tauri::async_runtime::block_on(media::extract_audio(
                     handle.clone(),
                     source.clone(),
                     output.join("audio.m4a").to_string_lossy().to_string(),
-                );
-                let _ = media::extract_frame(
+                ));
+                let _ = tauri::async_runtime::block_on(media::extract_frame(
                     handle.clone(),
                     source.clone(),
                     output.join("frame.png").to_string_lossy().to_string(),
                     0.5,
-                );
+                ));
                 let wave = tauri::async_runtime::block_on(
                     media_preview::media_waveform(
                         handle.clone(),
@@ -904,18 +954,18 @@ pub fn run() {
                         )
                     })
                 );
-                let gif = media::convert_media(
+                let gif = tauri::async_runtime::block_on(media::convert_media(
                     handle.clone(),
                     source.clone(),
                     output.join("clip.gif").to_string_lossy().to_string(),
                     "gif".into(),
-                );
-                let audio = media::convert_media(
+                ));
+                let audio = tauri::async_runtime::block_on(media::convert_media(
                     handle.clone(),
                     source,
                     output.join("audio.mp3").to_string_lossy().to_string(),
                     "mp3".into(),
-                );
+                ));
                 eprintln!("EF_MEDIA_CONVERT: {:?} {:?}", gif, audio);
                 eprintln!("EF_MEDIA_TEST complete: {}", output.display());
             }
@@ -1001,7 +1051,10 @@ pub fn run() {
 
             // Developer hook for automated smoke tests. Normal launches ignore it.
             // EF_OPEN_FILE accepts an OS path list; EF_OPEN_PDF is kept for compatibility.
-            if let Ok(paths) = std::env::var("EF_OPEN_FILE").or_else(|_| std::env::var("EF_OPEN_PDF")) {
+            #[cfg(debug_assertions)]
+            if let Ok(paths) =
+                std::env::var("EF_OPEN_FILE").or_else(|_| std::env::var("EF_OPEN_PDF"))
+            {
                 let state = app.state::<AppState>();
                 for path in std::env::split_paths(&paths) {
                     let _ = open_file(app.handle(), state.inner(), &path);
@@ -1049,11 +1102,10 @@ pub fn run() {
                     let target = app
                         .webview_windows()
                         .into_values()
-                        .find(|window| window.is_focused().unwrap_or(false));
+                        .find(|window| window.is_focused().unwrap_or(false))
+                        .or_else(|| app.get_webview_window("main"));
                     if let Some(window) = target {
-                        let _ = window.emit("shell-menu", id);
-                    } else if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.emit("shell-menu", id);
+                        let _ = app.emit_to(window.label(), "shell-menu", id);
                     }
                 }
             }
@@ -1076,8 +1128,26 @@ pub fn run() {
         }
 
         #[cfg(target_os = "macos")]
-        if let tauri::RunEvent::Opened { urls } = event {
-            open_url_files(app_handle, &urls);
+        match event {
+            tauri::RunEvent::Opened { urls } => {
+                open_url_files(app_handle, &urls);
+            }
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                if !focus_existing(app_handle, "main") {
+                    if let Ok(config) = document_window_config(
+                        app_handle,
+                        "main".into(),
+                        "EditFiles".into(),
+                    ) {
+                        let _ = tauri::WebviewWindowBuilder::from_config(app_handle, &config)
+                            .and_then(|builder| builder.build());
+                    }
+                }
+            }
+            _ => {}
         }
 
         #[cfg(not(target_os = "macos"))]
@@ -1146,12 +1216,23 @@ mod tests {
     fn writes_base64_files() {
         let destination = temp_path("txt");
         let data = base64::engine::general_purpose::STANDARD.encode(b"hello from editfiles");
-        let bytes = write_base64_file(destination.to_string_lossy().to_string(), data)
-            .expect("write should succeed");
+        let bytes =
+            write_base64_file(destination.to_string_lossy().to_string(), data.clone(), None)
+                .expect("write should succeed");
         assert_eq!(bytes, 20);
         assert_eq!(
             std::fs::read_to_string(&destination).expect("read"),
             "hello from editfiles"
+        );
+        let same_dest = destination.to_string_lossy().to_string();
+        assert!(write_base64_file(same_dest.clone(), data, Some(same_dest.clone())).is_err());
+        assert!(
+            write_table_csv(
+                same_dest.clone(),
+                vec![vec!["a".into()]],
+                Some(same_dest),
+            )
+            .is_err()
         );
         let _ = std::fs::remove_file(&destination);
     }

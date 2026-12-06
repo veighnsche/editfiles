@@ -22,18 +22,14 @@
 }
 
 #let money(value) = {
-  let cents = calc.round(value * 100)
+  let neg = value < 0
+  let cents = calc.round(calc.abs(value) * 100)
   let whole = calc.floor(cents / 100)
-  let frac = cents - whole * 100
+  let frac = int(cents - whole * 100)
   let frac-text = if frac < 10 { "0" + str(frac) } else { str(frac) }
-  data.currency + commas(str(whole)) + "." + frac-text
+  let sign = if neg and cents > 0 { "−" } else { "" }
+  sign + data.currency + commas(str(int(whole))) + "." + frac-text
 }
-
-#let subtotal = data.items.fold(0, (acc, item) => acc + item.quantity * item.rate)
-#let discount = subtotal * data.discount / 100
-#let taxable = subtotal - discount
-#let tax = taxable * data.taxRate / 100
-#let total = taxable + tax
 
 #let section(title, body) = {
   text(size: 8pt, fill: muted, tracking: 0.1em, upper(title))
@@ -78,6 +74,12 @@
     ]
   ]
 ] else [
+  #let subtotal = data.items.fold(0, (acc, item) => acc + item.quantity * item.rate)
+  #let discount = subtotal * data.discount / 100
+  #let taxable = subtotal - discount
+  #let tax = taxable * data.taxRate / 100
+  #let total = taxable + tax
+
   // Header
   #grid(
     columns: (1fr, auto),

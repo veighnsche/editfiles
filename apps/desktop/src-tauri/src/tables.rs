@@ -1,12 +1,14 @@
-use crate::files::{canonical_file, finish_atomic, temp_sibling};
+use crate::files::{canonical_file, decode_text_bytes, finish_atomic, temp_sibling};
 use calamine::{Reader, open_workbook_auto};
 use serde::Serialize;
 use std::fs::{self, File};
-use std::io::BufWriter;
+use std::io::{BufWriter, Read};
 use std::path::Path;
 
 const MAX_ROWS: usize = 200;
 const MAX_COLUMNS: usize = 30;
+const MAX_DELIMITED_READ_BYTES: u64 = 4 * 1024 * 1024;
+const MAX_WORKBOOK_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SheetData {
@@ -28,8 +30,20 @@ fn extension(path: &Path) -> String {
         .to_ascii_lowercase()
 }
 
-fn read_delimited(path: &Path, delimiter: u8) -> Result<Vec<Vec<String>>, String> {
-    let text = crate::files::read_text_file(path)?;
+fn read_delimited(path: &Path, delimiter: u8) -> Result<(Vec<Vec<String>>, bool), String> {
+    let file = File::open(path).map_err(|_| "The table could not be opened.".to_string())?;
+    let mut raw = Vec::new();
+    file.take(MAX_DELIMITED_READ_BYTES + 1)
+        .read_to_end(&mut raw)
+        .map_err(|_| "The table could not be read.".to_string())?;
+    let hit_byte_cap = raw.len() as u64 > MAX_DELIMITED_READ_BYTES;
+    if hit_byte_cap {
+        raw.truncate(MAX_DELIMITED_READ_BYTES as usize);
+        if let Some(last_nl) = raw.iter().rposition(|&b| b == b'\n') {
+            raw.truncate(last_nl + 1);
+        }
+    }
+    let text = decode_text_bytes(&raw)?;
     let mut reader = csv::ReaderBuilder::new()
         .delimiter(delimiter)
         .has_headers(false)
@@ -37,14 +51,16 @@ fn read_delimited(path: &Path, delimiter: u8) -> Result<Vec<Vec<String>>, String
         .from_reader(text.as_bytes());
 
     let mut rows = Vec::new();
+    let mut more_rows = hit_byte_cap;
     for record in reader.records() {
         let record = record.map_err(|_| "The table could not be parsed.".to_string())?;
-        rows.push(record.iter().map(|cell| cell.to_string()).collect());
         if rows.len() >= MAX_ROWS {
+            more_rows = true;
             break;
         }
+        rows.push(record.iter().map(|cell| cell.to_string()).collect());
     }
-    Ok(rows)
+    Ok((rows, more_rows))
 }
 
 pub fn read_table(path: &Path) -> Result<TableData, String> {
@@ -53,9 +69,8 @@ pub fn read_table(path: &Path) -> Result<TableData, String> {
 
     if extension == "csv" || extension == "tsv" {
         let delimiter = if extension == "tsv" { b'\t' } else { b',' };
-        let rows = read_delimited(&canonical, delimiter)?;
-        let truncated = rows.len() >= MAX_ROWS
-            || rows.iter().any(|row| row.len() > MAX_COLUMNS);
+        let (rows, more_rows) = read_delimited(&canonical, delimiter)?;
+        let truncated = more_rows || rows.iter().any(|row| row.len() > MAX_COLUMNS);
         let rows = rows
             .into_iter()
             .map(|row| row.into_iter().take(MAX_COLUMNS).collect())
@@ -72,6 +87,12 @@ pub fn read_table(path: &Path) -> Result<TableData, String> {
 
     if !["xlsx", "xls", "ods"].contains(&extension.as_str()) {
         return Err("This spreadsheet format is not supported yet.".into());
+    }
+
+    let metadata = fs::metadata(&canonical)
+        .map_err(|_| "The workbook could not be read.".to_string())?;
+    if metadata.len() > MAX_WORKBOOK_BYTES {
+        return Err("This workbook is larger than the 64 MB preview limit.".into());
     }
 
     let mut workbook = open_workbook_auto(&canonical)
@@ -209,5 +230,27 @@ mod tests {
         let text = fs::read_to_string(&destination).expect("read");
         assert!(text.contains("A,B"));
         let _ = fs::remove_file(destination);
+    }
+
+    #[test]
+    fn exact_max_rows_csv_is_not_marked_truncated() {
+        let exact_path = temp_path();
+        let mut exact_content = String::new();
+        for index in 0..MAX_ROWS {
+            exact_content.push_str(&format!("row{index},val{index}\n"));
+        }
+        fs::write(&exact_path, &exact_content).expect("write 200 rows");
+        let exact = read_table(&exact_path).expect("read 200 rows");
+        assert_eq!(exact.sheets[0].rows.len(), MAX_ROWS);
+        assert!(!exact.sheets[0].truncated);
+        let _ = fs::remove_file(&exact_path);
+
+        let over_path = temp_path();
+        exact_content.push_str("row200,val200\n");
+        fs::write(&over_path, &exact_content).expect("write 201 rows");
+        let over = read_table(&over_path).expect("read 201 rows");
+        assert_eq!(over.sheets[0].rows.len(), MAX_ROWS);
+        assert!(over.sheets[0].truncated);
+        let _ = fs::remove_file(&over_path);
     }
 }

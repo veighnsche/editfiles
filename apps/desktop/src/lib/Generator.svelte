@@ -120,6 +120,7 @@
   let previewSeq = 0;
   let lastSnapshot = "";
   let resizeTimer: number | undefined;
+  let previewPage = 1;
 
   $: isDocument =
     mode === "invoice" || mode === "receipt" || mode === "quote" || mode === "resume";
@@ -176,9 +177,20 @@
     else if (isDocument) queuePreview();
   }
 
+  function structuredName(fullName: string): string {
+    const parts = fullName.trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return ";;;;";
+    if (parts.length === 1) return `;${escapeVcard(parts[0])};;;`;
+    const family = parts[parts.length - 1];
+    const given = parts[0];
+    const middle = parts.slice(1, -1).join(" ");
+    return `${escapeVcard(family)};${escapeVcard(given)};${escapeVcard(middle)};;`;
+  }
+
   $: vcard = [
     "BEGIN:VCARD",
     "VERSION:3.0",
+    `N:${structuredName(cardName)}`,
     `FN:${escapeVcard(cardName)}`,
     cardOrg ? `ORG:${escapeVcard(cardOrg)}` : "",
     cardTitle ? `TITLE:${escapeVcard(cardTitle)}` : "",
@@ -207,7 +219,7 @@
     window.clearTimeout(previewTimer);
     window.clearTimeout(qrTimer);
     window.clearTimeout(resizeTimer);
-    void pdfDoc?.cleanup().catch(() => {});
+    void pdfDoc?.loadingTask.destroy().catch(() => {});
   });
 
   function setMode(next: Mode) {
@@ -279,9 +291,11 @@
     const { invoke } = await import("@tauri-apps/api/core");
     const data = await invoke<ArrayBuffer>("read_pdf_bytes", { path });
     const loaded = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
-    await pdfDoc?.cleanup().catch(() => {});
+    await pdfDoc?.loadingTask.destroy().catch(() => {});
     pdfDoc = loaded;
     previewPages = loaded.numPages;
+    if (previewPage > loaded.numPages) previewPage = loaded.numPages;
+    if (previewPage < 1) previewPage = 1;
     await tick();
     await renderCanvas();
   }
@@ -289,7 +303,8 @@
   async function renderCanvas() {
     if (!pdfDoc || !previewCanvas) return;
     try {
-      const page = await pdfDoc.getPage(1);
+      const targetPage = Math.max(1, Math.min(previewPage, pdfDoc.numPages));
+      const page = await pdfDoc.getPage(targetPage);
       const base = page.getViewport({ scale: 1 });
       const available = previewCanvas.parentElement?.clientWidth ?? 720;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -351,8 +366,30 @@
     return `${label}-${safeName(number, "draft")}`;
   }
 
+  export async function savePrimary() {
+    if (isDocument) await savePdf();
+    else if (mode === "qr") await saveQr();
+    else await saveVcard();
+  }
+
+  function stepPreviewPage(delta: number) {
+    if (!pdfDoc) return;
+    const next = Math.max(1, Math.min(previewPage + delta, previewPages));
+    if (next !== previewPage) {
+      previewPage = next;
+      void renderCanvas();
+    }
+  }
+
   async function savePdf() {
-    if (!previewPath || generating) return;
+    if (generating) return;
+    const currentSnapshot = buildSnapshot();
+    if (previewTimer !== undefined || currentSnapshot !== lastSnapshot || !previewPath) {
+      window.clearTimeout(previewTimer);
+      previewTimer = undefined;
+      await generatePreview(mode, currentSnapshot);
+    }
+    if (!previewPath) return;
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
@@ -566,7 +603,17 @@
     {#if isDocument}
       <div class="gen-bar">
         <span>{generating ? "Generating…" : engine || "Typst"}</span>
-        <span>{previewPages} {previewPages === 1 ? "page" : "pages"} · {formatBytes(previewBytes)}</span>
+        <span class="gen-bar-meta">
+          {#if previewPages > 1}
+            <button type="button" class="gen-page-btn" onclick={() => stepPreviewPage(-1)} disabled={previewPage <= 1} aria-label="Previous page">‹</button>
+            <span>Page {previewPage} of {previewPages}</span>
+            <button type="button" class="gen-page-btn" onclick={() => stepPreviewPage(1)} disabled={previewPage >= previewPages} aria-label="Next page">›</button>
+            <span>·</span>
+          {:else}
+            <span>{previewPages} {previewPages === 1 ? "page" : "pages"} ·</span>
+          {/if}
+          <span>{formatBytes(previewBytes)}</span>
+        </span>
       </div>
       <div class="paper-stage">
         {#if previewError}
@@ -902,7 +949,7 @@
   }
   .contact-card h2 {
     margin: 0;
-    font-family: var(--font-serif);
+    font-family: var(--font-doc);
     font-size: 28px;
     font-weight: 500;
   }
@@ -940,6 +987,26 @@
     color: var(--text-secondary);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+  }
+  .gen-bar-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .gen-page-btn {
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    width: 22px;
+    height: 20px;
+    line-height: 1;
+    padding: 0;
+    cursor: pointer;
+  }
+  .gen-page-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .gen-export {
     overflow: auto;

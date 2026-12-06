@@ -64,6 +64,8 @@
 
   onDestroy(() => {
     resizeObserver?.disconnect();
+    window.removeEventListener("pointermove", moveDrag);
+    window.removeEventListener("pointerup", endDrag);
   });
 
   $: if (zoom !== lastZoom) {

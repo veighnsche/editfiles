@@ -367,6 +367,14 @@ pub(crate) fn build_edit_command_from(
         }
     }
 
+    let needs_even_guard = info.video
+        && (info.width % 2 != 0 || info.height % 2 != 0)
+        && !matches!(edit, MediaEdit::Crop { .. } | MediaEdit::Resize { .. })
+        && !video_filters.iter().any(|filter| filter.starts_with("scale="));
+    if needs_even_guard {
+        video_filters.push("scale=trunc(iw/2)*2:trunc(ih/2)*2".into());
+    }
+
     if !video_filters.is_empty() {
         command.args(["-vf", &video_filters.join(",")]);
     }

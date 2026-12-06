@@ -278,6 +278,8 @@
   let pdfDoc: PdfDocumentProxy | null = null;
   let pdfjsLib: typeof import("pdfjs-dist") | null = null;
   let renderedPages: Record<number, string> = {};
+  let renderedPageOrder: number[] = [];
+  let printPages: string[] = [];
   let thumbnails: Record<number, string> = {};
   let renderError = "";
   let zoom = 1;
@@ -302,6 +304,18 @@
         redo: () => void;
         exportCopy: () => void;
         focusTrim: () => void;
+      }
+    | undefined;
+  let fileWorkspace:
+    | {
+        savePrimary: () => Promise<void>;
+        undo: () => void;
+        redo: () => void;
+      }
+    | undefined;
+  let generatorRef:
+    | {
+        savePrimary: () => Promise<void>;
       }
     | undefined;
   let mediaStatus: MediaStatus = {
@@ -585,10 +599,13 @@
     (async () => {
       try {
         const { listen } = await import("@tauri-apps/api/event");
-        const unlisten = await listen<string>("shell-menu", (event) => handleMenu(event.payload));
-        const unlistenRecents = await listen("recents-updated", () => loadRecents());
         const { getCurrentWindow } = await import("@tauri-apps/api/window");
-        const unlistenDrop = await getCurrentWindow().onDragDropEvent((event) => {
+        const currentWindow = getCurrentWindow();
+        const unlisten = await currentWindow.listen<string>("shell-menu", (event) =>
+          handleMenu(event.payload),
+        );
+        const unlistenRecents = await listen("recents-updated", () => loadRecents());
+        const unlistenDrop = await currentWindow.onDragDropEvent((event) => {
           if (event.payload.type !== "drop") return;
           void handleDrop(event.payload.paths);
         });
@@ -612,7 +629,7 @@
       window.removeEventListener("resize", onResize);
       window.clearTimeout(resizeTimer);
       activeTextLayer?.cancel();
-      void pdfDoc?.cleanup().catch(() => {});
+      void pdfDoc?.loadingTask.destroy().catch(() => {});
     };
   });
 
@@ -863,7 +880,7 @@
   function clearPdfHighlights() {
     if (!textLayerEl) return;
     for (const span of textLayerEl.querySelectorAll("span")) {
-      span.classList.remove("pdf-find-hit");
+      span.classList.remove("pdf-find-hit", "pdf-find-active");
     }
   }
 
@@ -872,11 +889,25 @@
     clearPdfHighlights();
     const query = pdfFindQuery.trim().toLowerCase();
     if (!query) return;
+    const activeHit = pdfFindHits[pdfFindIndex];
+    const pageHits = pdfFindHits.filter((hit) => hit.page === page);
+    const activeOccurrenceOnPage = activeHit && activeHit.page === page
+      ? pageHits.indexOf(activeHit)
+      : -1;
+    let seenOnPage = 0;
+    let activeSpan: HTMLElement | null = null;
     for (const span of textLayerEl.querySelectorAll("span")) {
-      if (span.textContent?.toLowerCase().includes(query)) {
+      const text = span.textContent?.toLowerCase() ?? "";
+      if (text.includes(query)) {
         span.classList.add("pdf-find-hit");
+        if (seenOnPage === activeOccurrenceOnPage) {
+          span.classList.add("pdf-find-active");
+          activeSpan = span;
+        }
+        seenOnPage += 1;
       }
     }
+    activeSpan?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
   async function openPdfFind() {
@@ -982,10 +1013,21 @@
         const context = canvas.getContext("2d");
         if (!context) throw new Error("Canvas rendering is unavailable.");
         await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
-        renderedPages = {
+        const nextRendered: Record<number, string> = {
           ...renderedPages,
           [pageNumber]: canvas.toDataURL("image/png"),
         };
+        renderedPageOrder = [
+          ...renderedPageOrder.filter((entry) => entry !== pageNumber),
+          pageNumber,
+        ];
+        while (renderedPageOrder.length > 16) {
+          const oldest = renderedPageOrder.shift();
+          if (oldest !== undefined && oldest !== pageNumber) {
+            delete nextRendered[oldest];
+          }
+        }
+        renderedPages = nextRendered;
       } catch (error) {
         renderError =
           error instanceof Error ? error.message : "This page could not be rendered.";
@@ -1074,6 +1116,29 @@
     helpOpen = true;
   }
 
+  async function renderAllPagesForPrint(): Promise<string[]> {
+    if (!pdfDoc) return [];
+    const total = Math.min(pdfDoc.numPages, 100);
+    const urls: string[] = [];
+    for (let index = 1; index <= total; index += 1) {
+      if (renderedPages[index]) {
+        urls.push(renderedPages[index]);
+        continue;
+      }
+      const pdfPage = await pdfDoc.getPage(index);
+      const base = pdfPage.getViewport({ scale: 1 });
+      const viewport = pdfPage.getViewport({ scale: (1100 / base.width) });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const context = canvas.getContext("2d");
+      if (!context) continue;
+      await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
+      urls.push(canvas.toDataURL("image/png"));
+    }
+    return urls;
+  }
+
   async function printCurrent() {
     if (!isPrintable) {
       showToast("Printing is available for PDF, image, table, text, document and Generator windows.");
@@ -1083,7 +1148,20 @@
     formatsOpen = false;
     helpOpen = false;
     paletteOpen = false;
+    if (mode === "pdf" && doc?.kind === "pdf" && pdfDoc && pdfDoc.numPages > 1) {
+      showToast(`Preparing ${Math.min(pdfDoc.numPages, 100)} pages for printing…`);
+      try {
+        printPages = await renderAllPagesForPrint();
+      } catch {
+        printPages = [];
+      }
+    }
     await tick();
+    const clearPrintPages = () => {
+      printPages = [];
+      window.removeEventListener("afterprint", clearPrintPages);
+    };
+    window.addEventListener("afterprint", clearPrintPages);
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("print_window");
@@ -1093,7 +1171,19 @@
       } catch {
         showToast("The system print dialog could not open.");
       }
+    } finally {
+      window.setTimeout(clearPrintPages, 5000);
     }
+  }
+
+  function isEditableFocus(): boolean {
+    const active = document.activeElement as HTMLElement | null;
+    if (!active) return false;
+    return (
+      active.tagName === "INPUT" ||
+      active.tagName === "TEXTAREA" ||
+      active.isContentEditable
+    );
   }
 
   function handleMenu(id: string) {
@@ -1105,8 +1195,10 @@
         saveNow();
         break;
       case "export":
-        if (mode === "pdf") openExport();
+        if (generatorMode) void generatorRef?.savePrimary();
         else if (mode === "media") mediaWorkspace?.exportCopy();
+        else if (mode === "pdf" && doc && doc.kind !== "pdf") void fileWorkspace?.savePrimary();
+        else if (mode === "pdf") openExport();
         else showToast("Open a file first.");
         break;
       case "print":
@@ -1121,12 +1213,26 @@
         openSearch();
         break;
       case "undo":
-        if (mode === "media") mediaWorkspace?.undo();
-        else undo();
+        if (isEditableFocus()) {
+          document.execCommand("undo");
+        } else if (mode === "media") {
+          mediaWorkspace?.undo();
+        } else if (mode === "pdf" && doc?.kind === "image") {
+          fileWorkspace?.undo();
+        } else {
+          undo();
+        }
         break;
       case "redo":
-        if (mode === "media") mediaWorkspace?.redo();
-        else redo();
+        if (isEditableFocus()) {
+          document.execCommand("redo");
+        } else if (mode === "media") {
+          mediaWorkspace?.redo();
+        } else if (mode === "pdf" && doc?.kind === "image") {
+          fileWorkspace?.redo();
+        } else {
+          redo();
+        }
         break;
       case "toggle-theme":
         toggleTheme();
@@ -1226,10 +1332,14 @@
       event.preventDefault();
       saveNow();
     } else if (key === "z") {
+      if (isEditableFocus()) return;
       event.preventDefault();
       if (mode === "media") {
         if (event.shiftKey) mediaWorkspace?.redo();
         else mediaWorkspace?.undo();
+      } else if (mode === "pdf" && doc?.kind === "image") {
+        if (event.shiftKey) fileWorkspace?.redo();
+        else fileWorkspace?.undo();
       } else if (event.shiftKey) {
         redo();
       } else {
@@ -1237,8 +1347,10 @@
       }
     } else if (key === "e" && event.shiftKey) {
       event.preventDefault();
-      if (mode === "pdf") openExport();
+      if (generatorMode) void generatorRef?.savePrimary();
       else if (mode === "media") mediaWorkspace?.exportCopy();
+      else if (mode === "pdf" && doc && doc.kind !== "pdf") void fileWorkspace?.savePrimary();
+      else if (mode === "pdf") openExport();
       else showToast("Open a file first.");
     } else if (key === "w") {
       event.preventDefault();
@@ -1513,7 +1625,10 @@
   }
 
   async function splitPdf() {
-    if (!doc?.path) return;
+    if (!doc?.path) {
+      showToast("Sample preview only. Open a real PDF to split or extract pages.");
+      return;
+    }
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       const stem = doc.name.replace(/\.pdf$/i, "");
@@ -1555,13 +1670,20 @@
       }
     } catch (error) {
       showToast(
-        typeof error === "string" ? error : "The split copy could not be written.",
+        error instanceof Error
+          ? error.message
+          : typeof error === "string"
+            ? error
+            : "The split copy could not be written.",
       );
     }
   }
 
   async function rotatePdf() {
-    if (!doc?.path) return;
+    if (!doc?.path) {
+      showToast("Sample preview only. Open a real PDF to rotate pages.");
+      return;
+    }
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const stem = doc.name.replace(/\.pdf$/i, "");
@@ -1675,12 +1797,20 @@
         const dataUrl = await renderPageExport(format);
         if (!dataUrl) throw new Error("This page is still rendering. Try again in a moment.");
         const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
-        bytes = await invoke<number>("write_base64_file", { destination, data });
+        bytes = await invoke<number>("write_base64_file", {
+          destination,
+          data,
+          source: doc.path,
+        });
         label = format.toUpperCase();
       } else {
         const text = await extractPdfText();
         const data = bytesToBase64(new TextEncoder().encode(text));
-        bytes = await invoke<number>("write_base64_file", { destination, data });
+        bytes = await invoke<number>("write_base64_file", {
+          destination,
+          data,
+          source: doc.path,
+        });
         label = "Text";
       }
 
@@ -1692,7 +1822,13 @@
         `Saved ${label} copy (${formatBytes(bytes)}). The original is untouched.`,
       );
     } catch (error) {
-      showToast(typeof error === "string" ? error : "The export could not be written.");
+      showToast(
+        error instanceof Error
+          ? error.message
+          : typeof error === "string"
+            ? error
+            : "The export could not be written.",
+      );
     }
   }
 
@@ -1702,11 +1838,8 @@
       await exportReal(opt.id);
       return;
     }
-    ops = [...ops, { type: "export", format: opt.format, size: opt.size }];
-    redoOps = [];
     exportPanelOpen = false;
-    saved = "Saved just now";
-    showToast(`Saved ${opt.format} copy to Downloads (${opt.size}).`);
+    showToast("Sample preview only. Open a real PDF to write an exported copy.");
   }
 
   function undo() {
@@ -1770,6 +1903,10 @@
   }
 
   function saveNow() {
+    if (generatorMode) {
+      void generatorRef?.savePrimary();
+      return;
+    }
     if (mode === "start") {
       showToast("Open a file first.");
       return;
@@ -1778,13 +1915,15 @@
       mediaWorkspace?.exportCopy();
       return;
     }
-    if (isRealDoc) {
-      saved = "Opened just now";
-      showToast("This window works in memory. Export writes a copy; the original stays untouched.");
+    if (doc && doc.kind !== "pdf") {
+      void fileWorkspace?.savePrimary();
       return;
     }
-    saved = "Saved just now";
-    showToast("Saved on this computer.");
+    if (isRealDoc) {
+      openExport();
+      return;
+    }
+    showToast("Sample preview only. Open a real file to save a copy.");
   }
 
   async function closeFile() {
@@ -1810,8 +1949,8 @@
     workspaceLabel={batchMode ? "Batch" : generatorMode ? "Generator" : doc ? kindLabel(doc.kind) : "PDF"}
     showHistory={!batchMode && (doc?.kind === "pdf" || doc?.kind === "media")}
     showView={doc?.kind === "pdf"}
-    canUndo={doc?.kind === "media" ? mediaCanUndo : true}
-    canRedo={doc?.kind === "media" ? mediaCanRedo : true}
+    canUndo={doc?.kind === "media" ? mediaCanUndo : ops.length > 0}
+    canRedo={doc?.kind === "media" ? mediaCanRedo : redoOps.length > 0}
     saved={batchMode
       ? "Local only"
       : generatorMode
@@ -1841,7 +1980,7 @@
         onBusyChange={(busy) => (batchBusy = busy)}
       />
     {:else if generatorMode}
-      <Generator onNotify={showToast} />
+      <Generator bind:this={generatorRef} onNotify={showToast} />
     {:else if mode === "start"}
       <section class="start">
         <div class="start-inner">
@@ -1954,7 +2093,7 @@
         onHistoryState={handleMediaHistory}
       />
     {:else if doc && doc.kind !== "pdf" && doc.path}
-      <FileWorkspace doc={{ ...doc, path: doc.path }} onNotify={showToast} />
+      <FileWorkspace bind:this={fileWorkspace} doc={{ ...doc, path: doc.path }} onNotify={showToast} />
     {:else}
       <section class="workspace">
         <aside class="rail" aria-label="Pages and tools">
@@ -2040,6 +2179,12 @@
                       bind:this={pdfFindInput}
                       bind:value={pdfFindQuery}
                       oninput={() => void searchPdf(pdfFindQuery)}
+                      onkeydown={(event) => {
+                        if (event.key === "Enter") {
+                          event.preventDefault();
+                          nextPdfHit(event.shiftKey ? -1 : 1);
+                        }
+                      }}
                       placeholder="Find in document"
                       aria-label="Find in document"
                       spellcheck="false"
@@ -2085,10 +2230,19 @@
                   <p class="realdoc-note">The file is still open. The original is untouched.</p>
                 </article>
               {:else if renderedPages[page]}
-                <article class="page renderpage" bind:this={renderPageEl}>
+                <article class="page renderpage" class:print-replaced={printPages.length > 0} bind:this={renderPageEl}>
                   <img src={renderedPages[page]} alt={`Page ${page} of ${doc.name}`} draggable="false" />
                   <div class="textLayer" bind:this={textLayerEl} aria-label={`Selectable text on page ${page}`}></div>
                 </article>
+                {#if printPages.length > 0}
+                  <div class="pdf-print-pages" aria-hidden="true">
+                    {#each printPages as src, index}
+                      <article class="page pdf-print-page">
+                        <img {src} alt={`Page ${index + 1} of ${doc.name}`} />
+                      </article>
+                    {/each}
+                  </div>
+                {/if}
               {:else}
                 <article class="page realdoc">
                   <div class="realdoc-head">
@@ -2497,9 +2651,9 @@
                 {/if}
                 <dt>Location</dt><dd>{doc.path ?? "Built-in sample"}</dd>
               {/if}
-              <dt>Version</dt><dd>EditFiles 0.1.0</dd>
+              <dt>Version</dt><dd>EditFiles 1.0.0</dd>
               <dt>Network</dt><dd>Local only — no account, upload or telemetry</dd>
-              <dt>Bundled engines</dt><dd>Typst (documents) and FFmpeg (media)</dd>
+              <dt>Bundled engines</dt><dd>Typst (documents), FFmpeg (media), and libarchive (RAR)</dd>
               <dt>Write safety</dt><dd>Originals are never overwritten</dd>
             </dl>
             <div class="fp-tiles">

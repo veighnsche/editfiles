@@ -397,6 +397,19 @@
 
   async function saveTableCsv() {
     try {
+      if (tableTruncated) {
+        const { ask } = await import("@tauri-apps/plugin-dialog");
+        const proceed = await ask(
+          `Only the first ${tableRows.length} rows and ${tableColumns} columns are loaded in preview. Export this truncated preview to CSV anyway?`,
+          {
+            title: "Export truncated table?",
+            kind: "warning",
+            okLabel: "Export preview",
+            cancelLabel: "Cancel",
+          },
+        );
+        if (!proceed) return;
+      }
       const { save } = await import("@tauri-apps/plugin-dialog");
       const dot = doc.name.lastIndexOf(".");
       const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
@@ -409,6 +422,7 @@
       const bytes = await invoke<number>("write_table_csv", {
         destination,
         rows: tableRows,
+        source: doc.path,
       });
       onNotify(`Saved the active sheet as CSV (${formatBytes(bytes)}). The original is untouched.`);
     } catch (error) {
@@ -665,6 +679,7 @@
       const written = await invoke<number>("write_base64_file", {
         destination,
         data: btoa(binary),
+        source: doc.path,
       });
       onNotify(`Saved an edited copy (${formatBytes(written)}). The original is untouched.`);
     } catch (error) {
@@ -672,6 +687,21 @@
         typeof error === "string" ? error : "The edited copy could not be written.",
       );
     }
+  }
+
+  export async function savePrimary() {
+    if (doc.kind === "text") await saveText();
+    else if (doc.kind === "table") await saveTableCsv();
+    else if (doc.kind === "image") await saveImageCopy();
+    else await copyFile();
+  }
+
+  export function undo() {
+    if (doc.kind === "image") undoImage();
+  }
+
+  export function redo() {
+    if (doc.kind === "image") redoImage();
   }
 
   function formatBytes(bytes: number): string {
@@ -823,7 +853,7 @@
               </li>
             {/each}
           </ul>
-          <p class="status">{archiveFormat} · {archiveEntries.length} entries{["ZIP", "TAR", "TGZ", "GZ", "7Z"].includes(archiveFormat) ? " · extraction is real" : ""}</p>
+          <p class="status">{archiveFormat} · {archiveEntries.length} entries{["ZIP", "TAR", "TGZ", "TAR.GZ", "GZ", "7Z", "RAR"].includes(archiveFormat) ? " · extraction is real" : ""}</p>
         {:else}
           <div class="empty">
             <p class="empty-title">Archive</p>

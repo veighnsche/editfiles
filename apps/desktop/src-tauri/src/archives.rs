@@ -9,6 +9,42 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 
 const MAX_ENTRIES: usize = 1000;
+const MAX_EXTRACT_FILES: usize = 50_000;
+const MAX_EXTRACT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+fn copy_bounded(
+    reader: &mut (impl Read + ?Sized),
+    writer: &mut (impl Write + ?Sized),
+    remaining: u64,
+) -> Result<u64, String> {
+    let mut limited = reader.take(remaining.saturating_add(1));
+    let copied = std::io::copy(&mut limited, writer)
+        .map_err(|_| "An archive file could not be written.".to_string())?;
+    if copied > remaining {
+        return Err("This archive exceeds the 4 GB extraction limit.".into());
+    }
+    Ok(copied)
+}
+
+fn is_tar_gz(path: &Path) -> bool {
+    let name = path
+        .file_name()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    name.ends_with(".tar.gz") || name.ends_with(".tgz")
+}
+
+fn escape_bsdtar_glob(name: &str) -> String {
+    let mut escaped = String::with_capacity(name.len());
+    for ch in name.chars() {
+        if matches!(ch, '\\' | '*' | '?' | '[') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    escaped
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ArchiveEntry {
@@ -39,10 +75,22 @@ fn extension(path: &Path) -> String {
 }
 
 fn safe_relative(path: &Path) -> Option<PathBuf> {
+    if let Some(raw) = path.to_str() {
+        if raw.contains('\\') || raw.contains('\0') {
+            return None;
+        }
+    }
     let mut safe = PathBuf::new();
     for component in path.components() {
         match component {
-            Component::Normal(value) => safe.push(value),
+            Component::Normal(value) => {
+                if let Some(text) = value.to_str() {
+                    if text.contains('\\') || text.contains('/') || text.contains('\0') {
+                        return None;
+                    }
+                }
+                safe.push(value);
+            }
             Component::CurDir => {}
             _ => return None,
         }
@@ -140,27 +188,45 @@ fn extract_7z(path: &Path, destination: &Path) -> Result<ExtractResult, String> 
         .map_err(|_| "The output folder could not be created.".to_string())?;
     let mut files = 0usize;
     let mut bytes = 0u64;
+    let mut limit_error: Option<String> = None;
 
-    reader
-        .for_each_entries(|entry, input| {
-            let relative = Path::new(entry.name());
-            let Some(target) = safe_destination(destination, relative) else {
-                return Ok(true);
-            };
-            if entry.is_directory() {
-                let _ = fs::create_dir_all(&target);
-                return Ok(true);
+    let status = reader.for_each_entries(|entry, input| {
+        let relative = Path::new(entry.name());
+        let Some(target) = safe_destination(destination, relative) else {
+            return Ok(true);
+        };
+        if entry.is_directory() {
+            let _ = fs::create_dir_all(&target);
+            return Ok(true);
+        }
+        if files >= MAX_EXTRACT_FILES {
+            limit_error = Some("This archive exceeds the 50,000 file extraction limit.".into());
+            return Ok(false);
+        }
+        let remaining = MAX_EXTRACT_BYTES.saturating_sub(bytes);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut output = File::create(&target)?;
+        match copy_bounded(input, &mut output, remaining) {
+            Ok(copied) => {
+                files += 1;
+                bytes += copied;
+                Ok(true)
             }
-            if let Some(parent) = target.parent() {
-                fs::create_dir_all(parent)?;
+            Err(message) => {
+                drop(output);
+                let _ = fs::remove_file(&target);
+                limit_error = Some(message);
+                Ok(false)
             }
-            let mut output = File::create(&target)?;
-            let copied = std::io::copy(input, &mut output)?;
-            files += 1;
-            bytes += copied;
-            Ok(true)
-        })
-        .map_err(|_| "The 7Z could not be extracted.".to_string())?;
+        }
+    });
+
+    if let Some(message) = limit_error {
+        return Err(message);
+    }
+    status.map_err(|_| "The 7Z could not be extracted.".to_string())?;
 
     Ok(ExtractResult {
         destination: destination.to_string_lossy().to_string(),
@@ -328,11 +394,28 @@ fn extract_rar_with(
     destination: &Path,
 ) -> Result<ExtractResult, String> {
     let listed = inspect_rar_entries(app, path)?;
-    let safe_entries: Vec<String> = listed
-        .into_iter()
-        .filter(|entry| !entry.is_unsafe_type && safe_relative(Path::new(&entry.name)).is_some())
-        .map(|entry| entry.name)
-        .collect();
+    let mut has_unsafe = false;
+    let mut safe_entries = Vec::new();
+    let mut safe_file_count = 0usize;
+    let mut safe_total_bytes = 0u64;
+
+    for entry in listed {
+        if entry.is_unsafe_type || safe_relative(Path::new(&entry.name)).is_none() {
+            has_unsafe = true;
+            continue;
+        }
+        if !entry.is_dir {
+            safe_file_count += 1;
+            if safe_file_count > MAX_EXTRACT_FILES {
+                return Err("This archive exceeds the 50,000 file extraction limit.".into());
+            }
+            safe_total_bytes = safe_total_bytes.saturating_add(entry.size);
+            if safe_total_bytes > MAX_EXTRACT_BYTES {
+                return Err("This archive exceeds the 4 GB extraction limit.".into());
+            }
+        }
+        safe_entries.push(entry.name);
+    }
 
     fs::create_dir_all(destination)
         .map_err(|_| "The output folder could not be created.".to_string())?;
@@ -352,6 +435,10 @@ fn extract_rar_with(
         "editfiles-rar-stage-{}-{stamp}",
         std::process::id()
     ));
+    let listfile = std::env::temp_dir().join(format!(
+        "editfiles-rar-list-{}-{stamp}.txt",
+        std::process::id()
+    ));
     fs::create_dir_all(&staging)
         .map_err(|_| "The temporary extraction folder could not be created.".to_string())?;
 
@@ -359,9 +446,20 @@ fn extract_rar_with(
     cmd.args(["--no-same-owner", "--no-same-permissions", "-xf"])
         .arg(path)
         .arg("-C")
-        .arg(&staging)
-        .arg("--")
-        .args(&safe_entries);
+        .arg(&staging);
+
+    if has_unsafe {
+        let mut payload = Vec::new();
+        for name in &safe_entries {
+            payload.extend_from_slice(escape_bsdtar_glob(name).as_bytes());
+            payload.push(0);
+        }
+        if fs::write(&listfile, &payload).is_err() {
+            let _ = fs::remove_dir_all(&staging);
+            return Err("The temporary extraction list could not be created.".into());
+        }
+        cmd.arg("--null").arg("-T").arg(&listfile);
+    }
 
     let output = cmd.output();
     let result = (|| -> Result<ExtractResult, String> {
@@ -387,6 +485,7 @@ fn extract_rar_with(
         })
     })();
     let _ = fs::remove_dir_all(&staging);
+    let _ = fs::remove_file(&listfile);
     result
 }
 
@@ -398,38 +497,44 @@ pub fn list_archive(path: &Path) -> Result<ArchiveData, String> {
 pub fn list_archive_with(app: Option<&AppHandle>, path: &Path) -> Result<ArchiveData, String> {
     let canonical = canonical_file(path)?;
     let extension = extension(&canonical);
+    let tar_gz = is_tar_gz(&canonical);
 
-    let entries = match extension.as_str() {
-        "zip" => list_zip(&canonical)?,
-        "tar" => {
-            let file = File::open(&canonical)
-                .map_err(|_| "The archive could not be opened.".to_string())?;
-            list_tar(BufReader::new(file))?
-        }
-        "tgz" => {
-            let file = File::open(&canonical)
-                .map_err(|_| "The archive could not be opened.".to_string())?;
-            list_tar(GzDecoder::new(BufReader::new(file)))?
-        }
-        "gz" => {
-            let size = fs::metadata(&canonical).map(|meta| meta.len()).unwrap_or(0);
-            vec![ArchiveEntry {
-                name: canonical
-                    .file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .unwrap_or("Decompressed file")
-                    .to_string(),
-                size,
-                is_dir: false,
-            }]
-        }
-        "7z" => list_7z(&canonical)?,
-        "rar" => list_rar_with(app, &canonical)?,
-        _ => return Err("This archive format is not supported yet.".into()),
+    let (format, entries) = if tar_gz {
+        let file = File::open(&canonical)
+            .map_err(|_| "The archive could not be opened.".to_string())?;
+        (
+            if extension == "tgz" { "TGZ" } else { "TAR.GZ" }.to_string(),
+            list_tar(GzDecoder::new(BufReader::new(file)))?,
+        )
+    } else {
+        let entries = match extension.as_str() {
+            "zip" => list_zip(&canonical)?,
+            "tar" => {
+                let file = File::open(&canonical)
+                    .map_err(|_| "The archive could not be opened.".to_string())?;
+                list_tar(BufReader::new(file))?
+            }
+            "gz" => {
+                let size = fs::metadata(&canonical).map(|meta| meta.len()).unwrap_or(0);
+                vec![ArchiveEntry {
+                    name: canonical
+                        .file_stem()
+                        .and_then(|stem| stem.to_str())
+                        .unwrap_or("Decompressed file")
+                        .to_string(),
+                    size,
+                    is_dir: false,
+                }]
+            }
+            "7z" => list_7z(&canonical)?,
+            "rar" => list_rar_with(app, &canonical)?,
+            _ => return Err("This archive format is not supported yet.".into()),
+        };
+        (extension.to_uppercase(), entries)
     };
 
     Ok(ArchiveData {
-        format: extension.to_uppercase(),
+        format,
         truncated: entries.len() >= MAX_ENTRIES,
         entries,
     })
@@ -442,8 +547,8 @@ fn extract_zip(path: &Path, destination: &Path) -> Result<ExtractResult, String>
     fs::create_dir_all(destination)
         .map_err(|_| "The output folder could not be created.".to_string())?;
 
-    let mut files = 0;
-    let mut bytes = 0;
+    let mut files = 0usize;
+    let mut bytes = 0u64;
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -460,16 +565,27 @@ fn extract_zip(path: &Path, destination: &Path) -> Result<ExtractResult, String>
             let _ = fs::create_dir_all(&target);
             continue;
         }
+        if files >= MAX_EXTRACT_FILES {
+            return Err("This archive exceeds the 50,000 file extraction limit.".into());
+        }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
                 .map_err(|_| "An archive folder could not be created.".to_string())?;
         }
         let mut output = File::create(&target)
             .map_err(|_| "An archive file could not be written.".to_string())?;
-        let copied = std::io::copy(&mut entry, &mut output)
-            .map_err(|_| "An archive file could not be written.".to_string())?;
-        files += 1;
-        bytes += copied;
+        let remaining = MAX_EXTRACT_BYTES.saturating_sub(bytes);
+        match copy_bounded(&mut entry, &mut output, remaining) {
+            Ok(copied) => {
+                files += 1;
+                bytes += copied;
+            }
+            Err(error) => {
+                drop(output);
+                let _ = fs::remove_file(&target);
+                return Err(error);
+            }
+        }
     }
 
     Ok(ExtractResult {
@@ -483,14 +599,18 @@ fn extract_tar(reader: impl Read, destination: &Path) -> Result<ExtractResult, S
     let mut archive = tar::Archive::new(reader);
     fs::create_dir_all(destination)
         .map_err(|_| "The output folder could not be created.".to_string())?;
-    let mut files = 0;
-    let mut bytes = 0;
+    let mut files = 0usize;
+    let mut bytes = 0u64;
 
     let entries = archive
         .entries()
         .map_err(|_| "The TAR could not be read.".to_string())?;
     for entry in entries {
         let mut entry = entry.map_err(|_| "A TAR entry could not be read.".to_string())?;
+        let entry_type = entry.header().entry_type();
+        if !entry_type.is_dir() && !entry_type.is_file() {
+            continue;
+        }
         let relative = entry
             .path()
             .map_err(|_| "A TAR entry path could not be read.".to_string())?
@@ -499,9 +619,12 @@ fn extract_tar(reader: impl Read, destination: &Path) -> Result<ExtractResult, S
             Some(path) => path,
             None => continue,
         };
-        if entry.header().entry_type().is_dir() {
+        if entry_type.is_dir() {
             let _ = fs::create_dir_all(&target);
             continue;
+        }
+        if files >= MAX_EXTRACT_FILES {
+            return Err("This archive exceeds the 50,000 file extraction limit.".into());
         }
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
@@ -509,10 +632,18 @@ fn extract_tar(reader: impl Read, destination: &Path) -> Result<ExtractResult, S
         }
         let mut output = File::create(&target)
             .map_err(|_| "An archive file could not be written.".to_string())?;
-        let copied = std::io::copy(&mut entry, &mut output)
-            .map_err(|_| "An archive file could not be written.".to_string())?;
-        files += 1;
-        bytes += copied;
+        let remaining = MAX_EXTRACT_BYTES.saturating_sub(bytes);
+        match copy_bounded(&mut entry, &mut output, remaining) {
+            Ok(copied) => {
+                files += 1;
+                bytes += copied;
+            }
+            Err(error) => {
+                drop(output);
+                let _ = fs::remove_file(&target);
+                return Err(error);
+            }
+        }
     }
 
     Ok(ExtractResult {
@@ -533,6 +664,11 @@ pub fn extract_archive_with(
     destination: &Path,
 ) -> Result<ExtractResult, String> {
     let canonical = canonical_file(path)?;
+    if is_tar_gz(&canonical) {
+        let file = File::open(&canonical)
+            .map_err(|_| "The archive could not be opened.".to_string())?;
+        return extract_tar(GzDecoder::new(BufReader::new(file)), destination);
+    }
     let extension = extension(&canonical);
 
     match extension.as_str() {
@@ -541,11 +677,6 @@ pub fn extract_archive_with(
             let file = File::open(&canonical)
                 .map_err(|_| "The archive could not be opened.".to_string())?;
             extract_tar(BufReader::new(file), destination)
-        }
-        "tgz" => {
-            let file = File::open(&canonical)
-                .map_err(|_| "The archive could not be opened.".to_string())?;
-            extract_tar(GzDecoder::new(BufReader::new(file)), destination)
         }
         "gz" => {
             fs::create_dir_all(destination)
@@ -560,8 +691,14 @@ pub fn extract_archive_with(
             let target = destination.join(name);
             let mut output = File::create(&target)
                 .map_err(|_| "The decompressed file could not be written.".to_string())?;
-            let bytes = std::io::copy(&mut decoder, &mut output)
-                .map_err(|_| "The decompressed file could not be written.".to_string())?;
+            let bytes = match copy_bounded(&mut decoder, &mut output, MAX_EXTRACT_BYTES) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    drop(output);
+                    let _ = fs::remove_file(&target);
+                    return Err(error);
+                }
+            };
             Ok(ExtractResult {
                 destination: destination.to_string_lossy().to_string(),
                 files: 1,
@@ -592,12 +729,12 @@ fn add_zip_path(
             add_zip_path(writer, &entry.path(), &child_name, options)?;
         }
     } else {
-        let bytes = fs::read(source).map_err(|_| "A file could not be read for ZIP creation.".to_string())?;
+        let mut input =
+            File::open(source).map_err(|_| "A file could not be read for ZIP creation.".to_string())?;
         writer
             .start_file(name.to_string_lossy().replace('\\', "/"), options)
             .map_err(|_| "The ZIP entry could not be created.".to_string())?;
-        writer
-            .write_all(&bytes)
+        std::io::copy(&mut input, writer)
             .map_err(|_| "The ZIP entry could not be written.".to_string())?;
     }
     Ok(())
@@ -859,6 +996,17 @@ mod tests {
         let result = extract_archive(&gz_path, &extracted).expect("extract gz");
         assert_eq!(result.files, 1);
         assert!(extracted.join("sample.md").is_file());
+
+        let tar_gz_path = directory.join("created.tar.gz");
+        assert!(create_tar(std::slice::from_ref(&source), &tar_gz_path, true).expect("tar.gz") > 0);
+        let listed = list_archive(&tar_gz_path).expect("list tar.gz");
+        assert_eq!(listed.format, "TAR.GZ");
+        assert_eq!(listed.entries.len(), 1);
+        let tar_gz_out = directory.join("tar-gz-out");
+        let tar_gz_res = extract_archive(&tar_gz_path, &tar_gz_out).expect("extract tar.gz");
+        assert_eq!(tar_gz_res.files, 1);
+        assert!(tar_gz_out.join("sample.md").is_file());
+        assert!(safe_relative(Path::new("..\\escape.txt")).is_none());
 
         let _ = fs::remove_dir_all(directory);
     }

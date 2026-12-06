@@ -2,6 +2,7 @@
 """Repeatable macOS release packager: DMG (via hdiutil), ZIP, Manual Test Kit ZIP, Source archive, and SHA256SUMS."""
 from __future__ import annotations
 
+import argparse
 import hashlib
 import lzma
 import os
@@ -58,6 +59,24 @@ def dir_size(path: Path) -> int:
     return sum(entry.stat().st_size for entry in path.rglob("*") if entry.is_file() and not entry.is_symlink())
 
 
+def ensure_clean_worktree(allow_dirty: bool) -> None:
+    if allow_dirty or os.environ.get("EDITFILES_ALLOW_DIRTY") == "1":
+        return
+    proc = subprocess.run(
+        ["git", "status", "--porcelain"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(f"git status failed:\n{proc.stderr}")
+    if proc.stdout.strip():
+        raise SystemExit(
+            "Refusing to package corresponding source from a dirty git worktree.\n"
+            "Commit your changes first (or pass --allow-dirty for a local test build)."
+        )
+
+
 def build_source_archive(output: Path) -> None:
     print("+", f"git archive HEAD -> {output.name}")
     proc = subprocess.run(
@@ -72,10 +91,28 @@ def build_source_archive(output: Path) -> None:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--signed",
+        action="store_true",
+        help="Audit the bundle as already code-signed",
+    )
+    parser.add_argument(
+        "--allow-dirty",
+        action="store_true",
+        help="Allow packaging a source archive when the git worktree has uncommitted changes",
+    )
+    args = parser.parse_args()
+
     if not APP.is_dir():
         raise SystemExit(f"App bundle not found: {APP}. Build with `pnpm tauri build --bundles app` first.")
 
-    run("python3", str(ROOT / "scripts/audit-macos-release.py"), str(APP))
+    ensure_clean_worktree(args.allow_dirty)
+
+    audit_cmd = ["python3", str(ROOT / "scripts/audit-macos-release.py"), str(APP)]
+    if args.signed:
+        audit_cmd.append("--signed")
+    run(*audit_cmd)
     run("python3", str(ROOT / "scripts/make-test-kit.py"))
 
     DIST.mkdir(parents=True, exist_ok=True)

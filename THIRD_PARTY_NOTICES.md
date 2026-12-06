@@ -14,7 +14,7 @@ sidecar processes or links open-source libraries. Nothing is uploaded.
 
 ### Corresponding source offer (GPL-3.0 §6)
 
-Complete corresponding source code for EditFiles (`EditFiles-0.1.0-source.tar.xz`,
+Complete corresponding source code for EditFiles (`EditFiles-1.0.0-source.tar.xz`,
 listed in `dist/SHA256SUMS`) and all GPL/LGPL sidecar components (including exact
 pinned source tarball URLs and SHA-256 digests in `apps/desktop/scripts/engines.lock.json`,
 build scripts `scripts/build-ffmpeg.sh` and `scripts/build-libarchive.sh`, and

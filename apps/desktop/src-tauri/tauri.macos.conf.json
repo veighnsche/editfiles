@@ -1,4 +1,26 @@
 {
+  "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "EditFiles",
+        "width": 1280,
+        "height": 800,
+        "minWidth": 1000,
+        "minHeight": 650,
+        "resizable": true,
+        "decorations": true,
+        "shadow": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 20,
+          "y": 24
+        }
+      }
+    ]
+  },
   "bundle": {
     "macOS": {
       "minimumSystemVersion": "14.4"
@@ -9,6 +31,7 @@
         "name": "PDF document",
         "description": "PDF document",
         "role": "Editor",
+        "rank": "Alternate",
         "mimeType": "application/pdf"
       },
       {
@@ -29,19 +52,22 @@
         ],
         "name": "Image",
         "description": "Image file",
-        "role": "Editor"
+        "role": "Editor",
+        "rank": "Alternate"
       },
       {
         "ext": ["docx", "doc", "odt", "rtf", "epub", "pptx", "ppt", "odp"],
         "name": "Document",
         "description": "Document",
-        "role": "Editor"
+        "role": "Editor",
+        "rank": "Alternate"
       },
       {
         "ext": ["xlsx", "xls", "ods", "csv", "tsv"],
         "name": "Spreadsheet",
         "description": "Spreadsheet or table",
-        "role": "Editor"
+        "role": "Editor",
+        "rank": "Alternate"
       },
       {
         "ext": [
@@ -61,13 +87,15 @@
         ],
         "name": "Text file",
         "description": "Text or source file",
-        "role": "Editor"
+        "role": "Editor",
+        "rank": "Alternate"
       },
       {
         "ext": ["zip", "tar", "gz", "tgz", "7z", "rar"],
         "name": "Archive",
         "description": "Compressed archive",
-        "role": "Editor"
+        "role": "Editor",
+        "rank": "Alternate"
       },
       {
         "ext": [
@@ -93,13 +121,15 @@
         ],
         "name": "Media file",
         "description": "Audio or video file",
-        "role": "Editor"
+        "role": "Editor",
+        "rank": "Alternate"
       },
       {
         "ext": ["ttf", "otf", "woff", "woff2"],
         "name": "Font",
         "description": "Font file",
-        "role": "Editor"
+        "role": "Editor",
+        "rank": "Alternate"
       }
     ]
   }

@@ -59,6 +59,7 @@
   /* type */
   --font-ui:"Source Sans 3","Segoe UI",sans-serif;
   --font-doc:"Source Serif 4",Georgia,serif;
+  --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --text-xs:13px;
   --text-sm:14px;
   --text-base:16px;

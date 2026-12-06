@@ -721,6 +721,9 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
   color:var(--text-secondary);cursor:default;
 }
 
+.pdf-print-pages{display:none}
+.textLayer .pdf-find-active{background:rgba(245,158,11,.55)!important;border-radius:2px}
+
 /* ---------------- print ---------------- */
 @media print{
   body{background:var(--paper);color:var(--paper-ink)}
@@ -730,6 +733,11 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
     display:block!important;overflow:visible!important;padding:0!important;margin:0!important;background:var(--paper)!important;
   }
   .docview{width:100%!important}
+  .renderpage.print-replaced{display:none!important}
+  .pdf-print-pages{display:block!important}
+  .pdf-print-page{break-after:page;page-break-after:always;border:0!important;margin:0!important;width:100%!important}
+  .pdf-print-page:last-child{break-after:auto;page-break-after:auto}
+  .pdf-print-page img{display:block;width:100%;height:auto}
   .page,.renderpage{border:0!important;margin:0!important;width:100%!important}
   .texteditor{border:0!important;padding:0!important;height:auto!important;overflow:visible!important}
   .documenttext{border:0!important;padding:0!important;max-width:none!important}

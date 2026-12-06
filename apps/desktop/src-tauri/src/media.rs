@@ -349,7 +349,7 @@ fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
             continue;
         }
         if let Some(index) = line.find("Video: ") {
-            if !line.contains("attached pic") {
+            if !line.contains("attached pic") && !video {
                 let rest = &line[index + "Video: ".len()..];
                 let codec = rest
                     .split(|character: char| character == ' ' || character == ',' || character == '(')
@@ -372,24 +372,26 @@ fn parse_media_info(text: &str, extension: &str) -> Result<MediaInfo, String> {
                 }
             }
         } else if let Some(index) = line.find("Audio: ") {
-            let rest = &line[index + "Audio: ".len()..];
-            let codec = rest
-                .split(|character: char| character == ' ' || character == ',' || character == '(')
-                .next()
-                .unwrap_or("")
-                .trim();
-            if !codec.is_empty() && codec != "none" {
-                audio = true;
-                audio_codec = codec.to_string();
-                let found_rate = parse_audio_rate(rest);
-                if found_rate > 0 {
-                    audio_rate = found_rate;
+            if !audio {
+                let rest = &line[index + "Audio: ".len()..];
+                let codec = rest
+                    .split(|character: char| character == ' ' || character == ',' || character == '(')
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                if !codec.is_empty() && codec != "none" {
+                    audio = true;
+                    audio_codec = codec.to_string();
+                    let found_rate = parse_audio_rate(rest);
+                    if found_rate > 0 {
+                        audio_rate = found_rate;
+                    }
+                    let found_channels = parse_audio_channels(rest);
+                    if found_channels > 0 {
+                        audio_channels = found_channels;
+                    }
+                    details.push(format!("audio: {codec}"));
                 }
-                let found_channels = parse_audio_channels(rest);
-                if found_channels > 0 {
-                    audio_channels = found_channels;
-                }
-                details.push(format!("audio: {codec}"));
             }
         }
     }
@@ -585,6 +587,8 @@ fn trim_blocking(app: &AppHandle, job: &str, request: TrimRequest) -> Result<Tri
         command.args(["-map", "0:v:0", "-map", "0:a:0?"]);
         if let Some(height) = request.height {
             command.args(["-vf", &scale_filter(height)]);
+        } else if format != "webm" && (info.width % 2 != 0 || info.height % 2 != 0) {
+            command.args(["-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"]);
         }
         match format {
             "webm" => {
@@ -708,25 +712,30 @@ fn scale_filter(height: u32) -> String {
     )
 }
 
-#[tauri::command]
-pub fn extract_audio(
-    app: AppHandle,
+fn extract_audio_blocking(
+    app: &AppHandle,
     source: String,
     destination: String,
 ) -> Result<MediaResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
+    let info = media_info(app, &source_path)?;
+    if !info.audio {
+        return Err("This file has no audio track to extract.".into());
+    }
     let destination_path = PathBuf::from(&destination);
     check_destination(&source_path, &destination_path)?;
     let ext = extension(&destination_path);
     let temp = temp_sibling_with_ext(&destination_path, if ext.is_empty() { "m4a" } else { &ext })?;
 
     if let Err(error) = run_engine(
-        &app,
+        app,
         "ffmpeg",
         vec![
             "-y".into(),
             "-i".into(),
             source_path.to_string_lossy().to_string(),
+            "-map".into(),
+            "0:a:0".into(),
             "-vn".into(),
             temp.to_string_lossy().to_string(),
         ],
@@ -743,27 +752,51 @@ pub fn extract_audio(
 }
 
 #[tauri::command]
-pub fn extract_frame(
+pub async fn extract_audio(
     app: AppHandle,
+    source: String,
+    destination: String,
+) -> Result<MediaResult, String> {
+    tauri::async_runtime::spawn_blocking(move || extract_audio_blocking(&app, source, destination))
+        .await
+        .map_err(|_| "Audio extraction stopped unexpectedly.".to_string())?
+}
+
+fn extract_frame_blocking(
+    app: &AppHandle,
     source: String,
     destination: String,
     time: f64,
 ) -> Result<MediaResult, String> {
+    if !time.is_finite() || time < 0.0 {
+        return Err("Choose a valid timestamp inside the video.".into());
+    }
     let source_path = canonical_file(Path::new(&source))?;
+    let info = media_info(app, &source_path)?;
+    if !info.video {
+        return Err("This file has no video track to capture a frame from.".into());
+    }
+    let seek_time = if info.duration.is_finite() && info.duration > 0.0 {
+        time.min((info.duration - 0.05).max(0.0))
+    } else {
+        time
+    };
     let destination_path = PathBuf::from(&destination);
     check_destination(&source_path, &destination_path)?;
     let ext = extension(&destination_path);
     let temp = temp_sibling_with_ext(&destination_path, if ext.is_empty() { "png" } else { &ext })?;
 
     if let Err(error) = run_engine(
-        &app,
+        app,
         "ffmpeg",
         vec![
             "-y".into(),
             "-ss".into(),
-            format!("{time:.3}"),
+            format!("{seek_time:.3}"),
             "-i".into(),
             source_path.to_string_lossy().to_string(),
+            "-map".into(),
+            "0:v:0".into(),
             "-frames:v".into(),
             "1".into(),
             temp.to_string_lossy().to_string(),
@@ -773,6 +806,12 @@ pub fn extract_frame(
         return Err(error);
     }
 
+    let temp_size = std::fs::metadata(&temp).map(|m| m.len()).unwrap_or(0);
+    if temp_size == 0 {
+        let _ = std::fs::remove_file(&temp);
+        return Err("No video frame was found at that timestamp.".into());
+    }
+
     let bytes = finish_atomic(&temp, &destination_path)?;
     Ok(MediaResult {
         path: destination,
@@ -781,13 +820,27 @@ pub fn extract_frame(
 }
 
 #[tauri::command]
-pub fn convert_media(
+pub async fn extract_frame(
     app: AppHandle,
+    source: String,
+    destination: String,
+    time: f64,
+) -> Result<MediaResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        extract_frame_blocking(&app, source, destination, time)
+    })
+    .await
+    .map_err(|_| "Frame extraction stopped unexpectedly.".to_string())?
+}
+
+fn convert_media_blocking(
+    app: &AppHandle,
     source: String,
     destination: String,
     format: String,
 ) -> Result<MediaResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
+    let info = media_info(app, &source_path)?;
     let destination_path = PathBuf::from(&destination);
     check_destination(&source_path, &destination_path)?;
     let temp = temp_sibling_with_ext(&destination_path, &format)?;
@@ -795,74 +848,121 @@ pub fn convert_media(
     let destination_text = temp.to_string_lossy().to_string();
 
     let arguments: Vec<String> = match format.as_str() {
-        "mp4" => vec![
-            "-y".into(),
-            "-i".into(),
-            source_text,
-            "-c:v".into(),
-            "libx264".into(),
-            "-preset".into(),
-            "medium".into(),
-            "-crf".into(),
-            "20".into(),
-            "-c:a".into(),
-            "aac".into(),
-            "-b:a".into(),
-            "192k".into(),
-            "-movflags".into(),
-            "+faststart".into(),
-            destination_text,
-        ],
-        "webm" => vec![
-            "-y".into(),
-            "-i".into(),
-            source_text,
-            "-c:v".into(),
-            "libvpx-vp9".into(),
-            "-crf".into(),
-            "30".into(),
-            "-b:v".into(),
-            "0".into(),
-            "-c:a".into(),
-            "libopus".into(),
-            "-b:a".into(),
-            "128k".into(),
-            destination_text,
-        ],
-        "mp3" => vec![
-            "-y".into(),
-            "-i".into(),
-            source_text,
-            "-vn".into(),
-            "-codec:a".into(),
-            "libmp3lame".into(),
-            "-q:a".into(),
-            "2".into(),
-            destination_text,
-        ],
-        "wav" => vec![
-            "-y".into(),
-            "-i".into(),
-            source_text,
-            "-vn".into(),
-            "-c:a".into(),
-            "pcm_s16le".into(),
-            destination_text,
-        ],
-        "gif" => vec![
-            "-y".into(),
-            "-i".into(),
-            source_text,
-            "-vf".into(),
-            "fps=12,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse".into(),
-            "-loop".into(),
-            "0".into(),
-            destination_text,
-        ],
+        "mp4" => {
+            if !info.video {
+                return Err("This file has no video track to convert to MP4.".into());
+            }
+            let mut args = vec![
+                "-y".into(),
+                "-i".into(),
+                source_text,
+                "-map".into(),
+                "0:v:0".into(),
+                "-map".into(),
+                "0:a:0?".into(),
+                "-vf".into(),
+                "scale=trunc(iw/2)*2:trunc(ih/2)*2".into(),
+                "-c:v".into(),
+                "libx264".into(),
+                "-preset".into(),
+                "medium".into(),
+                "-crf".into(),
+                "20".into(),
+                "-pix_fmt".into(),
+                "yuv420p".into(),
+            ];
+            if info.audio {
+                args.extend(["-c:a".into(), "aac".into(), "-b:a".into(), "192k".into()]);
+            } else {
+                args.push("-an".into());
+            }
+            args.extend(["-movflags".into(), "+faststart".into(), destination_text]);
+            args
+        }
+        "webm" => {
+            if !info.video {
+                return Err("This file has no video track to convert to WebM.".into());
+            }
+            let mut args = vec![
+                "-y".into(),
+                "-i".into(),
+                source_text,
+                "-map".into(),
+                "0:v:0".into(),
+                "-map".into(),
+                "0:a:0?".into(),
+                "-c:v".into(),
+                "libvpx-vp9".into(),
+                "-crf".into(),
+                "30".into(),
+                "-b:v".into(),
+                "0".into(),
+                "-row-mt".into(),
+                "1".into(),
+            ];
+            if info.audio {
+                args.extend(["-c:a".into(), "libopus".into(), "-b:a".into(), "128k".into()]);
+            } else {
+                args.push("-an".into());
+            }
+            args.push(destination_text);
+            args
+        }
+        "mp3" => {
+            if !info.audio {
+                return Err("This file has no audio track to convert to MP3.".into());
+            }
+            vec![
+                "-y".into(),
+                "-i".into(),
+                source_text,
+                "-map".into(),
+                "0:a:0".into(),
+                "-vn".into(),
+                "-codec:a".into(),
+                "libmp3lame".into(),
+                "-q:a".into(),
+                "2".into(),
+                destination_text,
+            ]
+        }
+        "wav" => {
+            if !info.audio {
+                return Err("This file has no audio track to convert to WAV.".into());
+            }
+            vec![
+                "-y".into(),
+                "-i".into(),
+                source_text,
+                "-map".into(),
+                "0:a:0".into(),
+                "-vn".into(),
+                "-c:a".into(),
+                "pcm_s16le".into(),
+                destination_text,
+            ]
+        }
+        "gif" => {
+            if !info.video {
+                return Err("This file has no video track to convert to GIF.".into());
+            }
+            vec![
+                "-y".into(),
+                "-i".into(),
+                source_text,
+                "-map".into(),
+                "0:v:0".into(),
+                "-vf".into(),
+                "fps=12,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse".into(),
+                "-loop".into(),
+                "0".into(),
+                destination_text,
+            ]
+        }
         _ => return Err("Choose MP4, WebM, MP3, WAV or GIF.".into()),
     };
 
-    if let Err(error) = run_engine(&app, "ffmpeg", arguments) {
+    if let Err(error) = run_engine(app, "ffmpeg", arguments) {
         let _ = std::fs::remove_file(&temp);
         return Err(error);
     }
@@ -871,6 +971,20 @@ pub fn convert_media(
         path: destination,
         bytes,
     })
+}
+
+#[tauri::command]
+pub async fn convert_media(
+    app: AppHandle,
+    source: String,
+    destination: String,
+    format: String,
+) -> Result<MediaResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        convert_media_blocking(&app, source, destination, format)
+    })
+    .await
+    .map_err(|_| "Media conversion stopped unexpectedly.".to_string())?
 }
 
 #[allow(dead_code)]
@@ -918,6 +1032,24 @@ mod tests {
         assert!(info.audio);
         assert!(info.video);
         assert_eq!(info.detail, "video: h264 · audio: aac");
+    }
+
+    #[test]
+    fn multi_stream_probe_keeps_first_video_and_audio_stream() {
+        let output = r#"Input #0, matroska,webm, from 'multi.mkv':
+  Duration: 00:01:00.00, start: 0.000000, bitrate: 2400 kb/s
+  Stream #0:0: Video: h264 (High), yuv420p, 1920x1080, 24 fps
+  Stream #0:1: Video: mjpeg, yuvj420p, 320x180, 1 fps
+  Stream #0:2: Audio: aac, 48000 Hz, stereo, fltp
+  Stream #0:3: Audio: mp3, 22050 Hz, mono, fltp
+"#;
+        let info = parse_media_info(output, "mkv").expect("mkv");
+        assert_eq!(info.video_codec, "h264");
+        assert_eq!(info.width, 1920);
+        assert_eq!(info.height, 1080);
+        assert_eq!(info.audio_codec, "aac");
+        assert_eq!(info.audio_rate, 48000);
+        assert_eq!(info.audio_channels, 2);
     }
 
     #[test]

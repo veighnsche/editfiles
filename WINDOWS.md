@@ -35,7 +35,7 @@ pnpm tauri build --bundles nsis
 Output:
 
 ```
-apps\desktop\src-tauri\target\release\bundle\nsis\EditFiles_0.1.0_x64-setup.exe
+apps\desktop\src-tauri\target\release\bundle\nsis\EditFiles_1.0.0_x64-setup.exe
 apps\desktop\src-tauri\target\release\editfiles.exe
 ```
 

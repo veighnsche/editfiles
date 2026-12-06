@@ -222,9 +222,13 @@
 
   $: frameSize = computeFrameSize(info, stageInnerWidth, stageInnerHeight, previewScale);
 
+  let destroyed = false;
+  let unlistenClose: (() => void) | undefined;
+
   onMount(() => {
     void start();
     return () => {
+      destroyed = true;
       stopRaf();
       try {
         mediaEl?.pause();
@@ -232,11 +236,13 @@
         // Nothing to pause.
       }
       unlisten?.();
+      unlistenClose?.();
       void cleanupSession();
     };
   });
 
   onDestroy(() => {
+    destroyed = true;
     stopRaf();
     stageObserver?.disconnect();
   });
@@ -249,12 +255,31 @@
     }
     try {
       const { listen } = await import("@tauri-apps/api/event");
-      unlisten = await listen<MediaProgress>("media-progress", (event) => {
+      const stop = await listen<MediaProgress>("media-progress", (event) => {
         handleProgress(event.payload);
       });
+      if (destroyed) {
+        stop();
+        return;
+      }
+      unlisten = stop;
     } catch {
       // The app still works without progress events.
     }
+    try {
+      const { getCurrentWindow } = await import("@tauri-apps/api/window");
+      const stopClose = await getCurrentWindow().onCloseRequested(async () => {
+        await cleanupSession();
+      });
+      if (destroyed) {
+        stopClose();
+        return;
+      }
+      unlistenClose = stopClose;
+    } catch {
+      // Browser preview or window API unavailable.
+    }
+    if (destroyed) return;
     await loadInfo();
   }
 
@@ -614,6 +639,7 @@
   }
 
   function resetToOriginal() {
+    if (editBusy || exportBusy || actionBusy) return;
     if (versionIndex === 0) return;
     pushUndo({ versionIndex, inPoint, outPoint });
     redoStack = [];
@@ -1169,6 +1195,7 @@
   }
 
   function undoRange() {
+    if (editBusy || exportBusy || actionBusy) return;
     // Separate name avoids a self-reference inside the exported function.
     const previous = undoStack[undoStack.length - 1];
     if (!previous) return;
@@ -1184,6 +1211,7 @@
   }
 
   function redoRange() {
+    if (editBusy || exportBusy || actionBusy) return;
     const next = redoStack[redoStack.length - 1];
     if (!next) return;
     undoStack = [...undoStack, { versionIndex, inPoint, outPoint }];
