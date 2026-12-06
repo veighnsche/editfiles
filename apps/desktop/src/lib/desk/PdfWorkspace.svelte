@@ -421,7 +421,17 @@
       return;
     }
     findBusy = true;
-    const hits = await searchPdfText(pdfDoc, query, { shouldContinue: () => sequence === findSeq });
+    let hits: PdfTextHit[] = [];
+    try {
+      hits = await searchPdfText(pdfDoc, query, { shouldContinue: () => sequence === findSeq });
+    } catch {
+      if (sequence === findSeq) {
+        findBusy = false;
+        findHits = [];
+        showToast("This PDF could not be searched.");
+      }
+      return;
+    }
     if (sequence !== findSeq) return;
     findHits = hits;
     findBusy = false;
