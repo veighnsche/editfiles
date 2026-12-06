@@ -12,6 +12,7 @@
 ## Documents — `documents/`
 
 - [ ] `sample-3-page.pdf` renders, thumbnails, selectable text layer, page navigation (including arrow keys)
+- [ ] Find “Payment” with ⌘F: two matches on page 3, highlighted, next/previous works
 - [ ] Export PDF / PNG / JPG / TXT produces real files
 - [ ] Compress a copy reports real before/after sizes (lopdf stream compression; no image downsampling)
 - [ ] Sign panel shows honest read-only boundary (no fake signature)

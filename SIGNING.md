@@ -1,6 +1,6 @@
 # Signing and notarization
 
-Status: **externally blocked (not signed)**. The current macOS release is an unsigned local build. Windows artifacts are unsigned too. No `Developer ID Application` certificate, App Store Connect notarization credentials or Windows signing certificate are present on this machine.
+Status: **externally blocked (not signed)**. The current macOS release is intentionally named **`1.0.0-unsigned`** and is not signed or notarized. Windows is out of scope for v1. No `Developer ID Application` certificate or App Store Connect notarization credentials are present on this machine.
 
 ## macOS
 
@@ -22,7 +22,7 @@ APPLE_NOTARY_PROFILE="editfiles-notary" \
 ./scripts/sign-macos-release.sh
 ```
 
-The script signs the bundled `ffmpeg` and `typst` sidecars first with `--options runtime --timestamp`, signs `EditFiles.app` with `Entitlements.plist`, notarizes and staples the app, rebuilds the DMG, signs/notarizes/staples the DMG, verifies both with `spctl --assess`, and refreshes `dist/SHA256SUMS`.
+The script signs the bundled `ffmpeg`, `bsdtar` and `typst` sidecars first with `--options runtime --timestamp`, signs `EditFiles.app` with `Entitlements.plist`, notarizes and staples the app, rebuilds the DMG, signs/notarizes/staples the DMG, verifies both with `spctl --assess`, and refreshes `dist/SHA256SUMS`. For a signed build it defaults to `EDITFILES_RELEASE_VERSION=1.0.0-signed`; the unsigned v1 uses `1.0.0-unsigned`.
 
 Until a Developer ID build is produced, macOS Gatekeeper will warn on first open. Use right-click → Open, or System Settings → Privacy & Security → Open Anyway.
 
@@ -34,13 +34,12 @@ Unsigned installers trigger SmartScreen. That is expected until signing is confi
 
 ## Updater decision
 
-`STACK.md` lists a signed updater as a later packaging option. It is **not implemented** in 0.1.0 because EditFiles currently maintains a strict zero-network runtime and has no signing keys or release host configured. Revisit only after code signing and a founder decision to permit opt-in update checks.
+`STACK.md` lists a signed updater as a later packaging option. It is **not implemented** in `1.0.0-unsigned` because EditFiles currently maintains a strict zero-network runtime and has no signing keys or release host configured. Revisit only after code signing and a founder decision to permit opt-in update checks.
 
 ## Checklist before calling a release public
 
 - [ ] macOS Developer ID signature and notarization pass `spctl --assess`.
 - [ ] DMG is signed, notarized and stapled.
-- [ ] Windows installer and portable executable are signed and timestamped.
 - [x] SHA-256 checksums (`dist/SHA256SUMS`) are generated next to artifacts.
 - [ ] A clean-machine install is tested offline with the bundled engines.
-- [ ] The Windows CI workflow and a Windows VM run are green.
+- [ ] Windows signing and VM verification (v1.1, out of scope for v1).

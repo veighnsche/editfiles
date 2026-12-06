@@ -246,6 +246,19 @@ b,strong{font-weight:500}
 .history{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;list-style:none;margin:0;padding:0}
 .history li{display:flex;align-items:center;white-space:nowrap}
 .history li.current{color:var(--text-primary);font-weight:500}
+.pdf-find{display:flex;align-items:center;gap:3px;margin-left:auto}
+.pdf-find input{
+  width:180px;height:28px;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--radius-control);
+  background:var(--bg-surface);color:var(--text-primary);font:400 var(--text-xs)/1.4 var(--font-ui);
+}
+.pdf-find input:focus{outline:2px solid var(--focus-ring);outline-offset:1px}
+.pdf-find .iconbtn{width:26px;height:26px}
+.pdf-find .iconbtn .ico{width:14px;height:14px}
+.pdf-find .iconbtn:first-of-type .ico{transform:rotate(180deg)}
+.pdf-find-count{min-width:66px;text-align:right;font-size:10px;color:var(--text-secondary);font-variant-numeric:tabular-nums}
+.pdf-find-open{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.pdf-find-open .ico{width:14px;height:14px}
+.pdf-find-hit{background:color-mix(in srgb, var(--action-primary) 35%, transparent);border-radius:2px}
 .page{
   width:100%;min-height:600px;flex:none;padding:40px 44px;
   background:var(--paper);border:1px solid var(--border-strong);border-radius:0;

@@ -1,4 +1,4 @@
-# EditFiles 0.1.0 — macOS release candidate
+# EditFiles 1.0.0-unsigned — macOS release
 
 Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later** (`LICENSE`). Unsigned and not notarized.
 
@@ -6,10 +6,10 @@ Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later*
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-0.1.0-aarch64.dmg` | 41.48 MB | `7e40f52b8be15ecbfd5b2bc76e02c56ff72df280db66096e85baca4e164b6b50` |
-| `EditFiles-0.1.0-aarch64.zip` | 37.68 MB | `1e767148bd278aea34452f49eca4a74af6bb15d5bf8fa7d6cb86fe24befe6570` |
-| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `ad63efd3246819dc8a98853d4020ffc3a9d68af604a7cad5d30b359806812f09` |
-| `EditFiles-0.1.0-source.tar.xz` | ~28.6 MB | Generated from `HEAD`; exact digest in `dist/SHA256SUMS` |
+| `EditFiles-1.0.0-unsigned-aarch64.dmg` | 41.49 MB | `4db1aae3c0c615b7380b0e5148e1ec4865cf87c10252834ebea5cbd7df8a2a2a` |
+| `EditFiles-1.0.0-unsigned-aarch64.zip` | 37.68 MB | `0ac64212d0c92238078391cd968fb18d1cbd27e9ecc98ea94b7a1fe8432a9212` |
+| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `8dfb20f9cc72f49883e39f1e019b2fa133d3dd62211d280f2a0b759cafad5ff7` |
+| `EditFiles-1.0.0-unsigned-source.tar.xz` | 28.57 MB | `eb10d1cf4fbdd1618729906d42db7b1dd3bd2b71d8e89c0dc9de07fb9ea917e2` |
 
 `dist/SHA256SUMS` is generated alongside all four artifacts by `python3 scripts/package-macos-release.py`.
 
@@ -45,7 +45,7 @@ documents are included.
 - **Build, audit & packaging**: `pnpm tauri build --bundles app` (**73.03 MiB**),
   `python3 scripts/package-macos-release.py` (repeatable DMG via `hdiutil` with
   `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `SOURCE_OFFER.txt`, ZIP, 79-file manual
-  test kit ZIP, `EditFiles-0.1.0-source.tar.xz`, and `dist/SHA256SUMS`), and hardened
+  test kit ZIP, `EditFiles-1.0.0-unsigned-source.tar.xz`, and `dist/SHA256SUMS`), and hardened
   `python3 scripts/audit-macos-release.py` (4 arm64 Mach-O files — `editfiles`,
   `ffmpeg`, `bsdtar`, `typst` — system libraries only, exact sidecar version checks,
   GPL-3.0-or-later `ffmpeg -L` with zero `--enable-nonfree`, no `ffprobe`, and
@@ -65,6 +65,10 @@ documents are included.
 - **Native Print**: `print_window` Tauri command (`WebviewWindow::print()` /
   macOS `NSPrintOperation`) verified live with a real macOS print sheet showing
   clean `@media print` output over `sample-3-page.pdf`.
+- **PDF search**: `Cmd+F` and the Page-rail Find action search the PDF.js text
+  layer, jump to matching pages, highlight matching text, and step through
+  previous/next hits. Verified live against `sample-3-page.pdf` with two
+  “Payment” matches on page 3.
 - **Images, AVIF & metadata**: Pure-Rust `avif-decode 3.0.0` (`rav1d`) verified
   with real AVIF open/inspect/preview in the built release `.app` (`1200 × 800`,
   5 KB) plus round-trip AVIF batch conversion tests; lossless EXIF/IPTC/XMP/comment
@@ -92,10 +96,12 @@ documents are included.
 
 ## Known limits (single source of truth)
 
-- **Unsigned macOS build.** No Apple Developer ID certificate or notarization
-  credentials are available on this host. Signing entitlements and scripts are in
-  place (`apps/desktop/src-tauri/Entitlements.plist`, `scripts/sign-macos-release.sh`);
-  see `SIGNING.md`.
+- **Unsigned macOS build.** This release is intentionally named
+  `1.0.0-unsigned`. No Apple Developer ID certificate or notarization credentials
+  are available, so Gatekeeper will warn on first launch. Signing entitlements
+  and a prepared signing script remain in
+  `apps/desktop/src-tauri/Entitlements.plist` and
+  `scripts/sign-macos-release.sh`; see `SIGNING.md`.
 - **Windows is configured, not interactively verified.** CI (`engines.yml` +
   `windows.yml` with MSYS2 MinGW64 toolchain for sidecar builds), NSIS packaging,
   `audit-windows-release.py`, single-instance forwarding, `CREATE_NO_WINDOW`, and

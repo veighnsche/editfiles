@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import lzma
+import os
 import shutil
 import subprocess
 import tempfile
@@ -12,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
 DIST = ROOT / "dist"
-VERSION = "0.1.0"
+VERSION = os.environ.get("EDITFILES_RELEASE_VERSION", "1.0.0-unsigned")
 DMG = DIST / f"EditFiles-{VERSION}-aarch64.dmg"
 ZIP = DIST / f"EditFiles-{VERSION}-aarch64.zip"
 KIT_ZIP = DIST / "EditFiles-Manual-Test-Kit.zip"

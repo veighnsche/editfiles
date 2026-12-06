@@ -3,6 +3,8 @@
 A local-first desktop file suite: one window per file, real engines, no account,
 no upload and no telemetry. Built with Tauri v2, Svelte 5 and Rust.
 
+Source: <https://github.com/veighnsche/editfiles> · Releases: <https://github.com/veighnsche/editfiles/releases>
+
 ## Workspaces
 
 - **Page** — PDF render, selectable text layer, native print, export, stream compress, combine, split, extract, rotate.
@@ -33,8 +35,8 @@ python3 scripts/package-macos-release.py
 ```
 
 `beforeBuildCommand` runs `apps/desktop/scripts/fetch-engines.mjs`, which verifies pinned SHA-256 digests and engine versions from `apps/desktop/scripts/engines.lock.json` (no `PATH` fallback) for minimal GPL-3.0 `ffmpeg`, `bsdtar` (`libarchive`), and `typst` (no `ffprobe`), and stages `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `engines.lock.json` into the app bundle.
-`scripts/package-macos-release.py` builds the DMG (via `hdiutil`, including `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `SOURCE_OFFER.txt`), ZIP, manual test kit ZIP, corresponding source archive (`EditFiles-0.1.0-source.tar.xz`), and `SHA256SUMS` in `dist/`.
-EditFiles is licensed under **GPL-3.0-or-later** (`LICENSE`). The current macOS release in `dist/` is **unsigned** and requires **macOS 14.4+** (Apple Silicon).
+`scripts/package-macos-release.py` builds the DMG (via `hdiutil`, including `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `SOURCE_OFFER.txt`), ZIP, manual test kit ZIP, corresponding source archive (`EditFiles-1.0.0-unsigned-source.tar.xz`), and `SHA256SUMS` in `dist/`.
+EditFiles is licensed under **GPL-3.0-or-later** (`LICENSE`). The current macOS release in `dist/` is **`1.0.0-unsigned`**, requires **macOS 14.4+** (Apple Silicon), and is not notarized.
 
 ## Verify
 

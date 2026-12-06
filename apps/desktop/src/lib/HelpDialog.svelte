@@ -14,7 +14,7 @@
   const workspaces = [
     {
       name: "Page (PDF)",
-      summary: "Render pages locally with selectable text, navigate thumbnails, compress streams, combine multiple PDFs, split pages, extract page ranges, rotate pages, print, and export PDF, PNG, JPG or text.",
+      summary: "Render pages locally with selectable text and in-document search, navigate thumbnails, compress streams, combine multiple PDFs, split pages, extract page ranges, rotate pages, print, and export PDF, PNG, JPG or text.",
     },
     {
       name: "Canvas (Images)",
@@ -54,6 +54,7 @@
     { keys: `${mod}O`, action: "Open a file from this computer" },
     { keys: `${mod}S`, action: "Save or export a copy" },
     { keys: `${mod}P`, action: "Print active window" },
+    { keys: `${mod}F`, action: "Find in the current PDF" },
     { keys: isMac ? "⇧⌘E" : "Ctrl+Shift+E", action: "Export a copy (PDF or Media)" },
     { keys: `${mod}Z`, action: "Undo last step" },
     { keys: isMac ? "⇧⌘Z" : "Ctrl+Shift+Z", action: "Redo last step" },

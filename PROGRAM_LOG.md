@@ -21,6 +21,43 @@ Goal: all seven workspaces and all 57 file types, with real local engines.
 - [x] B08 Tool parity
 - [x] B09 Release hardening — unsigned
 - [x] B10 Batch-first workspace
+- [x] B11 macOS v1.0.0-unsigned
+
+## B11 macOS v1.0.0-unsigned
+
+Implemented:
+- Added in-document PDF search: `Cmd+F` and the Page-rail Find action scan the
+  PDF.js text layer, jump to matching pages, highlight matches, and step through
+  previous/next hits. Verified live on `sample-3-page.pdf` with two “Payment”
+  matches on page 3.
+- Published the public source/engine repository at
+  `https://github.com/veighnsche/editfiles`.
+- Published the pinned `engines-v1` GitHub Release with minimal GPL FFmpeg
+  7.1.6, BSD-2-Clause `bsdtar` 3.8.11, complete corresponding source tarballs,
+  licenses, `engines.lock.json`, `SHA256SUMS.txt`, and exact build scripts.
+- Repointed `engines.lock.json` at the GitHub release assets; a clean
+  `fetch-engines.mjs` run downloads and verifies both engine archives.
+- Raised the app version to 1.0.0 and named the unsigned release
+  `1.0.0-unsigned`; packaging defaults to
+  `EditFiles-1.0.0-unsigned-*` and a signed future build can override
+  `EDITFILES_RELEASE_VERSION`.
+- Updated the signing script for `bsdtar` and versioned signed artifacts.
+
+Verified:
+- `pnpm check` clean; 71 Rust tests pass; 6 frontend tests pass.
+- Release build: 73.03 MiB app, 41.49 MB DMG, 37.68 MB ZIP,
+  28.57 MB source archive.
+- `audit-macos-release.py` passes with four arm64 Mach-O files, pinned sidecar
+  hashes, GPL-only FFmpeg and no `ffprobe`.
+- `smoke-macos-release.py` passes for the `.app` and mounted DMG, including
+  Typst, FFmpeg, bundled `bsdtar` against real RAR4/RAR5 fixtures, and legal
+  files.
+
+Limits:
+- The release is unsigned and not notarized by decision; Gatekeeper requires
+  right-click → Open.
+- Windows, PDF forms/annotations/OCR, Office layout, and a signed updater remain
+  post-v1 work.
 
 ## B10 Batch-first workspace
 

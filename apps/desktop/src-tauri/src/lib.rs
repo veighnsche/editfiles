@@ -1008,6 +1008,20 @@ pub fn run() {
                 }
             }
 
+            #[cfg(debug_assertions)]
+            if let Ok(query) = std::env::var("EF_PDF_SEARCH") {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    let payload = serde_json::to_string(&query).unwrap_or_else(|_| "\"\"".into());
+                    for window in handle.webview_windows().into_values() {
+                        let _ = window.eval(&format!(
+                            "window.__EF_PDF_SEARCH && window.__EF_PDF_SEARCH({payload});"
+                        ));
+                    }
+                });
+            }
+
             open_argument_files(app.handle());
 
             Ok(())

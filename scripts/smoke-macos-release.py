@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
-DMG = ROOT / "dist/EditFiles-0.1.0-aarch64.dmg"
+DMG = ROOT / "dist/EditFiles-1.0.0-unsigned-aarch64.dmg"
 FIXTURES = ROOT / "fixtures"
 
 

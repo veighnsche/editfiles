@@ -285,6 +285,13 @@
   let textLayerEl: HTMLDivElement | undefined;
   let activeTextLayer: { cancel: () => void } | null = null;
   let textLayerSeq = 0;
+  let pdfFindOpen = false;
+  let pdfFindQuery = "";
+  let pdfFindHits: Array<{ page: number; item: number; offset: number }> = [];
+  let pdfFindIndex = 0;
+  let pdfFindBusy = false;
+  let pdfFindSeq = 0;
+  let pdfFindInput: HTMLInputElement | undefined;
   let paletteOpen = false;
   let paletteQuery = "";
   let paletteIndex = 0;
@@ -521,8 +528,18 @@
       (
         window as {
           __EF_OPEN_BATCH?: (kind: BatchKind, paths: string[]) => void;
+          __EF_PDF_SEARCH?: (query: string) => void;
         }
       ).__EF_OPEN_BATCH = (kind, paths) => openBatch(kind, paths);
+      (
+        window as {
+          __EF_PDF_SEARCH?: (query: string) => void;
+        }
+      ).__EF_PDF_SEARCH = (query) => {
+        pdfFindOpen = true;
+        pdfFindQuery = query;
+        void searchPdf(query);
+      };
     }
 
     const stored = localStorage.getItem("ef-theme");
@@ -837,9 +854,117 @@
       });
       activeTextLayer = textLayer;
       await textLayer.render();
+      highlightPdfMatches();
     } catch {
       // Canceled or superseded by a newer page/zoom render.
     }
+  }
+
+  function clearPdfHighlights() {
+    if (!textLayerEl) return;
+    for (const span of textLayerEl.querySelectorAll("span")) {
+      span.classList.remove("pdf-find-hit");
+    }
+  }
+
+  function highlightPdfMatches() {
+    if (!textLayerEl) return;
+    clearPdfHighlights();
+    const query = pdfFindQuery.trim().toLowerCase();
+    if (!query) return;
+    for (const span of textLayerEl.querySelectorAll("span")) {
+      if (span.textContent?.toLowerCase().includes(query)) {
+        span.classList.add("pdf-find-hit");
+      }
+    }
+  }
+
+  async function openPdfFind() {
+    if (!doc?.path || doc.kind !== "pdf") return;
+    pdfFindOpen = true;
+    pdfPanelOpen = false;
+    pdfTool = null;
+    exportPanelOpen = false;
+    await tick();
+    pdfFindInput?.focus();
+    pdfFindInput?.select();
+  }
+
+  function resetPdfFind() {
+    pdfFindSeq += 1;
+    pdfFindOpen = false;
+    pdfFindQuery = "";
+    pdfFindHits = [];
+    pdfFindIndex = 0;
+    pdfFindBusy = false;
+    clearPdfHighlights();
+  }
+
+  function closePdfFind() {
+    resetPdfFind();
+  }
+
+  async function searchPdf(query: string) {
+    const needle = query.trim().toLowerCase();
+    const sequence = ++pdfFindSeq;
+    pdfFindHits = [];
+    pdfFindIndex = 0;
+    if (!needle || !pdfDoc) {
+      pdfFindBusy = false;
+      clearPdfHighlights();
+      return;
+    }
+    pdfFindBusy = true;
+    const hits: Array<{ page: number; item: number; offset: number }> = [];
+    try {
+      for (let pageNumber = 1; pageNumber <= pdfDoc.numPages; pageNumber += 1) {
+        const pdfPage = await pdfDoc.getPage(pageNumber);
+        const content = await pdfPage.getTextContent();
+        if (sequence !== pdfFindSeq) return;
+        for (let itemIndex = 0; itemIndex < content.items.length; itemIndex += 1) {
+          const item = content.items[itemIndex];
+          if (!("str" in item)) continue;
+          const text = item.str.toLowerCase();
+          let offset = text.indexOf(needle);
+          while (offset >= 0) {
+            hits.push({ page: pageNumber, item: itemIndex, offset });
+            if (hits.length >= 500) break;
+            offset = text.indexOf(needle, offset + needle.length);
+          }
+          if (hits.length >= 500) break;
+        }
+        if (hits.length >= 500) break;
+      }
+    } catch {
+      if (sequence === pdfFindSeq) {
+        pdfFindBusy = false;
+        pdfFindHits = [];
+      }
+      return;
+    }
+    if (sequence !== pdfFindSeq) return;
+    pdfFindHits = hits;
+    pdfFindBusy = false;
+    if (hits.length) {
+      await goToPdfHit(0);
+    } else {
+      clearPdfHighlights();
+    }
+  }
+
+  async function goToPdfHit(index: number) {
+    if (!pdfFindHits.length) return;
+    const next = (index + pdfFindHits.length) % pdfFindHits.length;
+    pdfFindIndex = next;
+    const hit = pdfFindHits[next];
+    page = hit.page;
+    await renderPage(hit.page);
+    highlightPdfMatches();
+  }
+
+  function nextPdfHit(delta: number) {
+    if (!pdfFindHits.length) return;
+    void goToPdfHit(pdfFindIndex + delta);
   }
 
   async function renderPage(pageNumber: number) {
@@ -1040,6 +1165,7 @@
         if (formatsOpen) formatsOpen = false;
         else if (helpOpen) helpOpen = false;
         else if (filePanelOpen) filePanelOpen = false;
+        else if (pdfFindOpen) closePdfFind();
         else if (pdfPanelOpen) pdfPanelOpen = false;
         else if (exportPanelOpen) exportPanelOpen = false;
         else if (pdfTool) pdfTool = null;
@@ -1076,6 +1202,11 @@
     }
 
     const key = event.key.toLowerCase();
+    if (key === "f" && mode === "pdf" && doc?.kind === "pdf") {
+      event.preventDefault();
+      void openPdfFind();
+      return;
+    }
     if (key === "p") {
       event.preventDefault();
       void printCurrent();
@@ -1159,6 +1290,7 @@
     pdfPanelOpen = false;
     exportPanelOpen = false;
     pdfTool = null;
+    resetPdfFind();
     combinePaths = [];
     splitMode = "each";
     splitRange = "1";
@@ -1188,6 +1320,7 @@
     pdfPanelOpen = false;
     exportPanelOpen = false;
     pdfTool = null;
+    resetPdfFind();
     combinePaths = [];
     fileSize = "84 KB";
     saved = "Sample";
@@ -1865,6 +1998,9 @@
             <button class="rail-tool" onclick={printCurrent}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>Print
             </button>
+            <button class="rail-tool" class:active={pdfFindOpen} onclick={openPdfFind}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-search" /></svg>Find
+            </button>
             <button class="rail-tool" class:active={exportPanelOpen} onclick={openExport}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Export
             </button>
@@ -1897,6 +2033,42 @@
                   <li class:current={i === history.length - 1}>{historyLabel(op)}</li>
                 {/each}
               </ol>
+              {#if isRealDoc && doc?.kind === "pdf"}
+                <div class="pdf-find">
+                  {#if pdfFindOpen}
+                    <input
+                      bind:this={pdfFindInput}
+                      bind:value={pdfFindQuery}
+                      oninput={() => void searchPdf(pdfFindQuery)}
+                      placeholder="Find in document"
+                      aria-label="Find in document"
+                      spellcheck="false"
+                    />
+                    <span class="pdf-find-count">
+                      {pdfFindBusy
+                        ? "Searching…"
+                        : pdfFindQuery.trim()
+                          ? pdfFindHits.length
+                            ? `${pdfFindIndex + 1} of ${pdfFindHits.length}`
+                            : "No matches"
+                          : ""}
+                    </span>
+                    <button type="button" class="iconbtn" onclick={() => nextPdfHit(-1)} disabled={!pdfFindHits.length} aria-label="Previous match">
+                      <svg class="ico" viewBox="0 0 24 24"><use href="#i-chevron" /></svg>
+                    </button>
+                    <button type="button" class="iconbtn" onclick={() => nextPdfHit(1)} disabled={!pdfFindHits.length} aria-label="Next match">
+                      <svg class="ico" viewBox="0 0 24 24"><use href="#i-chevron" /></svg>
+                    </button>
+                    <button type="button" class="iconbtn" onclick={closePdfFind} aria-label="Close find">
+                      <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
+                    </button>
+                  {:else}
+                    <button type="button" class="linkbtn pdf-find-open" onclick={openPdfFind}>
+                      <svg class="ico" viewBox="0 0 24 24"><use href="#i-search" /></svg>Find
+                    </button>
+                  {/if}
+                </div>
+              {/if}
             </div>
 
             {#if doc?.kind === "pdf"}
