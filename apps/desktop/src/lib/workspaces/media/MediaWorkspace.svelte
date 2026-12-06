@@ -1,12 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
-  import { convertFileSrc } from "@tauri-apps/api/core";
-  import MediaTimeline from "../workspaces/media/MediaTimeline.svelte";
-  import MediaInspector from "../workspaces/media/MediaInspector.svelte";
-  import MediaCropOverlay from "../workspaces/media/MediaCropOverlay.svelte";
-  import Waveform from "../workspaces/media/Waveform.svelte";
+  import MediaTimeline from "./MediaTimeline.svelte";
+  import MediaInspector from "./MediaInspector.svelte";
+  import MediaCropOverlay from "./MediaCropOverlay.svelte";
+  import Waveform from "./Waveform.svelte";
   import {
-    canPlayDirect,
     clamp,
     extensionForFormat,
     fileStem,
@@ -17,45 +15,44 @@
     snapToFrame,
     type CropRect,
     type HistoryEntry,
-    type MediaArtifact,
     type MediaEdit,
-    type MediaEditResult,
     type MediaInfo,
-    type MediaPeaks,
-    type MediaProgress,
     type MediaStatus,
     type MediaTool,
     type Peak,
     type SessionSnapshot,
-    type SessionVersion,
     type TrimQuality,
-    type TrimRequest,
     type TrimResult,
     type TrimSettings,
-  } from "./media";
+  } from "../../media/media";
+  import type {
+    MediaArtifact,
+    MediaDoc,
+    MediaHost,
+    MediaSnapshot,
+    MediaTrimRequest,
+  } from "./contracts";
 
-  type Doc = {
-    path: string;
-    name: string;
-    ext?: string;
-    size: string;
-    detail?: string;
+  type Version = {
+    ref: string;
+    ext: string;
+    info: MediaInfo;
+    bytes: number;
+    label: string;
+    peaks: Peak[] | null;
+    filmstripUrl: string;
+    filmstripFrames: number;
+    previewUrl: string;
+    previewKind: "direct" | "proxy";
+    proxyRef: string | null;
+    proxyUrl: string | null;
   };
 
-  export let doc: Doc;
+  export let doc: MediaDoc;
+  export let host: MediaHost;
   export let onNotify: (message: string) => void = () => {};
   export let onStatus: (status: MediaStatus) => void = () => {};
   export let onHistoryState: (state: { canUndo: boolean; canRedo: boolean }) => void = () => {};
-
-  type JobStage = "proxy" | "waveform" | "filmstrip" | "trim" | "edit";
-
-  function createSessionId(): string {
-    const random = globalThis.crypto?.randomUUID?.();
-    return (
-      random ??
-      `session-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
-    );
-  }
 
   function computeFrameSize(
     media: MediaInfo | null,
@@ -82,10 +79,9 @@
     };
   }
 
-  let versions: SessionVersion[] = [];
+  let versions: Version[] = [];
   let versionIndex = 0;
-  let currentVersion: SessionVersion | null = null;
-  let session = createSessionId();
+  let currentVersion: Version | null = null;
 
   let info: MediaInfo | null = null;
   let infoError = "";
@@ -96,21 +92,22 @@
   let previewError = "";
   let proxyState: "idle" | "loading" | "ready" | "error" = "idle";
   let proxyError = "";
+  let proxyProgress: number | null = null;
   let proxyArtifact: MediaArtifact | null = null;
   let directProxyTried = false;
-  let proxyJob = "";
+  let proxyAbort: AbortController | null = null;
 
   let peaks: Peak[] | null = null;
   let waveformState: "idle" | "loading" | "ready" | "error" = "idle";
   let waveformError = "";
   let waveformProgress: number | null = null;
-  let waveformJob = "";
+  let waveformAbort: AbortController | null = null;
 
   let filmstripUrl = "";
   let filmstripState: "idle" | "loading" | "ready" | "error" = "idle";
   let filmstripError = "";
   let filmstripProgress: number | null = null;
-  let filmstripJob = "";
+  let filmstripAbort: AbortController | null = null;
 
   let duration = 0;
   let inPoint = 0;
@@ -143,7 +140,7 @@
   let editBusy = false;
   let editProgress: number | null = null;
   let editError = "";
-  let editJob = "";
+  let editAbort: AbortController | null = null;
   let lastCompress: { before: number; after: number } | null = null;
   let settings: TrimSettings = {
     mode: "accurate",
@@ -156,7 +153,7 @@
   let exportBusy = false;
   let exportProgress: number | null = null;
   let exportError = "";
-  let exportJob = "";
+  let exportAbort: AbortController | null = null;
   let lastExport: TrimResult | null = null;
   let actionBusy = false;
   let actionError = "";
@@ -167,30 +164,27 @@
   let rangeDragStart: SessionSnapshot | null = null;
   let historyId = 1;
 
-  let jobProgress: Record<string, number | null> = {};
-  let activeJobs: Record<string, JobStage> = {};
+  let activeControllers = new Set<AbortController>();
   let mediaEl: HTMLMediaElement | undefined;
   let previewEl: HTMLDivElement | undefined;
   let stageInner: HTMLDivElement | undefined;
   let stageObserver: ResizeObserver | undefined;
   let stageInnerWidth = 0;
   let stageInnerHeight = 0;
-  let unlisten: (() => void) | undefined;
   let rafId = 0;
 
   $: sourceExtension = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
   $: currentVersion = versions[versionIndex] ?? null;
   $: info = currentVersion?.info ?? null;
-  $: workingPath = currentVersion?.path ?? doc.path;
-  $: workingExtension = (workingPath.split(".").pop() || sourceExtension).toLowerCase();
+  $: workingRef = currentVersion?.ref ?? "";
+  $: workingExtension = currentVersion?.ext ?? sourceExtension;
   $: currentBytes = currentVersion?.bytes ?? info?.bytes ?? 0;
   $: workingCopyCount = Math.max(0, versions.length - 1);
   $: workingCacheBytes = versions.slice(1).reduce((total, item) => total + item.bytes, 0);
   $: isVideo = info?.video ?? false;
   $: isAudio = info?.audio ?? false;
   $: minimumRange = Math.max(frameDuration(info?.fps ?? 0), 0.01);
-  $: proxyProgress = proxyJob ? jobProgress[proxyJob] ?? null : null;
-  $: editProgressDisplay = editJob ? jobProgress[editJob] ?? null : null;
+  $: editProgressDisplay = editProgress;
   $: if (mediaEl) mediaEl.muted = muted;
   $: onHistoryState({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
   $: onStatus({
@@ -223,7 +217,6 @@
   $: frameSize = computeFrameSize(info, stageInnerWidth, stageInnerHeight, previewScale);
 
   let destroyed = false;
-  let unlistenClose: (() => void) | undefined;
 
   onMount(() => {
     void start();
@@ -235,8 +228,6 @@
       } catch {
         // Nothing to pause.
       }
-      unlisten?.();
-      unlistenClose?.();
       void cleanupSession();
     };
   });
@@ -248,59 +239,33 @@
   });
 
   async function start() {
-    if (!("__TAURI_INTERNALS__" in window)) {
-      loading = false;
-      infoError = "Media editing runs in the EditFiles desktop app.";
-      return;
-    }
-    try {
-      const { listen } = await import("@tauri-apps/api/event");
-      const stop = await listen<MediaProgress>("media-progress", (event) => {
-        handleProgress(event.payload);
-      });
-      if (destroyed) {
-        stop();
-        return;
-      }
-      unlisten = stop;
-    } catch {
-      // The app still works without progress events.
-    }
-    try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
-      const stopClose = await getCurrentWindow().onCloseRequested(async () => {
-        await cleanupSession();
-      });
-      if (destroyed) {
-        stopClose();
-        return;
-      }
-      unlistenClose = stopClose;
-    } catch {
-      // Browser preview or window API unavailable.
-    }
-    if (destroyed) return;
     await loadInfo();
+  }
+
+  function snapshotVersion(snapshot: MediaSnapshot, label: string): Version {
+    return {
+      ref: snapshot.ref,
+      ext: snapshot.ext,
+      info: snapshot.info,
+      bytes: snapshot.bytes,
+      label,
+      peaks: null,
+      filmstripUrl: "",
+      filmstripFrames: 0,
+      previewUrl: snapshot.previewUrl,
+      previewKind: snapshot.previewKind,
+      proxyRef: null,
+      proxyUrl: null,
+    };
   }
 
   async function loadInfo() {
     loading = true;
     infoError = "";
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const data = await invoke<MediaInfo>("inspect_media", { path: doc.path });
-      const direct = canPlayDirect(data, sourceExtension);
-      const original: SessionVersion = {
-        path: doc.path,
-        info: data,
-        bytes: data.bytes,
-        label: "Original",
-        peaks: null,
-        filmstripUrl: "",
-        filmstripFrames: 0,
-        proxyPath: null,
-        previewKind: direct ? "direct" : "proxy",
-      };
+      const opened = await host.open();
+      const data = opened.info;
+      const original = snapshotVersion(opened, "Original");
       versions = [original];
       versionIndex = 0;
       duration = Number.isFinite(data.duration) ? Math.max(0, data.duration) : 0;
@@ -320,35 +285,22 @@
         quality: "balanced",
         audio: data.audio ? "aac" : "remove",
       };
-      previewKind = original.previewKind;
-      previewUrl = direct ? convertFileSrc(doc.path) : "";
+      previewKind = opened.previewKind;
+      previewUrl = opened.previewUrl;
       proxyState = "idle";
       recordingHistory(`Opened · ${formatTimecode(duration)}`);
       await tick();
-      if (!direct) void loadProxy();
+      if (opened.previewKind === "proxy" && !opened.previewUrl) void loadProxy();
       if (data.audio && duration > 0) void loadWaveform();
       if (data.video && duration > 0) void loadFilmstrip();
-      void cleanCache();
     } catch (error) {
-      infoError =
-        typeof error === "string"
-          ? error
-          : "The media details could not be read.";
+      infoError = errorMessage(error, "The media details could not be read.");
     } finally {
       loading = false;
     }
   }
 
-  async function cleanCache() {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("clean_media_cache");
-    } catch {
-      // Cache cleanup is best-effort.
-    }
-  }
-
-  function updateVersion(index: number, patch: Partial<SessionVersion>) {
+  function updateVersion(index: number, patch: Partial<Version>) {
     versions = versions.map((version, position) =>
       position === index ? { ...version, ...patch } : version,
     );
@@ -362,9 +314,9 @@
     } catch {
       // Nothing to pause.
     }
-    if (proxyJob) void cancelJob(proxyJob);
-    if (waveformJob) void cancelJob(waveformJob);
-    if (filmstripJob) void cancelJob(filmstripJob);
+    proxyAbort?.abort();
+    waveformAbort?.abort();
+    filmstripAbort?.abort();
     versionIndex = index;
     duration = version.info.duration;
     if (keepRange) {
@@ -382,13 +334,11 @@
     editError = "";
     proxyArtifact = null;
     directProxyTried = false;
-    proxyState = version.previewKind === "proxy" && version.proxyPath ? "ready" : "idle";
+    proxyState = version.previewKind === "proxy" && version.proxyUrl ? "ready" : "idle";
     previewUrl =
       version.previewKind === "proxy"
-        ? version.proxyPath
-          ? convertFileSrc(version.proxyPath)
-          : ""
-        : convertFileSrc(version.path);
+        ? version.proxyUrl ?? ""
+        : version.previewUrl;
     peaks = version.peaks;
     waveformState = version.peaks
       ? "ready"
@@ -410,7 +360,17 @@
     cropRect = { x: 0, y: 0, width: 1, height: 1 };
     if (version.info.audio && !version.peaks) void loadWaveform(index);
     if (version.info.video && !version.filmstripUrl) void loadFilmstrip(index);
-    if (version.previewKind === "proxy" && !version.proxyPath) void loadProxy(true, index);
+    if (version.previewKind === "proxy" && !version.proxyUrl) void loadProxy(true, index);
+  }
+
+  function beginOperation(): AbortController {
+    const controller = new AbortController();
+    activeControllers.add(controller);
+    return controller;
+  }
+
+  function endOperation(controller: AbortController) {
+    activeControllers.delete(controller);
   }
 
   async function loadProxy(force = false, index = versionIndex) {
@@ -421,22 +381,28 @@
       proxyState = "loading";
       proxyError = "";
       previewError = "";
+      proxyProgress = 0;
     }
-    const job = newJob("proxy");
-    proxyJob = job;
+    const controller = beginOperation();
+    proxyAbort = controller;
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<MediaArtifact>("media_proxy", {
-        source: version.path,
-        job,
+      const result = await host.proxy(version.ref, {
+        signal: controller.signal,
+        onProgress: (percent) => {
+          if (proxyAbort === controller) proxyProgress = percent;
+        },
       });
-      if (proxyJob !== job) return;
-      if (versions[index]?.path !== version.path) return;
-      updateVersion(index, { proxyPath: result.path, previewKind: "proxy" });
+      if (proxyAbort !== controller) return;
+      if (versions[index]?.ref !== version.ref) return;
+      updateVersion(index, {
+        proxyRef: result.ref,
+        proxyUrl: result.url,
+        previewKind: "proxy",
+      });
       if (index !== versionIndex) return;
       proxyArtifact = result;
       previewKind = "proxy";
-      previewUrl = convertFileSrc(result.path);
+      previewUrl = result.url;
       proxyState = "ready";
       await tick();
       try {
@@ -445,17 +411,18 @@
         // The proxy can start at zero if the seek fails.
       }
     } catch (error) {
-      if (proxyJob !== job) return;
+      if (proxyAbort !== controller) return;
       if (index !== versionIndex) return;
       proxyState = "error";
       proxyError = isCanceled(error)
         ? "Canceled."
-        : typeof error === "string"
-          ? error
-          : "A preview could not be built for this codec.";
+        : errorMessage(error, "A preview could not be built for this codec.");
     } finally {
-      finishJob(job);
-      if (proxyJob === job) proxyJob = "";
+      endOperation(controller);
+      if (proxyAbort === controller) {
+        proxyAbort = null;
+        proxyProgress = null;
+      }
     }
   }
 
@@ -467,33 +434,32 @@
       waveformError = "";
       waveformProgress = 0;
     }
-    const job = newJob("waveform");
-    waveformJob = job;
+    const controller = beginOperation();
+    waveformAbort = controller;
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<MediaPeaks>("media_waveform", {
-        source: version.path,
-        job,
+      const result = await host.waveform(version.ref, {
+        signal: controller.signal,
+        onProgress: (percent) => {
+          if (waveformAbort === controller) waveformProgress = percent;
+        },
       });
-      if (waveformJob !== job) return;
-      if (versions[index]?.path !== version.path) return;
-      updateVersion(index, { peaks: result.buckets });
+      if (waveformAbort !== controller) return;
+      if (versions[index]?.ref !== version.ref) return;
+      updateVersion(index, { peaks: result.peaks });
       if (index !== versionIndex) return;
-      peaks = result.buckets;
+      peaks = result.peaks;
       waveformState = "ready";
     } catch (error) {
-      if (waveformJob !== job) return;
+      if (waveformAbort !== controller) return;
       if (index !== versionIndex) return;
       waveformState = "error";
       waveformError = isCanceled(error)
         ? "Canceled."
-        : typeof error === "string"
-          ? error
-          : "The audio waveform could not be read.";
+        : errorMessage(error, "The audio waveform could not be read.");
     } finally {
-      finishJob(job);
-      if (waveformJob === job) {
-        waveformJob = "";
+      endOperation(controller);
+      if (waveformAbort === controller) {
+        waveformAbort = null;
         waveformProgress = null;
       }
     }
@@ -507,43 +473,41 @@
       filmstripError = "";
       filmstripProgress = 0;
     }
-    const job = newJob("filmstrip");
-    filmstripJob = job;
+    const controller = beginOperation();
+    filmstripAbort = controller;
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<MediaArtifact>("media_filmstrip", {
-        source: version.path,
-        job,
+      const result = await host.filmstrip(version.ref, {
+        signal: controller.signal,
+        onProgress: (percent) => {
+          if (filmstripAbort === controller) filmstripProgress = percent;
+        },
       });
-      if (filmstripJob !== job) return;
-      if (versions[index]?.path !== version.path) return;
-      const url = convertFileSrc(result.path);
+      if (filmstripAbort !== controller) return;
+      if (versions[index]?.ref !== version.ref) return;
       updateVersion(index, {
-        filmstripUrl: url,
+        filmstripUrl: result.url,
         filmstripFrames: result.frames,
       });
       if (index !== versionIndex) return;
-      filmstripUrl = url;
+      filmstripUrl = result.url;
       filmstripState = "ready";
     } catch (error) {
-      if (filmstripJob !== job) return;
+      if (filmstripAbort !== controller) return;
       if (index !== versionIndex) return;
       filmstripState = "error";
       filmstripError = isCanceled(error)
         ? "Canceled."
-        : typeof error === "string"
-          ? error
-          : "The filmstrip could not be built.";
+        : errorMessage(error, "The filmstrip could not be built.");
     } finally {
-      finishJob(job);
-      if (filmstripJob === job) {
-        filmstripJob = "";
+      endOperation(controller);
+      if (filmstripAbort === controller) {
+        filmstripAbort = null;
         filmstripProgress = null;
       }
     }
   }
 
-  function labelForEdit(edit: MediaEdit, result: MediaEditResult): string {
+  function labelForEdit(edit: MediaEdit, result: MediaSnapshot): string {
     switch (edit.kind) {
       case "crop":
         return `Cropped to ${result.info.width} × ${result.info.height}`;
@@ -571,30 +535,19 @@
     const previousPlayhead = playhead;
     editBusy = true;
     editError = "";
-    const job = newJob("edit");
-    editJob = job;
+    const controller = beginOperation();
+    editAbort = controller;
     editProgress = 0;
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<MediaEditResult>("media_apply_edit", {
-        job,
-        session,
-        source: version.path,
-        edit,
+      const result = await host.applyEdit(version.ref, edit, {
+        signal: controller.signal,
+        onProgress: (percent) => {
+          if (editAbort === controller) editProgress = percent;
+        },
       });
-      if (editJob !== job) return;
+      if (editAbort !== controller) return;
       versions = versions.slice(0, versionIndex + 1);
-      const next: SessionVersion = {
-        path: result.path,
-        info: result.info,
-        bytes: result.bytes,
-        label: labelForEdit(edit, result),
-        peaks: null,
-        filmstripUrl: "",
-        filmstripFrames: 0,
-        proxyPath: null,
-        previewKind: "direct",
-      };
+      const next = snapshotVersion(result, labelForEdit(edit, result));
       versions = [...versions, next];
       versionIndex = versions.length - 1;
       pushUndo(previous);
@@ -617,17 +570,15 @@
       recordingHistory(next.label);
       onNotify(`${next.label}. The original is untouched.`);
     } catch (error) {
-      if (editJob !== job) return;
+      if (editAbort !== controller) return;
       editError = isCanceled(error)
         ? "Canceled."
-        : typeof error === "string"
-          ? error
-          : "The edit could not be applied.";
+        : errorMessage(error, "The edit could not be applied.");
       if (!isCanceled(error)) onNotify(editError);
     } finally {
-      finishJob(job);
-      if (editJob === job) {
-        editJob = "";
+      endOperation(controller);
+      if (editAbort === controller) {
+        editAbort = null;
         editProgress = null;
       }
       editBusy = false;
@@ -635,7 +586,7 @@
   }
 
   function cancelEdit() {
-    if (editJob) void cancelJob(editJob);
+    editAbort?.abort();
   }
 
   function resetToOriginal() {
@@ -650,71 +601,38 @@
   }
 
   async function cleanupSession() {
-    await cancelAllJobs();
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("clear_media_session", { session });
-    } catch {
-      // The cache is best-effort.
-    }
-  }
-
-  function newJob(stage: JobStage): string {
-    const random = globalThis.crypto?.randomUUID?.();
-    const job =
-      random ??
-      `job-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    activeJobs = { ...activeJobs, [job]: stage };
-    jobProgress = { ...jobProgress, [job]: 0 };
-    return job;
-  }
-
-  function finishJob(job: string) {
-    const jobs = { ...activeJobs };
-    delete jobs[job];
-    activeJobs = jobs;
-    const progress = { ...jobProgress };
-    delete progress[job];
-    jobProgress = progress;
-  }
-
-  function handleProgress(payload: MediaProgress) {
-    if (!(payload.job in activeJobs)) return;
-    jobProgress = { ...jobProgress, [payload.job]: payload.percent };
-    if (payload.job === waveformJob) waveformProgress = payload.percent;
-    if (payload.job === filmstripJob) filmstripProgress = payload.percent;
-    if (payload.job === exportJob) exportProgress = payload.percent;
+    for (const controller of activeControllers) controller.abort();
+    activeControllers.clear();
+    await host.dispose();
   }
 
   function isCanceled(error: unknown): boolean {
-    return typeof error === "string" && error.toLowerCase().includes("canceled");
+    const message =
+      typeof error === "string"
+        ? error
+        : error instanceof Error
+          ? error.message
+          : "";
+    const lower = message.toLowerCase();
+    return lower.includes("cancel") || lower.includes("abort");
   }
 
-  async function cancelJob(job: string) {
-    if (!job) return;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("cancel_media_job", { job });
-    } catch {
-      // The job may already be gone.
-    }
-  }
-
-  async function cancelAllJobs() {
-    const jobs = Object.keys(activeJobs);
-    for (const job of jobs) await cancelJob(job);
+  function errorMessage(error: unknown, fallback: string): string {
+    if (typeof error === "string") return error;
+    if (error instanceof Error && error.message) return error.message;
+    return fallback;
   }
 
   function cancelProxyJob() {
-    void cancelJob(proxyJob);
+    proxyAbort?.abort();
   }
 
   function cancelWaveformJob() {
-    void cancelJob(waveformJob);
+    waveformAbort?.abort();
   }
 
   function cancelFilmstripJob() {
-    void cancelJob(filmstripJob);
+    filmstripAbort?.abort();
   }
 
   function handleMediaError() {
@@ -734,6 +652,43 @@
 
   function handleLoadedMetadata() {
     if (!mediaEl) return;
+    const mediaDuration = Number.isFinite(mediaEl.duration) ? mediaEl.duration : 0;
+    const video = mediaEl instanceof HTMLVideoElement ? mediaEl : null;
+    if (duration <= 0 && mediaDuration > 0) {
+      duration = mediaDuration;
+      inPoint = 0;
+      outPoint = mediaDuration;
+      playhead = 0;
+    }
+    if (
+      info &&
+      (!info.duration || !info.width || !info.height) &&
+      currentVersion
+    ) {
+      updateVersion(versionIndex, {
+        info: {
+          ...currentVersion.info,
+          duration:
+            currentVersion.info.duration > 0
+              ? currentVersion.info.duration
+              : mediaDuration,
+          width:
+            currentVersion.info.width > 0
+              ? currentVersion.info.width
+              : video?.videoWidth ?? 0,
+          height:
+            currentVersion.info.height > 0
+              ? currentVersion.info.height
+              : video?.videoHeight ?? 0,
+        },
+      });
+    }
+    if (waveformState === "idle" && info?.audio && duration > 0) {
+      void loadWaveform();
+    }
+    if (filmstripState === "idle" && info?.video && duration > 0) {
+      void loadFilmstrip();
+    }
     if (Math.abs(mediaEl.currentTime - playhead) > 0.2) {
       try {
         mediaEl.currentTime = playhead;
@@ -940,13 +895,12 @@
     cropRect = next;
   }
 
-  function buildRequest(destination: string): TrimRequest {
+  function buildRequest(suggestedName: string): MediaTrimRequest {
     const format = settings.mode === "copy" ? "source" : settings.format;
     const height =
       settings.height === "source" ? null : Number(settings.height);
     return {
-      source: workingPath,
-      destination,
+      source: workingRef,
       start: Math.max(0, inPoint),
       end: Math.min(duration, outPoint),
       mode: settings.mode,
@@ -959,6 +913,7 @@
           : info?.audio
             ? settings.audio
             : "remove",
+      suggestedName,
     };
   }
 
@@ -975,23 +930,26 @@
       return;
     }
     exportError = "";
+    exportBusy = true;
+    const controller = beginOperation();
+    exportAbort = controller;
+    exportProgress = 0;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `${fileStem(doc.name)}-trim.${extension}`,
-        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+      const suggestedName = `${fileStem(doc.name)}-trim.${extension}`;
+      const result = await host.trim(buildRequest(suggestedName), {
+        signal: controller.signal,
+        onProgress: (percent) => {
+          if (exportAbort === controller) exportProgress = percent;
+        },
       });
-      if (typeof destination !== "string") return;
-      exportBusy = true;
-      const job = newJob("trim");
-      exportJob = job;
-      exportProgress = 0;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<TrimResult>("trim_media", {
-        job,
-        request: buildRequest(destination),
-      });
-      lastExport = result;
+      if (exportAbort !== controller || !result) return;
+      lastExport = {
+        path: result.name,
+        bytes: result.bytes,
+        duration: result.duration,
+        width: result.width,
+        height: result.height,
+      };
       const requested = outPoint - inPoint;
       const exportLabel =
         settings.mode === "copy" ? info.format : formatLabel(format);
@@ -1011,16 +969,17 @@
         );
       }
     } catch (error) {
+      if (exportAbort !== controller) return;
       exportError = isCanceled(error)
         ? "Canceled."
-        : typeof error === "string"
-          ? error
-          : "The trimmed copy could not be written.";
+        : errorMessage(error, "The trimmed copy could not be written.");
       if (!isCanceled(error)) onNotify(exportError);
     } finally {
-      if (exportJob) finishJob(exportJob);
-      exportJob = "";
-      exportProgress = null;
+      endOperation(controller);
+      if (exportAbort === controller) {
+        exportAbort = null;
+        exportProgress = null;
+      }
       exportBusy = false;
     }
   }
@@ -1028,27 +987,18 @@
   async function extractFrame() {
     if (actionBusy || exportBusy || editBusy) return;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `${fileStem(doc.name)}-frame.png`,
-        filters: [{ name: "PNG", extensions: ["png"] }],
-      });
-      if (typeof destination !== "string") return;
       actionBusy = true;
       actionError = "";
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("extract_frame", {
-        source: workingPath,
-        destination,
-        time: playhead,
-      });
+      const result = await host.extractFrame(
+        workingRef,
+        playhead,
+        `${fileStem(doc.name)}-frame.png`,
+      );
+      if (!result) return;
       recordingHistory(`Saved frame · ${formatTimecode(playhead)}`);
       onNotify(`Frame written (${formatBytes(result.bytes)}). The original is untouched.`);
     } catch (error) {
-      actionError =
-        typeof error === "string"
-          ? error
-          : "The frame could not be written.";
+      actionError = errorMessage(error, "The frame could not be written.");
       onNotify(actionError);
     } finally {
       actionBusy = false;
@@ -1058,26 +1008,18 @@
   async function extractAudio(format: string) {
     if (actionBusy || exportBusy || editBusy) return;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `${fileStem(doc.name)}-audio.${format}`,
-        filters: [{ name: format.toUpperCase(), extensions: [format] }],
-      });
-      if (typeof destination !== "string") return;
       actionBusy = true;
       actionError = "";
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("extract_audio", {
-        source: workingPath,
-        destination,
-      });
+      const result = await host.extractAudio(
+        workingRef,
+        format,
+        `${fileStem(doc.name)}-audio.${format}`,
+      );
+      if (!result) return;
       recordingHistory(`Extracted ${format.toUpperCase()} audio`);
       onNotify(`Audio copy written (${formatBytes(result.bytes)}). The original is untouched.`);
     } catch (error) {
-      actionError =
-        typeof error === "string"
-          ? error
-          : "The audio track could not be written.";
+      actionError = errorMessage(error, "The audio track could not be written.");
       onNotify(actionError);
     } finally {
       actionBusy = false;
@@ -1087,29 +1029,20 @@
   async function convertCopy(format: string) {
     if (actionBusy || exportBusy || editBusy) return;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `${fileStem(doc.name)}-converted.${format}`,
-        filters: [{ name: format.toUpperCase(), extensions: [format] }],
-      });
-      if (typeof destination !== "string") return;
       actionBusy = true;
       actionError = "";
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("convert_media", {
-        source: workingPath,
-        destination,
+      const result = await host.convert(
+        workingRef,
         format,
-      });
+        `${fileStem(doc.name)}-converted.${format}`,
+      );
+      if (!result) return;
       recordingHistory(`Converted to ${format.toUpperCase()}`);
       onNotify(
         `Converted a ${format.toUpperCase()} copy (${formatBytes(result.bytes)}). The original is untouched.`,
       );
     } catch (error) {
-      actionError =
-        typeof error === "string"
-          ? error
-          : "The converted copy could not be written.";
+      actionError = errorMessage(error, "The converted copy could not be written.");
       onNotify(actionError);
     } finally {
       actionBusy = false;
@@ -1119,27 +1052,18 @@
   async function makeGif() {
     if (actionBusy || exportBusy || editBusy) return;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `${fileStem(doc.name)}.gif`,
-        filters: [{ name: "GIF", extensions: ["gif"] }],
-      });
-      if (typeof destination !== "string") return;
       actionBusy = true;
       actionError = "";
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ bytes: number }>("convert_media", {
-        source: workingPath,
-        destination,
-        format: "gif",
-      });
+      const result = await host.convert(
+        workingRef,
+        "gif",
+        `${fileStem(doc.name)}.gif`,
+      );
+      if (!result) return;
       recordingHistory("Wrote a GIF copy");
       onNotify(`Wrote a GIF (${formatBytes(result.bytes)}). The original is untouched.`);
     } catch (error) {
-      actionError =
-        typeof error === "string"
-          ? error
-          : "The GIF could not be written.";
+      actionError = errorMessage(error, "The GIF could not be written.");
       onNotify(actionError);
     } finally {
       actionBusy = false;
@@ -1149,28 +1073,17 @@
   async function saveCopy() {
     if (actionBusy || exportBusy || editBusy) return;
     try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: `${fileStem(doc.name)}-copy.${workingExtension || "media"}`,
-        filters: workingExtension
-          ? [{ name: workingExtension.toUpperCase(), extensions: [workingExtension] }]
-          : undefined,
-      });
-      if (typeof destination !== "string") return;
       actionBusy = true;
       actionError = "";
-      const { invoke } = await import("@tauri-apps/api/core");
-      const bytes = await invoke<number>("copy_file", {
-        source: workingPath,
-        destination,
-      });
+      const result = await host.saveCopy(
+        workingRef,
+        `${fileStem(doc.name)}-copy.${workingExtension || "media"}`,
+      );
+      if (!result) return;
       recordingHistory("Saved an exact copy");
-      onNotify(`Saved a copy (${formatBytes(bytes)}). The original is untouched.`);
+      onNotify(`Saved a copy (${formatBytes(result.bytes)}). The original is untouched.`);
     } catch (error) {
-      actionError =
-        typeof error === "string"
-          ? error
-          : "The copy could not be written.";
+      actionError = errorMessage(error, "The copy could not be written.");
       onNotify(actionError);
     } finally {
       actionBusy = false;
@@ -1574,8 +1487,8 @@
       onConvert={convertCopy}
       onSaveCopy={saveCopy}
       onCancel={() => {
-        if (editJob) cancelEdit();
-        else if (exportJob) void cancelJob(exportJob);
+        if (editBusy) cancelEdit();
+        else if (exportBusy) exportAbort?.abort();
       }}
       onUndo={undoRange}
       onRedo={redoRange}

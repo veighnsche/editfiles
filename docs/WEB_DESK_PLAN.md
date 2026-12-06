@@ -62,14 +62,14 @@ Still open:
 - **Feature parity is complete.** Every file type and operation offered by the
   native app has a browser equivalent. What remains is the final cross-platform
   audit and consolidation of duplicate workspace views.
-- Table, text, font, document, archive, image, PDF, batch and generator
+- Table, text, font, document, archive, image, PDF, batch, generator and media
   workspaces now render from `src/lib/workspaces/` through native and browser
   host adapters. The shared workspaces import no Tauri, web-state or shell
   modules; a source test enforces that boundary.
-- Media remains the last workspace family with separate native and browser
-  implementations. Its presentational pieces (`MediaTimeline`,
-  `MediaInspector`, `MediaCropOverlay`, `Waveform`) now live under
-  `src/lib/workspaces/media/`; the shared shell and host adapters are next.
+- The shared media workspace drives `MediaTimeline`, `MediaInspector`,
+  `MediaCropOverlay` and `Waveform` through an opaque `MediaHost` contract.
+  Native paths and browser in-memory refs never leak into the view; previews,
+  proxy, waveform, filmstrip, edits and exports all go through the host.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
 

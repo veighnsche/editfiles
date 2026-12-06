@@ -50,7 +50,9 @@ async function executeRun(
   activeLog = null;
   lastLog = "";
   try {
-    await ffmpeg.writeFile(inputName, input);
+    // ffmpeg.wasm transfers the buffer to its worker, so keep the caller's
+    // bytes usable for other queued operations (waveform, filmstrip, edits).
+    await ffmpeg.writeFile(inputName, input.slice());
     const code = await ffmpeg.exec(args);
     if (code !== 0) {
       throw new Error(lastLog || "The media operation failed.");
@@ -242,7 +244,11 @@ export async function editMedia(
   return run(input, `input.${inputExt}`, args, `output.${outputExt}`, onProgress);
 }
 
-export async function makeProxy(input: Uint8Array, inputExt: string): Promise<Uint8Array> {
+export async function makeProxy(
+  input: Uint8Array,
+  inputExt: string,
+  onProgress?: MediaProgress,
+): Promise<Uint8Array> {
   const args = [
     "-y", "-i", `input.${inputExt}`,
     "-vf", "scale='min(1280,iw)':-2",
@@ -250,22 +256,31 @@ export async function makeProxy(input: Uint8Array, inputExt: string): Promise<Ui
     "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
     "proxy.mp4",
   ];
-  return run(input, `input.${inputExt}`, args, "proxy.mp4");
+  return run(input, `input.${inputExt}`, args, "proxy.mp4", onProgress);
 }
 
-export async function makeFilmstrip(input: Uint8Array, inputExt: string, fps: number): Promise<Uint8Array> {
+export async function makeFilmstrip(
+  input: Uint8Array,
+  inputExt: string,
+  fps: number,
+  onProgress?: MediaProgress,
+): Promise<Uint8Array> {
   const args = [
     "-y", "-i", `input.${inputExt}`,
     "-vf", `fps=${fps.toFixed(3)},scale=160:-2,tile=5x1`,
     "-frames:v", "1", "filmstrip.png",
   ];
-  return run(input, `input.${inputExt}`, args, "filmstrip.png");
+  return run(input, `input.${inputExt}`, args, "filmstrip.png", onProgress);
 }
 
-export async function extractWaveformAudio(input: Uint8Array, inputExt: string): Promise<Uint8Array> {
+export async function extractWaveformAudio(
+  input: Uint8Array,
+  inputExt: string,
+  onProgress?: MediaProgress,
+): Promise<Uint8Array> {
   const args = [
     "-y", "-i", `input.${inputExt}`,
     "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "8000", "-f", "wav", "waveform.wav",
   ];
-  return run(input, `input.${inputExt}`, args, "waveform.wav");
+  return run(input, `input.${inputExt}`, args, "waveform.wav", onProgress);
 }

@@ -17,7 +17,9 @@
   import { createTauriBatchHost } from "../lib/platform/tauri/batchHost";
   import FormatsDialog from "../lib/FormatsDialog.svelte";
   import HelpDialog from "../lib/HelpDialog.svelte";
-  import MediaWorkspace from "../lib/media/MediaWorkspace.svelte";
+  import MediaWorkspace from "../lib/workspaces/media/MediaWorkspace.svelte";
+  import { createTauriMediaHost } from "../lib/platform/tauri/mediaHost";
+  import type { MediaHost } from "../lib/workspaces/media/contracts";
   import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
   import { createTauriPdfHost } from "../lib/platform/tauri/pdfHost";
   import type { MediaStatus } from "../lib/media/media";
@@ -543,6 +545,24 @@
             ? "media"
             : "home") as Section;
   $: pageCount = doc?.pages ?? 3;
+  let mediaHost: MediaHost | null = null;
+  let mediaHostPath = "";
+  $: if (doc && doc.kind === "media" && doc.path) {
+    if (mediaHostPath !== doc.path || !mediaHost) {
+      if (mediaHost) void mediaHost.dispose();
+      mediaHost = createTauriMediaHost({
+        path: doc.path,
+        name: doc.name,
+        ext: doc.ext,
+        notify: showToast,
+      });
+      mediaHostPath = doc.path;
+    }
+  } else if (mediaHost) {
+    void mediaHost.dispose();
+    mediaHost = null;
+    mediaHostPath = "";
+  }
   $: pdfHost = doc && doc.kind === "pdf" && doc.path
     ? createTauriPdfHost({
         path: doc.path,
@@ -2102,10 +2122,11 @@
         host={pdfHost}
         showFooter={false}
       />
-    {:else if doc && doc.kind === "media" && doc.path}
+    {:else if doc && doc.kind === "media" && doc.path && mediaHost}
       <MediaWorkspace
         bind:this={mediaWorkspace}
-        doc={{ ...doc, path: doc.path }}
+        doc={{ id: doc.path, name: doc.name, ext: doc.ext, size: doc.size, detail: doc.detail }}
+        host={mediaHost}
         onNotify={showToast}
         onStatus={handleMediaStatus}
         onHistoryState={handleMediaHistory}
