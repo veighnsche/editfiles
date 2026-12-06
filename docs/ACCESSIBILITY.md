@@ -43,7 +43,8 @@ Automated checks used **axe-core 4.14.1** with the tags `wcag2a`, `wcag2aa`,
 `wcag21a`, `wcag21aa` and `wcag22aa` against:
 
 - the desk in light and dark themes;
-- Welcome, Files, Download, PDF, image, table and text windows;
+- Welcome, Files, Download, PDF, image, table, text, document, archive,
+  media, font, generator and batch windows;
 - PDF find bar, PDF thumbnail rail, context menus and command palette;
 - Help, Wallpaper and Restore workspace dialogs;
 - the single-writer lock screen;
