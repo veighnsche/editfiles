@@ -1,4 +1,6 @@
 <script lang="ts">
+  import SheetGrid from "./desk/SheetGrid.svelte";
+  import SheetTabs from "./desk/SheetTabs.svelte";
   import { onMount } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { formatBytes } from "./format";
@@ -797,34 +799,9 @@
       {:else if tableError}
         <div class="empty"><p class="empty-title">Could not read this table</p><p>{tableError}</p></div>
       {:else}
-        {#if tableSheets.length > 1}
-          <div class="sheet-tabs" role="tablist" aria-label="Sheets">
-            {#each tableSheets as sheet, index}
-              <button class="sheet-tab" class:active={index === activeSheet} role="tab" aria-selected={index === activeSheet} onclick={() => selectSheet(index)}>{sheet.name}</button>
-            {/each}
-          </div>
-        {/if}
-        <div class="tablewrap">
-          <table class="data-table">
-            {#if tableRows.length}
-              <thead>
-                <tr>
-                  {#each tableRows[0] as cell, cellIndex}
-                    <th><input class="cell-input header" value={cell} aria-label={`Header ${cellIndex + 1}`} oninput={(event) => updateTableCell(0, cellIndex, event.currentTarget.value)} /></th>
-                  {/each}
-                </tr>
-              </thead>
-              <tbody>
-                {#each tableRows.slice(1) as row, rowIndex}
-                  <tr>
-                    {#each row as cell, cellIndex}
-                      <td><input class="cell-input" value={cell} aria-label={`Row ${rowIndex + 2} column ${cellIndex + 1}`} oninput={(event) => updateTableCell(rowIndex + 1, cellIndex, event.currentTarget.value)} /></td>
-                    {/each}
-                  </tr>
-                {/each}
-              </tbody>
-            {/if}
-          </table>
+        <div class="shared-table">
+          <SheetTabs sheets={tableSheets} active={activeSheet} onSelect={selectSheet} />
+          <SheetGrid rows={tableRows} onCellInput={updateTableCell} />
         </div>
         <p class="status">{tableRows.length} rows · {tableColumns} columns · {tableFormat}{#if tableTruncated} · preview truncated at the import limit{/if}</p>
       {/if}
@@ -989,35 +966,15 @@
   .field-value{float:right;color:var(--text-secondary)}
   .checkline{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:var(--text-sm)}
   .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px}
+  .shared-table{height:100%;min-height:0;display:flex;flex-direction:column}
   .imagewrap{display:flex;justify-content:center;align-items:flex-start;min-height:100%}
   .imagewrap img{display:block;max-width:none;height:auto;border:1px solid var(--border-strong);background:var(--paper)}
-  .sheet-tabs{display:flex;flex-wrap:wrap;gap:2px;margin:0 0 10px}
-  .sheet-tab{
-    height:30px;padding:0 10px;border:1px solid transparent;border-radius:var(--radius-control);
-    background:transparent;font:inherit;font-size:var(--text-xs);color:var(--text-secondary);cursor:pointer;
-  }
-  .sheet-tab:hover{color:var(--text-primary);background:var(--bg-subtle)}
-  .sheet-tab.active{background:var(--bg-surface);border-color:var(--border-subtle);color:var(--text-primary);font-weight:500}
-  .tablewrap{overflow:auto;background:var(--bg-surface);border:1px solid var(--border-subtle);border-radius:var(--radius-panel)}
-  .cell-input{
-    width:100%;min-width:120px;padding:0;border:0;background:transparent;
-    font:inherit;color:inherit;outline:none;
-  }
-  .cell-input.header{font-weight:500;color:var(--text-secondary)}
-  .cell-input:focus{outline:2px solid var(--focus-ring);outline-offset:2px}
   .documenttext{
     max-width:760px;margin:0;padding:28px 32px;background:var(--bg-surface);
     border:1px solid var(--border-subtle);border-radius:var(--radius-panel);
     font:400 var(--text-sm)/1.75 var(--font-doc);color:var(--text-primary);
     white-space:pre-wrap;overflow-wrap:anywhere;
   }
-  .data-table{border-collapse:collapse;width:100%;font-size:var(--text-xs);font-variant-numeric:tabular-nums}
-  .data-table th{
-    position:sticky;top:0;padding:9px 12px;background:var(--bg-subtle);
-    text-align:left;font-weight:500;color:var(--text-secondary);white-space:nowrap;
-  }
-  .data-table td{padding:8px 12px;border-top:1px solid var(--border-subtle);color:var(--text-primary);white-space:nowrap}
-  .data-table tr:hover td{background:var(--bg-subtle)}
   .texteditor{
     width:100%;min-height:100%;box-sizing:border-box;padding:24px;
     border:1px solid var(--border-subtle);border-radius:var(--radius-panel);

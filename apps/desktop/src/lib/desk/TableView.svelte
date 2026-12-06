@@ -8,6 +8,8 @@
   import { copySelection, selectedText } from "./editing";
   import { readTable } from "./tableCore";
   import type { TableSheet } from "./tableCoreWasm";
+  import SheetGrid from "./SheetGrid.svelte";
+  import SheetTabs from "./SheetTabs.svelte";
 
   export let doc: Doc;
 
@@ -65,9 +67,8 @@
     rows = sheets[index].rows;
   }
 
-  function updateCell(rowIndex: number, column: number, event: Event) {
-    const target = event.currentTarget as HTMLElement;
-    rows[rowIndex][column] = target.textContent ?? "";
+  function updateCellValue(rowIndex: number, column: number, value: string) {
+    rows[rowIndex][column] = value;
     queueSave();
   }
 
@@ -116,12 +117,18 @@
     openMenu(x, y, editMenuItems(cell, {
       copy: copyCell,
       extra: [
-        { label: "Insert row above", icon: "plus", action: () => insertRow(rowIndex) },
-        { label: "Insert row below", icon: "plus", action: () => insertRow(rowIndex + 1) },
+        ...(rowIndex > 0
+          ? [
+              { label: "Insert row above", icon: "plus", action: () => insertRow(rowIndex) },
+              { label: "Insert row below", icon: "plus", action: () => insertRow(rowIndex + 1) },
+            ]
+          : []),
         { label: "Insert column left", icon: "plus", action: () => insertColumn(column) },
         { label: "Insert column right", icon: "plus", action: () => insertColumn(column + 1) },
         { separator: true },
-        { label: "Delete row", icon: "trash", danger: true, action: () => removeRow(rowIndex) },
+        ...(rowIndex > 0
+          ? [{ label: "Delete row", icon: "trash", danger: true, action: () => removeRow(rowIndex) }]
+          : []),
         { label: "Delete column", icon: "trash", danger: true, action: () => removeColumn(column) },
         { label: "Export CSV", icon: "export", action: saveCopy },
       ],
@@ -198,17 +205,7 @@
 
 <div class="desk-table">
   <div class="desk-workspace-tools">
-    <span class="desk-sheet-tabs" aria-label="Sheets">
-      {#each sheets as sheet, index}
-        <button
-          type="button"
-          class="desk-sheet-tab"
-          class:active={index === activeSheet}
-          aria-pressed={index === activeSheet}
-          onclick={() => switchSheet(index)}
-        >{sheet.name}</button>
-      {/each}
-    </span>
+    <SheetTabs {sheets} active={activeSheet} onSelect={switchSheet} compact />
     {#if sheets[activeSheet]?.truncated}
       <span class="desk-table-truncated">Preview limited to 200 rows × 30 columns</span>
     {/if}
@@ -223,35 +220,14 @@
   {:else if error}
     <p class="desk-empty">{error}</p>
   {:else}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="desk-table-scroll" role="region" aria-label="Table" tabindex="0">
-      <table>
-        <thead>
-          <tr>
-            <th class="rowno"></th>
-            {#each rows[0] ?? [] as heading}<th>{heading}</th>{/each}
-          </tr>
-        </thead>
-        <tbody>
-          {#each rows.slice(1) as row, rowIndex}
-            <tr>
-              <td class="rowno">{rowIndex + 1}</td>
-              {#each row as cell, column}
-                <td
-                  contenteditable="true"
-                  spellcheck="false"
-                  data-row={rowIndex + 1}
-                  data-col={column}
-                  oninput={(event) => updateCell(rowIndex + 1, column, event)}
-                  oncontextmenu={(event) => { event.preventDefault(); event.stopPropagation(); cellMenu(event.currentTarget as HTMLElement, rowIndex + 1, column, event.clientX, event.clientY); }}
-                  onkeydown={(event) => cellKeydown(event, event.currentTarget as HTMLElement, rowIndex + 1, column)}
-                >{cell}</td>
-              {/each}
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    <SheetGrid
+      {rows}
+      onCellInput={updateCellValue}
+      onCellContextMenu={(event, rowIndex, column) =>
+        cellMenu(event.currentTarget as HTMLElement, rowIndex, column, event.clientX, event.clientY)}
+      onCellKeydown={(event, rowIndex, column) =>
+        cellKeydown(event, event.currentTarget as HTMLElement, rowIndex, column)}
+    />
   {/if}
 </div>
 
