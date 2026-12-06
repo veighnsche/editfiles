@@ -12,7 +12,7 @@
   } from "./state";
   import { pickFiles, selectFiles } from "./files";
   import { docIcon, formatBytes, pageIcon } from "./labels";
-  import { isStandalone, promptInstall } from "./pwa";
+  import { isStandalone, requestInstall } from "./pwa";
   import {
     downloadWorkspaceBackup,
     parseWorkspaceBackup,
@@ -350,6 +350,7 @@
 
   async function chooseBackup() {
     if (backupBusy) return;
+    closeHelp();
     const files = await selectFiles(".json,application/json", false);
     if (!files.length) return;
     backupBusy = true;
@@ -379,10 +380,7 @@
   }
 
   async function installApp() {
-    const result = await promptInstall();
-    if (result === "accepted") showToast("Installing EditFiles.");
-    else if (result === "dismissed") showToast("Install was cancelled. You can keep using the web app.");
-    else showToast("Use your browser’s install option, or add EditFiles from the browser menu.");
+    showToast(await requestInstall());
   }
 
   function doReset() {

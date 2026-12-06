@@ -58,3 +58,10 @@ export async function promptInstall(): Promise<"accepted" | "dismissed" | "unava
   installPrompt.set(null);
   return choice.outcome;
 }
+
+export async function requestInstall(): Promise<string> {
+  const result = await promptInstall();
+  if (result === "accepted") return "Installing EditFiles.";
+  if (result === "dismissed") return "Install was cancelled. You can keep using the web app.";
+  return "Use your browser’s install option, or add EditFiles from the browser menu.";
+}

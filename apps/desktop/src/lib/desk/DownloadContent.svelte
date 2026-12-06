@@ -1,6 +1,6 @@
 <script lang="ts">
   import { COPY } from "./copy";
-  import { installPrompt, isStandalone, promptInstall } from "./pwa";
+  import { installPrompt, isStandalone, requestInstall } from "./pwa";
   import { showToast } from "./ui";
 
   export let onOpenFiles: (() => void) | null = null;
@@ -12,12 +12,7 @@
   const repo = "https://github.com/veighnsche/editfiles";
 
   async function install() {
-    const result = await promptInstall();
-    const message = result === "accepted"
-      ? "Installing EditFiles."
-      : result === "dismissed"
-        ? "Install was cancelled. You can keep using the web app."
-        : "Use your browser menu and choose “Install app” to add EditFiles.";
+    const message = await requestInstall();
     installNote = message;
     showToast(message);
   }
