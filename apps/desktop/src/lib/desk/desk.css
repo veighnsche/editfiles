@@ -994,6 +994,7 @@
 }
 .desk-image-canvas.actual {
   display: block;
+  place-items: initial;
 }
 .desk-image-canvas.actual img {
   max-width: none;

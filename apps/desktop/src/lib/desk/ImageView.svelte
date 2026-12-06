@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { get } from "svelte/store";
   import type { Doc } from "./types";
   import { readDocUrl } from "./storage";
@@ -28,6 +28,37 @@
   let cropW = 0;
   let cropH = 0;
   let working = false;
+  let canvasEl: HTMLDivElement | undefined;
+  let cropRect = { left: 0, top: 0, width: 0, height: 0 };
+  let resizeObserver: ResizeObserver | undefined;
+  let cropKey = "";
+
+  $: cropOutside =
+    cropX < 0 || cropY < 0 || cropW < 1 || cropH < 1 || cropX + cropW > width || cropY + cropH > height;
+
+  $: cropKey = `${tool}|${mode}|${width}|${height}|${cropX}|${cropY}|${cropW}|${cropH}|${image ? 1 : 0}`;
+  $: if (cropKey) tick().then(syncCropRect);
+
+  function syncCropRect() {
+    if (!image || !canvasEl || tool !== "crop") return;
+    const naturalW = image.naturalWidth || width;
+    const naturalH = image.naturalHeight || height;
+    const renderedW = image.clientWidth;
+    const renderedH = image.clientHeight;
+    if (!naturalW || !naturalH || !renderedW || !renderedH) return;
+    const x = Math.max(0, Math.min(cropX, naturalW));
+    const y = Math.max(0, Math.min(cropY, naturalH));
+    const w = Math.max(0, Math.min(cropW, naturalW - x));
+    const h = Math.max(0, Math.min(cropH, naturalH - y));
+    const scaleX = renderedW / naturalW;
+    const scaleY = renderedH / naturalH;
+    cropRect = {
+      left: image.offsetLeft + x * scaleX,
+      top: image.offsetTop + y * scaleY,
+      width: w * scaleX,
+      height: h * scaleY,
+    };
+  }
 
   function loaded() {
     if (!image) return;
@@ -269,6 +300,13 @@
   });
 
   onMount(() => {
+    if (!canvasEl) return;
+    resizeObserver = new ResizeObserver(() => syncCropRect());
+    resizeObserver.observe(canvasEl);
+    return () => resizeObserver?.disconnect();
+  });
+
+  onMount(() => {
     const onView = (event: Event) => {
       const detail = (event as CustomEvent<{ winId: string; action: string }>).detail;
       if (!detail) return;
@@ -341,7 +379,9 @@
             <label>Width <input type="number" min="1" max={width} bind:value={cropW} /></label>
             <label>Height <input type="number" min="1" max={height} bind:value={cropH} /></label>
           </div>
-          <p class="desk-image-hint">Crop area inside {width} × {height} px</p>
+          <p class="desk-image-hint" class:invalid={cropOutside}>
+            {cropOutside ? "Crop must stay inside the image." : `Crop area inside ${width} × ${height} px`}
+          </p>
           <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyCrop}>{working ? "Saving…" : "Save a cropped copy"}</button>
         {:else}
           <label class="desk-image-field">Format
@@ -361,13 +401,20 @@
       </div>
     {/if}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="desk-image-canvas" class:actual={mode === "actual"} role="region" aria-label="Image preview" tabindex="0">
+    <div bind:this={canvasEl} class="desk-image-canvas" class:actual={mode === "actual"} role="region" aria-label="Image preview" tabindex="0">
       {#if loading}
         <p class="desk-empty">Reading the image…</p>
       {:else if error}
         <p class="desk-empty">{error}</p>
       {:else}
         <img bind:this={image} src={url} alt={doc.name} onload={loaded} draggable="false" oncontextmenu={imageMenu} />
+        {#if tool === "crop" && cropRect.width > 0.5 && cropRect.height > 0.5}
+          <span
+            class="desk-crop-rect"
+            aria-hidden="true"
+            style={`left:${cropRect.left}px;top:${cropRect.top}px;width:${cropRect.width}px;height:${cropRect.height}px`}
+          ></span>
+        {/if}
       {/if}
     </div>
   </section>
@@ -388,6 +435,17 @@
     font-weight: 500;
   }
   .desk-image-stage { position: relative; }
+  .desk-image-canvas { position: relative; }
+  .desk-crop-rect {
+    position: absolute;
+    z-index: 2;
+    border: 2px solid #ffffff;
+    outline: 1px solid rgb(0 0 0 / 80%);
+    box-shadow: 0 0 0 9999px rgb(0 0 0 / 45%);
+    pointer-events: none;
+  }
+  .desk-image-hint.invalid { color: #b42318; }
+  :global([data-theme="dark"]) .desk-image-hint.invalid { color: #ffb4ab; }
   .desk-image-tool {
     position: absolute;
     top: 50px;
