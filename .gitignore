@@ -21,3 +21,5 @@ crates/*/target/
 
 apps/desktop/static/desk-assets/media-core/
 apps/desktop/static/desk-assets/typst-core/*.wasm
+
+apps/desktop/.cloudflare-engines/

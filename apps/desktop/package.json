@@ -23,7 +23,8 @@
     "copy:ffmpeg": "node scripts/copy-ffmpeg.mjs",
     "copy:typst": "node scripts/copy-typst.mjs",
     "copy:libarchive": "node scripts/copy-libarchive.mjs",
-    "build:desktop": "pnpm build && node scripts/prune-web-only.mjs"
+    "build:desktop": "pnpm build && node scripts/prune-web-only.mjs",
+    "stage:cloudflare": "node scripts/stage-cloudflare.mjs"
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
