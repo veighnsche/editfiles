@@ -17,12 +17,16 @@
   let width = doc.width ?? 0;
   let height = doc.height ?? 0;
   let image: HTMLImageElement | undefined;
-  let tool: "resize" | "convert" | null = null;
+  let tool: "resize" | "convert" | "crop" | null = null;
   let targetWidth = 0;
   let targetHeight = 0;
   let lockRatio = true;
   let format = "image/png";
   let quality = 0.85;
+  let cropX = 0;
+  let cropY = 0;
+  let cropW = 0;
+  let cropH = 0;
   let working = false;
 
   function loaded() {
@@ -55,10 +59,14 @@
     return { mime: "image/png", ext: "png" };
   }
 
-  function openTool(next: "resize" | "convert") {
+  function openTool(next: "resize" | "convert" | "crop") {
     tool = next;
     targetWidth = width || image?.naturalWidth || 1;
     targetHeight = height || image?.naturalHeight || 1;
+    cropX = 0;
+    cropY = 0;
+    cropW = image?.naturalWidth || width || 1;
+    cropH = image?.naturalHeight || height || 1;
     format = originalFormat().mime;
     quality = 0.85;
   }
@@ -147,6 +155,44 @@
       { label: "Flip horizontal", icon: "convert", action: () => void transformImage("flipX") },
       { label: "Flip vertical", icon: "convert", action: () => void transformImage("flipY") },
     ]);
+  }
+
+  async function applyCrop() {
+    if (working || !image) return;
+    const x = Math.round(cropX);
+    const y = Math.round(cropY);
+    const w = Math.round(cropW);
+    const h = Math.round(cropH);
+    const naturalWidth = image.naturalWidth;
+    const naturalHeight = image.naturalHeight;
+    if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > naturalWidth || y + h > naturalHeight) {
+      showToast("Choose a crop inside the image.");
+      return;
+    }
+    working = true;
+    try {
+      const source = originalFormat();
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("This browser could not prepare the image.");
+      context.imageSmoothingEnabled = true;
+      context.imageSmoothingQuality = "high";
+      context.drawImage(image, x, y, w, h, 0, 0, w, h);
+      const blob = await canvasBlob(canvas, source.mime, quality);
+      if (!blob) throw new Error("This browser could not save the image.");
+      const base = doc.name.replace(/\.[^.]+$/, "");
+      const next = await addGeneratedDoc(`${base}-cropped.${source.ext}`, blob, "image", source.ext);
+      const { w: deskW, h: deskH } = get(deskMetrics);
+      openDoc(next.id, deskW, deskH);
+      tool = null;
+      showToast(`Saved ${next.name}. The original is unchanged.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "The image could not be cropped.");
+    } finally {
+      working = false;
+    }
   }
 
   async function applyResize() {
@@ -252,6 +298,9 @@
     <button type="button" class="desk-rail-tool" class:selected={tool === "convert"} onclick={() => openTool("convert")}>
       <svg class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Convert
     </button>
+    <button type="button" class="desk-rail-tool" class:selected={tool === "crop"} onclick={() => openTool("crop")}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg>Crop
+    </button>
     <button type="button" class="desk-rail-tool" onclick={transformMenu}>
       <svg class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate / flip
     </button>
@@ -268,7 +317,7 @@
     {#if tool}
       <div class="desk-image-tool" role="dialog" aria-label={tool === "resize" ? "Resize image" : "Convert image"}>
         <div class="desk-image-tool-head">
-          <b>{tool === "resize" ? "Resize image" : "Convert image"}</b>
+          <b>{tool === "resize" ? "Resize image" : tool === "crop" ? "Crop image" : "Convert image"}</b>
           <button type="button" aria-label="Close" onclick={() => (tool = null)}>×</button>
         </div>
         {#if tool === "resize"}
@@ -279,6 +328,17 @@
           <label class="desk-image-check"><input type="checkbox" bind:checked={lockRatio} /> Keep proportions</label>
           <p class="desk-image-hint">Original: {width} × {height}</p>
           <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyResize}>{working ? "Saving…" : "Save a resized copy"}</button>
+        {:else if tool === "crop"}
+          <div class="desk-image-field-row">
+            <label>X <input type="number" min="0" max={width} bind:value={cropX} /></label>
+            <label>Y <input type="number" min="0" max={height} bind:value={cropY} /></label>
+          </div>
+          <div class="desk-image-field-row">
+            <label>Width <input type="number" min="1" max={width} bind:value={cropW} /></label>
+            <label>Height <input type="number" min="1" max={height} bind:value={cropH} /></label>
+          </div>
+          <p class="desk-image-hint">Crop area inside {width} × {height} px</p>
+          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyCrop}>{working ? "Saving…" : "Save a cropped copy"}</button>
         {:else}
           <label class="desk-image-field">Format
             <select bind:value={format}>

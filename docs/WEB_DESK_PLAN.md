@@ -18,7 +18,7 @@ Working now:
 - `/download` public page and the in-app Download window share one content
   component. Manifest, icons, service worker, offline shell and install prompt.
 - Text working copies and CSV working copies; PDF page/zoom restore.
-- Image resize, convert, rotate and flip through a small Canvas browser adapter.
+- Image crop, resize, convert, rotate and flip through a small Canvas browser adapter.
 - PDF text layer, selection, find, print, rotate, combine, extract, split and
   compress in the browser through the shared `crates/core-pdf` crate compiled to WebAssembly.
   Native PDF merge, split, extract, rotate and compress call the same byte-oriented
@@ -36,7 +36,6 @@ Still open:
 - Workspace backup/export and a multi-tab writer guard.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
-- Image crop parity.
 
 ## 1. Outcome
 
