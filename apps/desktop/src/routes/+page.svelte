@@ -292,6 +292,7 @@
   let textLayerSeq = 0;
   let pdfFindOpen = false;
   let pdfFindQuery = "";
+  let pdfFindTimer: ReturnType<typeof setTimeout> | undefined;
   let pdfFindHits: Array<{ page: number; item: number; offset: number }> = [];
   let pdfFindIndex = 0;
   let pdfFindBusy = false;
@@ -904,6 +905,7 @@
 
   function resetPdfFind() {
     pdfFindSeq += 1;
+    clearTimeout(pdfFindTimer);
     pdfFindOpen = false;
     pdfFindQuery = "";
     pdfFindHits = [];
@@ -914,6 +916,11 @@
 
   function closePdfFind() {
     resetPdfFind();
+  }
+
+  function queuePdfFind() {
+    clearTimeout(pdfFindTimer);
+    pdfFindTimer = setTimeout(() => void searchPdf(pdfFindQuery), 220);
   }
 
   async function searchPdf(query: string) {
@@ -2117,7 +2124,7 @@
                     <input
                       bind:this={pdfFindInput}
                       bind:value={pdfFindQuery}
-                      oninput={() => void searchPdf(pdfFindQuery)}
+                      oninput={queuePdfFind}
                       onkeydown={(event) => {
                         if (event.key === "Enter") {
                           event.preventDefault();
