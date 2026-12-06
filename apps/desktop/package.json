@@ -13,7 +13,8 @@
     "test": "node --test tests/media.test.mjs tests/batch.test.mjs tests/pdf-core.test.mjs tests/desk-utils.test.mjs",
     "tauri": "tauri",
     "build:web": "vite build && node scripts/precache-sw.mjs",
-    "build:pdf-core": "bash scripts/build-pdf-core.sh"
+    "build:pdf-core": "bash scripts/build-pdf-core.sh",
+    "build:desktop": "pnpm build && node scripts/prune-web-only.mjs"
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {

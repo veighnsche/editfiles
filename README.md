@@ -44,6 +44,10 @@ pnpm build:web
 pnpm preview
 ```
 
+The native release build uses `pnpm build:desktop`, which prunes web-only
+wallpapers, sample files, the PDF worker and the service worker from the Tauri
+frontend bundle.
+
 After changing the shared PDF core, rebuild its WebAssembly wrapper:
 
 ```bash
