@@ -7,7 +7,7 @@ Source: <https://github.com/veighnsche/editfiles> · Releases: <https://github.c
 
 ## Workspaces
 
-- **Page** — PDF render, selectable text layer, native print, export, stream compress, combine, split, extract, rotate.
+- **Page** — PDF render, selectable text layer, in-document search, native print, export, stream compress, combine, split, extract, rotate.
 - **Canvas** — image inspect, resize, crop, rotate/flip, convert, compress, lossless EXIF/metadata strip (JPEG/PNG/WebP), pure-Rust AVIF decode/encode, SVG rasterization, and macOS HEIC.
 - **Table** — editable CSV/TSV, XLSX/XLS/ODS sheets, save active sheet as CSV.
 - **Text** — text/code editing with automatic UTF-8 / UTF-16 / legacy encoding detection, save an edited copy.
