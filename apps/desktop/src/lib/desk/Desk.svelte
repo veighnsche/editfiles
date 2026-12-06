@@ -712,7 +712,7 @@
   <p class="desk-note">A backup keeps your files, edits, layout and desktop icons in one file you can move to another browser.</p>
   <h3>Shortcuts</h3>
   <p><kbd>⌘K</kbd> commands · <kbd>⌘F</kbd> find in PDF · <kbd>⌘P</kbd> print PDF · <kbd>Alt W</kbd> close focused · <kbd>Alt M</kbd> minimize focused · <kbd>Shift F10</kbd> menu on a control</p>
-  <p class="desk-note">On a touch screen, press and hold for the same menu. PDF, image, table, text, document and archive files open here. Video and audio open in the desktop app.</p>
+  <p class="desk-note">On a touch screen, press and hold for the same menu. PDF, image, table, text, document, archive, video and audio files open here.</p>
 
   <svelte:fragment slot="actions">
     <button type="button" class="btn-outline" onclick={() => { closeHelp(); openWallpaperPicker(); }}>Wallpaper…</button>

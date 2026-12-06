@@ -12,11 +12,15 @@ export const TEXT_EXTENSIONS = [
 export const PDF_EXTENSIONS = ["pdf"];
 export const DOCUMENT_EXTENSIONS = ["docx", "pptx", "odt", "odp", "epub", "rtf", "doc", "ppt"];
 export const ARCHIVE_EXTENSIONS = ["zip", "7z", "tar", "tgz", "gz", "rar"];
+export const AUDIO_EXTENSIONS = ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma"];
+export const VIDEO_EXTENSIONS = ["mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg"];
+export const MEDIA_EXTENSIONS = [...AUDIO_EXTENSIONS, ...VIDEO_EXTENSIONS];
 
 export const SUPPORTED_EXTENSIONS = [
   ...PDF_EXTENSIONS,
   ...DOCUMENT_EXTENSIONS,
   ...ARCHIVE_EXTENSIONS,
+  ...MEDIA_EXTENSIONS,
   ...IMAGE_EXTENSIONS,
   ...TABLE_EXTENSIONS,
   ...TEXT_EXTENSIONS,
@@ -28,6 +32,7 @@ export function kindForExtension(ext: string): DocKind | null {
   if (PDF_EXTENSIONS.includes(ext)) return "pdf";
   if (DOCUMENT_EXTENSIONS.includes(ext)) return "document";
   if (ARCHIVE_EXTENSIONS.includes(ext)) return "archive";
+  if (MEDIA_EXTENSIONS.includes(ext)) return "media";
   if (IMAGE_EXTENSIONS.includes(ext)) return "image";
   if (TABLE_EXTENSIONS.includes(ext)) return "table";
   if (TEXT_EXTENSIONS.includes(ext)) return "text";

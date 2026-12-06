@@ -19,7 +19,9 @@ test("the browser picker and importer agree on supported extensions", () => {
   assert.equal(kindForExtension("7z"), "archive");
   assert.equal(kindForExtension("rar"), "archive");
   assert.equal(kindForExtension("md"), "text");
-  assert.equal(kindForExtension("mp4"), null);
+  assert.equal(kindForExtension("mp4"), "media");
+  assert.equal(kindForExtension("wav"), "media");
+  assert.equal(kindForExtension("mkv"), "media");
 });
 
 test("byte formatting has stable user-facing units", () => {

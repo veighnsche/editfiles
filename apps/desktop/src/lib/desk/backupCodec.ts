@@ -36,6 +36,18 @@ export function mimeFor(doc: Doc): string {
   if (doc.kind === "pdf") return "application/pdf";
   if (doc.kind === "table") return doc.ext === "tsv" ? "text/tab-separated-values" : "text/csv";
   if (doc.kind === "text") return "text/plain";
+  if (doc.kind === "media") {
+    if (doc.ext === "mp3") return "audio/mpeg";
+    if (doc.ext === "wav") return "audio/wav";
+    if (doc.ext === "m4a") return "audio/mp4";
+    if (doc.ext === "ogg" || doc.ext === "opus") return "audio/ogg";
+    if (doc.ext === "flac") return "audio/flac";
+    if (doc.ext === "webm") return "video/webm";
+    if (doc.ext === "mov") return "video/quicktime";
+    if (doc.ext === "mkv") return "video/x-matroska";
+    if (doc.ext === "avi") return "video/x-msvideo";
+    return "video/mp4";
+  }
   if (doc.kind === "archive") {
     if (doc.ext === "zip") return "application/zip";
     if (doc.ext === "7z") return "application/x-7z-compressed";

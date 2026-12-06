@@ -19,6 +19,7 @@ const skip = new Set(["sw.js"]);
 const entries = (await walk(root))
   .map((file) => relative(root, file).split(sep).join("/"))
   .filter((file) => !skip.has(file))
+  .filter((file) => !file.startsWith("desk-assets/media-core/"))
   .sort();
 
 const precache = entries.map((file) => `/${file}`);

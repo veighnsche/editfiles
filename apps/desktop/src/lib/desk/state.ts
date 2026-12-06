@@ -69,6 +69,7 @@ const DOC_SIZES: Record<DocKind, { w: number; h: number }> = {
   text: { w: 820, h: 640 },
   document: { w: 820, h: 640 },
   archive: { w: 900, h: 650 },
+  media: { w: 960, h: 720 },
 };
 
 export const docs = writable<Doc[]>(SAMPLE_DOCS);

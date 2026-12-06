@@ -7,6 +7,7 @@ const DOC_ICONS: Record<DocKind, string> = {
   text: "file-text",
   document: "file-doc",
   archive: "file-zip",
+  media: "file-video",
 };
 
 const DOC_LABELS: Record<DocKind, string> = {
@@ -16,10 +17,14 @@ const DOC_LABELS: Record<DocKind, string> = {
   text: "Text",
   document: "Document",
   archive: "Archive",
+  media: "Media",
 };
 
 export function docIcon(kind: DocKind | undefined, ext?: string): string {
   if (kind === "table" && ext && ext !== "csv" && ext !== "tsv") return "file-xls";
+  if (kind === "media" && ext && ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma"].includes(ext)) {
+    return "file-audio";
+  }
   return kind ? DOC_ICONS[kind] : "file";
 }
 

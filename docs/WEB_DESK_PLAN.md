@@ -31,6 +31,9 @@ Working now:
   the shared `crates/core-image` crate compiled to WASM. HEIC decode uses
   heic2any in the browser and `sips` natively; SVG and common codecs use browser
   decoding.
+- Video and audio playback, trim, audio extraction, frame capture and
+  MP4/WebM/MP3/WAV/GIF conversion through ffmpeg WASM, with progress and local
+  file handling.
 - Image crop, resize, convert, rotate and flip through a small Canvas browser adapter.
 - PDF text layer, selection, find, print, copy/save text, rotate, combine, extract,
   split and compress in the browser through the shared `crates/core-pdf` crate
@@ -48,8 +51,8 @@ Still open:
 
 - **Parity is the core requirement.** Every file type and operation offered by
   the native app must be available in the browser with the same result. Several
-  engines are still native-only: media and Typst generation. Image batch
-  operations and metadata stripping are still missing on web.
+  remaining parity gaps are Typst generation, media waveform/filmstrip/proxy
+  previews, media batches and image batches.
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task and is
@@ -418,7 +421,7 @@ One user-visible flow, with platform-specific engines only where the platform re
 | Office document text | `quick-xml` | `core-office` compiled to WASM | yes |
 | Text decoding | `encoding_rs` / `chardetng` | `core-text` compiled to WASM | yes |
 | Archives | `zip` / `tar` / `flate2` / `sevenz-rust2` / `bsdtar` | `core-archive` WASM; libarchive WASM for RAR | yes |
-| Media | `ffmpeg` sidecar | `ffmpeg` compiled to WASM | target: same engine |
+| Media | `ffmpeg` sidecar | `ffmpeg` compiled to WASM | yes |
 | Typst generation | `typst` sidecar | `typst` compiled to WASM | target: same engine |
 | QR generation | `qrcode` | `qrcode` compiled to WASM | target: yes |
 
