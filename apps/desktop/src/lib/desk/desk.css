@@ -1025,26 +1025,37 @@
 .desk-dock-item {
   display: flex;
   align-items: center;
-  gap: 6px;
   height: 36px;
   max-width: 210px;
   flex: none;
-  padding: 0 4px 0 8px;
+  padding: 0 3px 0 0;
   border: 1px solid transparent;
   border-radius: 4px;
   color: var(--text-secondary);
+}
+.desk-dock-focus {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 4px 0 8px;
+  border: 0;
+  background: transparent;
+  color: inherit;
   cursor: pointer;
 }
-.desk-dock-item:hover { background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary); }
-.desk-dock-item.active { background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary); }
-.desk-dock-item.minimized { opacity: 0.7; }
-.desk-dock-item > .ico { width: 16px; height: 16px; flex: none; }
-.desk-dock-item > span {
+.desk-dock-focus:hover { color: var(--text-primary); }
+.desk-dock-focus span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 12px;
 }
+.desk-dock-focus .ico { width: 16px; height: 16px; flex: none; }
+.desk-dock-item:hover { background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary); }
+.desk-dock-item.active { background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary); }
+.desk-dock-item.minimized { opacity: 0.7; }
 .desk-dock-close {
   width: 24px;
   height: 24px;
@@ -1059,7 +1070,8 @@
   opacity: 0;
 }
 .desk-dock-item:hover .desk-dock-close,
-.desk-dock-item.active .desk-dock-close { opacity: 1; }
+.desk-dock-item.active .desk-dock-close,
+.desk-dock-close:focus-visible { opacity: 1; }
 .desk-dock-close:hover { background: var(--window-close-hover); color: var(--window-close-text); }
 .desk-dock-close .ico { width: 13px; height: 13px; }
 .desk-dock-actions {

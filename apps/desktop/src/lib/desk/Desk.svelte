@@ -628,15 +628,13 @@
             class:active={win.id === $activeId && !win.minimized}
             class:minimized={win.minimized}
             data-win-id={win.id}
-            role="button"
-            tabindex="0"
             title={win.title}
-            onclick={() => focusWindow(win.id)}
-            onkeydown={(event) => (event.key === "Enter" || event.key === " ") && focusWindow(win.id)}
           >
-            <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${win.kind === "page" ? pageIcon(win.page) : docIcon(win.docKind)}`}></use></svg>
-            <span>{win.title}</span>
-            <button type="button" class="desk-dock-close" aria-label={`Close ${win.title}`} onclick={(event) => { event.stopPropagation(); closeWindow(win.id); }}>
+            <button type="button" class="desk-dock-focus" onclick={() => focusWindow(win.id)}>
+              <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${win.kind === "page" ? pageIcon(win.page) : docIcon(win.docKind)}`}></use></svg>
+              <span>{win.title}</span>
+            </button>
+            <button type="button" class="desk-dock-close" aria-label={`Close ${win.title}`} onclick={() => closeWindow(win.id)}>
               <svg class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
             </button>
           </div>
