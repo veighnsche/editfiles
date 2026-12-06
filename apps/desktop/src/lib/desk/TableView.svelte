@@ -114,6 +114,7 @@
   function cellKeydown(event: KeyboardEvent, cell: HTMLElement, rowIndex: number, column: number) {
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     event.preventDefault();
+    event.stopPropagation();
     const rect = cell.getBoundingClientRect();
     cellMenu(cell, rowIndex, column, rect.left + Math.min(40, rect.width / 2), rect.top + rect.height - 4);
   }

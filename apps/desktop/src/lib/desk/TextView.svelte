@@ -43,6 +43,7 @@
   function editorKeydown(event: KeyboardEvent) {
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     event.preventDefault();
+    event.stopPropagation();
     const target = event.currentTarget as HTMLTextAreaElement;
     const rect = target.getBoundingClientRect();
     openEditorMenu(target, rect.left + 32, rect.top + 44);
