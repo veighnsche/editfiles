@@ -24,7 +24,7 @@
   import { editMenuItems } from "./editMenu";
   import { linkMenuItems, windowMenuItems } from "./menus";
   import { commandOpen, helpOpen, wallpaperOpen, toast, showToast, openHelp, closeHelp, openWallpaperPicker, closeWallpaperPicker } from "./ui";
-  import ContextMenu from "./ContextMenu.svelte";
+  import ContextMenu from "../ContextMenu.svelte";
   import DeskWindow from "./DeskWindow.svelte";
   import CommandPalette from "./CommandPalette.svelte";
   import DeskDialog from "./DeskDialog.svelte";

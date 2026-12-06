@@ -1,4 +1,5 @@
 import type { PdfHost, PdfSource } from "../../workspaces/contracts";
+import { openMenu } from "../../menu";
 
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
@@ -159,6 +160,10 @@ export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
       } finally {
         window.setTimeout(() => container.remove(), 60_000);
       }
+    },
+
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
 
     notify,

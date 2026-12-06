@@ -1,6 +1,7 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { formatBytes } from "./format";
+  import { openMenu } from "./menu";
   import TableWorkspace from "./workspaces/table/TableWorkspace.svelte";
   import TextWorkspace from "./workspaces/text/TextWorkspace.svelte";
   import FontWorkspace from "./workspaces/font/FontWorkspace.svelte";
@@ -210,6 +211,9 @@
       });
       onNotify(`Saved the working image (${formatBytes(bytes)}). The original is untouched.`);
     },
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
+    },
     notify(message) {
       onNotify(message);
     },
@@ -240,6 +244,9 @@
         source: doc.path,
       });
       onNotify(`Saved the active sheet as CSV (${formatBytes(bytes)}). The original is untouched.`);
+    },
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
     notify(message) {
       onNotify(message);
@@ -274,6 +281,9 @@
         source: doc.path,
       });
       onNotify(`Saved an edited copy (${formatBytes(written)}). The original is untouched.`);
+    },
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
     notify(message) {
       onNotify(message);

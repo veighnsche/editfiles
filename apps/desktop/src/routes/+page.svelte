@@ -22,6 +22,7 @@
   import type { MediaHost } from "../lib/workspaces/media/contracts";
   import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
   import { createTauriPdfHost } from "../lib/platform/tauri/pdfHost";
+  import ContextMenu from "../lib/ContextMenu.svelte";
   import type { MediaStatus } from "../lib/media/media";
   import {
     batchKindForPath,
@@ -1968,6 +1969,7 @@
 
 <svelte:head><title>EditFiles</title></svelte:head>
 <svelte:window onkeydown={handleKeydown} />
+<ContextMenu />
 
 <div class="app">
   <ShellBar

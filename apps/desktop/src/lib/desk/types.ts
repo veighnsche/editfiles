@@ -66,12 +66,4 @@ export interface CommandItem {
   run: () => void;
 }
 
-export interface MenuItem {
-  label?: string;
-  icon?: string;
-  shortcut?: string;
-  disabled?: boolean;
-  danger?: boolean;
-  separator?: boolean;
-  action?: () => void;
-}
+export type { MenuItem } from "../menu";
