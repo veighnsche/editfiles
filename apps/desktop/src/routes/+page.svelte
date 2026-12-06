@@ -16,6 +16,8 @@
   import FormatsDialog from "../lib/FormatsDialog.svelte";
   import HelpDialog from "../lib/HelpDialog.svelte";
   import MediaWorkspace from "../lib/media/MediaWorkspace.svelte";
+  import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
+  import { createTauriPdfHost } from "../lib/platform/tauri/pdfHost";
   import type { MediaStatus } from "../lib/media/media";
   import {
     batchKindForPath,
@@ -317,6 +319,18 @@
         redo: () => void;
       }
     | undefined;
+  let pdfWorkspace:
+    | {
+        find: () => Promise<void>;
+        zoomIn: () => void;
+        zoomOut: () => void;
+        fit: () => void;
+        print: () => Promise<void>;
+        saveCopy: () => Promise<void>;
+        nextPage: () => void;
+        prevPage: () => void;
+      }
+    | undefined;
   let generatorRef:
     | {
         savePrimary: () => Promise<void>;
@@ -525,6 +539,22 @@
             ? "media"
             : "home") as Section;
   $: pageCount = doc?.pages ?? 3;
+  $: pdfHost = doc && doc.kind === "pdf" && doc.path
+    ? createTauriPdfHost({
+        path: doc.path,
+        name: doc.name,
+        notify: showToast,
+        initialPage: 1,
+        initialZoom: 1,
+        onView: (nextPage, nextZoom) => {
+          page = nextPage;
+          zoom = nextZoom;
+        },
+        onPages: (pages) => {
+          if (doc && doc.pages !== pages) doc = { ...doc, pages };
+        },
+      })
+    : null;
   $: isRealDoc = !!doc?.path;
   $: exportOptions = (isRealDoc
     ? [
@@ -1095,6 +1125,10 @@
     formatsOpen = false;
     helpOpen = false;
     paletteOpen = false;
+    if (mode === "pdf" && doc?.kind === "pdf" && doc.path) {
+      await pdfWorkspace?.print();
+      return;
+    }
     if (mode === "pdf" && doc?.kind === "pdf" && pdfDoc && pdfDoc.numPages > 1) {
       showToast(`Preparing ${Math.min(pdfDoc.numPages, 100)} pages for printing…`);
       try {
@@ -1144,6 +1178,7 @@
       case "export":
         if (generatorMode) void generatorRef?.savePrimary();
         else if (mode === "media") mediaWorkspace?.exportCopy();
+        else if (mode === "pdf" && doc?.kind === "pdf" && doc.path) void pdfWorkspace?.saveCopy();
         else if (mode === "pdf" && doc && doc.kind !== "pdf") void fileWorkspace?.savePrimary();
         else if (mode === "pdf") openExport();
         else showToast("Open a file first.");
@@ -1239,7 +1274,15 @@
         mode === "pdf" &&
         doc?.kind === "pdf"
       ) {
-        if (event.key === "ArrowLeft" || event.key === "PageUp") {
+        if (doc.path) {
+          if (event.key === "ArrowLeft" || event.key === "PageUp") {
+            event.preventDefault();
+            pdfWorkspace?.prevPage();
+          } else if (event.key === "ArrowRight" || event.key === "PageDown") {
+            event.preventDefault();
+            pdfWorkspace?.nextPage();
+          }
+        } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
           if (page > 1) {
             event.preventDefault();
             selectPage(page - 1);
@@ -1257,7 +1300,8 @@
     const key = event.key.toLowerCase();
     if (key === "f" && mode === "pdf" && doc?.kind === "pdf") {
       event.preventDefault();
-      void openPdfFind();
+      if (doc.path) void pdfWorkspace?.find();
+      else void openPdfFind();
       return;
     }
     if (key === "p") {
@@ -1296,6 +1340,7 @@
       event.preventDefault();
       if (generatorMode) void generatorRef?.savePrimary();
       else if (mode === "media") mediaWorkspace?.exportCopy();
+      else if (mode === "pdf" && doc?.kind === "pdf" && doc.path) void pdfWorkspace?.saveCopy();
       else if (mode === "pdf" && doc && doc.kind !== "pdf") void fileWorkspace?.savePrimary();
       else if (mode === "pdf") openExport();
       else showToast("Open a file first.");
@@ -1833,16 +1878,28 @@
   }
 
   function zoomIn() {
+    if (doc?.kind === "pdf" && doc.path) {
+      pdfWorkspace?.zoomIn();
+      return;
+    }
     zoom = Math.min(2, zoom + 0.25);
     void refreshTextLayerAfterZoom();
   }
 
   function zoomOut() {
+    if (doc?.kind === "pdf" && doc.path) {
+      pdfWorkspace?.zoomOut();
+      return;
+    }
     zoom = Math.max(0.5, zoom - 0.25);
     void refreshTextLayerAfterZoom();
   }
 
   function fitPage() {
+    if (doc?.kind === "pdf" && doc.path) {
+      pdfWorkspace?.fit();
+      return;
+    }
     zoom = 1;
     void refreshTextLayerAfterZoom();
   }
@@ -1858,6 +1915,10 @@
     }
     if (mode === "media") {
       mediaWorkspace?.exportCopy();
+      return;
+    }
+    if (doc?.kind === "pdf" && doc.path) {
+      void pdfWorkspace?.saveCopy();
       return;
     }
     if (doc && doc.kind !== "pdf") {
@@ -1892,7 +1953,7 @@
     fileKind={doc?.kind ?? "pdf"}
     fileIcon={iconForKind(doc?.kind ?? "pdf", doc?.ext ?? "pdf")}
     workspaceLabel={batchMode ? "Batch" : generatorMode ? "Generator" : doc ? kindLabel(doc.kind) : "PDF"}
-    showHistory={!batchMode && (doc?.kind === "pdf" || doc?.kind === "media")}
+    showHistory={!batchMode && doc?.kind === "media"}
     showView={doc?.kind === "pdf"}
     showTheme={!batchMode && !generatorMode && mode === "start"}
     canUndo={doc?.kind === "media" ? mediaCanUndo : ops.length > 0}
@@ -2030,6 +2091,13 @@
           </div>
         </div>
       </section>
+    {:else if doc && doc.kind === "pdf" && doc.path && pdfHost}
+      <PdfWorkspace
+        bind:this={pdfWorkspace}
+        doc={{ id: doc.path, name: doc.name, ext: doc.ext, size: doc.size, pages: doc.pages }}
+        host={pdfHost}
+        showFooter={false}
+      />
     {:else if doc && doc.kind === "media" && doc.path}
       <MediaWorkspace
         bind:this={mediaWorkspace}

@@ -1,0 +1,182 @@
+import type { PdfHost, PdfSource } from "../../workspaces/contracts";
+
+function basename(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+function extensionOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "pdf";
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let index = 0; index < bytes.length; index += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+  }
+  return btoa(binary);
+}
+
+export interface TauriPdfHostOptions {
+  path: string;
+  name: string;
+  notify(message: string): void;
+  initialPage?: number;
+  initialZoom?: number;
+  onView?(page: number, zoom: number): void;
+  onPages?(pages: number): void;
+}
+
+export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
+  const { path, name, notify } = options;
+
+  async function writeFile(destination: string, bytes: Uint8Array): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    await invoke<number>("write_base64_file", {
+      destination,
+      data: toBase64(bytes),
+      source: path,
+    });
+  }
+
+  return {
+    async readBytes() {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const data = await invoke<ArrayBuffer>("read_pdf_bytes", { path });
+      return new Uint8Array(data);
+    },
+
+    async saveCopy() {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const destination = await save({ defaultPath: name });
+      if (typeof destination !== "string") return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const bytes = await invoke<number>("copy_file", { source: path, destination });
+      notify(`Saved a copy (${Math.round(bytes / 1024)} KB). The original is untouched.`);
+    },
+
+    async saveFile(suggestedName, bytes) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const extension = extensionOf(suggestedName);
+      const destination = await save({
+        defaultPath: suggestedName,
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+      });
+      if (typeof destination !== "string") return "";
+      await writeFile(destination, bytes);
+      return basename(destination);
+    },
+
+    async saveFiles(files: PdfSource[]) {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const directory = await open({ directory: true });
+      if (typeof directory !== "string") return "";
+      for (const file of files) {
+        await writeFile(`${directory}/${file.name}`, file.bytes);
+      }
+      return basename(directory);
+    },
+
+    async savePageImage(suggestedName, bytes) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const destination = await save({
+        defaultPath: suggestedName,
+        filters: [{ name: "PNG", extensions: ["png"] }],
+      });
+      if (typeof destination !== "string") return false;
+      await writeFile(destination, bytes);
+      return true;
+    },
+
+    async pickSources() {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const selected = await open({
+        multiple: true,
+        filters: [{ name: "PDF", extensions: ["pdf"] }],
+      });
+      if (!selected) return [];
+      const paths = Array.isArray(selected) ? selected : [selected];
+      const { invoke } = await import("@tauri-apps/api/core");
+      const sources: PdfSource[] = [];
+      for (const source of paths) {
+        const data = await invoke<ArrayBuffer>("read_pdf_bytes", { path: source });
+        sources.push({ name: basename(source), bytes: new Uint8Array(data) });
+      }
+      return sources;
+    },
+
+    async print(images: string[]) {
+      const existing = document.getElementById("shared-pdf-print");
+      existing?.remove();
+      let style = document.getElementById("shared-pdf-print-style") as HTMLStyleElement | null;
+      if (!style) {
+        style = document.createElement("style");
+        style.id = "shared-pdf-print-style";
+        document.head.appendChild(style);
+      }
+      style.textContent = `@media print {
+        @page { margin: 0; }
+        body > *:not(#shared-pdf-print) { display: none !important; }
+        .app { display: none !important; }
+        #shared-pdf-print { display: block !important; }
+        #shared-pdf-print .pdf-print-page {
+          margin: 0;
+          padding: 0;
+          break-after: page;
+          page-break-after: always;
+        }
+        #shared-pdf-print .pdf-print-page:last-child {
+          break-after: auto;
+          page-break-after: auto;
+        }
+        #shared-pdf-print .pdf-print-page img {
+          display: block;
+          width: auto;
+          height: auto;
+          max-width: 100%;
+          max-height: 96vh;
+          margin: 0 auto;
+        }
+      }`;
+      const container = document.createElement("div");
+      container.id = "shared-pdf-print";
+      container.className = "pdf-print-pages";
+      for (const src of images) {
+        const page = document.createElement("article");
+        page.className = "pdf-print-page";
+        const image = document.createElement("img");
+        image.src = src;
+        image.alt = "";
+        page.appendChild(image);
+        container.appendChild(page);
+      }
+      document.body.appendChild(container);
+      await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+      try {
+        const { invoke } = await import("@tauri-apps/api/core");
+        await invoke("print_window");
+      } finally {
+        window.setTimeout(() => container.remove(), 60_000);
+      }
+    },
+
+    notify,
+
+    get initialPage() {
+      return options.initialPage ?? 1;
+    },
+
+    get initialZoom() {
+      return options.initialZoom ?? 1;
+    },
+
+    onView(page, zoom) {
+      options.onView?.(page, zoom);
+    },
+
+    onPages(pages) {
+      options.onPages?.(pages);
+    },
+  };
+}

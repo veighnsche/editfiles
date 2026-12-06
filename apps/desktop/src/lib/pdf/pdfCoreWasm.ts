@@ -6,7 +6,7 @@ import init, {
   rotatePdfPages as wasmRotatePdfPages,
   splitPdf as wasmSplitPdf,
 } from "./pdf-core/core_pdf.js";
-import { createWasmLoader } from "./wasm";
+import { createWasmLoader } from "../desk/wasm";
 
 const load = createWasmLoader("desk-assets/pdf-core/core_pdf_bg.wasm", (url) =>
   init({ module_or_path: url }),

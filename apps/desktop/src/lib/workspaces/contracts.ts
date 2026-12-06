@@ -159,3 +159,40 @@ export interface ImageHost {
   showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
   dispose?(): void;
 }
+
+export interface PdfDoc {
+  id: string;
+  name: string;
+  ext: string;
+  size: number | string;
+  pages?: number;
+}
+
+export interface PdfSource {
+  name: string;
+  bytes: Uint8Array;
+}
+
+export interface PdfHost {
+  readBytes(): Promise<Uint8Array>;
+  saveCopy(): Promise<void>;
+  /** Save a generated file and return its saved name. */
+  saveFile(name: string, bytes: Uint8Array): Promise<string>;
+  /** Save several generated files and return a short summary name. */
+  saveFiles(files: PdfSource[]): Promise<string>;
+  savePageImage?(name: string, bytes: Uint8Array): Promise<boolean | void>;
+  pickSources(): Promise<PdfSource[]>;
+  print?(images: string[], title: string): Promise<void>;
+  notify(message: string): void;
+  showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
+  isActive?(): boolean;
+  limits?: {
+    maxBytes?: number;
+    maxPages?: number;
+    printPages?: number;
+  };
+  initialPage?: number;
+  initialZoom?: number;
+  onView?(page: number, zoom: number): void;
+  onPages?(pages: number): void;
+}

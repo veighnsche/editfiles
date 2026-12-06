@@ -6,7 +6,7 @@ import init, {
   mergePdfs,
   pdfPageCount,
   rotatePdfPages,
-} from "../src/lib/desk/pdf-core/core_pdf.js";
+} from "../src/lib/pdf/pdf-core/core_pdf.js";
 
 const wasm = await readFile(new URL("../static/desk-assets/pdf-core/core_pdf_bg.wasm", import.meta.url));
 await init({ module_or_path: wasm });
