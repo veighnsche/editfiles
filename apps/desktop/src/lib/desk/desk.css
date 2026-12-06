@@ -1274,3 +1274,29 @@
   .desk-docbar-note { display: none; }
   .desk-image-rail { width: 155px; }
 }
+
+.desk-root.blocked > :not(.desk-lock) { display: none !important; }
+.desk-lock {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 10px;
+  max-width: 560px;
+  padding: 48px;
+}
+.desk-lock h1 {
+  margin: 0;
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: -0.4px;
+}
+.desk-lock p:not(.desk-kicker) {
+  max-width: 48ch;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.55;
+}
+.desk-lock .btn-primary { margin-top: 8px; }

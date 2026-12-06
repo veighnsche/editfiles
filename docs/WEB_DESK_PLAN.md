@@ -27,13 +27,14 @@ Working now:
 - Native `ShellBar` theme control is limited to the Start window.
 - Browser file selection, file-type mapping, byte formatting, edit menus and
   window menus are shared modules rather than per-component copies.
+- A Web Locks writer guard blocks a second desk tab from opening concurrently.
 
 Still open:
 
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task.
-- Workspace backup/export and a multi-tab writer guard.
+- Workspace backup/export.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
 

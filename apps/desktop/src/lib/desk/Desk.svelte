@@ -8,7 +8,7 @@
     initDesk, setDeskMetrics, openDoc, openPage, closeWindow, minimizeWindow,
     placeIcon, removeIcon, showDesktop,
     resetDesk, setWallpaper, toggleTheme, focusWindow, importFiles, persistWorkspace,
-    tileWindows, cascadeWindows,
+    tileWindows, cascadeWindows, claimDeskWriter,
   } from "./state";
   import { pickFiles } from "./files";
   import { docIcon, formatBytes, pageIcon } from "./labels";
@@ -25,6 +25,7 @@
   let deskW = 0;
   let deskH = 0;
   let started = false;
+  let blocked = false;
   let dropActive = false;
   let dropTitle = "Drop to add to the desktop";
   let dropCopy = "The file icon lands where you drop it.";
@@ -387,6 +388,10 @@
       if (cancelled) return;
       started = true;
       const { w, h } = metrics();
+      if (!(await claimDeskWriter())) {
+        blocked = true;
+        return;
+      }
       await initDesk(w, h);
       const requested = new URLSearchParams(location.search).get("open");
       if (requested === "files" || requested === "download" || requested === "welcome") {
@@ -463,6 +468,7 @@
 
 <div
   class="desk-root"
+  class:blocked
   role="application"
   aria-label="EditFiles desk"
   data-wallpaper={$prefs.wallpaper}
@@ -471,6 +477,15 @@
   ondragleave={onDragLeave}
   ondrop={onDrop}
 >
+  {#if blocked}
+    <div class="desk-lock" role="alertdialog" aria-labelledby="desk-lock-title">
+      <p class="desk-kicker">EditFiles</p>
+      <h1 id="desk-lock-title">Already open in another tab.</h1>
+      <p>Your files are safe. Close the other EditFiles tab, then try again here.</p>
+      <button type="button" class="btn-primary" onclick={() => location.reload()}>Try again</button>
+    </div>
+  {/if}
+
   <div class="desk-area" bind:this={deskAreaEl} bind:clientWidth={deskW} bind:clientHeight={deskH}>
     <main class="desk-surface">
       <nav class="desk-shortcuts" aria-label="Desktop">

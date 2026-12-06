@@ -540,6 +540,25 @@ export async function persistWorkspace() {
   await saveWorkspace(workspace);
 }
 
+let writerLock: Promise<unknown> | null = null;
+
+export function claimDeskWriter(): Promise<boolean> {
+  if (!browser || !("locks" in navigator)) return Promise.resolve(true);
+  if (writerLock) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    writerLock = navigator.locks
+      .request("editfiles-desk-writer", { mode: "exclusive", ifAvailable: true }, async (lock) => {
+        if (!lock) {
+          resolve(false);
+          return;
+        }
+        resolve(true);
+        await new Promise<void>(() => {});
+      })
+      .catch(() => resolve(true));
+  });
+}
+
 export async function initDesk(deskW: number, deskH: number) {
   if (!browser) return;
   const currentPrefs = defaultPrefs();
