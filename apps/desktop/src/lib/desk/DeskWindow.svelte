@@ -121,6 +121,31 @@
     handle.addEventListener("pointercancel", up);
   }
 
+  function onHeaderKeydown(event: KeyboardEvent) {
+    if (event.target !== event.currentTarget) return;
+    if (win.maximized) return;
+    const directions = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+    if (!directions.includes(event.key)) return;
+    event.preventDefault();
+    const next = { ...bounds() };
+    if (event.shiftKey) {
+      if (event.key === "ArrowLeft") next.w = Math.max(360, next.w - 24);
+      if (event.key === "ArrowRight") next.w += 24;
+      if (event.key === "ArrowUp") next.h = Math.max(280, next.h - 24);
+      if (event.key === "ArrowDown") next.h += 24;
+    } else {
+      if (event.key === "ArrowLeft") next.x = Math.max(0, next.x - 24);
+      if (event.key === "ArrowRight") next.x = Math.min(Math.max(0, deskW - next.w), next.x + 24);
+      if (event.key === "ArrowUp") next.y = Math.max(0, next.y - 24);
+      if (event.key === "ArrowDown") next.y = Math.min(Math.max(0, deskH - next.h), next.y + 24);
+    }
+    x = next.x;
+    y = next.y;
+    w = next.w;
+    h = next.h;
+    updateWindowBounds(win.id, next);
+  }
+
   function fileMenu(event: MouseEvent) {
     event.stopPropagation();
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
@@ -165,12 +190,16 @@
   data-doc-id={win.docId}
   aria-label={`${win.title} window`}
   onpointerdown={() => focusWindow(win.id)}
+  onfocusin={() => { if (!active) focusWindow(win.id); }}
 >
   <header
     class="desk-shell"
     role="toolbar"
-    tabindex="-1"
+    tabindex="0"
     aria-label="Window"
+    title="Arrow keys move this window; Shift plus arrow resizes it"
+    aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown"
+    onkeydown={onHeaderKeydown}
     onpointerdown={onHeaderPointerDown}
     onpointermove={onHeaderPointerMove}
     onpointerup={onHeaderPointerUp}
@@ -180,20 +209,20 @@
     <nav class="desk-tabs" aria-label="Sections">
       {#if win.kind === "page"}
         <button type="button" class="desk-tab active">{win.title}</button>
-        <button type="button" class="desk-tab" onclick={openHelp}>Help</button>
+        <button type="button" class="desk-tab desk-tab-optional" onclick={openHelp}>Help</button>
       {:else}
         <button type="button" class="desk-tab" onclick={fileMenu}>File</button>
         <button type="button" class="desk-tab active">{workspaceLabel}</button>
         {#if doc?.kind === "pdf" || doc?.kind === "image"}
-          <button type="button" class="desk-tab" onclick={viewMenu}>View</button>
+          <button type="button" class="desk-tab desk-tab-optional" onclick={viewMenu}>View</button>
         {/if}
-        <button type="button" class="desk-tab" onclick={openHelp}>Help</button>
+        <button type="button" class="desk-tab desk-tab-optional" onclick={openHelp}>Help</button>
       {/if}
     </nav>
 
     {#if win.kind === "doc"}
       <div class="desk-docname">
-        <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${iconName}`}></use></svg>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${iconName}`}></use></svg>
         <span>{win.title}</span>
       </div>
     {/if}
@@ -203,23 +232,23 @@
         <span class="desk-saved">{doc?.source === "sample" ? "Sample" : "Saved"}</span>
       {/if}
       <button type="button" class="desk-iconbtn" title="Help" aria-label="Help" onclick={openHelp}>
-        <svg class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
       </button>
     </div>
 
     <div class="desk-controls">
       <button type="button" aria-label="Minimize" title="Minimize" onclick={(e) => { e.stopPropagation(); minimizeWindow(win.id); }}>
-        <svg viewBox="0 0 10 10"><path d="M2 5h6"/></svg>
+        <svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 5h6"/></svg>
       </button>
       <button type="button" aria-label={win.maximized ? "Restore" : "Maximize"} title={win.maximized ? "Restore" : "Maximize"} onclick={(e) => { e.stopPropagation(); toggleMaximize(win.id, deskW, deskH); }}>
         {#if win.maximized}
-          <svg viewBox="0 0 10 10"><rect x="1.5" y="3.5" width="5" height="5"/><path d="M3.5 3.5V1.5h5v5h-2"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 10 10"><rect x="1.5" y="3.5" width="5" height="5"/><path d="M3.5 3.5V1.5h5v5h-2"/></svg>
         {:else}
-          <svg viewBox="0 0 10 10"><rect x="2" y="2" width="6" height="6"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 10 10"><rect x="2" y="2" width="6" height="6"/></svg>
         {/if}
       </button>
       <button type="button" class="close" aria-label="Close" title="Close" onclick={(e) => { e.stopPropagation(); closeWindow(win.id); }}>
-        <svg viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6"/></svg>
+        <svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6"/></svg>
       </button>
     </div>
   </header>

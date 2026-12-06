@@ -9,6 +9,7 @@
   let query = "";
   let active = 0;
   let inputEl: HTMLInputElement | undefined;
+  let panelEl: HTMLDivElement | undefined;
 
   $: filtered = items.filter((item) => {
     const needle = query.trim().toLowerCase();
@@ -30,6 +31,23 @@
   function run(item: CommandItem) {
     close();
     item.run();
+  }
+
+  function trapTab(event: KeyboardEvent) {
+    if (event.key !== "Tab" || !panelEl) return;
+    const items = [...panelEl.querySelectorAll<HTMLElement>(".desk-command-item")];
+    const focusables = [inputEl, ...items].filter((item): item is HTMLElement => !!item);
+    if (!focusables.length) return;
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const current = document.activeElement;
+    if (event.shiftKey && (current === first || !panelEl.contains(current))) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && current === last) {
+      event.preventDefault();
+      first.focus();
+    }
   }
 
   function onKeydown(event: KeyboardEvent) {
@@ -62,7 +80,7 @@
     role="presentation"
     onclick={(event) => { if (event.target === event.currentTarget) close(); }}
   >
-    <div class="desk-command" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div class="desk-command" bind:this={panelEl} role="dialog" aria-modal="true" aria-label="Command palette" tabindex="-1" onkeydown={trapTab}>
       <input
         bind:this={inputEl}
         bind:value={query}
@@ -134,6 +152,10 @@
     color: var(--text-primary);
     font: 400 15px var(--font-ui);
     outline: none;
+  }
+  .desk-command-input:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
   }
   .desk-command-list {
     max-height: min(360px, 50vh);

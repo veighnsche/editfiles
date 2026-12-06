@@ -21,6 +21,21 @@
 .desk-root .linkbtn { color: var(--desk-link); }
 .desk-root .linkbtn:hover { color: color-mix(in srgb, var(--desk-link) 82%, white); }
 
+.desk-skip {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 500;
+  padding: 8px 12px;
+  border: 1px solid var(--control-border);
+  border-radius: 4px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 13px;
+  transform: translateY(-150%);
+}
+.desk-skip:focus { transform: translateY(0); }
+
 .desk-area {
   position: relative;
   flex: 1;
@@ -37,6 +52,9 @@
 }
 
 /* desktop shortcuts */
+.desk-shortcuts.covered { display: none; }
+.desk-shortcuts:focus-within { z-index: 20; }
+.desk-file-icon:focus-visible { z-index: 20; }
 .desk-shortcuts {
   position: absolute;
   left: 20px;
@@ -198,6 +216,10 @@
   z-index: 5;
   pointer-events: none;
 }
+.desk-windows:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -3px;
+}
 .desk-window {
   position: absolute;
   display: flex;
@@ -224,6 +246,10 @@
   user-select: none;
 }
 
+.desk-shell:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
 .desk-shell {
   height: 44px;
   flex: none;
@@ -517,7 +543,7 @@
   align-items: center;
   gap: 14px;
   padding: 18px;
-  border: 1px dashed var(--border-strong);
+  border: 1px dashed var(--control-border);
   border-radius: 8px;
   background: var(--bg-surface);
   cursor: pointer;
@@ -529,7 +555,7 @@
   flex: none;
   color: var(--text-secondary);
 }
-.desk-dropcard div { flex: 1; min-width: 0; }
+.desk-dropcard-copy { flex: 1; min-width: 0; text-align: left; }
 .desk-dropcard b {
   display: block;
   font-size: 15px;
@@ -541,7 +567,13 @@
   color: var(--text-secondary);
   font-size: 13px;
 }
-.desk-dropcard .btn-primary { flex: none; }
+.desk-dropcard-cta {
+  flex: none;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 16px;
+}
 .desk-add-row {
   display: flex;
   align-items: center;
@@ -669,6 +701,22 @@
 }
 .desk-thumb:hover { border-color: var(--text-secondary); }
 .desk-thumb.selected { border-color: var(--action-primary); }
+.desk-thumb.selected::before {
+  content: "✓";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  z-index: 1;
+  width: 15px;
+  height: 15px;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  background: var(--action-primary);
+  color: var(--text-on-action);
+  font-size: 10px;
+  line-height: 1;
+}
 .desk-thumb img { width: 100%; height: auto; object-fit: contain; display: block; }
 .desk-thumb-number {
   position: absolute;
@@ -701,6 +749,11 @@
   min-width: 0;
   overflow: auto;
   padding: 16px 20px 24px;
+}
+.desk-pdf-stage:focus-visible,
+.desk-table-scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 .desk-docbar {
   display: flex;
@@ -770,7 +823,7 @@
   margin-bottom: 14px;
   padding: 18px 20px;
   resize: none;
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--control-border);
   border-radius: 8px;
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -1061,6 +1114,7 @@
 .desk-dock-focus .ico { width: 16px; height: 16px; flex: none; }
 .desk-dock-item:hover { background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary); }
 .desk-dock-item.active { background: var(--bg-surface); border-color: var(--border-subtle); color: var(--text-primary); }
+.desk-dock-item.active .desk-dock-focus span { font-weight: 600; }
 .desk-dock-item.minimized { opacity: 0.7; }
 .desk-dock-close {
   width: 24px;
@@ -1223,7 +1277,22 @@
   cursor: pointer;
 }
 .desk-wallpaper-grid button:hover { border-color: var(--text-secondary); }
+.desk-wallpaper-grid button { position: relative; }
 .desk-wallpaper-grid button.selected { border-color: var(--action-primary); box-shadow: inset 0 0 0 1px var(--action-primary); }
+.desk-wallpaper-grid button.selected::after {
+  content: "✓";
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border-radius: 3px;
+  background: var(--action-primary);
+  color: var(--text-on-action);
+  font-size: 12px;
+}
 .desk-wallpaper-grid button span {
   display: block;
   aspect-ratio: 16 / 9;
@@ -1275,6 +1344,10 @@
   .desk-dock-item { max-width: 160px; }
   .desk-docname { display: none; }
 }
+@media (max-width: 560px) {
+  .desk-tab-optional { display: none; }
+  .desk-shortcuts { display: none; }
+}
 @media (max-width: 720px) {
   .desk-sponsors { display: none; }
   .desk-window { min-width: 0; }
@@ -1324,3 +1397,13 @@
   line-height: 1.55;
 }
 .desk-lock .btn-primary { margin-top: 8px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .desk-root *,
+  .desk-dialog * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

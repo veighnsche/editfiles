@@ -74,7 +74,7 @@ b,strong{font-weight:500}
 .shell-actions .savestate .ico{width:14px;height:14px;color:var(--text-secondary)}
 .searchbtn{
   display:flex;align-items:center;gap:7px;height:30px;padding:0 9px;
-  border:1px solid var(--border-strong);border-radius:var(--radius-control);
+  border:1px solid var(--control-border);border-radius:var(--radius-control);
   background:var(--bg-surface);font-size:var(--text-xs);color:var(--text-secondary);
   cursor:pointer;white-space:nowrap;
 }
@@ -102,7 +102,7 @@ b,strong{font-weight:500}
 .wincontrols.compact .close:hover{background:var(--window-close-hover);color:var(--window-close-text)}
 
 .btn-outline{
-  height:32px;padding:0 12px;border:1px solid var(--border-strong);
+  height:32px;padding:0 12px;border:1px solid var(--control-border);
   border-radius:var(--radius-control);background:var(--bg-surface);
   display:inline-flex;align-items:center;gap:6px;
   font-size:var(--text-sm);cursor:pointer;white-space:nowrap;
@@ -248,7 +248,7 @@ b,strong{font-weight:500}
 .history li.current{color:var(--text-primary);font-weight:500}
 .pdf-find{display:flex;align-items:center;gap:3px;margin-left:auto}
 .pdf-find input{
-  width:180px;height:28px;padding:0 8px;border:1px solid var(--border-strong);border-radius:var(--radius-control);
+  width:180px;height:28px;padding:0 8px;border:1px solid var(--control-border);border-radius:var(--radius-control);
   background:var(--bg-surface);color:var(--text-primary);font:400 var(--text-xs)/1.4 var(--font-ui);
 }
 .pdf-find input:focus{outline:2px solid var(--focus-ring);outline-offset:1px}
@@ -478,7 +478,7 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
 .formfield{max-width:430px;margin:0 0 16px}
 .formfield label{display:block;margin:0 0 4px;font-size:var(--text-xs);color:var(--text-secondary)}
 .formfield input{
-  width:100%;height:38px;padding:4px 10px;border:1px solid var(--border-strong);
+  width:100%;height:38px;padding:4px 10px;border:1px solid var(--control-border);
   border-radius:var(--radius-control);background:var(--bg-surface);
   font:400 var(--text-sm)/1.4 var(--font-ui);color:var(--text-primary);
 }
@@ -551,7 +551,7 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
 .filerow .meta{margin-left:auto;color:var(--text-secondary);font-size:var(--text-xs)}
 .addfiles{
   margin-top:8px;height:32px;padding:0 12px;
-  border:1px solid var(--border-strong);border-radius:var(--radius-control);
+  border:1px solid var(--control-border);border-radius:var(--radius-control);
   background:var(--bg-surface);font-size:var(--text-xs);cursor:pointer;
 }
 .addfiles:hover{background:var(--bg-subtle)}
@@ -560,14 +560,14 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
 .ordrow .num{width:16px;text-align:right;color:var(--text-secondary);font-size:var(--text-xs)}
 .ordrow .moves{margin-left:auto;display:flex;gap:2px}
 .ordrow .moves button{
-  width:26px;height:24px;border:1px solid var(--border-strong);border-radius:var(--radius-control);
+  width:26px;height:24px;border:1px solid var(--control-border);border-radius:var(--radius-control);
   background:var(--bg-surface);font-size:10px;cursor:pointer;
 }
 .ordrow .moves button:hover{background:var(--bg-subtle)}
 .field{margin:0 0 12px}
 .field label{display:block;margin:0 0 4px;font-size:var(--text-xs);color:var(--text-secondary)}
 .field input{
-  width:100%;height:38px;padding:4px 10px;border:1px solid var(--border-strong);
+  width:100%;height:38px;padding:4px 10px;border:1px solid var(--control-border);
   border-radius:var(--radius-control);background:var(--bg-surface);
   font:400 var(--text-sm)/1.4 var(--font-ui);color:var(--text-primary);
 }
@@ -577,7 +577,7 @@ input[type=range]{width:100%;accent-color:var(--action-primary)}
 .dlg-actions{display:flex;justify-content:flex-end;gap:8px;padding:12px 20px 16px;border-top:1px solid var(--border-subtle);background:var(--bg-surface)}
 .btn2{
   min-width:88px;height:34px;padding:0 14px;
-  border:1px solid var(--border-strong);border-radius:var(--radius-control);
+  border:1px solid var(--control-border);border-radius:var(--radius-control);
   background:var(--bg-surface);font-size:var(--text-sm);cursor:pointer;
 }
 .btn2:hover{background:var(--bg-subtle)}

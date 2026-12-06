@@ -59,6 +59,11 @@
   $: if (started && deskW && deskH) setDeskMetrics(deskW, deskH);
   $: wallpaperUrl = `${DESK_WALLPAPER_ROOT}/${$prefs.wallpaper}.png`;
   $: visibleWindows = $windows.filter((win) => !win.minimized).sort((a, b) => a.z - b.z);
+  $: shortcutsCovered = $windows.some((win) => {
+    if (win.minimized) return false;
+    const bounds = win.bounds;
+    return bounds.x < 112 && bounds.y < 300 && bounds.x + bounds.w > 20 && bounds.y + bounds.h > 24;
+  });
   $: desktopFiles = Object.entries($icons)
     .map(([docId, position]) => ({ doc: $docs.find((item) => item.id === docId), position, docId }))
     .filter((entry): entry is { doc: Doc; position: Point; docId: string } => !!entry.doc);
@@ -101,6 +106,21 @@
   function openFile(docId: string) {
     const { w, h } = metrics();
     openDoc(docId, w, h);
+  }
+
+  function onIconKeydown(event: KeyboardEvent, docId: string) {
+    if (!event.shiftKey) return;
+    const directions = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
+    if (!directions.includes(event.key)) return;
+    const current = $icons[docId];
+    if (!current) return;
+    event.preventDefault();
+    const next = { ...current };
+    if (event.key === "ArrowLeft") next.x -= 96;
+    if (event.key === "ArrowRight") next.x += 96;
+    if (event.key === "ArrowUp") next.y -= 88;
+    if (event.key === "ArrowDown") next.y += 88;
+    placeIcon(docId, next, deskW, deskH);
   }
 
   function onIconClick(event: MouseEvent, docId: string) {
@@ -520,7 +540,7 @@
 <div
   class="desk-root"
   class:blocked
-  role="application"
+  role="region"
   aria-label="EditFiles desk"
   data-wallpaper={$prefs.wallpaper}
   style={`--desk-wallpaper:url(${wallpaperUrl})`}
@@ -528,6 +548,8 @@
   ondragleave={onDragLeave}
   ondrop={onDrop}
 >
+  <a class="desk-skip" href="#desk-active">Skip to open windows</a>
+
   {#if blocked}
     <div class="desk-lock" role="alertdialog" aria-labelledby="desk-lock-title">
       <p class="desk-kicker">EditFiles</p>
@@ -537,19 +559,19 @@
     </div>
   {/if}
 
-  <div class="desk-area" bind:this={deskAreaEl} bind:clientWidth={deskW} bind:clientHeight={deskH}>
+  <div class="desk-area" bind:this={deskAreaEl} bind:clientWidth={deskW} bind:clientHeight={deskH} inert={$commandOpen}>
     <main class="desk-surface">
-      <nav class="desk-shortcuts" aria-label="Desktop">
+      <nav class="desk-shortcuts" class:covered={shortcutsCovered} aria-label="Desktop">
         <button type="button" class="desk-shortcut" data-page="files" onclick={() => shortcut("files")}>
-          <svg class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>
           <span>Files</span>
         </button>
         <button type="button" class="desk-shortcut" data-page="download" onclick={() => shortcut("download")}>
-          <svg class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
           <span>Download</span>
         </button>
         <button type="button" class="desk-shortcut" data-page="welcome" onclick={() => shortcut("welcome")}>
-          <svg class="ico" viewBox="0 0 256 256"><use href="#i-info"></use></svg>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-info"></use></svg>
           <span>Welcome</span>
         </button>
       </nav>
@@ -560,12 +582,14 @@
           class="desk-file-icon"
           data-doc-id={entry.docId}
           style={`left:${entry.position.x}px;top:${entry.position.y}px`}
-          title={entry.doc.name}
+          title={`${entry.doc.name}. Shift plus arrow keys moves this icon.`}
+          aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown"
+          onkeydown={(event) => onIconKeydown(event, entry.docId)}
           onpointerdown={(event) => startIconDrag(event, entry.docId, event.currentTarget as HTMLElement)}
           onclick={(event) => onIconClick(event, entry.docId)}
         >
           <span class="desk-file-art {entry.doc.kind}">
-            <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${iconFor(entry.doc)}`}></use></svg>
+            <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${iconFor(entry.doc)}`}></use></svg>
           </span>
           <span class="desk-file-label">{entry.doc.name}</span>
         </button>
@@ -587,7 +611,7 @@
       </section>
     </main>
 
-    <div class="desk-windows">
+    <div class="desk-windows" id="desk-active" tabindex="-1" aria-label="Open windows">
       {#each visibleWindows as win (win.id)}
         <DeskWindow win={win} active={win.id === $activeId} deskW={deskW} deskH={deskH} />
       {/each}
@@ -596,7 +620,7 @@
     {#if dropActive}
       <div class="desk-drop-overlay">
         <div>
-          <svg class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
           <b>{dropTitle}</b>
           <span>{dropCopy}</span>
         </div>
@@ -604,9 +628,9 @@
     {/if}
   </div>
 
-  <nav class="desk-dock" aria-label="Desk">
+  <nav class="desk-dock" aria-label="Desk" inert={$commandOpen}>
     <button type="button" class="desk-dock-home" title="Show desktop" onclick={showDesktop}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-window"></use></svg>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-window"></use></svg>
       <span>Desk</span>
     </button>
     <span class="desk-dock-divider"></span>
@@ -622,12 +646,12 @@
             data-win-id={win.id}
             title={win.title}
           >
-            <button type="button" class="desk-dock-focus" onclick={() => focusWindow(win.id)}>
-              <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${win.kind === "page" ? pageIcon(win.page) : docIcon(win.docKind)}`}></use></svg>
+            <button type="button" class="desk-dock-focus" aria-current={win.id === $activeId ? "true" : undefined} onclick={() => focusWindow(win.id)}>
+              <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${win.kind === "page" ? pageIcon(win.page) : docIcon(win.docKind)}`}></use></svg>
               <span>{win.title}</span>
             </button>
             <button type="button" class="desk-dock-close" aria-label={`Close ${win.title}`} onclick={() => closeWindow(win.id)}>
-              <svg class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
+              <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
             </button>
           </div>
         {/each}
@@ -636,16 +660,16 @@
     <div class="desk-dock-actions">
       <span class="desk-dock-status">Local only</span>
       <button type="button" class="desk-dock-btn" aria-label="Files" onclick={() => shortcut("files")}>
-        <svg class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg><span>Files</span>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg><span>Files</span>
       </button>
       <button type="button" class="desk-dock-btn icon-only" title="Download EditFiles" aria-label="Download EditFiles" onclick={() => shortcut("download")}>
-        <svg class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
       </button>
       <button type="button" class="desk-dock-btn icon-only" title="Switch appearance" aria-label="Switch appearance" onclick={toggleTheme}>
-        <svg class="ico" viewBox="0 0 256 256"><use href={$prefs.theme === "dark" ? "#i-sun" : "#i-moon"}></use></svg>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={$prefs.theme === "dark" ? "#i-sun" : "#i-moon"}></use></svg>
       </button>
       <button type="button" class="desk-dock-btn icon-only" title="Help" aria-label="Help" onclick={openHelp}>
-        <svg class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
       </button>
     </div>
   </nav>

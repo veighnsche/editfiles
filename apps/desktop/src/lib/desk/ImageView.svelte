@@ -294,19 +294,19 @@
     </dl>
     <p class="desk-rail-title tools">Tools</p>
     <button type="button" class="desk-rail-tool" onclick={download}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy
     </button>
     <button type="button" class="desk-rail-tool" class:selected={tool === "resize"} onclick={() => openTool("resize")}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-resize"></use></svg>Resize
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-resize"></use></svg>Resize
     </button>
     <button type="button" class="desk-rail-tool" class:selected={tool === "convert"} onclick={() => openTool("convert")}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Convert
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Convert
     </button>
     <button type="button" class="desk-rail-tool" class:selected={tool === "crop"} onclick={() => openTool("crop")}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg>Crop
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg>Crop
     </button>
     <button type="button" class="desk-rail-tool" onclick={transformMenu}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate / flip
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate / flip
     </button>
   </aside>
 
@@ -360,7 +360,8 @@
         {/if}
       </div>
     {/if}
-    <div class="desk-image-canvas" class:actual={mode === "actual"}>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="desk-image-canvas" class:actual={mode === "actual"} role="region" aria-label="Image preview" tabindex="0">
       {#if loading}
         <p class="desk-empty">Reading the image…</p>
       {:else if error}
@@ -429,12 +430,17 @@
     color: var(--text-secondary);
   }
   .desk-image-field-row label { flex: 1; }
+  .desk-image-field-row input:focus-visible,
+  .desk-image-field select:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -1px;
+  }
   .desk-image-field-row input,
   .desk-image-field select {
     width: 100%;
     height: 30px;
     padding: 0 7px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--control-border);
     border-radius: 4px;
     background: var(--bg-surface);
     color: var(--text-primary);

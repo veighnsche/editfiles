@@ -590,8 +590,8 @@
     {:else if pdfDoc}
       <div class="desk-pdf-thumbs">
         {#each Array.from({ length: pdfDoc.numPages }, (_, index) => index + 1) as number}
-          <button type="button" class="desk-thumb" class:selected={page === number} onclick={() => setPage(number)} aria-label={`Page ${number}`}>
-            {#if thumbs[number]}<img src={thumbs[number]} alt="" />{:else}<span>Page {number}</span>{/if}
+          <button type="button" class="desk-thumb" class:selected={page === number} onclick={() => setPage(number)} aria-label={`Page ${number}`} aria-current={page === number ? "page" : undefined}>
+            {#if thumbs[number]}<img src={thumbs[number]} alt="" />{/if}
             <span class="desk-thumb-number">{number}</span>
           </button>
         {/each}
@@ -600,35 +600,36 @@
 
     <p class="desk-rail-title tools">Tools</p>
     <button type="button" class="desk-rail-tool" onclick={openFind}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-search"></use></svg>Find in PDF
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-search"></use></svg>Find in PDF
     </button>
     <button type="button" class="desk-rail-tool" onclick={printPdf} disabled={working}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-print"></use></svg>Print
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-print"></use></svg>Print
     </button>
     <button type="button" class="desk-rail-tool" onclick={download}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy
     </button>
     <button type="button" class="desk-rail-tool" onclick={rotateMenu} disabled={working}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>{working ? "Rotating…" : "Rotate"}
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>{working ? "Rotating…" : "Rotate"}
     </button>
     <button type="button" class="desk-rail-tool" onclick={combine} disabled={working}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-combine"></use></svg>Combine
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-combine"></use></svg>Combine
     </button>
     <button type="button" class="desk-rail-tool" onclick={extractPage} disabled={working}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Extract this page
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Extract this page
     </button>
     <button type="button" class="desk-rail-tool" onclick={splitEveryPage} disabled={working}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Split every page
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Split every page
     </button>
     <button type="button" class="desk-rail-tool" onclick={compress} disabled={working}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress a copy
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress a copy
     </button>
     <button type="button" class="desk-rail-tool" onclick={() => showToast("Cryptographic signing is not part of this release. EditFiles does not fake a signature.")}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-sign"></use></svg>Sign
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-sign"></use></svg>Sign
     </button>
   </aside>
 
-  <section class="desk-pdf-stage" bind:this={canvasArea}>
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <section class="desk-pdf-stage" bind:this={canvasArea} aria-label="PDF page view" tabindex="0">
     {#if findOpen}
       <div class="desk-pdf-find">
         <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-search"></use></svg>
@@ -742,7 +743,7 @@
     gap: 6px;
     margin: 0 0 10px;
     padding: 5px 6px 5px 9px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--control-border);
     border-radius: 6px;
     background: var(--bg-surface);
     color: var(--text-secondary);
@@ -758,6 +759,10 @@
     font: inherit;
     font-size: 12px;
     outline: none;
+  }
+  .desk-pdf-find input:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -1px;
   }
   .desk-pdf-find-count { font-size: 11px; white-space: nowrap; }
   .desk-pdf-find button {

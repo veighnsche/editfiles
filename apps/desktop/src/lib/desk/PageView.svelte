@@ -88,11 +88,11 @@
 
     <div class="desk-actions">
       <button type="button" class="btn-primary" onclick={() => openFilesPage(true)}>
-        <svg class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>
         {COPY.landing.primary}
       </button>
       <button type="button" class="btn-outline" onclick={openHelp}>
-        <svg class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
         {COPY.landing.secondary}
       </button>
       <button type="button" class="linkbtn" onclick={openDownloadPage}>
@@ -109,20 +109,18 @@
       <p class="desk-lede">{COPY.files.body}</p>
     </div>
 
-    <div class="desk-dropcard" onclick={() => pickFiles("open")} role="button" tabindex="0" onkeydown={(e) => (e.key === "Enter" || e.key === " ") && pickFiles("open")}>
-      <svg class="ico" viewBox="0 0 256 256"><use href="#i-open"></use></svg>
-      <div>
+    <button type="button" class="desk-dropcard" onclick={() => pickFiles("open")}>
+      <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-open"></use></svg>
+      <span class="desk-dropcard-copy">
         <b>{COPY.files.open}</b>
         <span>{COPY.files.drop}</span>
-      </div>
-      <button type="button" class="btn-primary" onclick={(e) => { e.stopPropagation(); pickFiles("open"); }}>
-        {COPY.files.open}
-      </button>
-    </div>
+      </span>
+      <span class="btn-primary desk-dropcard-cta">{COPY.files.open}</span>
+    </button>
 
     <div class="desk-add-row">
       <button type="button" class="btn-outline" onclick={() => pickFiles("desktop")}>
-        <svg class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>
         {COPY.files.add}
       </button>
       <span>{COPY.files.addNote}</span>
@@ -137,7 +135,7 @@
       {#each $docs as doc}
         <button type="button" class="desk-row" onclick={() => openFile(doc.id)} oncontextmenu={(event) => rowMenu(event, doc)}>
           <span class="desk-recent-icon {doc.kind}">
-            <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${docIcon(doc.kind)}`}></use></svg>
+            <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${docIcon(doc.kind)}`}></use></svg>
           </span>
           <span class="desk-row-main">
             <b>{doc.name}</b>

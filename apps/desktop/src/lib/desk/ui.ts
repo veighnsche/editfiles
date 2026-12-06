@@ -10,7 +10,7 @@ let toastTimer: ReturnType<typeof setTimeout> | undefined;
 export function showToast(message: string) {
   toast.set(message);
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.set(null), 2800);
+  toastTimer = setTimeout(() => toast.set(null), 4000);
 }
 
 export function openHelp() {

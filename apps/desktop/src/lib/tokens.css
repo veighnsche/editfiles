@@ -82,6 +82,7 @@
   /* semantic borders */
   --border-subtle:var(--color-gray-100);
   --border-strong:var(--color-gray-200);
+  --control-border:var(--color-gray-500);
 
   /* semantic action + focus */
   --action-primary:var(--color-blue-600);
@@ -168,6 +169,7 @@
 
     --border-subtle:#2b343b;
     --border-strong:#3b464e;
+    --control-border:var(--color-gray-500);
 
     --action-primary:#2f74bd;
     --action-primary-hover:#3b86d3;
@@ -235,6 +237,7 @@
 
   --border-subtle:#2b343b;
   --border-strong:#3b464e;
+  --control-border:var(--color-gray-500);
 
   --action-primary:#2f74bd;
   --action-primary-hover:#3b86d3;

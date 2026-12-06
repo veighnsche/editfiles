@@ -92,7 +92,7 @@
     <span>Plain text</span>
     <span class="desk-footer-right">
       <button type="button" class="btn-outline" onclick={saveCopy}>
-        <svg class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
       </button>
     </span>
   </div>

@@ -176,7 +176,7 @@
     <span class="desk-sheet-tab">Sheet 1</span>
     <span class="desk-footer-right">
       <button type="button" class="btn-outline" onclick={saveCopy}>
-        <svg class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
       </button>
     </span>
   </div>
@@ -185,7 +185,8 @@
   {:else if error}
     <p class="desk-empty">{error}</p>
   {:else}
-    <div class="desk-table-scroll">
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <div class="desk-table-scroll" role="region" aria-label="Table" tabindex="0">
       <table>
         <thead>
           <tr>
