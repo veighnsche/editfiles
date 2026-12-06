@@ -1,19 +1,30 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { get } from "svelte/store";
   import type { DeskWin, Doc } from "./types";
   import { readDocBytes } from "./storage";
-  import { addGeneratedDoc, deskMetrics, openDoc, updateDocMeta, updateWindowView } from "./state";
+  import { activeId, addGeneratedDoc, deskMetrics, openDoc, updateDocMeta, updateWindowView } from "./state";
+  import { formatBytes } from "./labels";
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
-  import { chooseFiles } from "./files";
+  import { selectFiles } from "./files";
   import { compressPdf, extractPdfPages, mergePdfs, rotatePdfPages, splitPdf } from "./pdfCore";
+  import {
+    createPdfTextLayer,
+    highlightPdfTextLayer,
+    loadPdfJs,
+    renderPdfPageCanvas,
+    renderPdfThumbnail,
+    searchPdfText,
+    type PdfJs,
+    type PdfTextHit,
+  } from "../pdf/pdfjs";
 
   export let win: DeskWin;
   export let doc: Doc;
 
   let pdfDoc: import("pdfjs-dist").PDFDocumentProxy | null = null;
-  let pdfjsModule: typeof import("pdfjs-dist") | null = null;
+  let pdfjsModule: PdfJs | null = null;
   let page = win.pdfPage ?? 1;
   let zoom = win.pdfZoom ?? 1;
   let loading = true;
@@ -25,12 +36,15 @@
   let renderEl: HTMLDivElement | undefined;
   let textLayerEl: HTMLDivElement | undefined;
   let token = 0;
-
-  const formatBytes = (bytes: number) => {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  };
+  let findOpen = false;
+  let findQuery = "";
+  let findInput: HTMLInputElement | undefined;
+  let findHits: PdfTextHit[] = [];
+  let findIndex = 0;
+  let findBusy = false;
+  let findSeq = 0;
+  let findTimer: ReturnType<typeof setTimeout> | undefined;
+  let activeTextLayer: { cancel: () => void } | null = null;
 
   function markView() {
     updateWindowView(win.id, { pdfPage: page, pdfZoom: zoom });
@@ -40,9 +54,7 @@
     loading = true;
     error = "";
     try {
-      const pdfjs = await import("pdfjs-dist");
-      const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
-      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      const pdfjs = await loadPdfJs();
       pdfjsModule = pdfjs;
       const bytes = await readDocBytes(doc);
       const loaded = await pdfjs.getDocument({ data: bytes }).promise;
@@ -64,44 +76,33 @@
     try {
       const pdfPage = await pdfDoc.getPage(number);
       if (seq !== token) return;
-      const base = pdfPage.getViewport({ scale: 1 });
       const available = Math.max(280, canvasArea.clientWidth - 40);
       const fitWidth = Math.max(280, Math.min(720, available));
       const display = Math.max(280, Math.round(fitWidth * zoom));
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const viewport = pdfPage.getViewport({ scale: (display / base.width) * dpr });
-      const element = document.createElement("canvas");
-      element.width = Math.ceil(viewport.width);
-      element.height = Math.ceil(viewport.height);
-      element.style.width = "100%";
-      element.style.height = "auto";
-      const context = element.getContext("2d");
-      if (!context) throw new Error("Canvas rendering is unavailable.");
-      await pdfPage.render({ canvas: element, canvasContext: context, viewport }).promise;
+      const rendered = await renderPdfPageCanvas(pdfPage, display);
       if (seq !== token) return;
       page = number;
       if (renderEl && textLayerEl) {
         renderEl.style.width = `${display}px`;
-        renderEl.style.height = `${Math.round(display * (base.height / base.width))}px`;
+        renderEl.style.height = `${Math.round(display * (rendered.base.height / rendered.base.width))}px`;
         renderEl.querySelector("canvas")?.remove();
-        renderEl.insertBefore(element, textLayerEl);
-        textLayerEl.replaceChildren();
-        const cssViewport = pdfPage.getViewport({ scale: display / base.width });
-        textLayerEl.style.setProperty("--total-scale-factor", String(cssViewport.scale));
-        textLayerEl.style.setProperty("--scale-round-x", "1px");
-        textLayerEl.style.setProperty("--scale-round-y", "1px");
+        renderEl.insertBefore(rendered.canvas, textLayerEl);
+        activeTextLayer?.cancel();
+        activeTextLayer = null;
         try {
           if (!pdfjsModule) throw new Error("PDF engine unavailable");
-          const layer = new pdfjsModule.TextLayer({
-            textContentSource: pdfPage.streamTextContent({ includeMarkedContent: true }),
-            container: textLayerEl,
-            viewport: cssViewport,
+          const cssViewport = pdfPage.getViewport({ scale: rendered.cssScale });
+          await createPdfTextLayer(pdfjsModule, pdfPage, textLayerEl, cssViewport, {
+            onLayer: (layer) => {
+              activeTextLayer = layer;
+              if (seq !== token) layer.cancel();
+            },
           });
-          await layer.render();
         } catch {
           // Text selection is an enhancement; the page itself is still readable.
         }
         if (seq !== token) return;
+        highlightCurrentPage();
       }
       markView();
     } catch (err) {
@@ -115,15 +116,7 @@
     for (let number = 1; number <= total; number += 1) {
       try {
         const pdfPage = await pdfDoc.getPage(number);
-        const base = pdfPage.getViewport({ scale: 1 });
-        const viewport = pdfPage.getViewport({ scale: (120 / base.width) * 1.5 });
-        const element = document.createElement("canvas");
-        element.width = Math.ceil(viewport.width);
-        element.height = Math.ceil(viewport.height);
-        const context = element.getContext("2d");
-        if (!context) return;
-        await pdfPage.render({ canvas: element, canvasContext: context, viewport }).promise;
-        thumbs = { ...thumbs, [number]: element.toDataURL("image/jpeg", 0.8) };
+        thumbs = { ...thumbs, [number]: await renderPdfThumbnail(pdfPage, 120, 0.8) };
       } catch {
         return;
       }
@@ -264,7 +257,7 @@
 
   async function combine() {
     if (working) return;
-    const files = await chooseFiles(".pdf", true);
+    const files = await selectFiles(".pdf", true);
     if (!files.length) return;
     if (files.length < 2) {
       showToast("Choose at least two PDFs to combine.");
@@ -335,6 +328,109 @@
     ]);
   }
 
+  function highlightCurrentPage() {
+    if (!textLayerEl) return;
+    if (!findQuery.trim()) {
+      highlightPdfTextLayer(textLayerEl, "", -1);
+      return;
+    }
+    const active = findHits[findIndex];
+    const pageHits = active ? findHits.filter((hit) => hit.page === page) : [];
+    const occurrence = active ? pageHits.indexOf(active) : -1;
+    highlightPdfTextLayer(textLayerEl, findQuery, occurrence);
+  }
+
+  async function openFind() {
+    if (!pdfDoc) return;
+    findOpen = true;
+    await tick();
+    findInput?.focus();
+    findInput?.select();
+  }
+
+  function closeFind() {
+    findSeq += 1;
+    clearTimeout(findTimer);
+    findOpen = false;
+    findBusy = false;
+    findQuery = "";
+    findHits = [];
+    findIndex = 0;
+    highlightPdfTextLayer(textLayerEl, "", -1);
+  }
+
+  function queueFind() {
+    findSeq += 1;
+    findBusy = Boolean(findQuery.trim());
+    clearTimeout(findTimer);
+    findTimer = setTimeout(() => void runFind(), 220);
+  }
+
+  async function runFind() {
+    const sequence = ++findSeq;
+    const query = findQuery.trim();
+    if (!pdfDoc || !query) {
+      findHits = [];
+      findIndex = 0;
+      findBusy = false;
+      highlightPdfTextLayer(textLayerEl, "", -1);
+      return;
+    }
+    findBusy = true;
+    const hits = await searchPdfText(pdfDoc, query, { shouldContinue: () => sequence === findSeq });
+    if (sequence !== findSeq) return;
+    findHits = hits;
+    findBusy = false;
+    findIndex = 0;
+    if (hits.length) await goToHit(0);
+    else highlightPdfTextLayer(textLayerEl, query, -1);
+  }
+
+  async function goToHit(index: number) {
+    if (!findHits.length) return;
+    const next = (index + findHits.length) % findHits.length;
+    const hit = findHits[next];
+    findIndex = next;
+    if (page !== hit.page) {
+      page = hit.page;
+      await renderPage(hit.page);
+    } else {
+      highlightCurrentPage();
+    }
+  }
+
+  function stepFind(delta: number) {
+    if (!findHits.length || findBusy) return;
+    void goToHit(findIndex + delta);
+  }
+
+  function onFindKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeFind();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      if (findHits.length) stepFind(event.shiftKey ? -1 : 1);
+      else void runFind();
+    }
+  }
+
+  function onWindowKeydown(event: KeyboardEvent) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+      if (get(activeId) !== win.id) return;
+      if (event.target instanceof Element && event.target.closest(".desk-command-scrim, .desk-dialog")) return;
+      event.preventDefault();
+      void openFind();
+      return;
+    }
+    if (event.key === "Escape" && findOpen) {
+      event.preventDefault();
+      closeFind();
+    }
+  }
+
   function download() {
     readDocBytes(doc).then((bytes) => {
       const blob = new Blob([bytes as unknown as BlobPart], { type: "application/pdf" });
@@ -360,11 +456,26 @@
     }
   });
 
+  onMount(() => {
+    const onView = (event: Event) => {
+      const detail = (event as CustomEvent<{ winId: string; action: string }>).detail;
+      if (detail?.winId !== win.id) return;
+      if (detail.action === "fit") setZoom(1);
+      else if (detail.action === "in") setZoom(zoom + 0.25);
+      else if (detail.action === "out") setZoom(zoom - 0.25);
+    };
+    window.addEventListener("desk:view", onView);
+    return () => window.removeEventListener("desk:view", onView);
+  });
+
   onDestroy(() => {
     observer?.disconnect();
+    activeTextLayer?.cancel();
     void pdfDoc?.cleanup().catch(() => {});
   });
 </script>
+
+<svelte:window on:keydown={onWindowKeydown} />
 
 <div class="desk-pdf">
   <aside class="desk-pdf-rail">
@@ -381,6 +492,9 @@
     {/if}
 
     <p class="desk-rail-title tools">Tools</p>
+    <button type="button" class="desk-rail-tool" onclick={openFind}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-search"></use></svg>Find in PDF
+    </button>
     <button type="button" class="desk-rail-tool" onclick={download}>
       <svg class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy
     </button>
@@ -405,6 +519,27 @@
   </aside>
 
   <section class="desk-pdf-stage" bind:this={canvasArea}>
+    {#if findOpen}
+      <div class="desk-pdf-find">
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-search"></use></svg>
+        <input
+          bind:this={findInput}
+          bind:value={findQuery}
+          type="search"
+          placeholder="Find in this PDF"
+          aria-label="Find in this PDF"
+          spellcheck="false"
+          oninput={queueFind}
+          onkeydown={onFindKeydown}
+        />
+        <span class="desk-pdf-find-count" aria-live="polite">
+          {findBusy ? "Searching…" : findHits.length ? `${findIndex + 1} of ${findHits.length}` : findQuery.trim() ? "No matches" : ""}
+        </span>
+        <button type="button" aria-label="Previous match" disabled={!findHits.length} onclick={() => stepFind(-1)}>↑</button>
+        <button type="button" aria-label="Next match" disabled={!findHits.length} onclick={() => stepFind(1)}>↓</button>
+        <button type="button" class="close" aria-label="Close find" onclick={closeFind}>×</button>
+      </div>
+    {/if}
     <div class="desk-docbar">
       <span><b>Opened</b></span>
       {#if error}<span class="desk-error">{error}</span>{/if}
@@ -489,5 +624,51 @@
   .desk-pdf-textLayer :global(::selection) {
     background: color-mix(in srgb, var(--action-primary) 40%, transparent);
     color: transparent;
+  }
+  .desk-pdf-find {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 0 0 10px;
+    padding: 5px 6px 5px 9px;
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+  }
+  .desk-pdf-find .ico { width: 15px; height: 15px; }
+  .desk-pdf-find input {
+    flex: 1 1 100px;
+    min-width: 60px;
+    height: 26px;
+    border: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12px;
+    outline: none;
+  }
+  .desk-pdf-find-count { font-size: 11px; white-space: nowrap; }
+  .desk-pdf-find button {
+    width: 26px;
+    height: 26px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .desk-pdf-find button:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
+  .desk-pdf-find button:disabled { opacity: 0.4; pointer-events: none; }
+  .desk-pdf-find button.close { font-size: 17px; }
+  :global(.pdf-find-hit) {
+    background: color-mix(in srgb, #f1b33d 34%, transparent);
+    border-radius: 2px;
+  }
+  :global(.pdf-find-active) {
+    background: color-mix(in srgb, #f1b33d 70%, transparent);
+    outline: 1px solid #f1b33d;
   }
 </style>

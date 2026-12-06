@@ -33,8 +33,8 @@ for (const target of targets) {
   try {
     const source = await readFile(target, "utf8");
     const output = source
-      .replace('const CACHE = "editfiles-desk-v1";', `const CACHE = "editfiles-desk-${hash}";`)
-      .replace("const PRECACHE = [];", `const PRECACHE = ${JSON.stringify(precache, null, 2)};`);
+      .replace(/const CACHE = "editfiles-desk-[^"]+";/, `const CACHE = "editfiles-desk-${hash}";`)
+      .replace(/const PRECACHE = \[[\s\S]*?\];/, `const PRECACHE = ${JSON.stringify(precache, null, 2)};`);
     await writeFile(target, output);
   } catch {
     // A target that does not exist for this build is ignored.

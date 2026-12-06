@@ -1,8 +1,17 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import ShellBar from "../lib/ShellBar.svelte";
+  import { formatBytes } from "../lib/format";
   import FileWorkspace from "../lib/FileWorkspace.svelte";
   import Generator from "../lib/Generator.svelte";
+  import {
+    createPdfTextLayer,
+    highlightPdfTextLayer,
+    loadPdfJs,
+    renderPdfPageDataUrl,
+    renderPdfThumbnail,
+    searchPdfText,
+  } from "../lib/pdf/pdfjs";
   import BatchWorkspace from "../lib/batch/BatchWorkspace.svelte";
   import FormatsDialog from "../lib/FormatsDialog.svelte";
   import HelpDialog from "../lib/HelpDialog.svelte";
@@ -95,12 +104,6 @@
       sample: true,
     },
   ];
-
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
 
   const SUPPORTED_EXTENSIONS = [
     "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "epub",
@@ -828,9 +831,7 @@
     if (!doc?.path || !("__TAURI_INTERNALS__" in window)) return;
     renderError = "";
     try {
-      const pdfjs = await import("pdfjs-dist");
-      const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
-      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      const pdfjs = await loadPdfJs();
       pdfjsLib = pdfjs;
 
       const { invoke } = await import("@tauri-apps/api/core");
@@ -863,14 +864,13 @@
       const displayedWidth = renderPageEl.clientWidth || Math.round(520 * zoom);
       const scale = displayedWidth / base.width;
       const viewport = pdfPage.getViewport({ scale });
-      textLayerEl.style.setProperty("--total-scale-factor", String(scale));
-      const textLayer = new pdfjsLib.TextLayer({
-        textContentSource: pdfPage.streamTextContent(),
-        container: textLayerEl,
-        viewport,
+      const textLayer = await createPdfTextLayer(pdfjsLib, pdfPage, textLayerEl, viewport, {
+        onLayer: (layer) => {
+          activeTextLayer = layer;
+          if (seq !== textLayerSeq) layer.cancel();
+        },
       });
       activeTextLayer = textLayer;
-      await textLayer.render();
       highlightPdfMatches();
     } catch {
       // Canceled or superseded by a newer page/zoom render.
@@ -878,36 +878,17 @@
   }
 
   function clearPdfHighlights() {
-    if (!textLayerEl) return;
-    for (const span of textLayerEl.querySelectorAll("span")) {
-      span.classList.remove("pdf-find-hit", "pdf-find-active");
-    }
+    highlightPdfTextLayer(textLayerEl, "", -1);
   }
 
   function highlightPdfMatches() {
     if (!textLayerEl) return;
-    clearPdfHighlights();
-    const query = pdfFindQuery.trim().toLowerCase();
-    if (!query) return;
     const activeHit = pdfFindHits[pdfFindIndex];
     const pageHits = pdfFindHits.filter((hit) => hit.page === page);
     const activeOccurrenceOnPage = activeHit && activeHit.page === page
       ? pageHits.indexOf(activeHit)
       : -1;
-    let seenOnPage = 0;
-    let activeSpan: HTMLElement | null = null;
-    for (const span of textLayerEl.querySelectorAll("span")) {
-      const text = span.textContent?.toLowerCase() ?? "";
-      if (text.includes(query)) {
-        span.classList.add("pdf-find-hit");
-        if (seenOnPage === activeOccurrenceOnPage) {
-          span.classList.add("pdf-find-active");
-          activeSpan = span;
-        }
-        seenOnPage += 1;
-      }
-    }
-    activeSpan?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    highlightPdfTextLayer(textLayerEl, pdfFindQuery, activeOccurrenceOnPage);
   }
 
   async function openPdfFind() {
@@ -946,26 +927,12 @@
       return;
     }
     pdfFindBusy = true;
-    const hits: Array<{ page: number; item: number; offset: number }> = [];
+    let hits = [];
     try {
-      for (let pageNumber = 1; pageNumber <= pdfDoc.numPages; pageNumber += 1) {
-        const pdfPage = await pdfDoc.getPage(pageNumber);
-        const content = await pdfPage.getTextContent();
-        if (sequence !== pdfFindSeq) return;
-        for (let itemIndex = 0; itemIndex < content.items.length; itemIndex += 1) {
-          const item = content.items[itemIndex];
-          if (!("str" in item)) continue;
-          const text = item.str.toLowerCase();
-          let offset = text.indexOf(needle);
-          while (offset >= 0) {
-            hits.push({ page: pageNumber, item: itemIndex, offset });
-            if (hits.length >= 500) break;
-            offset = text.indexOf(needle, offset + needle.length);
-          }
-          if (hits.length >= 500) break;
-        }
-        if (hits.length >= 500) break;
-      }
+      hits = await searchPdfText(pdfDoc, needle, {
+        maxHits: 500,
+        shouldContinue: () => sequence === pdfFindSeq,
+      });
     } catch {
       if (sequence === pdfFindSeq) {
         pdfFindBusy = false;
@@ -1003,19 +970,9 @@
     if (!renderedPages[pageNumber]) {
       try {
         const pdfPage = await pdfDoc.getPage(pageNumber);
-        const base = pdfPage.getViewport({ scale: 1 });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const scale = (760 / base.width) * dpr;
-        const viewport = pdfPage.getViewport({ scale });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        const context = canvas.getContext("2d");
-        if (!context) throw new Error("Canvas rendering is unavailable.");
-        await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
         const nextRendered: Record<number, string> = {
           ...renderedPages,
-          [pageNumber]: canvas.toDataURL("image/png"),
+          [pageNumber]: await renderPdfPageDataUrl(pdfPage, 760, "image/png"),
         };
         renderedPageOrder = [
           ...renderedPageOrder.filter((entry) => entry !== pageNumber),
@@ -1045,18 +1002,9 @@
       if (thumbnails[index]) continue;
       try {
         const pdfPage = await pdfDoc.getPage(index);
-        const base = pdfPage.getViewport({ scale: 1 });
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
-        const viewport = pdfPage.getViewport({ scale: (160 / base.width) * dpr });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.ceil(viewport.width);
-        canvas.height = Math.ceil(viewport.height);
-        const context = canvas.getContext("2d");
-        if (!context) return;
-        await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
         thumbnails = {
           ...thumbnails,
-          [index]: canvas.toDataURL("image/jpeg", 0.72),
+          [index]: await renderPdfThumbnail(pdfPage, 160, 0.72),
         };
         await new Promise((resolve) => setTimeout(resolve, 0));
       } catch {
@@ -1126,15 +1074,7 @@
         continue;
       }
       const pdfPage = await pdfDoc.getPage(index);
-      const base = pdfPage.getViewport({ scale: 1 });
-      const viewport = pdfPage.getViewport({ scale: (1100 / base.width) });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      const context = canvas.getContext("2d");
-      if (!context) continue;
-      await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
-      urls.push(canvas.toDataURL("image/png"));
+      urls.push(await renderPdfPageDataUrl(pdfPage, 1100, "image/png", undefined, 1));
     }
     return urls;
   }
@@ -1727,15 +1667,13 @@
   async function renderPageExport(format: "png" | "jpg"): Promise<string | null> {
     if (!pdfDoc) return null;
     const pdfPage = await pdfDoc.getPage(page);
-    const base = pdfPage.getViewport({ scale: 1 });
-    const viewport = pdfPage.getViewport({ scale: 1600 / base.width });
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("Canvas rendering is unavailable.");
-    await pdfPage.render({ canvas, canvasContext: context, viewport }).promise;
-    return canvas.toDataURL(format === "png" ? "image/png" : "image/jpeg", 0.92);
+    return renderPdfPageDataUrl(
+      pdfPage,
+      1600,
+      format === "png" ? "image/png" : "image/jpeg",
+      0.92,
+      1,
+    );
   }
 
   async function extractPdfText(): Promise<string> {

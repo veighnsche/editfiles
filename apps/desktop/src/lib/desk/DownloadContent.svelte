@@ -49,8 +49,8 @@
         <span>Apple Silicon · macOS 14.4+ · 1.0.0-unsigned · unsigned, not notarized</span>
       </div>
       <div class="dl-platform-actions">
-        <a class="btn-primary" href={`${asset}/EditFiles-1.0.0-unsigned-aarch64.dmg`} target="_blank" rel="noreferrer">Download DMG</a>
-        <a class="btn-outline" href={`${asset}/EditFiles-1.0.0-unsigned-aarch64.zip`} target="_blank" rel="noreferrer">ZIP</a>
+        <a class="btn-primary" href={`${asset}/EditFiles-1.0.0-unsigned-aarch64.dmg`} target="_blank" rel="noopener noreferrer">Download DMG</a>
+        <a class="btn-outline" href={`${asset}/EditFiles-1.0.0-unsigned-aarch64.zip`} target="_blank" rel="noopener noreferrer">ZIP</a>
       </div>
     </div>
 
@@ -84,10 +84,10 @@
   <p class="dl-note">The macOS build is unsigned. On first launch, right-click the app and choose Open, or use System Settings → Privacy &amp; Security → Open Anyway. Check the release page for SHA-256 sums before installing.</p>
 
   <div class="dl-links">
-    <a href={release} target="_blank" rel="noreferrer">Release notes</a>
-    <a href={release} target="_blank" rel="noreferrer">Checksums</a>
-    <a href={repo} target="_blank" rel="noreferrer">Source</a>
-    <a href={`${repo}/blob/main/LICENSE`} target="_blank" rel="noreferrer">GPL-3.0 license</a>
+    <a href={release} target="_blank" rel="noopener noreferrer">Release notes</a>
+    <a href={release} target="_blank" rel="noopener noreferrer">Checksums</a>
+    <a href={repo} target="_blank" rel="noopener noreferrer">Source</a>
+    <a href={`${repo}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">GPL-3.0 license</a>
   </div>
 </div>
 

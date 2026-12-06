@@ -1,0 +1,26 @@
+import type { DocKind } from "./types";
+
+export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp"];
+export const TABLE_EXTENSIONS = ["csv", "tsv"];
+export const TEXT_EXTENSIONS = [
+  "txt", "md", "markdown", "json", "js", "mjs", "ts", "css", "html", "htm",
+  "xml", "yaml", "yml", "sql", "py", "rs", "sh",
+];
+export const PDF_EXTENSIONS = ["pdf"];
+
+export const SUPPORTED_EXTENSIONS = [
+  ...PDF_EXTENSIONS,
+  ...IMAGE_EXTENSIONS,
+  ...TABLE_EXTENSIONS,
+  ...TEXT_EXTENSIONS,
+];
+
+export const ACCEPT_ATTRIBUTE = SUPPORTED_EXTENSIONS.map((ext) => `.${ext}`).join(",");
+
+export function kindForExtension(ext: string): DocKind | null {
+  if (PDF_EXTENSIONS.includes(ext)) return "pdf";
+  if (IMAGE_EXTENSIONS.includes(ext)) return "image";
+  if (TABLE_EXTENSIONS.includes(ext)) return "table";
+  if (TEXT_EXTENSIONS.includes(ext)) return "text";
+  return null;
+}

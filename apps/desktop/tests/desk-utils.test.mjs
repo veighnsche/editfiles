@@ -1,0 +1,22 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { ACCEPT_ATTRIBUTE, kindForExtension } from "../src/lib/desk/fileTypes.ts";
+import { formatBytes } from "../src/lib/format.ts";
+
+test("the browser picker and importer agree on supported extensions", () => {
+  assert.match(ACCEPT_ATTRIBUTE, /\.pdf/);
+  assert.match(ACCEPT_ATTRIBUTE, /\.csv/);
+  assert.match(ACCEPT_ATTRIBUTE, /\.webp/);
+  assert.equal(kindForExtension("pdf"), "pdf");
+  assert.equal(kindForExtension("jpeg"), "image");
+  assert.equal(kindForExtension("tsv"), "table");
+  assert.equal(kindForExtension("md"), "text");
+  assert.equal(kindForExtension("mp4"), null);
+});
+
+test("byte formatting has stable user-facing units", () => {
+  assert.equal(formatBytes(1), "1 B");
+  assert.equal(formatBytes(2048), "2 KB");
+  assert.equal(formatBytes(5 * 1024 * 1024), "5.0 MB");
+  assert.equal(formatBytes(0), "0 B");
+});

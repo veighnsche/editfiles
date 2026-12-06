@@ -5,6 +5,7 @@
   import { openHelp, showToast } from "./ui";
   import { downloadOriginal } from "./files";
   import PageView from "./PageView.svelte";
+  import { docIcon, docKindLabel, pageIcon } from "./labels";
   import PdfView from "./PdfWorkspace.svelte";
   import TextView from "./TextView.svelte";
   import TableView from "./TableView.svelte";
@@ -31,12 +32,8 @@
   $: w = win.bounds.w;
   $: h = win.bounds.h;
   $: doc = $docs.find((item) => item.id === win.docId);
-  $: workspaceLabel = win.kind === "page"
-    ? win.title
-    : doc?.kind === "pdf" ? "PDF" : doc?.kind === "table" ? "Table" : doc?.kind === "image" ? "Image" : "Text";
-  $: iconName = win.kind === "page"
-    ? win.page === "welcome" ? "info" : win.page === "download" ? "download" : "folder"
-    : doc?.kind === "pdf" ? "file-pdf" : doc?.kind === "table" ? "file-csv" : doc?.kind === "image" ? "file-image" : "file-text";
+  $: workspaceLabel = win.kind === "page" ? win.title : docKindLabel(doc?.kind);
+  $: iconName = win.kind === "page" ? pageIcon(win.page) : docIcon(doc?.kind);
 
   function bounds(): Bounds {
     return { x, y, w, h };
@@ -129,19 +126,30 @@
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
     openMenu(rect.left, rect.bottom + 4, [
       { label: "Download original", icon: "export", action: () => doc && downloadOriginal(doc) },
-      { label: "File info", icon: "info", action: () => showToast(doc ? `${doc.name} · ${doc.kind.toUpperCase()} · local only` : "No file info") },
+      { label: "File info", icon: "info", action: () => showToast(doc ? `${doc.name} · ${docKindLabel(doc.kind)} · local only` : "No file info") },
       { separator: true },
       { label: "Close window", icon: "close", shortcut: "Alt W", action: () => closeWindow(win.id) },
     ]);
   }
 
+  function viewAction(action: "fit" | "actual" | "in" | "out") {
+    window.dispatchEvent(new CustomEvent("desk:view", { detail: { winId: win.id, action } }));
+  }
+
   function viewMenu(event: MouseEvent) {
     event.stopPropagation();
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    if (doc?.kind === "image") {
+      openMenu(rect.left, rect.bottom + 4, [
+        { label: "Fit to window", icon: "fit", action: () => viewAction("fit") },
+        { label: "Actual size", icon: "zoom", action: () => viewAction("actual") },
+      ]);
+      return;
+    }
     openMenu(rect.left, rect.bottom + 4, [
-      { label: "Fit page", icon: "fit", action: () => showToast("Use the zoom controls in the window footer.") },
-      { label: "Zoom in", icon: "zoom", action: () => showToast("Use the zoom controls in the window footer.") },
-      { label: "Zoom out", icon: "zoom", action: () => showToast("Use the zoom controls in the window footer.") },
+      { label: "Fit page", icon: "fit", action: () => viewAction("fit") },
+      { label: "Zoom in", icon: "zoom", action: () => viewAction("in") },
+      { label: "Zoom out", icon: "zoom", action: () => viewAction("out") },
     ]);
   }
 </script>
@@ -176,7 +184,9 @@
       {:else}
         <button type="button" class="desk-tab" onclick={fileMenu}>File</button>
         <button type="button" class="desk-tab active">{workspaceLabel}</button>
-        <button type="button" class="desk-tab" onclick={viewMenu}>View</button>
+        {#if doc?.kind === "pdf" || doc?.kind === "image"}
+          <button type="button" class="desk-tab" onclick={viewMenu}>View</button>
+        {/if}
         <button type="button" class="desk-tab" onclick={openHelp}>Help</button>
       {/if}
     </nav>

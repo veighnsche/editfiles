@@ -6,6 +6,7 @@
   import { addGeneratedDoc, deskMetrics, openDoc, updateDocMeta } from "./state";
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
+  import { formatBytes } from "./labels";
 
   export let doc: Doc;
 
@@ -23,12 +24,6 @@
   let format = "image/png";
   let quality = 0.85;
   let working = false;
-
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
 
   function loaded() {
     if (!image) return;
@@ -221,6 +216,17 @@
     } finally {
       loading = false;
     }
+  });
+
+  onMount(() => {
+    const onView = (event: Event) => {
+      const detail = (event as CustomEvent<{ winId: string; action: string }>).detail;
+      if (!detail) return;
+      if (detail.action === "fit") mode = "fit";
+      else if (detail.action === "actual") mode = "actual";
+    };
+    window.addEventListener("desk:view", onView);
+    return () => window.removeEventListener("desk:view", onView);
   });
 
   onDestroy(() => {

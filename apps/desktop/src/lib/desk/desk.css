@@ -644,14 +644,14 @@
   font-size: 12px;
   font-weight: 500;
 }
-.desk-rail-title.tools { margin-top: 16px; }
+.desk-rail-title.tools { margin-top: 12px; }
 .desk-rail-note { color: var(--text-secondary); font-size: 12px; }
 .desk-thumb {
   position: relative;
   display: block;
   width: 100%;
-  height: 98px;
-  margin: 0 0 6px;
+  height: 90px;
+  margin: 0 0 5px;
   padding: 5px;
   overflow: hidden;
   border: 1px solid var(--border-subtle);
@@ -678,8 +678,8 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  margin: 0 0 2px;
-  padding: 6px 8px;
+  margin: 0 0 1px;
+  padding: 5px 8px;
   border: 0;
   border-radius: 4px;
   background: transparent;

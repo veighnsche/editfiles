@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
+  import { formatBytes } from "./format";
 
   type Props = {
     path: string;
@@ -704,11 +705,6 @@
     if (doc.kind === "image") redoImage();
   }
 
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
 </script>
 
 <section class="fileworkspace">

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { get } from "svelte/store";
-  import type { DeskWin, Doc, DocKind } from "./types";
+  import type { DeskWin, Doc } from "./types";
   import { COPY } from "./copy";
   import { pickFiles } from "./files";
   import { docs, deskMetrics, openDoc, openPage, closeWindow, markWelcomeSeen, placeIcon } from "./state";
@@ -8,21 +8,9 @@
   import { openHelp, showToast } from "./ui";
   import { openMenu } from "./menu";
   import DownloadContent from "./DownloadContent.svelte";
+  import { docIcon, docKindLabel, formatBytes } from "./labels";
 
   export let win: DeskWin;
-
-  const ICONS: Record<DocKind, string> = {
-    pdf: "file-pdf",
-    table: "file-csv",
-    image: "file-image",
-    text: "file-text",
-  };
-
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024) return `${bytes} B`;
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  }
 
   function metrics() {
     return get(deskMetrics);
@@ -149,11 +137,11 @@
       {#each $docs as doc}
         <button type="button" class="desk-row" onclick={() => openFile(doc.id)} oncontextmenu={(event) => rowMenu(event, doc)}>
           <span class="desk-recent-icon {doc.kind}">
-            <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${ICONS[doc.kind]}`}></use></svg>
+            <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${docIcon(doc.kind)}`}></use></svg>
           </span>
           <span class="desk-row-main">
             <b>{doc.name}</b>
-            <span>{doc.kind === "pdf" ? "PDF" : doc.kind === "table" ? "Table" : doc.kind === "image" ? "Image" : "Text"} · {formatBytes(doc.size)}{doc.pages ? ` · ${doc.pages} pages` : ""}</span>
+            <span>{docKindLabel(doc.kind)} · {formatBytes(doc.size)}{doc.pages ? ` · ${doc.pages} pages` : ""}</span>
           </span>
           <span class="desk-row-side">{doc.source === "sample" ? "Sample" : "Imported"}</span>
         </button>

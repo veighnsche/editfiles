@@ -4,7 +4,7 @@
   import { readDocText, loadWorking, saveWorking } from "./storage";
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
-  import { copySelection, cutSelection, pasteSelection, selectAllIn, undoIn } from "./editing";
+  import { editMenuItems } from "./editMenu";
 
   export let doc: Doc;
 
@@ -30,23 +30,8 @@
     void saveWorking({ docId: doc.id, kind: "text", text, updatedAt: Date.now() });
   }
 
-  function clipboard(result: "ok" | "empty" | "blocked", action: string) {
-    if (result === "ok") showToast(action === "paste" ? "Pasted." : action === "cut" ? "Cut." : "Copied.");
-    else if (result === "empty") showToast("Nothing is selected.");
-    else showToast(action === "paste" ? "Paste is not available. Use your keyboard." : "The clipboard is not available.");
-  }
-
   function openEditorMenu(target: HTMLTextAreaElement, x: number, y: number) {
-    openMenu(x, y, [
-      { label: "Undo", icon: "undo", shortcut: "⌘Z", action: () => undoIn(target) },
-      { separator: true },
-      { label: "Cut", icon: "file", shortcut: "⌘X", action: () => void cutSelection(target).then((result) => clipboard(result, "cut")) },
-      { label: "Copy", icon: "file", shortcut: "⌘C", action: () => void copySelection(target).then((result) => clipboard(result, "copy")) },
-      { label: "Paste", icon: "file", shortcut: "⌘V", action: () => void pasteSelection(target).then((result) => clipboard(result, "paste")) },
-      { label: "Select all", icon: "check", shortcut: "⌘A", action: () => selectAllIn(target) },
-      { separator: true },
-      { label: "Save a copy", icon: "save", action: saveCopy },
-    ]);
+    openMenu(x, y, editMenuItems(target, { saveCopy }));
   }
 
   function editorMenu(event: MouseEvent) {

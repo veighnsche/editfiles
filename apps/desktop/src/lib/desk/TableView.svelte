@@ -4,7 +4,8 @@
   import { loadWorking, readDocText, saveWorking } from "./storage";
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
-  import { copySelection, cutSelection, pasteSelection, selectAllIn, undoIn, selectedText } from "./editing";
+  import { editMenuItems } from "./editMenu";
+  import { copySelection, selectedText } from "./editing";
 
   export let doc: Doc;
 
@@ -86,28 +87,28 @@
       rows = [...rows];
       queueSave();
     };
-    const clipboard = (result: "ok" | "empty" | "blocked", action: string) => {
-      if (result === "ok") showToast(action === "paste" ? "Pasted." : action === "cut" ? "Cut." : "Copied.");
-      else if (result === "empty") showToast("Nothing is selected.");
-      else showToast(action === "paste" ? "Paste is not available. Use your keyboard." : "The clipboard is not available.");
+    const copyCell = async () => {
+      if (selectedText(cell)) return copySelection(cell);
+      try {
+        await navigator.clipboard.writeText(cell.textContent ?? "");
+        return "ok" as const;
+      } catch {
+        return "blocked" as const;
+      }
     };
 
-    openMenu(x, y, [
-      { label: "Undo", icon: "undo", shortcut: "⌘Z", action: () => undoIn(cell) },
-      { separator: true },
-      { label: "Cut", icon: "file", shortcut: "⌘X", action: () => void cutSelection(cell).then((result) => clipboard(result, "cut")) },
-      { label: "Copy", icon: "file", shortcut: "⌘C", action: () => void (selectedText(cell) ? copySelection(cell).then((result) => clipboard(result, "copy")) : navigator.clipboard.writeText(cell.textContent ?? "").then(() => showToast("Copied.")).catch(() => showToast("The clipboard is not available."))) },
-      { label: "Paste", icon: "file", shortcut: "⌘V", action: () => void pasteSelection(cell).then((result) => clipboard(result, "paste")) },
-      { label: "Select all", icon: "check", shortcut: "⌘A", action: () => selectAllIn(cell) },
-      { separator: true },
-      { label: "Insert row above", icon: "plus", action: () => insertRow(rowIndex) },
-      { label: "Insert row below", icon: "plus", action: () => insertRow(rowIndex + 1) },
-      { label: "Insert column left", icon: "plus", action: () => insertColumn(column) },
-      { label: "Insert column right", icon: "plus", action: () => insertColumn(column + 1) },
-      { separator: true },
-      { label: "Delete row", icon: "trash", danger: true, action: () => removeRow(rowIndex) },
-      { label: "Export CSV", icon: "export", action: saveCopy },
-    ]);
+    openMenu(x, y, editMenuItems(cell, {
+      copy: copyCell,
+      extra: [
+        { label: "Insert row above", icon: "plus", action: () => insertRow(rowIndex) },
+        { label: "Insert row below", icon: "plus", action: () => insertRow(rowIndex + 1) },
+        { label: "Insert column left", icon: "plus", action: () => insertColumn(column) },
+        { label: "Insert column right", icon: "plus", action: () => insertColumn(column + 1) },
+        { separator: true },
+        { label: "Delete row", icon: "trash", danger: true, action: () => removeRow(rowIndex) },
+        { label: "Export CSV", icon: "export", action: saveCopy },
+      ],
+    }));
   }
 
   function cellKeydown(event: KeyboardEvent, cell: HTMLElement, rowIndex: number, column: number) {

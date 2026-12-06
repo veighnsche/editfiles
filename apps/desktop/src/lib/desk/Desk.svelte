@@ -6,14 +6,16 @@
   import {
     docs, windows, icons, activeId, prefs,
     initDesk, setDeskMetrics, openDoc, openPage, closeWindow, minimizeWindow,
-    toggleMaximize, updateWindowBounds, placeIcon, removeIcon, showDesktop,
+    placeIcon, removeIcon, showDesktop,
     resetDesk, setWallpaper, toggleTheme, focusWindow, importFiles, persistWorkspace,
     tileWindows, cascadeWindows,
   } from "./state";
   import { pickFiles } from "./files";
+  import { docIcon, formatBytes, pageIcon } from "./labels";
   import { requestPersistentStorage, storageEstimate } from "./storage";
   import { closeMenu, openMenu } from "./menu";
-  import { copySelection, cutSelection, pasteSelection, selectAllIn, undoIn } from "./editing";
+  import { editMenuItems } from "./editMenu";
+  import { linkMenuItems, windowMenuItems } from "./menus";
   import { commandOpen, helpOpen, wallpaperOpen, toast, showToast, openHelp, closeHelp, openWallpaperPicker, closeWallpaperPicker } from "./ui";
   import ContextMenu from "./ContextMenu.svelte";
   import DeskWindow from "./DeskWindow.svelte";
@@ -29,12 +31,6 @@
   let helpDialogEl: HTMLDialogElement | undefined;
   let wallpaperDialogEl: HTMLDialogElement | undefined;
   let storageText = "Checking this browser’s storage…";
-
-  function formatBytes(bytes: number): string {
-    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-    if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-    return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
-  }
 
   async function readStorage() {
     const estimate = await storageEstimate();
@@ -96,7 +92,7 @@
   }
 
   function iconFor(doc: Doc): string {
-    return doc.kind === "pdf" ? "file-pdf" : doc.kind === "table" ? "file-csv" : doc.kind === "image" ? "file-image" : "file-text";
+    return docIcon(doc.kind);
   }
 
   function openFile(docId: string) {
@@ -161,76 +157,16 @@
     ]);
   }
 
-  function clipboardMessage(result: "ok" | "empty" | "blocked", action: "copy" | "cut" | "paste") {
-    if (result === "ok") {
-      showToast(action === "copy" ? "Copied." : action === "cut" ? "Cut." : "Pasted.");
-      return;
-    }
-    if (result === "empty") {
-      showToast("Nothing is selected.");
-      return;
-    }
-    showToast(action === "paste" ? "Paste is not available. Use your keyboard." : "The clipboard is not available.");
-  }
-
-  async function copyTarget(target: HTMLElement) {
-    clipboardMessage(await copySelection(target), "copy");
-  }
-
-  async function cutTarget(target: HTMLElement) {
-    clipboardMessage(await cutSelection(target), "cut");
-  }
-
-  async function pasteTarget(target: HTMLElement) {
-    clipboardMessage(await pasteSelection(target), "paste");
-  }
-
-  function selectAllTarget(target: HTMLElement) {
-    selectAllIn(target);
-  }
-
   function editMenu(target: HTMLElement, x: number, y: number) {
-    openMenu(x, y, [
-      { label: "Undo", icon: "undo", shortcut: "⌘Z", action: () => undoIn(target) },
-      { separator: true },
-      { label: "Cut", icon: "file", shortcut: "⌘X", action: () => void cutTarget(target) },
-      { label: "Copy", icon: "file", shortcut: "⌘C", action: () => void copyTarget(target) },
-      { label: "Paste", icon: "file", shortcut: "⌘V", action: () => void pasteTarget(target) },
-      { separator: true },
-      { label: "Select all", icon: "check", shortcut: "⌘A", action: () => selectAllTarget(target) },
-    ]);
+    openMenu(x, y, editMenuItems(target));
   }
 
   function linkMenu(anchor: HTMLAnchorElement, x: number, y: number) {
-    const href = anchor.href;
-    const internal = href.startsWith(window.location.origin);
-    openMenu(x, y, [
-      {
-        label: internal ? "Open link" : "Open in a new tab",
-        icon: "open",
-        action: () => {
-          if (internal) window.location.assign(href);
-          else window.open(href, "_blank", "noopener,noreferrer");
-        },
-      },
-      {
-        label: "Copy link",
-        icon: "file",
-        action: () => void navigator.clipboard.writeText(href).then(() => showToast("Link copied.")).catch(() => showToast("The clipboard is not available.")),
-      },
-    ]);
+    openMenu(x, y, linkMenuItems(anchor.href));
   }
 
   function windowMenu(win: DeskWin, x: number, y: number) {
-    const { w, h } = metrics();
-    openMenu(x, y, [
-      { label: "Minimize", icon: "window", action: () => minimizeWindow(win.id) },
-      { label: win.maximized ? "Restore" : "Maximize", icon: "window", action: () => toggleMaximize(win.id, w, h) },
-      { label: "Snap left", icon: "window", action: () => updateWindowBounds(win.id, { x: 0, y: 0, w: Math.floor(w / 2), h }) },
-      { label: "Snap right", icon: "window", action: () => updateWindowBounds(win.id, { x: Math.ceil(w / 2), y: 0, w: Math.floor(w / 2), h }) },
-      { separator: true },
-      { label: "Close", icon: "close", danger: true, action: () => closeWindow(win.id) },
-    ]);
+    openMenu(x, y, windowMenuItems(win, deskW, deskH, { snap: true }));
   }
 
   function docMenu(win: DeskWin, x: number, y: number) {
@@ -294,17 +230,7 @@
   }
 
   function dockChipMenu(item: DeskWin, x: number, y: number) {
-    const { w, h } = metrics();
-    openMenu(x, y, [
-      { label: item.minimized ? "Show" : "Focus", icon: "window", action: () => focusWindow(item.id) },
-      { label: "Minimize", icon: "window", disabled: item.minimized, action: () => minimizeWindow(item.id) },
-      { label: item.maximized ? "Restore" : "Maximize", icon: "window", action: () => toggleMaximize(item.id, w, h) },
-      ...(item.kind === "doc"
-        ? [{ label: "Show in Files", icon: "folder", action: () => openPage("files", w, h) }]
-        : []),
-      { separator: true },
-      { label: "Close", icon: "close", danger: true, action: () => closeWindow(item.id) },
-    ]);
+    openMenu(x, y, windowMenuItems(item, deskW, deskH, { focus: true, showInFiles: item.kind === "doc" }));
   }
 
   function openDesktopMenu(x: number, y: number) {
@@ -343,10 +269,7 @@
 
     const sponsorEl = target.closest(".desk-sponsor") as HTMLAnchorElement | null;
     if (sponsorEl) {
-      openMenu(event.clientX, event.clientY, [
-        { label: "Open sponsor", icon: "open", action: () => window.open(sponsorEl.href, "_blank", "noopener,noreferrer") },
-        { label: "Copy link", icon: "file", action: () => void navigator.clipboard.writeText(sponsorEl.href).then(() => showToast("Link copied.")).catch(() => showToast("The clipboard is not available.")) },
-      ]);
+      openMenu(event.clientX, event.clientY, linkMenuItems(sponsorEl.href, { open: "Open sponsor" }));
       return;
     }
 
@@ -589,7 +512,7 @@
         </div>
         <div class="desk-sponsor-grid">
           {#each SPONSORS as sponsor}
-            <a class="desk-sponsor" href={sponsor.url} target="_blank" rel="noreferrer">
+            <a class="desk-sponsor" href={sponsor.url} target="_blank" rel="noopener noreferrer">
               <b>{sponsor.name}</b>
               <span>{sponsor.note}</span>
             </a>
@@ -637,7 +560,7 @@
             onclick={() => focusWindow(win.id)}
             onkeydown={(event) => (event.key === "Enter" || event.key === " ") && focusWindow(win.id)}
           >
-            <svg class="ico" viewBox="0 0 256 256"><use href={win.kind === "page" ? win.page === "download" ? "#i-download" : win.page === "welcome" ? "#i-info" : "#i-folder" : win.docKind === "pdf" ? "#i-file-pdf" : win.docKind === "table" ? "#i-file-csv" : win.docKind === "image" ? "#i-file-image" : "#i-file-text"}></use></svg>
+            <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${win.kind === "page" ? pageIcon(win.page) : docIcon(win.docKind)}`}></use></svg>
             <span>{win.title}</span>
             <button type="button" class="desk-dock-close" aria-label={`Close ${win.title}`} onclick={(event) => { event.stopPropagation(); closeWindow(win.id); }}>
               <svg class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>

@@ -3,6 +3,7 @@ import { browser } from "$app/environment";
 import type { Bounds, DeskWin, Doc, DocKind, PageKind, Point, Prefs } from "./types";
 import { WALLPAPERS } from "./sponsors";
 import { listDocs, saveDoc, saveDocBlob, loadWorkspace, saveWorkspace } from "./storage";
+import { kindForExtension } from "./fileTypes";
 
 const PREFS_KEY = "ef-desk-prefs";
 const SAMPLE_DOCS: Doc[] = [
@@ -520,13 +521,6 @@ export async function addGeneratedDoc(name: string, blob: Blob, kind: DocKind, e
   return doc;
 }
 
-export function kindForExtension(ext: string): DocKind | null {
-  if (ext === "pdf") return "pdf";
-  if (["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp"].includes(ext)) return "image";
-  if (["csv", "tsv"].includes(ext)) return "table";
-  if (["txt", "md", "markdown", "json", "js", "mjs", "ts", "css", "html", "htm", "xml", "yaml", "yml", "sql", "py", "rs", "sh"].includes(ext)) return "text";
-  return null;
-}
 
 export function saveSoon() {
   if (!browser) return;

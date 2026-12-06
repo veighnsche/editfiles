@@ -1,18 +1,9 @@
 import { get } from "svelte/store";
 import { deskMetrics, importFiles } from "./state";
 import { showToast } from "./ui";
+import { ACCEPT_ATTRIBUTE } from "./fileTypes";
 
-const ACCEPT = [
-  ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".svg", ".bmp",
-  ".csv", ".tsv", ".txt", ".md", ".json", ".js", ".mjs", ".ts", ".css", ".html", ".htm",
-  ".xml", ".yaml", ".yml", ".sql", ".py", ".rs", ".sh",
-].join(",");
-
-export async function filesFromDrop(event: DragEvent): Promise<File[]> {
-  return [...(event.dataTransfer?.files ?? [])];
-}
-
-export function chooseFiles(accept: string, multiple = false): Promise<File[]> {
+export function selectFiles(accept: string, multiple = false): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
     input.type = "file";
@@ -30,24 +21,13 @@ export function chooseFiles(accept: string, multiple = false): Promise<File[]> {
   });
 }
 
-export function pickFiles(mode: "open" | "desktop", point?: { x: number; y: number } | null) {
-  const input = document.createElement("input");
-  input.type = "file";
-  input.multiple = true;
-  input.accept = ACCEPT;
-  input.style.display = "none";
-  document.body.appendChild(input);
-  input.addEventListener("cancel", () => input.remove(), { once: true });
-  input.onchange = async () => {
-    const files = [...(input.files ?? [])];
-    input.remove();
-    if (!files.length) return;
-    const metrics = get(deskMetrics);
-    const count = await importFiles(files, { mode, point, deskW: metrics.w, deskH: metrics.h });
-    if (count) showToast(`${count} file${count === 1 ? "" : "s"} ${mode === "desktop" ? "added to the desktop" : "opened"}.`);
-    else showToast("That file type is not supported in the browser yet.");
-  };
-  input.click();
+export async function pickFiles(mode: "open" | "desktop", point?: { x: number; y: number } | null) {
+  const files = await selectFiles(ACCEPT_ATTRIBUTE, true);
+  if (!files.length) return;
+  const metrics = get(deskMetrics);
+  const count = await importFiles(files, { mode, point, deskW: metrics.w, deskH: metrics.h });
+  if (count) showToast(`${count} file${count === 1 ? "" : "s"} ${mode === "desktop" ? "added to the desktop" : "opened"}.`);
+  else showToast("This file type needs the desktop app.");
 }
 
 export async function downloadOriginal(doc: import("./types").Doc): Promise<void> {
