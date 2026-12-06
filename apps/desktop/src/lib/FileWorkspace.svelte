@@ -1,9 +1,9 @@
 <script lang="ts">
-  import SheetGrid from "./desk/SheetGrid.svelte";
-  import SheetTabs from "./desk/SheetTabs.svelte";
   import { onMount } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { formatBytes } from "./format";
+  import TableWorkspace from "./workspaces/table/TableWorkspace.svelte";
+  import type { TableHost } from "./workspaces/contracts";
 
   type Props = {
     path: string;
@@ -59,19 +59,9 @@
   let cropH = 0;
   let outputFormat = "png";
   let outputQuality = 82;
-  type TableSheet = { name: string; rows: string[][]; truncated: boolean };
-  type TableData = { format: string; sheets: TableSheet[] };
-
   let textContent = "";
   let textError = "";
-  let tableRows: string[][] = [];
-  let tableColumns = 0;
-  let tableTruncated = false;
-  let tableSheets: TableSheet[] = [];
-  let activeSheet = 0;
-  let tableFormat = "";
-  let tableLoading = false;
-  let tableError = "";
+  let tableWorkspace: { exportActive: () => Promise<void> } | undefined;
   let loading = true;
   let documentText = "";
   let documentError = "";
@@ -114,9 +104,6 @@
     }
     if (doc.kind === "text") {
       void loadText();
-    }
-    if (doc.kind === "table") {
-      void loadTable();
     }
     if (doc.kind === "document") {
       void loadDocumentText();
@@ -344,9 +331,6 @@
       const { invoke } = await import("@tauri-apps/api/core");
       const text = await invoke<string>("read_text_file", { path: doc.path });
       textContent = text;
-      if (doc.kind === "table") {
-        parseTable(text);
-      }
     } catch (error) {
       textError =
         typeof error === "string" ? error : "This file could not be read.";
@@ -355,83 +339,36 @@
     }
   }
 
-  async function loadTable() {
-    tableLoading = true;
-    tableError = "";
-    try {
+  const tableHost: TableHost = {
+    async readTable() {
       const { invoke } = await import("@tauri-apps/api/core");
-      const data = await invoke<TableData>("read_table", { path: doc.path });
-      tableSheets = data.sheets;
-      tableFormat = data.format;
-      selectSheet(0);
-    } catch (error) {
-      tableError =
-        typeof error === "string" ? error : "This table could not be read.";
-    } finally {
-      tableLoading = false;
-    }
-  }
-
-  function selectSheet(index: number) {
-    activeSheet = index;
-    const sheet = tableSheets[index];
-    if (!sheet) return;
-    tableRows = sheet.rows;
-    tableColumns = sheet.rows.reduce(
-      (maximum, row) => Math.max(maximum, row.length),
-      0,
-    );
-    tableTruncated = sheet.truncated;
-  }
-
-  function updateTableCell(rowIndex: number, cellIndex: number, value: string) {
-    const next = tableRows.map((row, rowPosition) =>
-      rowPosition === rowIndex
-        ? row.map((cell, cellPosition) =>
-            cellPosition === cellIndex ? value : cell,
-          )
-        : row,
-    );
-    tableRows = next;
-    tableSheets = tableSheets.map((sheet, index) =>
-      index === activeSheet ? { ...sheet, rows: next } : sheet,
-    );
-  }
-
-  async function saveTableCsv() {
-    try {
-      if (tableTruncated) {
-        const { ask } = await import("@tauri-apps/plugin-dialog");
-        const proceed = await ask(
-          `Only the first ${tableRows.length} rows and ${tableColumns} columns are loaded in preview. Export this truncated preview to CSV anyway?`,
-          {
-            title: "Export truncated table?",
-            kind: "warning",
-            okLabel: "Export preview",
-            cancelLabel: "Cancel",
-          },
-        );
-        if (!proceed) return;
-      }
+      return invoke("read_table", { path: doc.path });
+    },
+    async loadWorking() {
+      return null;
+    },
+    async saveWorking() {
+      // Native tables are read from disk each time; edits are exported explicitly.
+    },
+    async exportCsv(rows, _delimiter, suggestedName) {
       const { save } = await import("@tauri-apps/plugin-dialog");
-      const dot = doc.name.lastIndexOf(".");
-      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
       const destination = await save({
-        defaultPath: `${stem}-sheet.csv`,
+        defaultPath: suggestedName.replace(/\.(tsv|csv)$/, ".csv"),
         filters: [{ name: "CSV", extensions: ["csv"] }],
       });
       if (!destination) return;
       const { invoke } = await import("@tauri-apps/api/core");
       const bytes = await invoke<number>("write_table_csv", {
         destination,
-        rows: tableRows,
+        rows,
         source: doc.path,
       });
       onNotify(`Saved the active sheet as CSV (${formatBytes(bytes)}). The original is untouched.`);
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The CSV copy could not be written.");
-    }
-  }
+    },
+    notify(message) {
+      onNotify(message);
+    },
+  };
 
   async function loadDocumentText() {
     documentLoading = true;
@@ -447,58 +384,6 @@
     } finally {
       documentLoading = false;
     }
-  }
-
-  function parseCsv(text: string, delimiter: string): string[][] {
-    const rows: string[][] = [];
-    let row: string[] = [];
-    let value = "";
-    let quoted = false;
-
-    for (let index = 0; index < text.length; index += 1) {
-      const character = text[index];
-      if (quoted) {
-        if (character === '"' && text[index + 1] === '"') {
-          value += '"';
-          index += 1;
-        } else if (character === '"') {
-          quoted = false;
-        } else {
-          value += character;
-        }
-      } else if (character === '"') {
-        quoted = true;
-      } else if (character === delimiter) {
-        row.push(value);
-        value = "";
-      } else if (character === "\n") {
-        row.push(value);
-        rows.push(row);
-        row = [];
-        value = "";
-      } else if (character !== "\r") {
-        value += character;
-      }
-    }
-
-    if (value.length || row.length) {
-      row.push(value);
-      rows.push(row);
-    }
-    return rows;
-  }
-
-  function parseTable(text: string) {
-    const delimiter = ext === "tsv" ? "\t" : ",";
-    const rows = parseCsv(text, delimiter);
-    tableColumns = rows.reduce(
-      (maximum, row) => Math.max(maximum, row.length),
-      0,
-    );
-    tableTruncated = rows.length > 500 || tableColumns > 50;
-    tableRows = rows
-      .slice(0, 500)
-      .map((row) => row.slice(0, 50));
   }
 
   async function loadArchive() {
@@ -694,7 +579,7 @@
 
   export async function savePrimary() {
     if (doc.kind === "text") await saveText();
-    else if (doc.kind === "table") await saveTableCsv();
+    else if (doc.kind === "table") await tableWorkspace?.exportActive();
     else if (doc.kind === "image") await saveImageCopy();
     else await copyFile();
   }
@@ -744,17 +629,7 @@
         <button class="rail-tool" onclick={resetImage}>Reset to original</button>
         <button class="rail-tool" onclick={saveImageCopy}>Save a copy</button>
       {:else if doc.kind === "table"}
-        <button class="rail-tool" onclick={saveTableCsv}>Save sheet as CSV</button>
-        <button class="rail-tool" onclick={copyFile}>Save a copy</button>
-      {:else if doc.kind === "archive"}
-        <button class="rail-tool" onclick={extractArchive}>Extract all…</button>
-        <div class="rail-gap"></div>
-        <button class="rail-tool" onclick={() => createArchive("zip")}>Create ZIP…</button>
-        <button class="rail-tool" onclick={() => createArchive("7z")}>Create 7Z…</button>
-        <button class="rail-tool" onclick={() => createArchive("tar")}>Create TAR…</button>
-        <button class="rail-tool" onclick={() => createArchive("tgz")}>Create TAR.GZ…</button>
-        <button class="rail-tool" onclick={compressGzCopy}>Compress GZ…</button>
-        <div class="rail-gap"></div>
+        <button class="rail-tool" onclick={() => void tableWorkspace?.exportActive()}>Save sheet as CSV</button>
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
       {:else if doc.kind === "text"}
         <button class="rail-tool" onclick={saveText}>Save an edited copy</button>
@@ -794,17 +669,12 @@
         {/if}
       </div>
     {:else if doc.kind === "table"}
-      {#if tableLoading}
-        <p class="status">Reading the table…</p>
-      {:else if tableError}
-        <div class="empty"><p class="empty-title">Could not read this table</p><p>{tableError}</p></div>
-      {:else}
-        <div class="shared-table">
-          <SheetTabs sheets={tableSheets} active={activeSheet} onSelect={selectSheet} />
-          <SheetGrid rows={tableRows} onCellInput={updateTableCell} />
-        </div>
-        <p class="status">{tableRows.length} rows · {tableColumns} columns · {tableFormat}{#if tableTruncated} · preview truncated at the import limit{/if}</p>
-      {/if}
+      <TableWorkspace
+        bind:this={tableWorkspace}
+        doc={{ id: doc.path || doc.name, name: doc.name, ext }}
+        host={tableHost}
+        showFooter={false}
+      />
     {:else if doc.kind === "text"}
       {#if loading}
         <p class="status">Reading the file…</p>
@@ -966,7 +836,6 @@
   .field-value{float:right;color:var(--text-secondary)}
   .checkline{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:var(--text-sm)}
   .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px}
-  .shared-table{height:100%;min-height:0;display:flex;flex-direction:column}
   .imagewrap{display:flex;justify-content:center;align-items:flex-start;min-height:100%}
   .imagewrap img{display:block;max-width:none;height:auto;border:1px solid var(--border-strong);background:var(--paper)}
   .documenttext{

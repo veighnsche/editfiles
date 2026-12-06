@@ -10,7 +10,7 @@
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "test": "node --test tests/media.test.mjs tests/batch.test.mjs tests/pdf-core.test.mjs tests/desk-utils.test.mjs tests/backup.test.mjs tests/capabilities.test.mjs tests/parity.test.mjs",
+    "test": "node --test tests/media.test.mjs tests/batch.test.mjs tests/pdf-core.test.mjs tests/desk-utils.test.mjs tests/backup.test.mjs tests/capabilities.test.mjs tests/parity.test.mjs tests/workspace-boundary.test.mjs",
     "tauri": "tauri",
     "build:web": "node scripts/copy-ffmpeg.mjs && node scripts/copy-typst.mjs && vite build && node scripts/precache-sw.mjs",
     "build:pdf-core": "bash scripts/build-pdf-core.sh",
