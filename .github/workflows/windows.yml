@@ -1,9 +1,8 @@
 name: Windows build
 
 on:
-  push:
-    branches: [main]
-  pull_request:
+  # v1 is macOS-only. Windows is parked for the 1.1 milestone and should not
+  # gate the macOS release. Run manually when a Windows host/VM is available.
   workflow_dispatch:
 
 jobs:
