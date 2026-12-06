@@ -43,9 +43,9 @@
         "darwin-arm64": {
           "outputName": "ffmpeg",
           "arch": "arm64",
-          "url": "",
-          "archiveSha256": "",
-          "binarySha256": ""
+          "url": "https://github.com/veighnsche/editfiles/releases/download/engines-v1/ffmpeg-7.1.6-darwin-arm64.tar.xz",
+          "archiveSha256": "7f22dc74ca1559ab638f661c9ad019fda092fdec8a8e0eeaf25d3002f589e8dd",
+          "binarySha256": "f044dc3de940e5d3a3095ece18ae8bcef12d5aefe280aa34772a152831969093"
         },
         "win32-x64": {
           "outputName": "ffmpeg.exe",
@@ -66,9 +66,9 @@
         "darwin-arm64": {
           "outputName": "bsdtar",
           "arch": "arm64",
-          "url": "",
-          "archiveSha256": "",
-          "binarySha256": ""
+          "url": "https://github.com/veighnsche/editfiles/releases/download/engines-v1/bsdtar-3.8.11-darwin-arm64.tar.xz",
+          "archiveSha256": "00e1710d61eb1de059da2a1d611a6919cdc6b31a0e8c2ca6c4c9d4ddbaed8648",
+          "binarySha256": "97460048e375353dd49f0afa658f9a5a58986afa38592c7856723e8d220bec86"
         },
         "win32-x64": {
           "outputName": "bsdtar.exe",

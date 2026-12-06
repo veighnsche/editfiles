@@ -96,7 +96,7 @@ jobs:
 
   publish:
     if: ${{ inputs.release_tag != '' }}
-    needs: [macos-arm64, windows-x64]
+    needs: [macos-arm64]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -116,10 +116,10 @@ jobs:
           cat release-assets/SHA256SUMS-*.txt > release-assets/SHA256SUMS.txt
           gh release create "$TAG" \
             --title "EditFiles Sidecar Engines ($TAG)" \
-            --notes "Pinned minimal GPL-3.0-or-later FFmpeg 7.1.6, BSD-2-Clause libarchive bsdtar 3.8.11, and complete corresponding GPL source tarballs." \
+            --notes "Pinned macOS arm64 minimal GPL-3.0-or-later FFmpeg 7.1.6, BSD-2-Clause libarchive bsdtar 3.8.11, and complete corresponding GPL source tarballs." \
             release-assets/*.tar.xz \
-            release-assets/*.zip \
             release-assets/SHA256SUMS.txt \
+            apps/desktop/scripts/engines.lock.json \
             LICENSE \
             THIRD_PARTY_NOTICES.md \
             scripts/build-ffmpeg.sh \
