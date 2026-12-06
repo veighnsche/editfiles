@@ -13,12 +13,13 @@ export default {
     }
 
     const key = url.pathname.slice(1);
-    const object = await env.ENGINES.get(key);
+    const object = request.method === "HEAD" ? await env.ENGINES.head(key) : await env.ENGINES.get(key);
     if (!object) return new Response("Not found", { status: 404 });
 
     const headers = new Headers();
     object.writeHttpMetadata(headers);
     headers.set("content-type", "application/wasm");
+    headers.set("content-length", String(object.size));
     headers.set("etag", object.httpEtag);
     headers.set("cache-control", "public, max-age=86400");
     headers.set("x-content-type-options", "nosniff");
