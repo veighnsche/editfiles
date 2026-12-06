@@ -35,11 +35,6 @@
   ],
   "shortcuts": [
     {
-      "name": "Open files",
-      "short_name": "Files",
-      "url": "/desk?open=files"
-    },
-    {
       "name": "Download EditFiles",
       "short_name": "Download",
       "url": "/download"

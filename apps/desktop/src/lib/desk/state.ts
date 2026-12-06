@@ -151,7 +151,10 @@ function pageBounds(page: PageKind, deskW: number, deskH: number): Bounds {
       : deskW >= 720
         ? Math.min(640, deskW - 318)
         : Math.min(640, Math.max(280, deskW - 32));
-    return { x: deskW >= 960 ? 120 : 16, y: 96, w: width, h: Math.min(size.h, Math.max(300, deskH - 140)) };
+    const height = deskW < 720
+      ? Math.min(688, Math.max(300, deskH - 100))
+      : Math.min(size.h, Math.max(300, deskH - 140));
+    return { x: deskW >= 960 ? 120 : 16, y: 96, w: width, h: height };
   }
   return {
     x: Math.max(8, Math.round((deskW - size.w) / 2)),

@@ -1276,8 +1276,14 @@
   .desk-wallpaper-grid { grid-template-columns: repeat(2, 1fr); }
   .desk-feature-grid { grid-template-columns: 1fr; }
   .desk-page { padding: 20px 18px; }
-  .desk-welcome { padding: 22px 20px; }
-  .desk-welcome h1 { font-size: 26px; }
+  .desk-welcome { padding: 18px 16px; }
+  .desk-welcome h1 { font-size: 24px; }
+  .desk-lede { font-size: 13px; margin-bottom: 12px; }
+  .desk-feature { padding: 7px 0; }
+  .desk-feature span { font-size: 11px; line-height: 1.35; }
+  .desk-actions .btn-primary,
+  .desk-actions .btn-outline { height: 32px; font-size: 13px; }
+  .desk-note { margin-top: 12px; font-size: 11px; }
   .desk-dropcard { padding: 14px; }
   .desk-dropcard .btn-primary { display: none; }
   .desk-dock-home span { display: none; }
