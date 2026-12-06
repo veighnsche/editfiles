@@ -8,10 +8,12 @@ export const TEXT_EXTENSIONS = [
 ];
 export const PDF_EXTENSIONS = ["pdf"];
 export const DOCUMENT_EXTENSIONS = ["docx", "pptx", "odt", "odp", "epub", "rtf", "doc", "ppt"];
+export const ARCHIVE_EXTENSIONS = ["zip", "7z", "tar", "tgz", "gz", "rar"];
 
 export const SUPPORTED_EXTENSIONS = [
   ...PDF_EXTENSIONS,
   ...DOCUMENT_EXTENSIONS,
+  ...ARCHIVE_EXTENSIONS,
   ...IMAGE_EXTENSIONS,
   ...TABLE_EXTENSIONS,
   ...TEXT_EXTENSIONS,
@@ -22,6 +24,7 @@ export const ACCEPT_ATTRIBUTE = SUPPORTED_EXTENSIONS.map((ext) => `.${ext}`).joi
 export function kindForExtension(ext: string): DocKind | null {
   if (PDF_EXTENSIONS.includes(ext)) return "pdf";
   if (DOCUMENT_EXTENSIONS.includes(ext)) return "document";
+  if (ARCHIVE_EXTENSIONS.includes(ext)) return "archive";
   if (IMAGE_EXTENSIONS.includes(ext)) return "image";
   if (TABLE_EXTENSIONS.includes(ext)) return "table";
   if (TEXT_EXTENSIONS.includes(ext)) return "text";

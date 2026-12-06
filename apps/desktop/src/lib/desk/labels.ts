@@ -6,6 +6,7 @@ const DOC_ICONS: Record<DocKind, string> = {
   image: "file-image",
   text: "file-text",
   document: "file-doc",
+  archive: "file-zip",
 };
 
 const DOC_LABELS: Record<DocKind, string> = {
@@ -14,6 +15,7 @@ const DOC_LABELS: Record<DocKind, string> = {
   image: "Image",
   text: "Text",
   document: "Document",
+  archive: "Archive",
 };
 
 export function docIcon(kind: DocKind | undefined, ext?: string): string {

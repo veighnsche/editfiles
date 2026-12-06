@@ -22,14 +22,14 @@ export const COPY = {
     browserLines: [
       "No install. Open a file and go.",
       "Your workspace is stored by this browser on this device. Clearing browser data or a storage cleanup can remove it.",
-      "Best for PDFs, images, tables and text.",
+      "PDFs, images, tables, text, Office documents and archives.",
       "Has browser storage limits.",
     ],
     nativeTitle: "On your computer",
     nativeLines: [
       "Install once.",
       "Your workspace lives in a real folder on your disk, and your originals stay where they are.",
-      "Adds video, audio, archives, HEIC and native file handling.",
+      "Adds video, audio, HEIC and native file handling.",
       "No browser storage limits.",
       "macOS 14.4+ on Apple Silicon today. Windows is configured but not verified.",
     ],

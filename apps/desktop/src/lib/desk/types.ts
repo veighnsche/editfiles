@@ -1,4 +1,4 @@
-export type DocKind = "pdf" | "table" | "image" | "text" | "document";
+export type DocKind = "pdf" | "table" | "image" | "text" | "document" | "archive";
 export type PageKind = "welcome" | "files" | "download";
 export type WinKind = "doc" | "page";
 

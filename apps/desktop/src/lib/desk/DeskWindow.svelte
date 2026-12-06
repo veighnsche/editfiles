@@ -11,6 +11,7 @@
   import TableView from "./TableView.svelte";
   import ImageView from "./ImageView.svelte";
   import DocumentView from "./DocumentView.svelte";
+  import ArchiveView from "./ArchiveView.svelte";
 
   export let win: DeskWin;
   export let active = false;
@@ -267,6 +268,8 @@
       <TextView {doc} />
     {:else if doc?.kind === "document"}
       <DocumentView {doc} />
+    {:else if doc?.kind === "archive"}
+      <ArchiveView {doc} />
     {:else}
       <div class="desk-page"><p class="desk-empty">This file is no longer available.</p></div>
     {/if}

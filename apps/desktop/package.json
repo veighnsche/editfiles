@@ -17,12 +17,15 @@
     "build:table-core": "bash scripts/build-table-core.sh",
     "build:text-core": "bash scripts/build-text-core.sh",
     "build:office-core": "bash scripts/build-office-core.sh",
+    "build:archive-core": "bash scripts/build-archive-core.sh",
+    "copy:libarchive": "node scripts/copy-libarchive.mjs",
     "build:desktop": "pnpm build && node scripts/prune-web-only.mjs"
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.9.0",
+    "libarchive.js": "2.0.2",
     "pdfjs-dist": "^6.5.438"
   },
   "devDependencies": {

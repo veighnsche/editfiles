@@ -1295,6 +1295,7 @@ dependencies = [
  "base64 0.23.1",
  "chardetng",
  "csv",
+ "editfiles-core-archive",
  "editfiles-core-office",
  "editfiles-core-pdf",
  "editfiles-core-table",
@@ -1317,6 +1318,21 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "webp",
+ "zip",
+]
+
+[[package]]
+name = "editfiles-core-archive"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "flate2",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "sevenz-rust2",
+ "tar",
+ "wasm-bindgen",
  "zip",
 ]
 

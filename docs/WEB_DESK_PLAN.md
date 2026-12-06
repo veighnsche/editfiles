@@ -24,6 +24,9 @@ Working now:
 - DOCX, PPTX, ODT/ODP, EPUB and RTF text through the shared `crates/core-office`
   crate compiled to WASM. Text decoding uses the shared `crates/core-text`
   crate, so non-UTF-8 files open in the browser as they do natively.
+- ZIP, 7Z, TAR, TAR.GZ/TGZ and GZ listing, extraction and creation through the
+  shared `crates/core-archive` crate compiled to WASM. RAR listing/extraction
+  uses libarchive in the browser and `bsdtar` natively.
 - Image crop, resize, convert, rotate and flip through a small Canvas browser adapter.
 - PDF text layer, selection, find, print, copy/save text, rotate, combine, extract,
   split and compress in the browser through the shared `crates/core-pdf` crate
@@ -41,9 +44,8 @@ Still open:
 
 - **Parity is the core requirement.** Every file type and operation offered by
   the native app must be available in the browser with the same result. Several
-  engines are still native-only: media, archives, HEIC/TIFF images and Typst
-  generation. The UI and storage layer must also gain the corresponding
-  windows.
+  engines are still native-only: media, HEIC/TIFF images and Typst generation.
+  The UI and storage layer must also gain the corresponding windows.
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task and is
@@ -411,7 +413,7 @@ One user-visible flow, with platform-specific engines only where the platform re
 | Images | `image` / AVIF / WebP / `sips` | WASM image core (Rust/WASM + libheif for HEIC) | target: yes |
 | Office document text | `quick-xml` | `core-office` compiled to WASM | yes |
 | Text decoding | `encoding_rs` / `chardetng` | `core-text` compiled to WASM | yes |
-| Archives | `zip` / `tar` / `flate2` / `sevenz-rust2` / `bsdtar` | same Rust cores to WASM; libarchive WASM for RAR | target: yes |
+| Archives | `zip` / `tar` / `flate2` / `sevenz-rust2` / `bsdtar` | `core-archive` WASM; libarchive WASM for RAR | yes |
 | Media | `ffmpeg` sidecar | `ffmpeg` compiled to WASM | target: same engine |
 | Typst generation | `typst` sidecar | `typst` compiled to WASM | target: same engine |
 | QR generation | `qrcode` | `qrcode` compiled to WASM | target: yes |

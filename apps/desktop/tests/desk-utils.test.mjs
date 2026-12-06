@@ -7,9 +7,14 @@ test("the browser picker and importer agree on supported extensions", () => {
   assert.match(ACCEPT_ATTRIBUTE, /\.pdf/);
   assert.match(ACCEPT_ATTRIBUTE, /\.csv/);
   assert.match(ACCEPT_ATTRIBUTE, /\.webp/);
+  assert.match(ACCEPT_ATTRIBUTE, /\.zip/);
   assert.equal(kindForExtension("pdf"), "pdf");
   assert.equal(kindForExtension("jpeg"), "image");
   assert.equal(kindForExtension("tsv"), "table");
+  assert.equal(kindForExtension("docx"), "document");
+  assert.equal(kindForExtension("zip"), "archive");
+  assert.equal(kindForExtension("7z"), "archive");
+  assert.equal(kindForExtension("rar"), "archive");
   assert.equal(kindForExtension("md"), "text");
   assert.equal(kindForExtension("mp4"), null);
 });
