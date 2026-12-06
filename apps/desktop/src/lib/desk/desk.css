@@ -841,7 +841,17 @@
   padding: 12px 16px 0;
   background: var(--bg-canvas);
 }
+.desk-sheet-tabs {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.desk-sheet-tabs::-webkit-scrollbar { display: none; }
 .desk-sheet-tab {
+  flex: none;
+  cursor: pointer;
   display: inline-flex;
   align-items: center;
   height: 28px;
@@ -853,6 +863,8 @@
   font-size: 12px;
   font-weight: 500;
 }
+.desk-sheet-tab.active { border-color: var(--action-primary); background: var(--bg-hover); color: var(--text-primary); font-weight: 600; }
+.desk-table-truncated { color: var(--text-secondary); font-size: 11px; }
 .desk-table-scroll {
   flex: 1;
   min-height: 0;

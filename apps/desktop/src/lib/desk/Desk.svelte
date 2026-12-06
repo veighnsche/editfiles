@@ -112,7 +112,7 @@
   }
 
   function iconFor(doc: Doc): string {
-    return docIcon(doc.kind);
+    return docIcon(doc.kind, doc.ext);
   }
 
   function openFile(docId: string) {
@@ -659,7 +659,7 @@
             title={win.title}
           >
             <button type="button" class="desk-dock-focus" aria-current={win.id === $activeId ? "true" : undefined} onclick={() => focusWindow(win.id)}>
-              <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${win.kind === "page" ? pageIcon(win.page) : docIcon(win.docKind)}`}></use></svg>
+              <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${win.kind === "page" ? pageIcon(win.page) : docIcon(win.docKind, $docs.find((doc) => doc.id === win.docId)?.ext)}`}></use></svg>
               <span>{win.title}</span>
             </button>
             <button type="button" class="desk-dock-close" aria-label={`Close ${win.title}`} onclick={() => closeWindow(win.id)}>

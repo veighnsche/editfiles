@@ -1,7 +1,7 @@
 import type { DocKind } from "./types";
 
 export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "gif", "webp", "avif", "svg", "bmp"];
-export const TABLE_EXTENSIONS = ["csv", "tsv"];
+export const TABLE_EXTENSIONS = ["csv", "tsv", "xlsx", "xls", "ods"];
 export const TEXT_EXTENSIONS = [
   "txt", "md", "markdown", "json", "js", "mjs", "ts", "css", "html", "htm",
   "xml", "yaml", "yml", "sql", "py", "rs", "sh",

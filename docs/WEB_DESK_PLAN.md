@@ -18,6 +18,8 @@ Working now:
 - `/download` public page and the in-app Download window share one content
   component. Manifest, icons, service worker, offline shell and install prompt.
 - Text working copies and CSV working copies; PDF page/zoom restore.
+- XLSX, XLS and ODS spreadsheets through the shared `crates/core-table` crate
+  compiled to WASM and run in a worker, with sheet switching and CSV export.
 - Image crop, resize, convert, rotate and flip through a small Canvas browser adapter.
 - PDF text layer, selection, find, print, copy/save text, rotate, combine, extract,
   split and compress in the browser through the shared `crates/core-pdf` crate
@@ -33,9 +35,15 @@ Working now:
 
 Still open:
 
+- **Parity is the core requirement.** Every file type and operation offered by
+  the native app must be available in the browser with the same result. Several
+  engines are still native-only: media, archives, HEIC/TIFF images, office
+  document text and Typst generation. The UI and storage layer must also gain
+  the corresponding windows.
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
-  `DocumentWindow`/`PdfWorkspace` remains the largest architecture task.
+  `DocumentWindow`/`PdfWorkspace` remains the largest architecture task and is
+  now required for parity rather than only for deduplication.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
 
@@ -53,7 +61,12 @@ The user-facing promise is the job: **edit and convert files, and keep them on t
 - Files opened through the Files window do not get desktop icons. An explicit “Add files to desktop…” action pins them without opening them.
 - Workspace state persists across sessions on the same machine. Undo history and scroll positions are not persisted.
 - PDF manipulation has one implementation: the existing Rust PDF code is extracted into a shared core crate compiled for Tauri and wasm32. The web calls that core; there is no `pdf-lib` duplicate of the same operations.
-- Media, archives and Typst remain native-only; the web marks them unavailable instead of reimplementing them.
+- **Parity is the product requirement.** Every capability the native app offers
+  ships in the browser too, including media, archives, HEIC/TIFF images, office
+  document text, batch operations and Typst generation. There is no
+  “desktop only” capability tier. Engines are shared where the source can be
+  compiled for both targets; storage and OS integration are the only platform
+  differences.
 - All in-app context menus are app-owned. No browser-inherited context menus.
 - The native Start window does not get the wallpaper, sponsors, landing window or download page. The theme toggle remains there, and only there.
 - Web-only: wallpaper, sponsors, Welcome, Download, dock theme.
@@ -389,26 +402,44 @@ One user-visible flow, with platform-specific engines only where the platform re
 | PDF render/search | PDF.js in WebView | PDF.js | yes |
 | PDF merge/split/rotate/extract/compress | `core-pdf` (Rust) | `core-pdf` compiled to WASM | yes |
 | PDF sign (when real) | `core-pdf` or one image-overlay engine | same | yes |
-| Images | `image` / AVIF / WebP / `sips` | Canvas / browser codecs | platform-specific, kept small |
-| Tables | `calamine` / `csv` | SheetJS / CSV parser | partial |
-| Text | `encoding_rs` / `chardetng` | TextDecoder / encoding detector | partial |
-| Media, archives, Typst | native sidecars | unavailable in v1 | n/a |
+| Tables | `calamine` / `csv` | `core-table` compiled to WASM | yes |
+| Images | `image` / AVIF / WebP / `sips` | WASM image core (Rust/WASM + libheif for HEIC) | target: yes |
+| Office document text | `quick-xml` | `core-office` compiled to WASM | target: yes |
+| Text decoding | `encoding_rs` / `chardetng` | `core-text` compiled to WASM | target: yes |
+| Archives | `zip` / `tar` / `flate2` / `sevenz-rust2` / `bsdtar` | same Rust cores to WASM; libarchive WASM for RAR | target: yes |
+| Media | `ffmpeg` sidecar | `ffmpeg` compiled to WASM | target: same engine |
+| Typst generation | `typst` sidecar | `typst` compiled to WASM | target: same engine |
+| QR generation | `qrcode` | `qrcode` compiled to WASM | target: yes |
 
 Decisions:
 
-- PDF manipulation is **single-source**. `core-pdf` is built for native and `wasm32`; the browser uses the same Rust code. Do not add `pdf-lib` for the same operations.
-- Media, archives and Typst are not reimplemented in the browser. The capability matrix says “desktop only”.
-- Images, tables and text keep small browser adapters for now. If their platform-specific maintenance becomes a problem, move the shared Rust image/table/text cores to WASM in a separate phase.
-- The adapter contract and capability matrix make every gap explicit. A format can say “available on desktop only” instead of being reimplemented.
+- **No capability is native-only.** A format or operation is either shipped on
+  both platforms or removed from both. The capability matrix must never say
+  “desktop only”.
+- Byte-oriented operations live in shared crates (`core-pdf`, `core-table`,
+  `core-image`, `core-office`, `core-text`, `core-archive`) compiled for native
+  and `wasm32`. The browser does not grow a second parser or converter for the
+  same job.
+- Media and Typst use their upstream engines compiled to WASM (`ffmpeg.wasm`,
+  `typst.ts`). Native uses the same upstream engines as sidecars.
+- RAR extraction uses libarchive on both platforms: `bsdtar` natively and the
+  libarchive WASM build in the browser.
+- HEIC decode uses libheif on both platforms. Native currently shells out to
+  `sips` on macOS; replace that with libheif so the browser can share the codec.
+- Browser storage (OPFS/IndexedDB) and missing OS integration (file
+  associations, menu bar, double-click opening) are the only parity
+  exceptions. They are mechanics, not missing capability.
+- The adapter contract and capability matrix make every gap explicit. A gap is
+  a release blocker, not a “desktop only” label.
 - The prototype is not a maintained second implementation. Port from it, then archive or delete it. It must not remain as an alternate code path.
 
-WASM constraints for `core-pdf`:
+WASM constraints for shared cores:
 
 - Bytes-in, bytes-out; no filesystem paths, no Tauri types, no OS-specific calls.
 - Runs in a Web Worker; the UI never blocks on PDF manipulation.
 - Explicit input/output memory limits and a clear error for oversized files.
 - Built by `wasm-pack`/`wasm-bindgen` in CI, with the same fixture tests as native.
-- If the shared Rust core proves impossible for a specific operation, the fallback is to remove that operation from the web scope, not to add a second engine.
+- If a shared core proves impossible for a specific operation, the fallback is to remove that operation from both platforms, not to add a second engine.
 
 
 ## 9. Prototype port
@@ -532,8 +563,13 @@ Port order:
 - Sponsor panel top-right conflicts with the landing window at narrower widths. The landing shifts left below 1320; verify at 1024.
 - `core-pdf` is now bytes-in/bytes-out and shared by native and WebAssembly. Keep both paths running the same fixture tests when it changes.
 - PDF WASM has size and memory costs. Measure the module, cache it, and enforce a file-size limit with an honest error.
-- Images, tables and text still have small platform-specific adapters. Keep them minimal; do not grow a second maintenance surface. Move to shared WASM if they become costly.
-- Media, archives and Typst are intentionally absent on web. Do not quietly add half-implementations.
+- Images, office text, archives, media and Typst are not yet shared cores. Each
+  is a release blocker for parity; do not substitute a second native-only
+  engine or quietly leave a “desktop only” label.
+- WASM size and first-use download cost: ffmpeg and Typst are the largest
+  modules. Load them on demand, cache them, show progress and enforce memory
+  limits. Native keeps using sidecars, so performance differs even when the
+  result does not.
 - The web build and native build must not diverge in shell behavior. The compile-time target and shared components are the guard.
 - Native workspace folder location is still open. The download copy says “a real folder”; implementation must name/choose it.
 - Sponsor logos/links: names and URLs are known; logo assets are not supplied. Wordmarks ship now; logos later.
@@ -547,6 +583,8 @@ Port order:
 - No browser context menus inside the app.
 - No accounts, uploads, telemetry or cloud sync.
 - No second PDF manipulation engine, including `pdf-lib` for the same operations.
-- No media, archive or Typst implementation in the browser for v1.
-- No promise of native-engine parity beyond the documented capability matrix.
+- No capability that exists only on one platform. Parity is the release gate.
+- No attempt to reproduce OS integration inside the browser: file
+  associations, menu-bar commands, double-click opening and background
+  filesystem access remain native-shell mechanics.
 - No shipping of the prototype's design-canvas copy.

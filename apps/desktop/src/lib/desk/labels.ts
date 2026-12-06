@@ -14,7 +14,8 @@ const DOC_LABELS: Record<DocKind, string> = {
   text: "Text",
 };
 
-export function docIcon(kind: DocKind | undefined): string {
+export function docIcon(kind: DocKind | undefined, ext?: string): string {
+  if (kind === "table" && ext && ext !== "csv" && ext !== "tsv") return "file-xls";
   return kind ? DOC_ICONS[kind] : "file";
 }
 

@@ -188,6 +188,9 @@ export interface WorkingCopy {
   text?: string;
   rows?: string[][];
   delimiter?: string;
+  sheets?: { name: string; rows: string[][]; truncated: boolean }[];
+  activeSheet?: number;
+  format?: string;
   updatedAt: number;
 }
 

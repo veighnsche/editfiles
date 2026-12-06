@@ -14,6 +14,7 @@
     "tauri": "tauri",
     "build:web": "vite build && node scripts/precache-sw.mjs",
     "build:pdf-core": "bash scripts/build-pdf-core.sh",
+    "build:table-core": "bash scripts/build-table-core.sh",
     "build:desktop": "pnpm build && node scripts/prune-web-only.mjs"
   },
   "license": "GPL-3.0-or-later",

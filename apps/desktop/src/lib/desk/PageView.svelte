@@ -135,7 +135,7 @@
       {#each $docs as doc}
         <button type="button" class="desk-row" onclick={() => openFile(doc.id)} oncontextmenu={(event) => rowMenu(event, doc)}>
           <span class="desk-recent-icon {doc.kind}">
-            <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${docIcon(doc.kind)}`}></use></svg>
+            <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${docIcon(doc.kind, doc.ext)}`}></use></svg>
           </span>
           <span class="desk-row-main">
             <b>{doc.name}</b>

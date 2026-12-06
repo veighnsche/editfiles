@@ -77,6 +77,9 @@ jobs:
       - name: Run shared PDF core tests
         run: cargo test --manifest-path crates/core-pdf/Cargo.toml
 
+      - name: Run shared table core tests
+        run: cargo test --manifest-path crates/core-table/Cargo.toml
+
       - name: Build macOS app bundle
         working-directory: apps/desktop
         run: pnpm tauri build --bundles app

@@ -33,7 +33,7 @@
   $: h = win.bounds.h;
   $: doc = $docs.find((item) => item.id === win.docId);
   $: workspaceLabel = win.kind === "page" ? win.title : docKindLabel(doc?.kind);
-  $: iconName = win.kind === "page" ? pageIcon(win.page) : docIcon(doc?.kind);
+  $: iconName = win.kind === "page" ? pageIcon(win.page) : docIcon(doc?.kind, doc?.ext);
 
   function bounds(): Bounds {
     return { x, y, w, h };

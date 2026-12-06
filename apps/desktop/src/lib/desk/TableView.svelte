@@ -1,15 +1,21 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Doc } from "./types";
-  import { loadWorking, readDocText, saveWorking } from "./storage";
+  import { loadWorking, readDocBytes, readDocText, saveWorking } from "./storage";
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
   import { editMenuItems } from "./editMenu";
   import { copySelection, selectedText } from "./editing";
+  import { readTable } from "./tableCore";
+  import type { TableSheet } from "./tableCoreWasm";
 
   export let doc: Doc;
 
+  const DELIMITED = doc.ext === "csv" || doc.ext === "tsv";
   let rows: string[][] = [];
+  let sheets: TableSheet[] = [];
+  let activeSheet = 0;
+  let format = doc.ext.toUpperCase();
   let delimiter = doc.ext === "tsv" ? "\t" : ",";
   let loading = true;
   let error = "";
@@ -44,17 +50,39 @@
     }).join(sep)).join("\r\n");
   }
 
+  function workingCopy() {
+    if (sheets[activeSheet]) sheets[activeSheet] = { ...sheets[activeSheet], rows };
+    return {
+      docId: doc.id,
+      kind: "table" as const,
+      rows,
+      delimiter,
+      sheets,
+      activeSheet,
+      format,
+      updatedAt: Date.now(),
+    };
+  }
+
   function queueSave() {
     clearTimeout(timer);
     timer = setTimeout(() => {
-      void saveWorking({ docId: doc.id, kind: "table", rows, delimiter, updatedAt: Date.now() });
+      void saveWorking(workingCopy());
     }, 300);
   }
 
   function flushSave() {
     if (loading) return;
     clearTimeout(timer);
-    void saveWorking({ docId: doc.id, kind: "table", rows, delimiter, updatedAt: Date.now() });
+    void saveWorking(workingCopy());
+  }
+
+  function switchSheet(index: number) {
+    if (index === activeSheet || !sheets[index]) return;
+    clearTimeout(timer);
+    void saveWorking(workingCopy());
+    activeSheet = index;
+    rows = sheets[index].rows;
   }
 
   function updateCell(rowIndex: number, column: number, event: Event) {
@@ -129,16 +157,21 @@
   }
 
   function saveCopy() {
+    const sheet = sheets[activeSheet];
+    const suffix = sheets.length > 1 && sheet ? `-${sheet.name.replace(/[^a-z0-9._-]+/gi, "-").toLowerCase()}` : "";
+    const extension = delimiter === "\t" ? "tsv" : "csv";
     const blob = new Blob([toCsv(rows, delimiter)], { type: delimiter === "\t" ? "text/tab-separated-values" : "text/csv" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${doc.name.replace(/\.[^.]+$/, "")}-edited.${delimiter === "\t" ? "tsv" : "csv"}`;
+    link.download = `${doc.name.replace(/\.[^.]+$/, "")}${suffix}-edited.${extension}`;
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 3000);
-    showToast("Saved a copy. The original stays untouched.");
+    showToast(sheets.length > 1 || !DELIMITED
+      ? "Saved the active sheet as CSV. The original stays untouched."
+      : "Saved a copy. The original stays untouched.");
   }
 
   onMount(() => {
@@ -155,13 +188,30 @@
 
   onMount(async () => {
     try {
-      const text = await readDocText(doc);
       const working = await loadWorking(doc.id);
-      if (working?.kind === "table" && Array.isArray(working.rows)) {
+      if (working?.kind === "table" && Array.isArray(working.sheets) && working.sheets.length) {
+        sheets = working.sheets;
+        activeSheet = Math.min(Math.max(0, working.activeSheet ?? 0), sheets.length - 1);
+        rows = sheets[activeSheet].rows;
+        delimiter = working.delimiter ?? delimiter;
+        format = working.format ?? format;
+      } else if (working?.kind === "table" && Array.isArray(working.rows)) {
         rows = working.rows;
         delimiter = working.delimiter ?? delimiter;
-      } else {
+        format = working.format ?? (delimiter === "\t" ? "TSV" : "CSV");
+        sheets = [{ name: "Data", rows, truncated: false }];
+      } else if (DELIMITED) {
+        const text = await readDocText(doc);
         rows = parse(text, delimiter);
+        sheets = [{ name: "Data", rows, truncated: false }];
+        format = delimiter === "\t" ? "TSV" : "CSV";
+      } else {
+        const bytes = await readDocBytes(doc);
+        const data = await readTable(bytes, doc.ext);
+        sheets = data.sheets;
+        activeSheet = 0;
+        rows = sheets[0]?.rows ?? [];
+        format = data.format;
       }
     } catch (err) {
       error = err instanceof Error ? err.message : "This table could not be read.";
@@ -173,7 +223,20 @@
 
 <div class="desk-table">
   <div class="desk-workspace-tools">
-    <span class="desk-sheet-tab">Sheet 1</span>
+    <span class="desk-sheet-tabs" aria-label="Sheets">
+      {#each sheets as sheet, index}
+        <button
+          type="button"
+          class="desk-sheet-tab"
+          class:active={index === activeSheet}
+          aria-pressed={index === activeSheet}
+          onclick={() => switchSheet(index)}
+        >{sheet.name}</button>
+      {/each}
+    </span>
+    {#if sheets[activeSheet]?.truncated}
+      <span class="desk-table-truncated">Preview limited to 200 rows × 30 columns</span>
+    {/if}
     <span class="desk-footer-right">
       <button type="button" class="btn-outline" onclick={saveCopy}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
@@ -219,7 +282,8 @@
 
 <footer class="desk-window-footer">
   <span>{Math.max(0, rows.length - 1)} rows · {(rows[0] ?? []).length} columns</span>
-  <span>{delimiter === "\t" ? "TSV" : "CSV"}</span>
+  <span>{format}</span>
+  <span>{sheets.length} {sheets.length === 1 ? "sheet" : "sheets"}</span>
   <span>Local only</span>
   <span class="desk-footer-right">Saved</span>
 </footer>
