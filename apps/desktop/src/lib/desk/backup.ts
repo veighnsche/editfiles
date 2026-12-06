@@ -130,6 +130,9 @@ export async function parseWorkspaceBackup(file: File): Promise<WorkspaceBackup>
     if (!entry || typeof entry.data !== "string" || !entry.meta || typeof entry.meta.id !== "string" || typeof entry.meta.name !== "string") {
       throw new Error("That backup contains an invalid file entry.");
     }
+    if (!/^[A-Za-z0-9_-]+$/.test(entry.meta.id)) {
+      throw new Error("That backup contains an unsafe file identifier.");
+    }
   }
   return value as WorkspaceBackup;
 }

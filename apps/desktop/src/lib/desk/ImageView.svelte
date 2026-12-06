@@ -130,7 +130,7 @@
       if (kind === "flipX") context.scale(-1, 1);
       if (kind === "flipY") context.scale(1, -1);
       context.drawImage(image, -naturalWidth / 2, -naturalHeight / 2);
-      const blob = await canvasBlob(canvas, source.mime, quality);
+      const blob = await canvasBlob(canvas, source.mime, 0.9);
       if (!blob) throw new Error("This browser could not save the image.");
       const base = doc.name.replace(/\.[^.]+$/, "");
       const suffix = kind === "left" ? "rotated-left" : kind === "right" ? "rotated-right" : kind === "flipX" ? "flipped-horizontal" : "flipped-vertical";
@@ -180,7 +180,7 @@
       context.imageSmoothingEnabled = true;
       context.imageSmoothingQuality = "high";
       context.drawImage(image, x, y, w, h, 0, 0, w, h);
-      const blob = await canvasBlob(canvas, source.mime, quality);
+      const blob = await canvasBlob(canvas, source.mime, 0.9);
       if (!blob) throw new Error("This browser could not save the image.");
       const base = doc.name.replace(/\.[^.]+$/, "");
       const next = await addGeneratedDoc(`${base}-cropped.${source.ext}`, blob, "image", source.ext);
@@ -200,7 +200,7 @@
     working = true;
     try {
       const source = originalFormat();
-      const copy = await renderCopy(targetWidth, targetHeight, source.mime, quality);
+      const copy = await renderCopy(targetWidth, targetHeight, source.mime, 0.9);
       const base = doc.name.replace(/\.[^.]+$/, "");
       const next = await addGeneratedDoc(`${base}-${targetWidth}x${targetHeight}.${source.ext}`, copy, "image", source.ext);
       const { w, h } = get(deskMetrics);
