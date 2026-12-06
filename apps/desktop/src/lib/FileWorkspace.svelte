@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { onMount } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { formatBytes } from "./format";
   import TableWorkspace from "./workspaces/table/TableWorkspace.svelte";
@@ -7,6 +6,7 @@
   import FontWorkspace from "./workspaces/font/FontWorkspace.svelte";
   import DocumentWorkspace from "./workspaces/document/DocumentWorkspace.svelte";
   import ArchiveWorkspace from "./workspaces/archive/ArchiveWorkspace.svelte";
+  import ImageWorkspace from "./workspaces/image/ImageWorkspace.svelte";
   import type {
     TableHost,
     TextHost,
@@ -14,6 +14,8 @@
     DocumentHost,
     ArchiveHost,
     ArchiveCreateFormat,
+    ImageHost,
+    ImageSnapshot,
   } from "./workspaces/contracts";
 
   type Props = {
@@ -29,52 +31,13 @@
   export let doc: Props;
   export let onNotify: (message: string) => void = () => {};
 
-  type ImageInfo = {
-    path: string;
-    name: string;
-    format: string;
-    width: number;
-    height: number;
-    bytes: number;
-    alpha: boolean;
-  };
-  type ImageResult = {
-    path: string;
-    format: string;
-    width: number;
-    height: number;
-    bytes: number;
-  };
-
-  let assetUrl = "";
-  let previewUrl = "";
-  let imageWidth = 0;
-  let imageHeight = 0;
-  let imageError = "";
-  let imageInfo: ImageInfo | null = null;
-  let workPath = doc.path;
-  let imageHistory: string[] = [];
-  let imageFuture: string[] = [];
-  let imageTool: "resize" | "crop" | "encode" | "compress" | null = null;
-  let imageBusy = false;
-  let imageScale: "fit" | "actual" = "fit";
-  let imageNote = "";
-  let resizeMode: "pixels" | "percent" = "pixels";
-  let resizeWidth = 0;
-  let resizeHeight = 0;
-  let resizePercent = 100;
-  let preserveAspect = true;
-  let cropX = 0;
-  let cropY = 0;
-  let cropW = 0;
-  let cropH = 0;
-  let outputFormat = "png";
-  let outputQuality = 82;
   let tableWorkspace: { exportActive: () => Promise<void> } | undefined;
   let textWorkspace: { saveActive: () => Promise<void> } | undefined;
+  let imageWorkspace:
+    | { exportActive: () => Promise<void>; undoActive: () => void; redoActive: () => void }
+    | undefined;
 
   $: ext = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
-  $: workExt = ((workPath || doc.path || "").split(".").pop() || ext).toLowerCase();
   $: kindLabel =
     doc.kind === "image"
       ? "Image"
@@ -92,222 +55,165 @@
                   ? "Document"
                   : "Inspector";
 
-  onMount(() => {
-    assetUrl = convertFileSrc(doc.path);
-    previewUrl = assetUrl;
-
-    if (doc.kind === "image") {
-      void loadImageInfo();
-    }
-  });
-
-  function formatForImage(format: string): string {
+  function imageExt(format: string): string {
     const value = format.toLowerCase();
     if (value === "jpeg") return "jpg";
     if (value === "tiff") return "tiff";
-    if (["jpg", "png", "webp", "avif", "bmp", "gif", "tiff"].includes(value)) {
-      return value;
-    }
-    return "png";
+    return value || "png";
   }
 
-  async function loadImageInfo(path = workPath) {
-    try {
+  function imageSnapshot(result: {
+    path: string;
+    format: string;
+    width: number;
+    height: number;
+    bytes: number;
+  }): ImageSnapshot {
+    return {
+      ref: convertFileSrc(result.path),
+      saveRef: result.path,
+      width: result.width,
+      height: result.height,
+      format: result.format,
+      ext: imageExt(result.format),
+      bytes: result.bytes,
+    };
+  }
+
+  const imageHost: ImageHost = {
+    async open() {
+      if (ext === "psd") {
+        throw new Error(
+          "PSD files are recognised, but preview and editing are not supported yet. The original is unchanged.",
+        );
+      }
       const { invoke } = await import("@tauri-apps/api/core");
-      const info = await invoke<ImageInfo>("inspect_image", { path });
-      imageInfo = info;
-      workPath = info.path;
-      imageWidth = info.width;
-      imageHeight = info.height;
-      previewUrl = convertFileSrc(info.path);
-      imageError = "";
-      outputFormat = formatForImage(info.format);
-      resizeWidth = info.width;
-      resizeHeight = info.height;
-      cropX = 0;
-      cropY = 0;
-      cropW = info.width;
-      cropH = info.height;
-      imageNote =
-        info.format === "SVG"
-          ? "SVG is rasterized for preview and editing. The original vector file is untouched."
-          : info.format === "HEIC"
-            ? "HEIC is decoded locally for preview and editing. The original is untouched."
-            : "";
-    } catch (error) {
-      imageError =
-        typeof error === "string"
-          ? error
-          : "This image could not be decoded.";
-    }
-  }
-
-  function applyImageResult(result: ImageResult, message: string) {
-    imageHistory = [...imageHistory, workPath];
-    imageFuture = [];
-    workPath = result.path;
-    imageWidth = result.width;
-    imageHeight = result.height;
-    previewUrl = convertFileSrc(result.path);
-    resizeWidth = result.width;
-    resizeHeight = result.height;
-    cropX = 0;
-    cropY = 0;
-    cropW = result.width;
-    cropH = result.height;
-    imageNote = `${result.format} · ${result.width} × ${result.height} · ${formatBytes(result.bytes)}`;
-    onNotify(message);
-  }
-
-  async function resizeWorkingImage() {
-    if (imageBusy) return;
-    imageBusy = true;
-    try {
+      const info = await invoke<{
+        path: string;
+        format: string;
+        width: number;
+        height: number;
+        bytes: number;
+      }>("inspect_image", { path: doc.path });
+      const workingExt = imageExt(info.format);
+      return {
+        ref: convertFileSrc(info.path),
+        saveRef: info.path,
+        originalRef: doc.path,
+        width: info.width,
+        height: info.height,
+        format: info.format,
+        ext: workingExt,
+        bytes: info.bytes,
+        note:
+          info.format === "SVG"
+            ? "SVG is rasterized for preview and editing. The original vector file is untouched."
+            : info.format === "HEIC"
+              ? "HEIC is decoded locally for preview and editing. The original is untouched."
+              : undefined,
+      };
+    },
+    async edit(base, edit) {
       const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<ImageResult>("resize_image", {
-        source: workPath,
-        destination: null,
-        width: resizeMode === "pixels" ? resizeWidth : null,
-        height: resizeMode === "pixels" ? resizeHeight : null,
-        percent: resizeMode === "percent" ? resizePercent : null,
-        preserveAspect,
-        format: null,
-        quality: null,
-      });
-      applyImageResult(result, "Resized the working copy. The original is untouched.");
-      imageTool = null;
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The resize failed.");
-    } finally {
-      imageBusy = false;
-    }
-  }
-
-  async function cropWorkingImage() {
-    if (imageBusy) return;
-    imageBusy = true;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<ImageResult>("crop_image", {
-        source: workPath,
-        destination: null,
-        x: cropX,
-        y: cropY,
-        width: cropW,
-        height: cropH,
-        format: null,
-        quality: null,
-      });
-      applyImageResult(result, "Cropped the working copy. The original is untouched.");
-      imageTool = null;
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The crop failed.");
-    } finally {
-      imageBusy = false;
-    }
-  }
-
-  async function rotateWorkingImage(
-    quarterTurns: number,
-    flipHorizontal = false,
-    flipVertical = false,
-  ) {
-    if (imageBusy) return;
-    imageBusy = true;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<ImageResult>("rotate_image", {
-        source: workPath,
-        destination: null,
-        quarterTurns,
-        flipHorizontal,
-        flipVertical,
-        format: null,
-        quality: null,
-      });
-      applyImageResult(result, "Rotated the working copy. The original is untouched.");
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The rotation failed.");
-    } finally {
-      imageBusy = false;
-    }
-  }
-
-  async function encodeWorkingImage(compress: boolean) {
-    if (imageBusy) return;
-    imageBusy = true;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<ImageResult>("encode_image", {
-        source: workPath,
-        destination: null,
-        format: outputFormat,
-        quality: outputQuality,
-      });
-      applyImageResult(
-        result,
-        compress
-          ? "Compressed working copy written. The original is untouched."
-          : "Converted working copy written. The original is untouched.",
-      );
-      imageTool = null;
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The conversion failed.");
-    } finally {
-      imageBusy = false;
-    }
-  }
-
-  async function undoImage() {
-    const previous = imageHistory[imageHistory.length - 1];
-    if (!previous) return;
-    imageHistory = imageHistory.slice(0, -1);
-    imageFuture = [workPath, ...imageFuture];
-    workPath = previous;
-    await loadImageInfo(workPath);
-    onNotify("Undid the last image step.");
-  }
-
-  async function redoImage() {
-    const next = imageFuture[0];
-    if (!next) return;
-    imageFuture = imageFuture.slice(1);
-    imageHistory = [...imageHistory, workPath];
-    workPath = next;
-    await loadImageInfo(workPath);
-    onNotify("Reapplied the image step.");
-  }
-
-  async function resetImage() {
-    imageHistory = [];
-    imageFuture = [];
-    workPath = doc.path;
-    await loadImageInfo(workPath);
-    imageNote = "Back to the original file.";
-    onNotify("Back to the original. Nothing was changed on disk.");
-  }
-
-  async function saveImageCopy() {
-    try {
+      let result: {
+        path: string;
+        format: string;
+        width: number;
+        height: number;
+        bytes: number;
+      };
+      if (edit.kind === "resize") {
+        result = await invoke("resize_image", {
+          source: base.saveRef,
+          destination: null,
+          width: edit.mode === "pixels" ? edit.width : null,
+          height: edit.mode === "pixels" ? edit.height : null,
+          percent: edit.mode === "percent" ? edit.percent : null,
+          preserveAspect: edit.lock,
+          format: null,
+          quality: null,
+        });
+      } else if (edit.kind === "crop") {
+        result = await invoke("crop_image", {
+          source: base.saveRef,
+          destination: null,
+          x: edit.x,
+          y: edit.y,
+          width: edit.width,
+          height: edit.height,
+          format: null,
+          quality: null,
+        });
+      } else if (edit.kind === "rotate") {
+        result = await invoke("rotate_image", {
+          source: base.saveRef,
+          destination: null,
+          quarterTurns: edit.turns,
+          flipHorizontal: edit.flipX ?? false,
+          flipVertical: edit.flipY ?? false,
+          format: null,
+          quality: null,
+        });
+      } else {
+        result = await invoke("encode_image", {
+          source: base.saveRef,
+          destination: null,
+          format: edit.format,
+          quality: edit.quality,
+        });
+      }
+      return imageSnapshot(result);
+    },
+    async stripMetadata(base) {
+      if (!["jpg", "jpeg", "png", "webp"].includes(base.ext)) {
+        throw new Error("Metadata stripping supports JPEG, PNG and WebP files.");
+      }
       const { save } = await import("@tauri-apps/plugin-dialog");
-      const workExtension = (workPath.split(".").pop() || "png").toLowerCase();
-      const dot = doc.name.lastIndexOf(".");
-      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
+      const stem = doc.name.replace(/\.[^.]+$/, "");
+      const extension = base.ext === "jpeg" ? "jpg" : base.ext;
       const destination = await save({
-        defaultPath: `${stem}-edited.${workExtension}`,
-        filters: [{ name: workExtension.toUpperCase(), extensions: [workExtension] }],
+        defaultPath: `${stem}-clean.${extension}`,
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
       });
-      if (!destination) return;
+      if (typeof destination !== "string") return null;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke<{
+        path: string;
+        beforeBytes: number;
+        afterBytes: number;
+        removedChunks: number;
+      }>("strip_image_metadata", { source: base.saveRef, destination });
+      return {
+        ref: convertFileSrc(result.path),
+        saveRef: result.path,
+        width: base.width,
+        height: base.height,
+        format: base.format,
+        ext: extension,
+        bytes: result.afterBytes,
+        note:
+          result.removedChunks > 0
+            ? `Removed ${result.removedChunks} metadata ${result.removedChunks === 1 ? "block" : "blocks"}.`
+            : "No EXIF or text metadata found; wrote a clean copy.",
+      };
+    },
+    async saveCopy(base, suggestedName) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const destination = await save({
+        defaultPath: suggestedName,
+      });
+      if (typeof destination !== "string") return;
       const { invoke } = await import("@tauri-apps/api/core");
       const bytes = await invoke<number>("copy_file", {
-        source: workPath,
+        source: base.originalRef ?? base.saveRef,
         destination,
       });
       onNotify(`Saved the working image (${formatBytes(bytes)}). The original is untouched.`);
-    } catch (error) {
-      onNotify(typeof error === "string" ? error : "The image copy could not be written.");
-    }
-  }
+    },
+    notify(message) {
+      onNotify(message);
+    },
+  };
 
   const tableHost: TableHost = {
     async readTable() {
@@ -456,45 +362,6 @@
     },
   };
 
-  async function stripImageMetadata() {
-    if (!doc.path) return;
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const stem = doc.name.replace(/\.[^.]+$/, "");
-      const extension = workExt === "jpeg" ? "jpg" : workExt;
-      const destination = await save({
-        defaultPath: `${stem}-clean.${extension}`,
-        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
-      });
-      if (typeof destination !== "string") return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{
-        path: string;
-        beforeBytes: number;
-        afterBytes: number;
-        removedChunks: number;
-      }>("strip_image_metadata", {
-        source: workPath || doc.path,
-        destination,
-      });
-      if (result.removedChunks > 0) {
-        onNotify(
-          `Stripped ${result.removedChunks} metadata ${result.removedChunks === 1 ? "block" : "blocks"} (${formatBytes(result.beforeBytes)} → ${formatBytes(result.afterBytes)}). The original is untouched.`,
-        );
-      } else {
-        onNotify(
-          `No EXIF or text metadata found; wrote a clean copy (${formatBytes(result.afterBytes)}).`,
-        );
-      }
-    } catch (error) {
-      onNotify(
-        typeof error === "string"
-          ? error
-          : "Metadata could not be stripped from this image.",
-      );
-    }
-  }
-
   async function copyFile() {
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
@@ -521,52 +388,36 @@
   export async function savePrimary() {
     if (doc.kind === "text") await textWorkspace?.saveActive();
     else if (doc.kind === "table") await tableWorkspace?.exportActive();
-    else if (doc.kind === "image") await saveImageCopy();
+    else if (doc.kind === "image") await imageWorkspace?.exportActive();
     else await copyFile();
   }
 
   export function undo() {
-    if (doc.kind === "image") undoImage();
+    if (doc.kind === "image") imageWorkspace?.undoActive();
   }
 
   export function redo() {
-    if (doc.kind === "image") redoImage();
+    if (doc.kind === "image") imageWorkspace?.redoActive();
   }
 
 </script>
 
+{#if doc.kind === "image"}
+  <ImageWorkspace
+    bind:this={imageWorkspace}
+    doc={{ id: doc.path || doc.name, name: doc.name, ext, size: doc.size }}
+    host={imageHost}
+    showFooter={false}
+  />
+{:else}
 <section class="fileworkspace">
   <aside class="filerail" aria-label={`${kindLabel} tools`}>
     <p class="rail-title">{kindLabel}</p>
     <p class="file-detail">{doc.detail || ext.toUpperCase()}</p>
     <p class="file-detail">{doc.size}</p>
-    {#if doc.kind === "image" && imageWidth}
-      <p class="file-detail">{imageWidth} × {imageHeight}</p>
-    {/if}
-    {#if imageNote}<p class="file-detail">{imageNote}</p>{/if}
 
     <div class="file-actions">
-      {#if doc.kind === "image"}
-        <button class="rail-tool" onclick={() => (imageScale = "fit")}>Fit width</button>
-        <button class="rail-tool" onclick={() => (imageScale = "actual")}>Actual size</button>
-        <div class="rail-gap"></div>
-        <button class="rail-tool" onclick={() => (imageTool = "resize")}>Resize</button>
-        <button class="rail-tool" onclick={() => (imageTool = "crop")}>Crop</button>
-        <button class="rail-tool" onclick={() => rotateWorkingImage(1)}>Rotate right</button>
-        <button class="rail-tool" onclick={() => rotateWorkingImage(3)}>Rotate left</button>
-        <button class="rail-tool" onclick={() => rotateWorkingImage(0, true, false)}>Flip horizontal</button>
-        <button class="rail-tool" onclick={() => rotateWorkingImage(0, false, true)}>Flip vertical</button>
-        <button class="rail-tool" onclick={() => (imageTool = "encode")}>Convert</button>
-        <button class="rail-tool" onclick={() => (imageTool = "compress")}>Compress</button>
-        {#if workExt === "jpg" || workExt === "jpeg" || workExt === "png" || workExt === "webp"}
-          <button class="rail-tool" onclick={stripImageMetadata}>Strip metadata…</button>
-        {/if}
-        <div class="rail-gap"></div>
-        <button class="rail-tool" onclick={undoImage} disabled={!imageHistory.length}>Undo</button>
-        <button class="rail-tool" onclick={redoImage} disabled={!imageFuture.length}>Redo</button>
-        <button class="rail-tool" onclick={resetImage}>Reset to original</button>
-        <button class="rail-tool" onclick={saveImageCopy}>Save a copy</button>
-      {:else if doc.kind === "table"}
+      {#if doc.kind === "table"}
         <button class="rail-tool" onclick={() => void tableWorkspace?.exportActive()}>Save sheet as CSV</button>
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
       {:else if doc.kind === "text"}
@@ -581,32 +432,7 @@
   </aside>
 
   <div class="filecanvas">
-    {#if doc.kind === "image"}
-      <div class="imagewrap">
-        {#if imageError}
-          <div class="empty">
-            <p class="empty-title">This image could not be decoded</p>
-            <p>{imageError}</p>
-          </div>
-        {:else}
-          <img
-            src={previewUrl}
-            alt={doc.name}
-            style:width={imageScale === "actual" && imageWidth ? `${imageWidth}px` : "100%"}
-            onload={(event) => {
-              const image = event.currentTarget as HTMLImageElement;
-              if (!imageWidth) {
-                imageWidth = image.naturalWidth;
-                imageHeight = image.naturalHeight;
-              }
-            }}
-            onerror={() => {
-              imageError = "This image could not be displayed.";
-            }}
-          />
-        {/if}
-      </div>
-    {:else if doc.kind === "table"}
+    {#if doc.kind === "table"}
       <TableWorkspace
         bind:this={tableWorkspace}
         doc={{ id: doc.path || doc.name, name: doc.name, ext }}
@@ -652,59 +478,8 @@
     {/if}
   </div>
 
-  {#if doc.kind === "image" && imageTool}
-    <aside class="imagepanel" aria-label="Image tool">
-      <div class="imagepanel-head">
-        <h2>{imageTool === "resize" ? "Resize" : imageTool === "crop" ? "Crop" : imageTool === "compress" ? "Compress" : "Convert"}</h2>
-        <button class="panel-close" onclick={() => (imageTool = null)} aria-label="Close tool">
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close" /></svg>
-        </button>
-      </div>
-      <div class="imagepanel-body">
-        {#if imageTool === "resize"}
-          <div class="seg">
-            <button class:active={resizeMode === "pixels"} onclick={() => (resizeMode = "pixels")}>Pixels</button>
-            <button class:active={resizeMode === "percent"} onclick={() => (resizeMode = "percent")}>Percent</button>
-          </div>
-          {#if resizeMode === "pixels"}
-            <label class="field">Width <input type="number" min="1" bind:value={resizeWidth} /></label>
-            <label class="field">Height <input type="number" min="1" bind:value={resizeHeight} /></label>
-            <label class="checkline"><input type="checkbox" bind:checked={preserveAspect} /> Keep proportions</label>
-          {:else}
-            <label class="field">Scale <input type="number" min="1" max="1000" bind:value={resizePercent} />%</label>
-          {/if}
-          <button class="btn-primary btn-block" onclick={resizeWorkingImage} disabled={imageBusy}>Apply resize</button>
-        {:else if imageTool === "crop"}
-          <label class="field">X <input type="number" min="0" bind:value={cropX} /></label>
-          <label class="field">Y <input type="number" min="0" bind:value={cropY} /></label>
-          <label class="field">Width <input type="number" min="1" bind:value={cropW} /></label>
-          <label class="field">Height <input type="number" min="1" bind:value={cropH} /></label>
-          <button class="btn-primary btn-block" onclick={cropWorkingImage} disabled={imageBusy}>Apply crop</button>
-        {:else}
-          <label class="field">Format
-            <select bind:value={outputFormat}>
-              <option value="png">PNG</option>
-              <option value="jpg">JPEG</option>
-              <option value="webp">WebP</option>
-              <option value="avif">AVIF</option>
-              <option value="bmp">BMP</option>
-              <option value="tiff">TIFF</option>
-            </select>
-          </label>
-          {#if ["jpg", "webp", "avif"].includes(outputFormat)}
-            <label class="field">Quality <span class="field-value">{outputQuality}%</span>
-              <input type="range" min="1" max="100" bind:value={outputQuality} />
-            </label>
-          {/if}
-          <button class="btn-primary btn-block" onclick={() => encodeWorkingImage(imageTool === "compress")} disabled={imageBusy}>
-            {imageTool === "compress" ? "Compress working copy" : "Convert working copy"}
-          </button>
-        {/if}
-        <p class="note">The original file is never changed. Every operation creates a working copy.</p>
-      </div>
-    </aside>
-  {/if}
 </section>
+{/if}
 
 <style>
   .fileworkspace{flex:1;min-height:0;display:flex;background:var(--bg-canvas)}
@@ -722,27 +497,8 @@
   }
   .rail-tool:hover{background:var(--bg-subtle)}
   .rail-note{margin:18px 0 0;font-size:var(--text-xs);line-height:1.5;color:var(--text-secondary)}
-  .rail-gap{height:12px}
   .rail-tool:disabled{opacity:.45;cursor:default}
-  .imagepanel{
-    width:260px;flex:none;display:flex;flex-direction:column;min-height:0;
-    background:var(--bg-surface);border-left:1px solid var(--border-subtle);
-  }
-  .imagepanel-head{height:52px;flex:none;display:flex;align-items:center;gap:8px;padding:0 8px 0 16px;border-bottom:1px solid var(--border-subtle)}
-  .imagepanel-head h2{flex:1;margin:0;font-size:var(--text-base);font-weight:500}
-  .imagepanel-body{padding:16px;overflow:auto}
-  .field{display:block;margin:0 0 12px;font-size:var(--text-xs);color:var(--text-secondary)}
-  .field input,.field select{
-    display:block;width:100%;height:36px;margin-top:4px;padding:4px 8px;
-    border:1px solid var(--border-strong);border-radius:var(--radius-control);
-    background:var(--bg-surface);color:var(--text-primary);font:400 var(--text-sm)/1.4 var(--font-ui);
-  }
-  .field input[type=range]{height:auto;padding:0;border:0;background:transparent}
-  .field-value{float:right;color:var(--text-secondary)}
-  .checkline{display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:var(--text-sm)}
   .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px}
-  .imagewrap{display:flex;justify-content:center;align-items:flex-start;min-height:100%}
-  .imagewrap img{display:block;max-width:none;height:auto;border:1px solid var(--border-strong);background:var(--paper)}
   .status{margin:12px 0 0;font-size:var(--text-xs);color:var(--text-secondary)}
   .empty{
     max-width:560px;margin:8vh auto;padding:24px;
@@ -757,14 +513,10 @@
     .filerail{width:168px}
     .filecanvas{padding:16px}
   }
-  @media (max-width:880px){
-    .imagepanel{width:232px}
-  }
   @media (max-width:720px){
     .fileworkspace{flex-direction:column}
     .filerail{width:100%;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;border-right:0;border-bottom:1px solid var(--border-subtle)}
     .rail-title,.rail-note{display:none}
     .file-actions{flex-direction:row;flex-wrap:wrap;margin:0}
-    .imagepanel{width:100%;border-left:0;border-top:1px solid var(--border-subtle)}
   }
 </style>

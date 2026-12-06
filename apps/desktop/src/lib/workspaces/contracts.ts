@@ -109,3 +109,53 @@ export interface ArchiveHost {
   create(format: ArchiveCreateFormat, folder: boolean): Promise<string | null>;
   saveCopy(): Promise<void>;
 }
+
+export interface ImageDoc {
+  id: string;
+  name: string;
+  ext: string;
+  size: number | string;
+  width?: number;
+  height?: number;
+}
+
+export interface ImageSnapshot {
+  /** Preview URL shown in the workspace. */
+  ref: string;
+  /** Host handle for saving this snapshot. */
+  saveRef: string;
+  /** Original file handle, when the preview had to be rasterized. */
+  originalRef?: string;
+  width: number;
+  height: number;
+  /** Display format, e.g. PNG or HEIC. */
+  format: string;
+  /** Working extension used for saving. */
+  ext: string;
+  bytes: number;
+  note?: string;
+}
+
+export type ImageEdit =
+  | {
+      kind: "resize";
+      mode: "pixels" | "percent";
+      width: number;
+      height: number;
+      percent: number;
+      lock: boolean;
+    }
+  | { kind: "crop"; x: number; y: number; width: number; height: number }
+  | { kind: "rotate"; turns: 0 | 1 | 2 | 3; flipX?: boolean; flipY?: boolean }
+  | { kind: "encode"; format: string; quality: number };
+
+export interface ImageHost {
+  open(): Promise<ImageSnapshot>;
+  edit(base: ImageSnapshot, edit: ImageEdit): Promise<ImageSnapshot | null>;
+  stripMetadata(base: ImageSnapshot): Promise<ImageSnapshot | null>;
+  saveCopy(snapshot: ImageSnapshot, suggestedName: string): Promise<void>;
+  copyImage?(snapshot: ImageSnapshot): Promise<boolean>;
+  notify(message: string): void;
+  showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
+  dispose?(): void;
+}
