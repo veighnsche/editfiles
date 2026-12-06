@@ -5,6 +5,8 @@
   import { openHelp, showToast } from "./ui";
   import { downloadOriginal } from "./files";
   import { editedDocs } from "./edited";
+  import { runDocCommand as runCommand, type DocCommand } from "./commands";
+  import { ACTIONS } from "../vocabulary";
   import PageView from "./PageView.svelte";
   import { docIcon, docKindLabel, pageIcon } from "./labels";
   import PdfView from "./PdfWorkspace.svelte";
@@ -154,12 +156,28 @@
   function fileMenu(event: MouseEvent) {
     event.stopPropagation();
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const edited = Boolean(doc && $editedDocs.has(doc.id));
+    const command = (name: DocCommand) => () => runDocCommand(name);
     openMenu(rect.left, rect.bottom + 4, [
-      { label: "Download original", icon: "export", action: () => doc && downloadOriginal(doc) },
-      { label: "File info", icon: "info", action: () => showToast(doc ? `${doc.name} · ${docKindLabel(doc.kind)} · local only` : "No file info") },
-      { separator: true },
-      { label: "Close window", icon: "close", shortcut: "Alt W", action: () => closeWindow(win.id) },
+      ...(doc
+        ? [
+            { label: ACTIONS.save, icon: "save", shortcut: "⌘S", action: command("save") },
+            { label: ACTIONS.saveCopy, icon: "save", shortcut: "⇧⌘S", action: command("saveCopy") },
+            { label: ACTIONS.export, icon: "export", action: command("export") },
+            { separator: true },
+            { label: ACTIONS.download, icon: "download", action: command("download") },
+            ...(edited ? [{ label: ACTIONS.downloadOriginal, icon: "download", action: () => doc && downloadOriginal(doc) }] : []),
+            ...(edited ? [{ label: ACTIONS.revert, icon: "undo", action: command("revert") }] : []),
+            { separator: true },
+            { label: ACTIONS.getInfo, icon: "info", action: () => showToast(doc ? `${doc.name} · ${docKindLabel(doc.kind)} · kept in this browser` : "No file info") },
+          ]
+        : []),
+      { label: ACTIONS.closeWindow, icon: "close", shortcut: "Alt W", action: () => closeWindow(win.id) },
     ]);
+  }
+
+  function runDocCommand(name: DocCommand) {
+    if (doc) void runCommand(doc, name);
   }
 
   function viewAction(action: "fit" | "actual" | "in" | "out") {

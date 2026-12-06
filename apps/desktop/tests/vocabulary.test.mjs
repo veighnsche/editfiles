@@ -18,6 +18,17 @@ const MIGRATED = [
   "src/lib/desk/ui.ts",
   "src/lib/workspaces/capabilities.ts",
   "src/lib/platform/tauri/paths.ts",
+  "src/lib/FileWorkspace.svelte",
+  "src/lib/desk/DeskWindow.svelte",
+  "src/lib/desk/commands.ts",
+  "src/lib/workspaces/text/TextWorkspace.svelte",
+  "src/lib/workspaces/table/TableWorkspace.svelte",
+  "src/lib/workspaces/image/ImageWorkspace.svelte",
+  "src/lib/workspaces/font/FontWorkspace.svelte",
+  "src/lib/workspaces/document/DocumentWorkspace.svelte",
+  "src/lib/workspaces/archive/ArchiveWorkspace.svelte",
+  "src/lib/workspaces/media/MediaInspector.svelte",
+  "src/lib/platform/tauri/closeGuard.ts",
 ];
 
 /** String literals and Svelte markup text: the places UI copy lives. */
@@ -64,6 +75,14 @@ test("migrated files use no retired word in their UI copy", () => {
       assert.deepEqual(retiredPhrasesIn(text), [], `${path}: ${text.trim()}`);
     }
   }
+});
+
+test("save names read as on screen", async () => {
+  const { copyName, exportName } = await import("../src/lib/vocabulary.ts");
+  assert.equal(copyName("Budget.csv"), "Budget copy.csv");
+  assert.equal(copyName("Budget.xlsx", "csv"), "Budget copy.csv");
+  assert.equal(copyName("README"), "README copy");
+  assert.equal(exportName("Budget.xlsx", "csv"), "Budget.csv");
 });
 
 test("native save panels open next to the source file", async () => {

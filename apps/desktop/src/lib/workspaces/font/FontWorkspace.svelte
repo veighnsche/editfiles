@@ -55,9 +55,6 @@
       <input type="range" min="24" max="140" step="2" bind:value={sampleSize} />
       <span>{sampleSize}px</span>
     </label>
-    <button type="button" class="desk-rail-tool" onclick={() => void host.saveCopy()}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Save a copy
-    </button>
     <p class="rail-note">Rendered locally from the font file. Nothing is uploaded.</p>
   </aside>
 
@@ -136,8 +133,6 @@
   .desk-facts > div { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
   .desk-facts dt { color: var(--text-secondary); }
   .desk-facts dd { margin: 0; }
-  .desk-rail-tool { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text-primary); font: inherit; font-size: 12px; cursor: pointer; }
-  .desk-rail-tool:hover { background: var(--bg-subtle); }
   .desk-empty { color: var(--text-secondary); font-size: 13px; }
   .desk-footer-right { margin-left: auto; }
   @media (max-width: 720px) {

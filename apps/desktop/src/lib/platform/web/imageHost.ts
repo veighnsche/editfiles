@@ -407,6 +407,10 @@ export function createWebImageHost(doc: Doc): ImageHost {
       showToast("Saved a copy. The original stays untouched.");
     },
 
+    async revert() {
+      setEdited(doc.id, false);
+    },
+
     async copyImage(base) {
       try {
         const entry = tracked.get(base.saveRef);

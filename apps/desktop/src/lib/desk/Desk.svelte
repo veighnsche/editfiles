@@ -22,6 +22,7 @@
   import { requestPersistentStorage, storageEstimate } from "./storage";
   import { closeMenu, openMenu } from "./menu";
   import { editMenuItems } from "./editMenu";
+  import { runDocCommand } from "./commands";
   import { linkMenuItems, windowMenuItems } from "./menus";
   import { commandOpen, helpOpen, wallpaperOpen, toast, showToast, holdToast, runToastAction, openHelp, closeHelp, openWallpaperPicker, closeWallpaperPicker } from "./ui";
   import ContextMenu from "../ContextMenu.svelte";
@@ -464,6 +465,14 @@
         closeMenu();
         commandOpen.set(true);
       }
+      return;
+    }
+    if (mod && event.key.toLowerCase() === "s") {
+      // Save (⌘S) and Save a Copy (⇧⌘S) for the focused window, even while typing in it.
+      event.preventDefault();
+      const win = get(windows).find((item) => item.id === get(activeId));
+      const doc = win?.docId ? get(docs).find((item) => item.id === win.docId) : undefined;
+      if (doc) void runDocCommand(doc, event.shiftKey ? "saveCopy" : "save");
       return;
     }
     if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;

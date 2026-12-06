@@ -3,10 +3,18 @@
   import type { Doc } from "./types";
   import ImageWorkspace from "../workspaces/image/ImageWorkspace.svelte";
   import { createWebImageHost } from "../platform/web/imageHost";
+  import { onDocCommand } from "./commands";
 
   export let doc: Doc;
 
-  let workspace: { setMode: (mode: "fit" | "actual") => void } | undefined;
+  let workspace:
+    | {
+        setMode: (mode: "fit" | "actual") => void;
+        save: () => Promise<boolean>;
+        saveCopy: (name?: string) => Promise<void>;
+        revert: () => Promise<void>;
+      }
+    | undefined;
 
   $: imageDoc = {
     id: doc.id,
@@ -25,7 +33,17 @@
       else if (detail?.action === "actual") workspace?.setMode("actual");
     };
     window.addEventListener("desk:view", onView);
-    return () => window.removeEventListener("desk:view", onView);
+    const offCommand = onDocCommand(() => doc.id, (command) => {
+      if (!workspace) return false;
+      // Image edits live in this window only, so Save downloads the edited image.
+      if (command === "save" || command === "download") void workspace.saveCopy(doc.name);
+      else if (command === "saveCopy" || command === "export") void workspace.saveCopy();
+      else if (command === "revert") void workspace.revert();
+    });
+    return () => {
+      window.removeEventListener("desk:view", onView);
+      offCommand();
+    };
   });
 </script>
 

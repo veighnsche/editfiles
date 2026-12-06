@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ACTIONS } from "../../vocabulary.ts";
   import { onMount } from "svelte";
   import type {
     ArchiveCreateFormat,
@@ -99,7 +100,7 @@
         {busy === "extract" ? "Extracting…" : "Extract all"}
       </button>
       <button type="button" class="btn-outline" onclick={() => void saveCopy()}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>{ACTIONS.saveCopy}
       </button>
     </span>
   </div>

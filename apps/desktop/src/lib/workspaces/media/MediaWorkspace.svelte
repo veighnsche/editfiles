@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ACTIONS } from "../../vocabulary.ts";
   import { onDestroy, onMount, tick } from "svelte";
   import MediaTimeline from "./MediaTimeline.svelte";
   import MediaInspector from "./MediaInspector.svelte";
@@ -596,8 +597,8 @@
     redoStack = [];
     restoreVersion(0);
     lastCompress = null;
-    recordingHistory("Reset to original");
-    onNotify("Reset to the original. The file on disk was never changed.");
+    recordingHistory(ACTIONS.revert);
+    onNotify("Back to the original. Undo brings your edits back.");
   }
 
   async function cleanupSession() {
@@ -1103,6 +1104,16 @@
     void exportTrim();
   }
 
+  /** Save a Copy…: an exact copy of the opened file. */
+  export function saveCopyFile(): void {
+    void saveCopy();
+  }
+
+  /** Revert to Original: back to the opened file; Undo brings the edits back. */
+  export function revert(): void {
+    resetToOriginal();
+  }
+
   export function focusTrim(): void {
     selectTool("trim");
   }
@@ -1244,12 +1255,12 @@
     </div>
 
     <button class="rail-copy" type="button" onclick={saveCopy} disabled={actionBusy || exportBusy || editBusy || !info}>
-      <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Save an exact copy
+      <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>{ACTIONS.saveCopy}
     </button>
 
     {#if versionIndex > 0}
       <button class="rail-reset" type="button" onclick={resetToOriginal}>
-        Reset to original
+        {ACTIONS.revert}
       </button>
     {/if}
 
@@ -1485,7 +1496,6 @@
       onGif={makeGif}
       onExtractAudio={extractAudio}
       onConvert={convertCopy}
-      onSaveCopy={saveCopy}
       onCancel={() => {
         if (editBusy) cancelEdit();
         else if (exportBusy) exportAbort?.abort();

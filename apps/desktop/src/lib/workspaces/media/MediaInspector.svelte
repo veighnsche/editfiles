@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { ACTIONS } from "../../vocabulary.ts";
   import {
     clamp,
     formatBytes,
@@ -45,7 +46,6 @@
   export let onGif: () => void = () => {};
   export let onExtractAudio: (format: string) => void = () => {};
   export let onConvert: (format: string) => void = () => {};
-  export let onSaveCopy: () => void = () => {};
   export let onCancel: () => void = () => {};
   export let onUndo: () => void = () => {};
   export let onRedo: () => void = () => {};
@@ -604,7 +604,7 @@
         <span>Working cache ({workingCopyCount})</span>
         <b>{formatBytes(workingCacheBytes)}</b>
       </div>
-      <button class="textbtn" type="button" disabled={busy} onclick={onResetOriginal}>Reset to original</button>
+      <button class="textbtn" type="button" disabled={busy} onclick={onResetOriginal}>{ACTIONS.revert}</button>
     {/if}
 
     <div class="history">
@@ -644,7 +644,7 @@
     {#if activeTool === "trim"}
       <button class="primary" type="button" onclick={onExport} disabled={busy || duration <= 0 || selectionDuration <= 0}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export" /></svg>
-        Export trimmed copy
+        {ACTIONS.export}
       </button>
       <button class="secondary" type="button" onclick={onFrame} disabled={busy || !info?.video}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-frame" /></svg>
@@ -683,36 +683,20 @@
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-audio" /></svg>
         Extract audio copy
       </button>
-      <button class="secondary" type="button" onclick={onSaveCopy} disabled={busy}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export" /></svg>
-        Save an exact copy
-      </button>
     {:else if activeTool === "frame"}
       <button class="primary" type="button" onclick={onFrame} disabled={busy || !info?.video}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-frame" /></svg>
         Save frame
-      </button>
-      <button class="secondary" type="button" onclick={onSaveCopy} disabled={busy}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export" /></svg>
-        Save an exact copy
       </button>
     {:else if activeTool === "gif"}
       <button class="primary" type="button" onclick={onGif} disabled={busy || !info?.video}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gif" /></svg>
         Make a GIF copy
       </button>
-      <button class="secondary" type="button" onclick={onSaveCopy} disabled={busy}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export" /></svg>
-        Save an exact copy
-      </button>
     {:else}
       <button class="primary" type="button" onclick={() => onConvert(convertFormat)} disabled={busy}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-convert" /></svg>
         Convert a copy
-      </button>
-      <button class="secondary" type="button" onclick={onSaveCopy} disabled={busy}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export" /></svg>
-        Save an exact copy
       </button>
     {/if}
   </div>

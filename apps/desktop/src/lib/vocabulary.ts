@@ -79,6 +79,21 @@ export const APPEARANCE = {
   dark: "Dark",
 } as const;
 
+/** "Budget copy.csv": the suggested name for Save a Copy. `ext` overrides the extension. */
+export function copyName(name: string, ext?: string): string {
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const extension = ext ?? (dot > 0 ? name.slice(dot + 1) : "");
+  return extension ? `${stem} copy.${extension}` : `${stem} copy`;
+}
+
+/** "Budget.csv" from "Budget.xlsx" and "csv": the suggested name for Export. */
+export function exportName(name: string, ext: string): string {
+  const dot = name.lastIndexOf(".");
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  return `${stem}.${ext}`;
+}
+
 /** "Undo Crop", "Redo Rotate", or the bare verb when there is nothing to name. */
 export function undoLabel(kind: "undo" | "redo", action?: string | null): string {
   const verb = kind === "undo" ? ACTIONS.undo : ACTIONS.redo;

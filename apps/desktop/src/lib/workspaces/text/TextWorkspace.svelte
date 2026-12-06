@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { TextDoc, TextHost, WorkspaceMenuItem } from "../contracts";
+  import { copyName } from "../../vocabulary";
 
   export let doc: TextDoc;
   export let host: TextHost;
@@ -35,21 +36,59 @@
     }
   }
 
-  export async function saveActive() {
-    await saveCopy();
+  /** Save: write the edits into the file, or fall back to Save a Copy where the host can't. */
+  export async function save(): Promise<boolean> {
+    if (loading || error) return false;
+    clearTimeout(timer);
+    if (!host.save) {
+      await saveCopy();
+      return false;
+    }
+    try {
+      return await host.save(text);
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The file could not be saved."));
+      return false;
+    }
   }
 
-  async function saveCopy() {
-    await host.saveCopy(text, doc.name);
-    host.notify("Saved a copy. The original stays untouched.");
+  /** Save a Copy: a new file with the edits; this window keeps the original. */
+  export async function saveCopy() {
+    if (loading || error) return;
+    try {
+      await host.saveCopy(text, copyName(doc.name));
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The copy could not be saved."));
+    }
+  }
+
+  /** Revert to Original: drop every edit and show the opened version again. */
+  export async function revert() {
+    clearTimeout(timer);
+    try {
+      await host.revert?.();
+      text = await host.readText();
+      host.noteChange?.(text);
+      await host.saveWorking(text);
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The original could not be restored."));
+    }
+  }
+
+  /** Replace the text, for example to undo a revert. */
+  export function setText(next: string) {
+    text = next;
+    queueSave();
+  }
+
+  export function currentText(): string {
+    return text;
   }
 
   function openEditorMenu(x: number, y: number) {
     if (!host.showMenu) return;
     const items: WorkspaceMenuItem[] = [
       { label: "Copy", icon: "file-text", action: () => void copyText() },
-      { separator: true },
-      { label: "Save a copy", icon: "save", action: () => void saveCopy() },
     ];
     host.showMenu(x, y, items);
   }
@@ -98,12 +137,6 @@
 <div class="desk-text">
   <div class="desk-workspace-tools">
     <span>{doc.ext.toUpperCase()}</span>
-    <span>Detected locally</span>
-    <span class="desk-footer-right">
-      <button type="button" class="btn-outline" onclick={saveCopy}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
-      </button>
-    </span>
   </div>
   {#if loading}
     <p class="desk-empty">Reading the file…</p>
@@ -127,7 +160,6 @@
   <span>{text ? text.split(/\r\n|\r|\n/).length : 0} lines</span>
   <span>{text.length} characters</span>
   <span>{doc.ext.toUpperCase()}</span>
-  <span class="desk-footer-right">Saved</span>
 </footer>
 {/if}
 
@@ -149,7 +181,6 @@
     color: var(--text-secondary);
     font-size: 12px;
   }
-  .desk-footer-right { margin-left: auto; }
   .desk-textarea {
     flex: 1;
     min-height: 0;

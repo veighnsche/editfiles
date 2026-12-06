@@ -11,6 +11,7 @@ import type {
   TableWorking,
   WorkspaceMenuItem,
 } from "../../workspaces/contracts";
+import { ACTIONS, exportName } from "../../vocabulary.ts";
 
 function downloadCsv(rows: string[][], delimiter: string, name: string) {
   const text = rows.map((row) => row.map((cell) => {
@@ -37,7 +38,7 @@ const signature = (sheets: { rows: string[][] }[]) => JSON.stringify(sheets.map(
 export function createWebTableHost(doc: Doc): TableHost {
   let original: string | null = null;
   const isEdited = (working: TableWorking) => original === null || signature(working.sheets) !== original;
-  return {
+  const host: TableHost = {
     async readTable(): Promise<TableData> {
       const data = await readTable(await readDocBytes(doc), doc.ext);
       original = signature(data.sheets);
@@ -95,6 +96,16 @@ export function createWebTableHost(doc: Doc): TableHost {
       return true;
     },
 
+    async save(rows, delimiter, sheet) {
+      // The browser keeps the working copy; Save writes it now and offers the file itself.
+      const delimited = doc.ext === "csv" || doc.ext === "tsv";
+      const name = delimited ? doc.name : exportName(doc.name, "csv");
+      showToast("Saved in this browser.", [
+        { label: delimited ? ACTIONS.download : "Download as CSV", run: () => void host.exportCsv(rows, delimiter, name, sheet) },
+      ]);
+      return true;
+    },
+
     notify(message: string): void {
       showToast(message);
     },
@@ -103,4 +114,5 @@ export function createWebTableHost(doc: Doc): TableHost {
       openMenu(x, y, items);
     },
   };
+  return host;
 }

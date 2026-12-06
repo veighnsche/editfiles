@@ -7,6 +7,7 @@
     ImageSnapshot,
     WorkspaceMenuItem,
   } from "../contracts";
+  import { ACTIONS, copyName } from "../../vocabulary.ts";
 
   export let doc: ImageDoc;
   export let host: ImageHost;
@@ -242,22 +243,40 @@
     state = next;
   }
 
-  function reset() {
-    if (!initial || !state) return;
-    history = [];
-    future = [];
-    state = initial;
+  /** Back to the opened image. Undo brings the edits back. */
+  async function revertImage() {
+    if (!initial || !state || state === initial) return;
+    try {
+      await host.revert?.();
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : "The original could not be restored.");
+      return;
+    }
+    push(initial);
     tool = null;
-    host.notify("Back to the original. Nothing was changed on disk.");
+    host.notify("Back to the original. Undo brings your edits back.");
   }
 
-  async function exportCopy() {
-    if (!state) return;
-    const stem = doc.name.replace(/\.[^.]+$/, "");
-    const suggested =
-      state === initial ? doc.name : `${stem}-edited.${state.ext}`;
+  async function saveImage(): Promise<boolean> {
+    if (!state) return false;
+    if (!host.save) {
+      await saveImageCopy();
+      return false;
+    }
     try {
-      await host.saveCopy(state, suggested);
+      const saved = await host.save(state);
+      if (saved) initial = state;
+      return saved;
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : "The image could not be saved.");
+      return false;
+    }
+  }
+
+  async function saveImageCopy(name?: string) {
+    if (!state) return;
+    try {
+      await host.saveCopy(state, name ?? copyName(doc.name, state.ext));
     } catch (err) {
       host.notify(err instanceof Error ? err.message : "The copy could not be written.");
     }
@@ -276,7 +295,7 @@
     if (host.copyImage) {
       items.push({ label: "Copy image", icon: "image", action: () => void copyImage() });
     }
-    items.push({ label: "Export a copy", icon: "save", action: () => void exportCopy() });
+    items.push({ label: ACTIONS.saveCopy, icon: "save", action: () => void saveImageCopy() });
     items.push({ separator: true });
     items.push({ label: "Fit", icon: "fit", action: () => (mode = "fit") });
     items.push({ label: "Actual size", icon: "zoom", action: () => (mode = "actual") });
@@ -287,8 +306,21 @@
     mode = next;
   }
 
-  export async function exportActive() {
-    await exportCopy();
+  export function save(): Promise<boolean> {
+    return saveImage();
+  }
+
+  /** Save a Copy…, or a download under `name`. */
+  export function saveCopy(name?: string): Promise<void> {
+    return saveImageCopy(name);
+  }
+
+  export function revert(): Promise<void> {
+    return revertImage();
+  }
+
+  export function isEdited(): boolean {
+    return Boolean(state && initial && state !== initial);
   }
 
   export function undoActive() {
@@ -334,9 +366,6 @@
     </dl>
     {#if state?.note}<p class="desk-rail-note">{state.note}</p>{/if}
     <p class="desk-rail-title tools">Tools</p>
-    <button type="button" class="desk-rail-tool" onclick={() => void exportCopy()} disabled={!state}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy
-    </button>
     <button type="button" class="desk-rail-tool" class:selected={tool === "resize"} onclick={() => openTool("resize")}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-resize"></use></svg>Resize
     </button>
@@ -366,7 +395,7 @@
     <div class="desk-rail-gap"></div>
     <button type="button" class="desk-rail-tool" onclick={undo} disabled={!history.length}>Undo</button>
     <button type="button" class="desk-rail-tool" onclick={redo} disabled={!future.length}>Redo</button>
-    <button type="button" class="desk-rail-tool" onclick={reset} disabled={state === initial}>Reset to original</button>
+    <button type="button" class="desk-rail-tool" onclick={() => void revertImage()} disabled={state === initial}>{ACTIONS.revert}</button>
   </aside>
 
   <section class="desk-image-stage">
@@ -401,7 +430,7 @@
             </label>
           {/if}
           <p class="desk-image-hint">Original: {width} × {height}</p>
-          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyResize}>{working ? "Saving…" : "Save a resized copy"}</button>
+          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyResize}>{working ? "Working…" : "Resize"}</button>
         {:else if tool === "crop"}
           <div class="desk-image-field-row">
             <label>X <input type="number" min="0" max={width} bind:value={cropX} /></label>
@@ -414,7 +443,7 @@
           <p class="desk-image-hint" class:invalid={cropOutside}>
             {cropOutside ? "Crop must stay inside the image." : `Crop area inside ${width} × ${height} px`}
           </p>
-          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyCrop}>{working ? "Saving…" : "Save a cropped copy"}</button>
+          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyCrop}>{working ? "Working…" : "Crop"}</button>
         {:else}
           <label class="desk-image-field">Format
             <select bind:value={format}>
@@ -428,7 +457,7 @@
             </label>
           {/if}
           <p class="desk-image-hint">{width} × {height} · original stays untouched</p>
-          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyConvert}>{working ? "Saving…" : "Save a converted copy"}</button>
+          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyConvert}>{working ? "Working…" : "Convert"}</button>
         {/if}
       </div>
     {/if}

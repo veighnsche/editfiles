@@ -65,25 +65,26 @@ pub fn rows_for_export(
     rows_for_export_bytes(&bytes, &extension, sheet, edited)
 }
 
+/// Write `rows` to `path` as delimited text (comma for CSV, tab for TSV).
+pub fn write_delimited(path: &Path, rows: &[Vec<String>], delimiter: u8) -> Result<(), String> {
+    let file = File::create(path).map_err(|_| "The table could not be written.".to_string())?;
+    let mut writer = csv::WriterBuilder::new()
+        .has_headers(false)
+        .delimiter(delimiter)
+        .from_writer(BufWriter::new(file));
+    for row in rows {
+        writer
+            .write_record(row)
+            .map_err(|_| "A table row could not be written.".to_string())?;
+    }
+    writer
+        .flush()
+        .map_err(|_| "The table could not be finalized.".to_string())
+}
+
 pub fn write_table_csv(destination: &Path, rows: &[Vec<String>]) -> Result<u64, String> {
     let temp = temp_sibling(destination)?;
-    let write_result = (|| -> Result<(), String> {
-        let file =
-            File::create(&temp).map_err(|_| "The CSV could not be written.".to_string())?;
-        let mut writer = csv::WriterBuilder::new()
-            .has_headers(false)
-            .from_writer(BufWriter::new(file));
-
-        for row in rows {
-            writer
-                .write_record(row)
-                .map_err(|_| "The CSV row could not be written.".to_string())?;
-        }
-        writer
-            .flush()
-            .map_err(|_| "The CSV could not be finalized.".to_string())?;
-        Ok(())
-    })();
+    let write_result = write_delimited(&temp, rows, b',');
 
     if let Err(error) = write_result {
         let _ = fs::remove_file(&temp);

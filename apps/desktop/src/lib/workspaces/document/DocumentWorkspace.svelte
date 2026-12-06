@@ -37,9 +37,6 @@
       <button type="button" class="btn-outline" onclick={copyText} disabled={!text}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-copy"></use></svg>Copy text
       </button>
-      <button type="button" class="btn-outline" onclick={() => void host.saveCopy()}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
-      </button>
     </span>
   </div>
   {#if loading}

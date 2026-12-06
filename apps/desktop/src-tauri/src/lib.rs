@@ -13,6 +13,7 @@ mod media_preview;
 mod office;
 mod recents;
 mod reveal;
+mod save_in_place;
 mod tables;
 
 use files::FileInfo;
@@ -565,9 +566,13 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     let save = MenuItemBuilder::with_id("save", "Save")
         .accelerator("CmdOrCtrl+S")
         .build(app)?;
-    let export = MenuItemBuilder::with_id("export", "Export a copy…")
+    let save_copy = MenuItemBuilder::with_id("save-copy", "Save a Copy…")
+        .accelerator("CmdOrCtrl+Shift+S")
+        .build(app)?;
+    let export = MenuItemBuilder::with_id("export", "Export…")
         .accelerator("CmdOrCtrl+Shift+E")
         .build(app)?;
+    let revert = MenuItemBuilder::with_id("revert", "Revert to Original").build(app)?;
     let print = MenuItemBuilder::with_id("print", "Print…")
         .accelerator("CmdOrCtrl+P")
         .build(app)?;
@@ -583,7 +588,7 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     let search = MenuItemBuilder::with_id("search", "Search…")
         .accelerator("CmdOrCtrl+K")
         .build(app)?;
-    let theme = MenuItemBuilder::with_id("toggle-theme", "Switch appearance").build(app)?;
+    let theme = MenuItemBuilder::with_id("toggle-theme", "Appearance").build(app)?;
     let help = MenuItemBuilder::with_id("help", "EditFiles help").build(app)?;
     let shortcuts = MenuItemBuilder::with_id("shortcuts", "Keyboard shortcuts").build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Quit EditFiles")
@@ -605,7 +610,9 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     let file_menu = SubmenuBuilder::new(app, "File")
         .item(&open)
         .item(&save)
+        .item(&save_copy)
         .item(&export)
+        .item(&revert)
         .separator()
         .item(&print)
         .separator()
@@ -736,7 +743,11 @@ pub fn run() {
             set_window_unsaved,
             cancel_quit,
             reveal::reveal_in_finder,
-            reveal::open_with_default_app
+            reveal::open_with_default_app,
+            save_in_place::save_text_in_place,
+            save_in_place::save_table_in_place,
+            save_in_place::replace_with_working,
+            save_in_place::revert_to_original
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Destroyed = event {
@@ -746,6 +757,8 @@ pub fn run() {
         })
         .setup(|app| {
             use tauri::Manager;
+
+            save_in_place::clean_kept(app.handle());
 
             let db_path = app
                 .path()
@@ -1172,7 +1185,9 @@ pub fn run() {
                     id,
                     "open"
                         | "save"
+                        | "save-copy"
                         | "export"
+                        | "revert"
                         | "print"
                         | "close-file"
                         | "undo"

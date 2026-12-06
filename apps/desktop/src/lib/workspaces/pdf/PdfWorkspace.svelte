@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
   import type { PdfDoc, PdfHost, PdfSource } from "../contracts";
+  import { ACTIONS } from "../../vocabulary.ts";
   import { compressPdf, extractPdfPages, mergePdfs, rotatePdfPages, splitPdf } from "../../pdf/pdfCore";
   import {
     createPdfTextLayer,
@@ -431,11 +432,11 @@
       { label: "Copy selected text", icon: "file", disabled: !selected, action: () => void navigator.clipboard.writeText(selected).then(() => host.notify("Copied.")).catch(() => host.notify("The clipboard is not available.")) },
       { label: "Select all text", icon: "check", disabled: !textLayerEl, action: () => { const range = document.createRange(); if (!textLayerEl) return; range.selectNodeContents(textLayerEl); const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); } },
       { label: "Copy all text", icon: "file", disabled: !pdfDoc, action: () => void copyAllText() },
-      { label: "Save text copy", icon: "save", disabled: !pdfDoc, action: () => void saveTextCopy() },
+      { label: "Export as text…", icon: "save", disabled: !pdfDoc, action: () => void saveTextCopy() },
       { separator: true },
       { label: "Copy page image", icon: "image", action: () => void copyPageImage() },
-      { label: "Export page as image", icon: "export", action: () => void exportPage() },
-      { label: "Save a copy", icon: "save", action: () => void download() },
+      { label: "Export page as image…", icon: "export", action: () => void exportPage() },
+      { label: ACTIONS.saveCopy, icon: "save", action: () => void download() },
       { label: "Print…", icon: "print", action: () => void printPdf() },
       { separator: true },
       { label: "Fit page", icon: "fit", action: () => setZoom(1) },
@@ -640,7 +641,7 @@
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-print"></use></svg>Print
     </button>
     <button type="button" class="desk-rail-tool" onclick={download}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>{ACTIONS.saveCopy}
     </button>
     <button type="button" class="desk-rail-tool" onclick={rotateMenu} disabled={working}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>{working ? "Rotating…" : "Rotate"}

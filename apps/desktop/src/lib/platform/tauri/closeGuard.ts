@@ -97,28 +97,47 @@ export function hasUnsaved(): boolean {
   return unsavedSources.size > 0;
 }
 
-/** Ask before discarding unsaved edits. Resolves true when the user chooses to discard. */
+let saveHandler: (() => Promise<boolean>) | null = null;
+
+/** Register what Save does in this window, so the close prompt can offer it. */
+export function setSaveHandler(handler: (() => Promise<boolean>) | null) {
+  saveHandler = handler;
+}
+
+function clearUnsaved() {
+  unsavedSources.clear();
+  reportedUnsaved = false;
+  unsavedState.set(false);
+  void invoke("set_window_unsaved", { unsaved: false });
+}
+
+/**
+ * Ask before closing a window with unsaved edits: Save, Don't Save or Cancel, as in any Mac
+ * app. Resolves true when the window may close.
+ */
 export async function confirmDiscard(what = "this file"): Promise<boolean> {
   if (!hasUnsaved()) return true;
+  const SAVE = "Save";
+  const DONT_SAVE = "Don't Save";
   try {
-    const { ask } = await import("@tauri-apps/plugin-dialog");
-    const discard = await ask(
-      `Your edits to ${what} have not been saved to a file. Close and discard them?`,
-      {
-        title: "Unsaved edits",
-        kind: "warning",
-        okLabel: "Discard edits",
-        cancelLabel: "Keep editing",
-      },
-    );
-    if (discard) {
-      unsavedSources.clear();
-      reportedUnsaved = false;
-      unsavedState.set(false);
-      void invoke("set_window_unsaved", { unsaved: false });
+    const { message } = await import("@tauri-apps/plugin-dialog");
+    const choice = await message(`Do you want to save the changes you made to ${what}?`, {
+      title: "Unsaved changes",
+      kind: "warning",
+      buttons: saveHandler
+        ? { yes: SAVE, no: DONT_SAVE, cancel: "Cancel" }
+        : { ok: DONT_SAVE, cancel: "Cancel" },
+    });
+    if (choice === DONT_SAVE) {
+      clearUnsaved();
+      return true;
     }
-    return discard;
+    if (choice === SAVE && saveHandler) {
+      const saved = await saveHandler().catch(() => false);
+      if (saved && !hasUnsaved()) return true;
+    }
+    return false;
   } catch {
-    return window.confirm(`Your edits to ${what} have not been saved. Close and discard them?`);
+    return window.confirm(`Your changes to ${what} have not been saved. Close and discard them?`);
   }
 }

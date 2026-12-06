@@ -21,7 +21,7 @@
   } from "./workspaces/contracts";
   import { setUnsaved } from "./platform/tauri/closeGuard";
   import { besideSource, describeWrite, folderOf, revealPath, writtenFileActions } from "./platform/tauri/paths";
-  import { revealLabel } from "./vocabulary";
+  import { copyName, exportName, revealLabel, workspaceName } from "./vocabulary";
   import type { ToastAction } from "./workspaces/capabilities";
 
   type Props = {
@@ -40,29 +40,31 @@
   /** Toast actions after writing `path`: Open and Show in Finder. */
   const after = (path: string) => writtenFileActions(path, { onError: (message) => onNotify(message) });
 
-  let tableWorkspace: { exportActive: () => Promise<void> } | undefined;
-  let textWorkspace: { saveActive: () => Promise<void> } | undefined;
-  let imageWorkspace:
-    | { exportActive: () => Promise<void>; undoActive: () => void; redoActive: () => void }
-    | undefined;
+  type Saveable = { save: () => Promise<boolean>; saveCopy: () => Promise<void>; revert: () => Promise<void> };
+  let tableWorkspace: (Saveable & { exportCsv: (name?: string) => Promise<void> }) | undefined;
+  let textWorkspace: Saveable | undefined;
+  let imageWorkspace: (Saveable & { undoActive: () => void; redoActive: () => void }) | undefined;
+
+  async function invokeSave<T>(command: string, args: Record<string, unknown>): Promise<T> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<T>(command, args);
+  }
+
+  /** Put the opened version back on disk if this session saved over it. */
+  async function revertOnDisk() {
+    try {
+      await invokeSave<boolean>("revert_to_original", { path: doc.path });
+    } catch (error) {
+      throw new Error(typeof error === "string" ? error : "The original could not be restored.");
+    }
+  }
+
+  function saveError(error: unknown, fallback: string): never {
+    throw new Error(typeof error === "string" ? error : error instanceof Error ? error.message : fallback);
+  }
 
   $: ext = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
-  $: kindLabel =
-    doc.kind === "image"
-      ? "Image"
-      : doc.kind === "table"
-        ? "Table"
-        : doc.kind === "text"
-          ? "Text"
-          : doc.kind === "media"
-            ? "Media"
-            : doc.kind === "archive"
-              ? "Archive"
-              : doc.kind === "font"
-                ? "Font"
-                : doc.kind === "document"
-                  ? "Document"
-                  : "Inspector";
+  $: kindLabel = workspaceName(doc.kind);
 
   function imageExt(format: string): string {
     const value = format.toLowerCase();
@@ -222,6 +224,27 @@
       setUnsaved("image", false);
       onNotify(`Saved ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
     },
+    async save(base) {
+      const same = (a: string) => (a === "jpeg" ? "jpg" : a === "tif" ? "tiff" : a);
+      if (same(base.ext) !== same(ext)) {
+        // The working image is in another format (a conversion, HEIC or SVG): keep the
+        // original and write the result as a new file.
+        await imageHost.saveCopy(base, copyName(doc.name, base.ext));
+        return false;
+      }
+      try {
+        await invokeSave<number>("replace_with_working", { path: doc.path, source: base.saveRef });
+      } catch (error) {
+        saveError(error, "The image could not be saved.");
+      }
+      setUnsaved("image", false);
+      onNotify(`Saved ${doc.name}.`);
+      return true;
+    },
+    async revert() {
+      await revertOnDisk();
+      setUnsaved("image", false);
+    },
     showMenu(x, y, items) {
       openMenu(x, y, items);
     },
@@ -271,8 +294,27 @@
       });
       tableBaseline = tableCurrent;
       setUnsaved("table", false);
-      onNotify(`Saved the active sheet as ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
+      onNotify(`Exported ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
       return true;
+    },
+    async save(rows, _delimiter, sheet) {
+      if (ext !== "csv" && ext !== "tsv") {
+        // Workbooks have no writer: Save exports the sheet as CSV and keeps the original.
+        await tableHost.exportCsv(rows, ",", exportName(doc.name, "csv"), sheet);
+        return false;
+      }
+      try {
+        await invokeSave<number>("save_table_in_place", { path: doc.path, rows, sheet: sheet ?? null });
+      } catch (error) {
+        saveError(error, "The spreadsheet could not be saved.");
+      }
+      tableBaseline = tableCurrent;
+      setUnsaved("table", false);
+      onNotify(`Saved ${doc.name}.`);
+      return true;
+    },
+    async revert() {
+      await revertOnDisk();
     },
     showMenu(x, y, items) {
       openMenu(x, y, items);
@@ -319,6 +361,25 @@
       textBaseline = text;
       setUnsaved("text", false);
       onNotify(`Saved ${describeWrite(destination)} (${formatBytes(written)}).`, after(destination));
+    },
+    async save(text) {
+      let result: { bytes: number; convertedToUtf8: boolean } | undefined;
+      try {
+        result = await invokeSave("save_text_in_place", { path: doc.path, text });
+      } catch (error) {
+        saveError(error, "The file could not be saved.");
+      }
+      textBaseline = text;
+      setUnsaved("text", false);
+      onNotify(
+        result?.convertedToUtf8
+          ? `Saved ${doc.name} as UTF-8, because some characters do not fit its old encoding.`
+          : `Saved ${doc.name}.`,
+      );
+      return true;
+    },
+    async revert() {
+      await revertOnDisk();
     },
     showMenu(x, y, items) {
       openMenu(x, y, items);
@@ -424,7 +485,7 @@
       const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
       const extension = dot >= 0 ? doc.name.slice(dot + 1) : "bin";
       const destination = await save({
-        defaultPath: besideSource(doc.path, `${stem}-copy.${extension}`),
+        defaultPath: besideSource(doc.path, copyName(doc.name, extension)),
       });
       if (typeof destination !== "string") return;
       const { invoke } = await import("@tauri-apps/api/core");
@@ -440,11 +501,52 @@
     }
   }
 
-  export async function savePrimary() {
-    if (doc.kind === "text") await textWorkspace?.saveActive();
-    else if (doc.kind === "table") await tableWorkspace?.exportActive();
-    else if (doc.kind === "image") await imageWorkspace?.exportActive();
+  function editor(): Saveable | undefined {
+    if (doc.kind === "text") return textWorkspace;
+    if (doc.kind === "table") return tableWorkspace;
+    if (doc.kind === "image") return imageWorkspace;
+    return undefined;
+  }
+
+  /** Save (⌘S): into the open file where its format allows, else a copy. */
+  export async function save(): Promise<boolean> {
+    const workspace = editor();
+    if (!workspace) {
+      await copyFile();
+      return false;
+    }
+    try {
+      return await workspace.save();
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "The file could not be saved.");
+      return false;
+    }
+  }
+
+  /** Save a Copy… (⇧⌘S): a new file with the current content. */
+  export async function saveCopy() {
+    const workspace = editor();
+    if (workspace) await workspace.saveCopy();
     else await copyFile();
+  }
+
+  /** Export… (⇧⌘E): another format. Spreadsheets export CSV; others write a copy. */
+  export async function exportFile() {
+    if (doc.kind === "table") await tableWorkspace?.exportCsv();
+    else await saveCopy();
+  }
+
+  /** Revert to Original: drop the edits and put the opened version back. */
+  export async function revert() {
+    try {
+      await editor()?.revert();
+    } catch (error) {
+      onNotify(error instanceof Error ? error.message : "The original could not be restored.");
+    }
+  }
+
+  export function canSave(): boolean {
+    return Boolean(editor());
   }
 
   export function undo() {
@@ -470,18 +572,6 @@
     <p class="rail-title">{kindLabel}</p>
     <p class="file-detail">{doc.detail || ext.toUpperCase()}</p>
     <p class="file-detail">{doc.size}</p>
-
-    <div class="file-actions">
-      {#if doc.kind === "table"}
-        <button class="rail-tool" onclick={() => void tableWorkspace?.exportActive()}>Save sheet as CSV</button>
-        <button class="rail-tool" onclick={copyFile}>Save a copy</button>
-      {:else if doc.kind === "text"}
-        <button class="rail-tool" onclick={() => void textWorkspace?.saveActive()}>Save an edited copy</button>
-        <button class="rail-tool" onclick={copyFile}>Save a copy</button>
-      {:else}
-        <button class="rail-tool" onclick={copyFile}>Save a copy</button>
-      {/if}
-    </div>
 
     <p class="rail-note">Everything stays on this computer.</p>
   </aside>
@@ -544,15 +634,7 @@
   }
   .rail-title{margin:0 0 6px;font-size:var(--text-xs);font-weight:500;color:var(--text-secondary)}
   .file-detail{margin:0 0 4px;font-size:var(--text-xs);color:var(--text-secondary)}
-  .file-actions{display:flex;flex-direction:column;gap:2px;margin-top:18px}
-  .rail-tool{
-    display:flex;align-items:center;width:100%;padding:8px;border:0;border-radius:var(--radius-control);
-    background:transparent;font:inherit;font-size:var(--text-xs);color:var(--text-primary);
-    text-align:left;cursor:pointer;
-  }
-  .rail-tool:hover{background:var(--bg-subtle)}
   .rail-note{margin:18px 0 0;font-size:var(--text-xs);line-height:1.5;color:var(--text-secondary)}
-  .rail-tool:disabled{opacity:.45;cursor:default}
   .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px;display:flex;flex-direction:column}
   .status{margin:12px 0 0;font-size:var(--text-xs);color:var(--text-secondary)}
   .empty{
@@ -572,6 +654,5 @@
     .fileworkspace{flex-direction:column}
     .filerail{width:100%;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;border-right:0;border-bottom:1px solid var(--border-subtle)}
     .rail-title,.rail-note{display:none}
-    .file-actions{flex-direction:row;flex-wrap:wrap;margin:0}
   }
 </style>

@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, onMount } from "svelte";
+  import { onDocCommand } from "./commands";
   import MediaWorkspace from "../workspaces/media/MediaWorkspace.svelte";
   import { createWebMediaHost } from "../platform/web/mediaHost";
   import { formatBytes } from "../media/media";
@@ -25,6 +26,18 @@
     loadedDocId = doc.id;
   }
 
+  let workspace: { exportCopy: () => void; saveCopyFile: () => void; revert: () => void } | undefined;
+
+  onMount(() =>
+    onDocCommand(() => doc.id, (command) => {
+      if (!workspace) return false;
+      // Video and audio edits are written as a new file, so Save and Download lead to Export.
+      if (command === "saveCopy") workspace.saveCopyFile();
+      else if (command === "revert") workspace.revert();
+      else workspace.exportCopy();
+    }),
+  );
+
   onDestroy(() => {
     void host.dispose();
   });
@@ -36,6 +49,7 @@
 
 {#key doc.id}
   <MediaWorkspace
+    bind:this={workspace}
     doc={{ id: doc.id, name: doc.name, ext: doc.ext, size: doc.size }}
     {host}
     onNotify={(message) => host.notify(message)}

@@ -5,11 +5,12 @@ import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
 import type { TextHost, WorkspaceMenuItem } from "../../workspaces/contracts";
+import { ACTIONS } from "../../vocabulary.ts";
 
 export function createWebTextHost(doc: Doc): TextHost {
   let original: string | null = null;
   const isEdited = (text: string) => original === null || text !== original;
-  return {
+  const host: TextHost = {
     async readText() {
       const bytes = await readDocBytes(doc);
       if (bytes.length > 8 * 1024 * 1024) throw new Error("This text file is larger than the 8 MB preview limit.");
@@ -39,6 +40,14 @@ export function createWebTextHost(doc: Doc): TextHost {
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 3000);
     },
+    async save(text) {
+      // The browser keeps the working copy; Save writes it now and offers the file itself.
+      await host.saveWorking(text);
+      showToast("Saved in this browser.", [
+        { label: ACTIONS.download, run: () => void host.saveCopy(text, doc.name) },
+      ]);
+      return true;
+    },
     notify(message) {
       showToast(message);
     },
@@ -46,4 +55,5 @@ export function createWebTextHost(doc: Doc): TextHost {
       openMenu(x, y, items);
     },
   };
+  return host;
 }

@@ -19,9 +19,9 @@
   import HelpDialog from "../lib/HelpDialog.svelte";
   import MediaWorkspace from "../lib/workspaces/media/MediaWorkspace.svelte";
   import { createTauriMediaHost } from "../lib/platform/tauri/mediaHost";
-  import { addCloseGuard, confirmDiscard, unsavedState } from "../lib/platform/tauri/closeGuard";
+  import { addCloseGuard, confirmDiscard, setSaveHandler, unsavedState } from "../lib/platform/tauri/closeGuard";
   import { besideSource, folderOf, revealPath, writtenFileActions } from "../lib/platform/tauri/paths";
-  import { revealLabel } from "../lib/vocabulary";
+  import { ACTIONS, revealLabel } from "../lib/vocabulary";
   import type { ToastAction } from "../lib/workspaces/capabilities";
   import type { MediaHost } from "../lib/workspaces/media/contracts";
   import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
@@ -323,12 +323,17 @@
         undo: () => void;
         redo: () => void;
         exportCopy: () => void;
+        saveCopyFile: () => void;
+        revert: () => void;
         focusTrim: () => void;
       }
     | undefined;
   let fileWorkspace:
     | {
-        savePrimary: () => Promise<void>;
+        save: () => Promise<boolean>;
+        saveCopy: () => Promise<void>;
+        exportFile: () => Promise<void>;
+        revert: () => Promise<void>;
         undo: () => void;
         redo: () => void;
       }
@@ -436,7 +441,7 @@
       ? [
           {
             id: "export",
-            label: "Export a copy…",
+            label: ACTIONS.export,
             detail: isRealDoc ? "PDF, PNG, JPG or text" : "Sample export",
             shortcut: isMac ? "⇧⌘E" : "Ctrl+Shift+E",
             run: openExport,
@@ -663,6 +668,7 @@
     const unlisteners: Array<() => void> = [];
     // Ask before Cmd-W, the close button, Close file or Quit discard unsaved edits.
     unlisteners.push(addCloseGuard(() => confirmDiscard(doc?.name ? `“${doc.name}”` : "this file")));
+    setSaveHandler(async () => (doc && doc.kind !== "pdf" && fileWorkspace ? fileWorkspace.save() : false));
 
     (async () => {
       try {
@@ -1223,13 +1229,14 @@
       case "save":
         saveNow();
         break;
+      case "save-copy":
+        saveCopyNow();
+        break;
       case "export":
-        if (generatorMode) void generatorRef?.savePrimary();
-        else if (mode === "media") mediaWorkspace?.exportCopy();
-        else if (mode === "pdf" && doc?.kind === "pdf" && doc.path) void pdfWorkspace?.saveCopy();
-        else if (mode === "pdf" && doc && doc.kind !== "pdf") void fileWorkspace?.savePrimary();
-        else if (mode === "pdf") openExport();
-        else showToast("Open a file first.");
+        exportNow();
+        break;
+      case "revert":
+        revertNow();
         break;
       case "print":
         void printCurrent();
@@ -1279,7 +1286,7 @@
   function nativeMenuItems(target?: Element) {
     if (target?.closest(".generator")) {
       return [
-        { label: "Save the document", icon: "save", action: () => void generatorRef?.savePrimary() },
+        { label: ACTIONS.export, icon: "save", action: () => void generatorRef?.savePrimary() },
         { separator: true },
         { label: "Open a file…", icon: "open", action: () => openFileDialog() },
       ];
@@ -1292,7 +1299,8 @@
     }
     if (doc?.kind === "media") {
       return [
-        { label: "Export a copy", icon: "export", action: () => mediaWorkspace?.exportCopy() },
+        { label: ACTIONS.export, icon: "export", action: () => mediaWorkspace?.exportCopy() },
+        { label: ACTIONS.saveCopy, icon: "save", action: () => mediaWorkspace?.saveCopyFile() },
         { label: "Trim", icon: "split", action: () => mediaWorkspace?.focusTrim() },
         { separator: true },
         { label: "Undo", icon: "undo", action: () => mediaWorkspace?.undo() },
@@ -1311,8 +1319,12 @@
     }
     if (doc) {
       return [
-        { label: "Save a copy", icon: "save", action: () => saveNow() },
-        { label: "Print", icon: "print", action: () => void printCurrent() },
+        { label: ACTIONS.save, icon: "save", action: () => saveNow() },
+        { label: ACTIONS.saveCopy, icon: "save", action: () => saveCopyNow() },
+        { label: ACTIONS.export, icon: "export", action: () => exportNow() },
+        { label: ACTIONS.revert, icon: "undo", action: () => revertNow() },
+        { separator: true },
+        { label: ACTIONS.print, icon: "print", action: () => void printCurrent() },
         { separator: true },
         { label: "File info", icon: "info", action: () => openFilePanel("info") },
         { label: "Close window", icon: "close", action: () => void closeFile() },
@@ -1436,7 +1448,8 @@
       openFileDialog();
     } else if (key === "s") {
       event.preventDefault();
-      saveNow();
+      if (event.shiftKey) saveCopyNow();
+      else saveNow();
     } else if (key === "z") {
       if (isEditableFocus()) return;
       event.preventDefault();
@@ -1453,12 +1466,7 @@
       }
     } else if (key === "e" && event.shiftKey) {
       event.preventDefault();
-      if (generatorMode) void generatorRef?.savePrimary();
-      else if (mode === "media") mediaWorkspace?.exportCopy();
-      else if (mode === "pdf" && doc?.kind === "pdf" && doc.path) void pdfWorkspace?.saveCopy();
-      else if (mode === "pdf" && doc && doc.kind !== "pdf") void fileWorkspace?.savePrimary();
-      else if (mode === "pdf") openExport();
-      else showToast("Open a file first.");
+      exportNow();
     } else if (key === "w") {
       event.preventDefault();
       if (mode === "pdf" || mode === "media") closeFile();
@@ -2036,22 +2044,54 @@
       return;
     }
     if (mode === "media") {
+      // Video and audio edits are written as a new file; Save leads to Export.
       mediaWorkspace?.exportCopy();
       return;
     }
     if (doc?.kind === "pdf" && doc.path) {
-      void pdfWorkspace?.saveCopy();
+      // PDF tools write their results as new files, so the open PDF never has unsaved edits.
+      showToast(`${doc.name} has no unsaved changes.`);
       return;
     }
     if (doc && doc.kind !== "pdf") {
-      void fileWorkspace?.savePrimary();
+      void fileWorkspace?.save();
       return;
     }
-    if (isRealDoc) {
-      openExport();
-      return;
+    showToast("Sample preview only. Open a real file to save it.");
+  }
+
+  /** Save a Copy… (⇧⌘S): a new file with the current content; this window keeps the original. */
+  function saveCopyNow() {
+    if (generatorMode) {
+      void generatorRef?.savePrimary();
+    } else if (mode === "media") {
+      mediaWorkspace?.saveCopyFile();
+    } else if (doc?.kind === "pdf" && doc.path) {
+      void pdfWorkspace?.saveCopy();
+    } else if (doc && doc.kind !== "pdf") {
+      void fileWorkspace?.saveCopy();
+    } else if (mode === "start") {
+      showToast("Open a file first.");
+    } else {
+      showToast("Sample preview only. Open a real file to save a copy.");
     }
-    showToast("Sample preview only. Open a real file to save a copy.");
+  }
+
+  /** Export… (⇧⌘E): another format. */
+  function exportNow() {
+    if (generatorMode) void generatorRef?.savePrimary();
+    else if (mode === "media") mediaWorkspace?.exportCopy();
+    else if (mode === "pdf" && doc && doc.kind !== "pdf") void fileWorkspace?.exportFile();
+    else if (mode === "pdf") openExport();
+    else showToast("Open a file first.");
+  }
+
+  /** Revert to Original: drop the edits; Undo brings them back where the workspace allows. */
+  function revertNow() {
+    if (mode === "media") mediaWorkspace?.revert();
+    else if (doc && doc.kind !== "pdf") void fileWorkspace?.revert();
+    else if (doc?.kind === "pdf") showToast(`${doc.name} has no edits to revert.`);
+    else showToast("Open a file first.");
   }
 
   async function closeFile() {
@@ -2693,8 +2733,11 @@
         <nav aria-label="File">
           <button class="fnav" class:active={fileTab === "open"} onclick={() => (fileTab = "open")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open</button>
           <button class="fnav" class:active={fileTab === "recent"} onclick={() => (fileTab = "recent")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-recent" /></svg>Recent</button>
-          <button class="fnav" onclick={saveNow}><svg class="ico" viewBox="0 0 24 24"><use href="#i-save" /></svg>Save</button>
-          <button class="fnav" onclick={printCurrent}><svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>Print</button>
+          <button class="fnav" onclick={() => { filePanelOpen = false; saveNow(); }}><svg class="ico" viewBox="0 0 24 24"><use href="#i-save" /></svg>{ACTIONS.save}</button>
+          <button class="fnav" onclick={() => { filePanelOpen = false; saveCopyNow(); }}><svg class="ico" viewBox="0 0 24 24"><use href="#i-save" /></svg>{ACTIONS.saveCopy}</button>
+          <button class="fnav" onclick={() => { filePanelOpen = false; exportNow(); }}><svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>{ACTIONS.export}</button>
+          <button class="fnav" onclick={() => { filePanelOpen = false; revertNow(); }}><svg class="ico" viewBox="0 0 24 24"><use href="#i-undo" /></svg>{ACTIONS.revert}</button>
+          <button class="fnav" onclick={printCurrent}><svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>{ACTIONS.print}</button>
           <button class="fnav" class:active={fileTab === "info"} onclick={() => (fileTab = "info")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-info" /></svg>Info</button>
           {#if mode === "pdf" || mode === "media"}
             <button class="fnav" onclick={closeFile}><svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>Close window</button>

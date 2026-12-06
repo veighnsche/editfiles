@@ -8,6 +8,7 @@
     WorkspaceMenuItem,
   } from "../contracts";
   import SheetGrid from "./SheetGrid.svelte";
+  import { copyName } from "../../vocabulary";
   import SheetTabs from "./SheetTabs.svelte";
 
   export let doc: TableDoc;
@@ -125,7 +126,7 @@
         : []),
       { label: "Delete column", icon: "trash", danger: true, action: () => removeColumn(column) },
       { separator: true },
-      { label: "Export CSV", icon: "export", action: () => void saveCopy() },
+      { label: "Export as CSV…", icon: "export", action: () => void exportCsv() },
     ];
     host.showMenu(x, y, items);
   }
@@ -139,29 +140,63 @@
     cellMenu(cell, rowIndex, column, rect.left + Math.min(40, rect.width / 2), rect.top + rect.height - 4);
   }
 
-  export async function exportActive() {
-    await saveCopy();
+  /** A sheet that was only partly loaded: the host merges edits with every unloaded row and column. */
+  function partialSheet(): number | undefined {
+    return sheets[activeSheet]?.truncated ? activeSheet : undefined;
   }
 
-  async function saveCopy() {
+  /** Save: the host writes CSV and TSV back into the file; workbooks it can't write go to Export as CSV. */
+  export async function save(): Promise<boolean> {
+    if (loading || error) return false;
+    if (!host.save) {
+      await exportCsv();
+      return false;
+    }
+    clearTimeout(timer);
+    try {
+      await host.saveWorking(workingCopy());
+      return await host.save(rows, delimiter, partialSheet());
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The file could not be saved."));
+      return false;
+    }
+  }
+
+  /** Save a Copy: same format, with the edits. Workbooks have no writer, so this is CSV. */
+  export async function saveCopy() {
+    await exportCsv(copyName(doc.name, delimiter === "\t" ? "tsv" : "csv"));
+  }
+
+  /** Revert to Original: drop every edit and show the opened version again. */
+  export async function revert() {
+    clearTimeout(timer);
+    try {
+      await host.revert?.();
+      const data = await host.readTable();
+      sheets = data.sheets;
+      activeSheet = Math.min(activeSheet, Math.max(0, sheets.length - 1));
+      rows = sheets[activeSheet]?.rows ?? [];
+      format = data.format;
+      host.noteChange?.(workingCopy());
+      await host.saveWorking(workingCopy());
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The original could not be restored."));
+    }
+  }
+
+  /** Export as CSV: the active sheet, with every row and column. */
+  export async function exportCsv(name?: string) {
     const sheet = sheets[activeSheet];
-    const suffix = sheets.length > 1 && sheet ? `-${sheet.name.replace(/[^a-z0-9._-]+/gi, "-").toLowerCase()}` : "";
-    const extension = delimiter === "\t" ? "tsv" : "csv";
-    const suggested = `${doc.name.replace(/\.[^.]+$/, "")}${suffix}-edited.${extension}`;
+    const suffix = sheets.length > 1 && sheet ? ` ${sheet.name.replace(/[\\/:*?"<>|]+/g, "-")}` : "";
+    const extension = delimiter === "\t" && DELIMITED ? "tsv" : "csv";
+    const suggested = name ?? `${doc.name.replace(/\.[^.]+$/, "")}${suffix}.${extension}`;
     // A partly loaded sheet is exported in full: the host merges these edits with every
     // row and column of the source that the preview did not load.
-    const partial = sheet?.truncated ? activeSheet : undefined;
-    let saved: boolean | void;
     try {
-      saved = await host.exportCsv(rows, delimiter, suggested, partial);
+      await host.exportCsv(rows, delimiter, suggested, partialSheet());
     } catch (err) {
-      host.notify(err instanceof Error ? err.message : String(err || "The copy could not be saved."));
-      return;
+      host.notify(err instanceof Error ? err.message : String(err || "The file could not be exported."));
     }
-    if (saved === false) return;
-    host.notify(sheets.length > 1 || !DELIMITED
-      ? "Saved the active sheet as CSV. The original stays untouched."
-      : "Saved a copy. The original stays untouched.");
   }
 
   onMount(() => {
@@ -204,13 +239,8 @@
   <div class="desk-workspace-tools">
     <SheetTabs {sheets} active={activeSheet} onSelect={switchSheet} compact />
     {#if sheets[activeSheet]?.truncated}
-      <span class="desk-table-truncated">Showing the first 200 rows × 30 columns. Saving a copy keeps every row and column.</span>
+      <span class="desk-table-truncated">Showing the first 200 rows and 30 columns. Saving keeps every row and column.</span>
     {/if}
-    <span class="desk-footer-right">
-      <button type="button" class="btn-outline" onclick={saveCopy}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
-      </button>
-    </span>
   </div>
   {#if loading}
     <p class="desk-empty">Reading the table…</p>
@@ -233,8 +263,6 @@
   <span>{Math.max(0, rows.length - 1)} rows · {(rows[0] ?? []).length} columns</span>
   <span>{format}</span>
   <span>{sheets.length} {sheets.length === 1 ? "sheet" : "sheets"}</span>
-  <span>Local only</span>
-  <span class="desk-footer-right">Saved</span>
 </footer>
 {/if}
 
@@ -257,7 +285,6 @@
     color: var(--text-secondary);
     font-size: 12px;
   }
-  .desk-footer-right { margin-left: auto; }
   .desk-table-truncated { color: var(--text-secondary); font-size: 11px; }
   .desk-empty { color: var(--text-secondary); font-size: 13px; }
 </style>

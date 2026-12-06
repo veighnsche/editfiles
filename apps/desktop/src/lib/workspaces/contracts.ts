@@ -44,6 +44,13 @@ export interface TableHost {
    * Resolves false when the user cancelled.
    */
   exportCsv(rows: string[][], delimiter: string, suggestedName: string, sheet?: number): Promise<boolean | void>;
+  /**
+   * Save the edits into the open file (native CSV/TSV) or confirm they are kept (web).
+   * Resolves true when saved. `sheet` is set when that sheet was only partly loaded.
+   */
+  save?(rows: string[][], delimiter: string, sheet?: number): Promise<boolean>;
+  /** Drop every edit: restore the opened version on disk if it was saved in place. */
+  revert?(): Promise<void>;
   notify(message: string): void;
   showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
 }
@@ -61,6 +68,10 @@ export interface TextHost {
   /** Called synchronously on every edit, before the debounced saveWorking. */
   noteChange?(text: string): void;
   saveCopy(text: string, suggestedName: string): Promise<void>;
+  /** Save the edits into the open file (native) or confirm they are kept (web). */
+  save?(text: string): Promise<boolean>;
+  /** Drop every edit: restore the opened version on disk if it was saved in place. */
+  revert?(): Promise<void>;
   notify(message: string): void;
   copyText?(text: string): Promise<boolean>;
   showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
@@ -163,6 +174,10 @@ export interface ImageHost {
   edit(base: ImageSnapshot, edit: ImageEdit): Promise<ImageSnapshot | null>;
   stripMetadata(base: ImageSnapshot): Promise<ImageSnapshot | null>;
   saveCopy(snapshot: ImageSnapshot, suggestedName: string): Promise<void>;
+  /** Save the image into the open file (native) or confirm it is kept (web). */
+  save?(snapshot: ImageSnapshot): Promise<boolean>;
+  /** Restore the opened version on disk if it was saved in place. */
+  revert?(): Promise<void>;
   copyImage?(snapshot: ImageSnapshot): Promise<boolean>;
   notify(message: string): void;
   showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
