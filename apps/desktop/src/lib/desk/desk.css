@@ -13,7 +13,8 @@
   font-family: var(--font-ui);
   -webkit-touch-callout: none;
 }
-.desk-root[data-wallpaper="04-blue-hour-clouds"] {
+/* light wallpapers carry dark ink; dark wallpapers carry light ink */
+:root[data-theme="dark"] .desk-root {
   --desk-ink: #f5f7f8;
   --desk-ink-halo: rgb(0 0 0 / 55%);
 }
@@ -866,6 +867,7 @@
   padding: 12px 16px 0;
   background: var(--bg-canvas);
 }
+.desk-workspace-tools .sheet-tabs { margin-bottom: 0; }
 .desk-sheet-tabs {
   display: flex;
   gap: 4px;

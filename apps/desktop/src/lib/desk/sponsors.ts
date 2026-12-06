@@ -20,12 +20,19 @@ export interface Wallpaper {
   name: string;
 }
 
+// Each wallpaper has a light and a dark file; the desk shows the one matching the theme.
 export const WALLPAPERS: Wallpaper[] = [
-  { id: "01-morning-light", name: "Morning light" },
-  { id: "02-glass-sky", name: "Glass sky" },
-  { id: "03-soft-horizon", name: "Soft horizon" },
-  { id: "04-blue-hour-clouds", name: "Blue hour" },
-  { id: "05-dusk-cloud-sea", name: "Dusk cloud sea" },
+  { id: "01-still-lake", name: "Still lake" },
+  { id: "02-fresh-leaves", name: "Fresh leaves" },
+  { id: "03-warm-haze", name: "Warm haze" },
+  { id: "04-frosted-glass", name: "Frosted glass" },
+  { id: "05-lavender-dawn", name: "Lavender dawn" },
+  { id: "06-sunlit-shallows", name: "Sunlit shallows" },
 ];
 
+export const DEFAULT_WALLPAPER = "01-still-lake";
 export const DESK_WALLPAPER_ROOT = "/desk-assets/wallpapers";
+
+export function wallpaperFile(id: string, theme: "light" | "dark", thumb = false): string {
+  return thumb ? `${DESK_WALLPAPER_ROOT}/thumbs/${id}-${theme}.jpg` : `${DESK_WALLPAPER_ROOT}/${id}-${theme}.png`;
+}

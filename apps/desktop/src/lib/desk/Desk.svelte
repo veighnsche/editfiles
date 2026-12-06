@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import { get } from "svelte/store";
   import type { DeskWin, Doc, Point } from "./types";
-  import { SPONSORS, WALLPAPERS, DESK_WALLPAPER_ROOT } from "./sponsors";
+  import { SPONSORS, WALLPAPERS, wallpaperFile } from "./sponsors";
   import {
     docs, windows, icons, activeId, prefs,
     initDesk, setDeskMetrics, openDoc, openPage, closeWindow, minimizeWindow,
@@ -57,7 +57,7 @@
   }
 
   $: if (started && deskW && deskH) setDeskMetrics(deskW, deskH);
-  $: wallpaperUrl = `${DESK_WALLPAPER_ROOT}/${$prefs.wallpaper}.png`;
+  $: wallpaperUrl = wallpaperFile($prefs.wallpaper, $prefs.theme);
   $: visibleWindows = $windows.filter((win) => !win.minimized).sort((a, b) => a.z - b.z);
   $: shortcutsCovered = $windows.some((win) => {
     if (win.minimized) return false;
@@ -739,7 +739,7 @@
   <div class="desk-wallpaper-grid">
     {#each WALLPAPERS as wallpaper}
       <button type="button" class:selected={$prefs.wallpaper === wallpaper.id} onclick={() => selectWallpaper(wallpaper.id)}>
-        <span style={`background-image:url(${DESK_WALLPAPER_ROOT}/thumbs/${wallpaper.id}.jpg)`}></span>
+        <span style={`background-image:url(${wallpaperFile(wallpaper.id, $prefs.theme, true)})`}></span>
         <b>{wallpaper.name}</b>
       </button>
     {/each}

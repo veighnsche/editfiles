@@ -1,4 +1,4 @@
-const CACHE = "editfiles-desk-v1";
+const CACHE = "editfiles-desk-v2";
 const PRECACHE = [];
 const CORE = [
   "/desk",
@@ -9,8 +9,10 @@ const CORE = [
   "/desk-assets/pwa/icon-512.png",
   "/desk-assets/pwa/apple-touch-icon.png",
   "/desk-assets/pwa/icon-maskable-512.png",
-  "/desk-assets/wallpapers/05-dusk-cloud-sea.png",
-  "/desk-assets/wallpapers/thumbs/05-dusk-cloud-sea.jpg",
+  "/desk-assets/wallpapers/01-still-lake-light.png",
+  "/desk-assets/wallpapers/01-still-lake-dark.png",
+  "/desk-assets/wallpapers/thumbs/01-still-lake-light.jpg",
+  "/desk-assets/wallpapers/thumbs/01-still-lake-dark.jpg",
 ];
 
 async function shellAssets() {

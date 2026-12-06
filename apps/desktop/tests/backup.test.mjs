@@ -12,7 +12,7 @@ function validBackup() {
     format: "editfiles-workspace",
     version: 1,
     exportedAt: "2026-12-06T00:00:00.000Z",
-    prefs: { wallpaper: "05-dusk-cloud-sea", theme: "dark", welcomeSeen: true },
+    prefs: { wallpaper: "01-still-lake", theme: "dark", welcomeSeen: true },
     workspace: { version: 1, windows: [], icons: {}, activeId: null, savedAt: 0 },
     docs: [],
     working: [],

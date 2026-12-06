@@ -1,7 +1,7 @@
 import { get, writable } from "svelte/store";
 import { browser } from "$app/environment";
 import type { Bounds, DeskWin, Doc, DocKind, PageKind, Point, Prefs } from "./types";
-import { WALLPAPERS } from "./sponsors";
+import { WALLPAPERS, DEFAULT_WALLPAPER } from "./sponsors";
 import { listDocs, saveDoc, saveDocBlob, loadWorkspace, saveWorkspace } from "./storage";
 import { kindForExtension } from "./fileTypes";
 
@@ -82,13 +82,13 @@ let cascade = 0;
 let saveTimer: number | undefined;
 
 function defaultPrefs(): Prefs {
-  if (!browser) return { wallpaper: "05-dusk-cloud-sea", theme: "light", welcomeSeen: false };
+  if (!browser) return { wallpaper: DEFAULT_WALLPAPER, theme: "light", welcomeSeen: false };
   const stored = localStorage.getItem(PREFS_KEY);
   if (stored) {
     try {
       const parsed = JSON.parse(stored) as Partial<Prefs>;
       return {
-        wallpaper: WALLPAPERS.some((w) => w.id === parsed.wallpaper) ? parsed.wallpaper! : "05-dusk-cloud-sea",
+        wallpaper: WALLPAPERS.some((w) => w.id === parsed.wallpaper) ? parsed.wallpaper! : DEFAULT_WALLPAPER,
         theme: parsed.theme === "dark" ? "dark" : "light",
         welcomeSeen: parsed.welcomeSeen === true,
       };
@@ -97,7 +97,7 @@ function defaultPrefs(): Prefs {
     }
   }
   return {
-    wallpaper: "05-dusk-cloud-sea",
+    wallpaper: DEFAULT_WALLPAPER,
     theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
     welcomeSeen: false,
   };

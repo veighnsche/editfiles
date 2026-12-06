@@ -20,6 +20,7 @@ Working now:
 - Text working copies and CSV working copies; PDF page/zoom restore.
 - XLSX, XLS and ODS spreadsheets through the shared `crates/core-table` crate
   compiled to WASM and run in a worker, with sheet switching and CSV export.
+  Native and web share the same `SheetGrid` and `SheetTabs` components.
 - DOCX, PPTX, ODT/ODP, EPUB and RTF text through the shared `crates/core-office`
   crate compiled to WASM. Text decoding uses the shared `crates/core-text`
   crate, so non-UTF-8 files open in the browser as they do natively.
@@ -175,15 +176,16 @@ The technical mapping stays in this plan and code:
 
 ### 4.2 Wallpapers
 
-Use the five wallpapers in `wallpapers/office-2010-nostalgia`:
+Use the six wallpapers in `wallpapers/office-2010-nostalgia`. Each has a light and a dark file; the desk shows the one that matches the theme:
 
-- 01 Morning light
-- 02 Glass sky
-- 03 Soft horizon
-- 04 Blue hour
-- 05 Dusk cloud sea (default)
+- 01 Still lake (default)
+- 02 Fresh leaves
+- 03 Warm haze
+- 04 Frosted glass
+- 05 Lavender dawn
+- 06 Sunlit shallows
 
-A wallpaper picker is available from the desktop context menu and Help. The choice persists. Desktop icon ink is light on Blue hour and dark on the other wallpapers for contrast. No gradient overlays or decoration on top of the wallpapers.
+A wallpaper picker is available from the desktop context menu and Help. The choice persists. Desktop icon ink is dark on light wallpapers and light on dark wallpapers, so it follows the theme. No gradient overlays or decoration on top of the wallpapers.
 
 ### 4.3 Drop surface
 
@@ -553,7 +555,7 @@ Port order:
 
 ### Manual and visual
 
-- 1440, 1024 and 390 widths; light and dark; all five wallpapers.
+- 1440, 1024 and 390 widths; light and dark; all six wallpapers in both themes.
 - Keyboard-only menus and windows.
 - Screen reader labels for menu/dock/window controls.
 - Right-click every surface and text field; no browser menu.
