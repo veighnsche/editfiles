@@ -199,6 +199,15 @@ export async function saveWorking(copy: WorkingCopy): Promise<void> {
   await withStore(WORKING, "readwrite", (store) => store.put(copy));
 }
 
+export async function listWorking(): Promise<WorkingCopy[]> {
+  const working = await withStore<WorkingCopy[]>(WORKING, "readonly", (store) => store.getAll());
+  return working ?? [];
+}
+
+export async function clearWorking(): Promise<void> {
+  await withStore(WORKING, "readwrite", (store) => store.clear());
+}
+
 export async function requestPersistentStorage(): Promise<boolean> {
   if (typeof navigator === "undefined" || !navigator.storage?.persist) return false;
   try {

@@ -325,9 +325,10 @@ export function iconSpot(
     }
   }
   candidates.sort((a, b) => a.distance - b.distance);
-  return candidates.find((spot) =>
+  const found = candidates.find((spot) =>
     Object.entries(existing).every(([docId, pos]) => docId === ignoreDocId || Math.abs(pos.x - spot.x) > 24 || Math.abs(pos.y - spot.y) > 24)
-  ) ?? { x: snappedX, y: snappedY };
+  );
+  return found ? { x: found.x, y: found.y } : { x: snappedX, y: snappedY };
 }
 
 export function placeIcon(docId: string, point: Point | null, deskW: number, deskH: number) {

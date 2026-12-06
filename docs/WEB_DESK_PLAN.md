@@ -28,13 +28,13 @@ Working now:
 - Browser file selection, file-type mapping, byte formatting, edit menus and
   window menus are shared modules rather than per-component copies.
 - A Web Locks writer guard blocks a second desk tab from opening concurrently.
+- Workspace backup export/restore covers imported files, edits, layout and prefs.
 
 Still open:
 
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task.
-- Workspace backup/export.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
 

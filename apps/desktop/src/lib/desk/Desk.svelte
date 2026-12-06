@@ -10,8 +10,14 @@
     resetDesk, setWallpaper, toggleTheme, focusWindow, importFiles, persistWorkspace,
     tileWindows, cascadeWindows, claimDeskWriter,
   } from "./state";
-  import { pickFiles } from "./files";
+  import { pickFiles, selectFiles } from "./files";
   import { docIcon, formatBytes, pageIcon } from "./labels";
+  import {
+    downloadWorkspaceBackup,
+    parseWorkspaceBackup,
+    restoreWorkspaceBackup,
+    type WorkspaceBackup,
+  } from "./backup";
   import { requestPersistentStorage, storageEstimate } from "./storage";
   import { closeMenu, openMenu } from "./menu";
   import { editMenuItems } from "./editMenu";
@@ -31,6 +37,9 @@
   let dropCopy = "The file icon lands where you drop it.";
   let helpDialogEl: HTMLDialogElement | undefined;
   let wallpaperDialogEl: HTMLDialogElement | undefined;
+  let importDialogEl: HTMLDialogElement | undefined;
+  let pendingBackup: WorkspaceBackup | null = null;
+  let backupBusy = false;
   let storageText = "Checking this browser’s storage…";
 
   async function readStorage() {
@@ -62,6 +71,8 @@
     { label: "Change wallpaper…", icon: "image", run: openWallpaperPicker },
     { label: "Switch appearance", icon: $prefs.theme === "dark" ? "sun" : "moon", run: toggleTheme },
     { label: "Show desktop", icon: "window", run: showDesktop },
+    { label: "Export workspace backup", icon: "download", run: exportBackup },
+    { label: "Import workspace backup…", icon: "open", run: chooseBackup },
     ...(deskW >= 720
       ? [
           { label: "Tile windows", icon: "window", run: () => { if (!tileWindows(deskW, deskH)) showToast("Too many windows to tile at this size. Use Cascade instead."); } },
@@ -81,6 +92,10 @@
   $: if (wallpaperDialogEl) {
     if ($wallpaperOpen && !wallpaperDialogEl.open) wallpaperDialogEl.showModal();
     if (!$wallpaperOpen && wallpaperDialogEl.open) wallpaperDialogEl.close();
+  }
+  $: if (importDialogEl) {
+    if (pendingBackup && !importDialogEl.open) importDialogEl.showModal();
+    if (!pendingBackup && importDialogEl.open) importDialogEl.close();
   }
 
   function metrics() {
@@ -330,6 +345,50 @@
     const { w, h } = metrics();
     const count = await importFiles(files, { mode: overWindow ? "open" : "desktop", point, deskW: w, deskH: h });
     showToast(count ? `${count} file${count === 1 ? "" : "s"} ${overWindow ? "opened" : "added to the desktop"}.` : "This file type needs the desktop app.");
+  }
+
+  async function exportBackup() {
+    if (backupBusy) return;
+    backupBusy = true;
+    showToast("Packing a workspace backup…");
+    try {
+      await downloadWorkspaceBackup();
+      showToast("Workspace backup saved.");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "The workspace backup could not be saved.");
+    } finally {
+      backupBusy = false;
+    }
+  }
+
+  async function chooseBackup() {
+    if (backupBusy) return;
+    const files = await selectFiles(".json,application/json", false);
+    if (!files.length) return;
+    backupBusy = true;
+    try {
+      pendingBackup = await parseWorkspaceBackup(files[0]);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "That backup could not be opened.");
+    } finally {
+      backupBusy = false;
+    }
+  }
+
+  async function restoreBackup() {
+    if (!pendingBackup || backupBusy) return;
+    backupBusy = true;
+    try {
+      await restoreWorkspaceBackup(pendingBackup);
+      location.reload();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "The workspace could not be restored.");
+      backupBusy = false;
+    }
+  }
+
+  function cancelImport() {
+    pendingBackup = null;
   }
 
   function doReset() {
@@ -622,6 +681,11 @@
     <p>The browser keeps your workspace on this device. Clearing browser data or a storage cleanup can remove it. The desktop app keeps a real folder on your computer.</p>
     <p class="desk-note">{storageText}</p>
     <button type="button" class="btn-outline" onclick={keepStorage}>Ask this browser to keep my files</button>
+    <div class="desk-backup-actions">
+      <button type="button" class="btn-outline" disabled={backupBusy} onclick={exportBackup}>Export a backup</button>
+      <button type="button" class="btn-outline" disabled={backupBusy} onclick={chooseBackup}>Restore a backup…</button>
+    </div>
+    <p class="desk-note">A backup keeps your files, edits, layout and desktop icons in one file you can move to another browser.</p>
     <h3>Shortcuts</h3>
     <p><kbd>⌘K</kbd> commands · <kbd>Alt W</kbd> close focused · <kbd>Alt M</kbd> minimize focused · <kbd>Shift F10</kbd> menu on a control</p>
     <p class="desk-note">On a touch screen, press and hold for the same menu. PDF, image, table and text files open here. Video, audio and archives open in the desktop app.</p>
@@ -655,3 +719,14 @@
 {#if $toast}
   <div class="desk-toast" role="status">{$toast}</div>
 {/if}
+
+
+<style>
+  .desk-backup-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .desk-backup-actions .btn-outline { height: 34px; font-size: 12px; }
+</style>
