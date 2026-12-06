@@ -41,7 +41,7 @@ export function initPwa(): void {
         .register("/sw.js", { scope: "/", updateViaCache: "none" })
         .then((registration) => {
           pwaReady.set(true);
-          void registration.update();
+          void registration.update().catch(() => {});
         })
         .catch(() => pwaReady.set(false));
     };
