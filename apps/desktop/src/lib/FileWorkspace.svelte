@@ -3,7 +3,15 @@
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { formatBytes } from "./format";
   import TableWorkspace from "./workspaces/table/TableWorkspace.svelte";
-  import type { TableHost } from "./workspaces/contracts";
+  import TextWorkspace from "./workspaces/text/TextWorkspace.svelte";
+  import FontWorkspace from "./workspaces/font/FontWorkspace.svelte";
+  import DocumentWorkspace from "./workspaces/document/DocumentWorkspace.svelte";
+  import type {
+    TableHost,
+    TextHost,
+    FontHost,
+    DocumentHost,
+  } from "./workspaces/contracts";
 
   type Props = {
     path: string;
@@ -59,13 +67,8 @@
   let cropH = 0;
   let outputFormat = "png";
   let outputQuality = 82;
-  let textContent = "";
-  let textError = "";
   let tableWorkspace: { exportActive: () => Promise<void> } | undefined;
-  let loading = true;
-  let documentText = "";
-  let documentError = "";
-  let documentLoading = false;
+  let textWorkspace: { saveActive: () => Promise<void> } | undefined;
   type ArchiveEntry = { name: string; size: number; is_dir: boolean };
   type ArchiveData = { format: string; entries: ArchiveEntry[]; truncated: boolean };
 
@@ -73,8 +76,6 @@
   let archiveFormat = "";
   let archiveError = "";
   let archiveLoading = false;
-  let fontLoaded = false;
-  let fontError = "";
 
   $: ext = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
   $: workExt = ((workPath || doc.path || "").split(".").pop() || ext).toLowerCase();
@@ -102,17 +103,8 @@
     if (doc.kind === "image") {
       void loadImageInfo();
     }
-    if (doc.kind === "text") {
-      void loadText();
-    }
-    if (doc.kind === "document") {
-      void loadDocumentText();
-    }
     if (doc.kind === "archive") {
       void loadArchive();
-    }
-    if (doc.kind === "font") {
-      void loadFont();
     }
   });
 
@@ -324,21 +316,6 @@
     }
   }
 
-  async function loadText() {
-    loading = true;
-    textError = "";
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const text = await invoke<string>("read_text_file", { path: doc.path });
-      textContent = text;
-    } catch (error) {
-      textError =
-        typeof error === "string" ? error : "This file could not be read.";
-    } finally {
-      loading = false;
-    }
-  }
-
   const tableHost: TableHost = {
     async readTable() {
       const { invoke } = await import("@tauri-apps/api/core");
@@ -370,21 +347,61 @@
     },
   };
 
-  async function loadDocumentText() {
-    documentLoading = true;
-    documentError = "";
-    try {
+  const textHost: TextHost = {
+    async readText() {
       const { invoke } = await import("@tauri-apps/api/core");
-      documentText = await invoke<string>("read_document_text", {
-        path: doc.path,
+      return invoke<string>("read_text_file", { path: doc.path });
+    },
+    async loadWorking() {
+      return null;
+    },
+    async saveWorking() {
+      // Native text files are read from disk each time; edits are exported explicitly.
+    },
+    async saveCopy(text, suggestedName) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const destination = await save({ defaultPath: suggestedName });
+      if (typeof destination !== "string") return;
+      const bytes = new TextEncoder().encode(text);
+      let binary = "";
+      const chunk = 0x8000;
+      for (let index = 0; index < bytes.length; index += chunk) {
+        binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+      }
+      const { invoke } = await import("@tauri-apps/api/core");
+      const written = await invoke<number>("write_base64_file", {
+        destination,
+        data: btoa(binary),
+        source: doc.path,
       });
-    } catch (error) {
-      documentError =
-        typeof error === "string" ? error : "This document could not be read.";
-    } finally {
-      documentLoading = false;
-    }
-  }
+      onNotify(`Saved an edited copy (${formatBytes(written)}). The original is untouched.`);
+    },
+    notify(message) {
+      onNotify(message);
+    },
+  };
+
+  const fontHost: FontHost = {
+    async fontUrl() {
+      return convertFileSrc(doc.path);
+    },
+    async saveCopy() {
+      await copyFile();
+    },
+  };
+
+  const documentHost: DocumentHost = {
+    async readText() {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<string>("read_document_text", { path: doc.path });
+    },
+    async saveCopy() {
+      await copyFile();
+    },
+    notify(message) {
+      onNotify(message);
+    },
+  };
 
   async function loadArchive() {
     archiveLoading = true;
@@ -474,17 +491,6 @@
   }
 
 
-  async function loadFont() {
-    try {
-      const face = new FontFace("EditFilesPreview", `url("${assetUrl}")`);
-      await face.load();
-      document.fonts.add(face);
-      fontLoaded = true;
-    } catch {
-      fontError = "This font could not be loaded in the local webview.";
-    }
-  }
-
   async function stripImageMetadata() {
     if (!doc.path) return;
     try {
@@ -547,38 +553,8 @@
     }
   }
 
-  async function saveText() {
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const dot = doc.name.lastIndexOf(".");
-      const stem = dot >= 0 ? doc.name.slice(0, dot) : doc.name;
-      const extension = ext || "txt";
-      const destination = await save({
-        defaultPath: `${stem}-edited.${extension}`,
-      });
-      if (!destination) return;
-      const bytes = new TextEncoder().encode(textContent);
-      let binary = "";
-      const chunk = 0x8000;
-      for (let index = 0; index < bytes.length; index += chunk) {
-        binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-      }
-      const { invoke } = await import("@tauri-apps/api/core");
-      const written = await invoke<number>("write_base64_file", {
-        destination,
-        data: btoa(binary),
-        source: doc.path,
-      });
-      onNotify(`Saved an edited copy (${formatBytes(written)}). The original is untouched.`);
-    } catch (error) {
-      onNotify(
-        typeof error === "string" ? error : "The edited copy could not be written.",
-      );
-    }
-  }
-
   export async function savePrimary() {
-    if (doc.kind === "text") await saveText();
+    if (doc.kind === "text") await textWorkspace?.saveActive();
     else if (doc.kind === "table") await tableWorkspace?.exportActive();
     else if (doc.kind === "image") await saveImageCopy();
     else await copyFile();
@@ -632,7 +608,7 @@
         <button class="rail-tool" onclick={() => void tableWorkspace?.exportActive()}>Save sheet as CSV</button>
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
       {:else if doc.kind === "text"}
-        <button class="rail-tool" onclick={saveText}>Save an edited copy</button>
+        <button class="rail-tool" onclick={() => void textWorkspace?.saveActive()}>Save an edited copy</button>
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
       {:else}
         <button class="rail-tool" onclick={copyFile}>Save a copy</button>
@@ -676,13 +652,12 @@
         showFooter={false}
       />
     {:else if doc.kind === "text"}
-      {#if loading}
-        <p class="status">Reading the file…</p>
-      {:else if textError}
-        <div class="empty"><p class="empty-title">Could not read this file</p><p>{textError}</p></div>
-      {:else}
-        <textarea class="texteditor" bind:value={textContent} spellcheck="false" aria-label={`Edit ${doc.name}`}></textarea>
-      {/if}
+      <TextWorkspace
+        bind:this={textWorkspace}
+        doc={{ id: doc.path || doc.name, name: doc.name, ext }}
+        host={textHost}
+        showFooter={false}
+      />
     {:else if doc.kind === "archive"}
       <div class="archivewrap">
         {#if archiveLoading}
@@ -705,34 +680,17 @@
         {/if}
       </div>
     {:else if doc.kind === "font"}
-      <div class="fontwrap">
-        {#if fontError}
-          <div class="empty"><p class="empty-title">Could not load this font</p><p>{fontError}</p></div>
-        {:else}
-          <p class="font-sample" class:loading={!fontLoaded} style:font-family={fontLoaded ? "EditFilesPreview" : "inherit"}>
-            Handgloves 0123
-          </p>
-          <p class="status">{fontLoaded ? "Rendered locally from the font file." : "Loading the font…"}</p>
-        {/if}
-      </div>
+      <FontWorkspace
+        doc={{ id: doc.path || doc.name, name: doc.name, ext, size: doc.size }}
+        host={fontHost}
+        showFooter={false}
+      />
     {:else if doc.kind === "document"}
-      {#if documentLoading}
-        <p class="status">Reading the document…</p>
-      {:else if documentText}
-        <pre class="documenttext">{documentText}</pre>
-        <p class="status">Read-only text preview. Layout editing and Office → PDF conversion need a document engine.</p>
-      {:else}
-        <div class="empty inspector">
-          <p class="empty-title">{doc.name}</p>
-          <p>{doc.detail || "Document"}</p>
-          <dl>
-            <div><dt>Format</dt><dd>{ext.toUpperCase()}</dd></div>
-            <div><dt>Size</dt><dd>{doc.size}</dd></div>
-            <div><dt>Source</dt><dd>Local file. The original is untouched.</dd></div>
-          </dl>
-          <p class="status">{documentError || "No readable text was found."}</p>
-        </div>
-      {/if}
+      <DocumentWorkspace
+        doc={{ id: doc.path || doc.name, name: doc.name, ext }}
+        host={documentHost}
+        showFooter={false}
+      />
     {:else}
       <div class="empty inspector">
         <p class="empty-title">{doc.name}</p>
@@ -838,19 +796,6 @@
   .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px}
   .imagewrap{display:flex;justify-content:center;align-items:flex-start;min-height:100%}
   .imagewrap img{display:block;max-width:none;height:auto;border:1px solid var(--border-strong);background:var(--paper)}
-  .documenttext{
-    max-width:760px;margin:0;padding:28px 32px;background:var(--bg-surface);
-    border:1px solid var(--border-subtle);border-radius:var(--radius-panel);
-    font:400 var(--text-sm)/1.75 var(--font-doc);color:var(--text-primary);
-    white-space:pre-wrap;overflow-wrap:anywhere;
-  }
-  .texteditor{
-    width:100%;min-height:100%;box-sizing:border-box;padding:24px;
-    border:1px solid var(--border-subtle);border-radius:var(--radius-panel);
-    background:var(--bg-surface);color:var(--text-primary);
-    font:400 var(--text-sm)/1.65 var(--font-ui);resize:none;
-  }
-  .texteditor:focus{outline:2px solid var(--focus-ring);outline-offset:-1px}
   .archivewrap{max-width:720px}
   .entry-list{
     list-style:none;margin:0;padding:6px;background:var(--bg-surface);
@@ -861,9 +806,6 @@
   .entry-list li:hover{background:var(--bg-subtle)}
   .entry-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .entry-size{flex:none;font-size:var(--text-xs);color:var(--text-secondary);font-variant-numeric:tabular-nums}
-  .fontwrap{display:flex;flex-direction:column;justify-content:center;min-height:100%;gap:12px}
-  .font-sample{font-size:52px;line-height:1.2;color:var(--text-primary);margin:0}
-  .font-sample.loading{opacity:.4}
   .status{margin:12px 0 0;font-size:var(--text-xs);color:var(--text-secondary)}
   .empty{
     max-width:560px;margin:8vh auto;padding:24px;
@@ -877,7 +819,6 @@
   @media (max-width:880px){
     .filerail{width:168px}
     .filecanvas{padding:16px}
-    .font-sample{font-size:34px}
   }
   @media (max-width:880px){
     .imagepanel{width:232px}

@@ -40,3 +40,44 @@ export interface TableHost {
   notify(message: string): void;
   showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
 }
+
+export interface TextDoc {
+  id: string;
+  name: string;
+  ext: string;
+}
+
+export interface TextHost {
+  readText(): Promise<string>;
+  loadWorking(): Promise<string | null>;
+  saveWorking(text: string): Promise<void>;
+  saveCopy(text: string, suggestedName: string): Promise<void>;
+  notify(message: string): void;
+  copyText?(text: string): Promise<boolean>;
+  showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
+}
+
+export interface FontDoc {
+  id: string;
+  name: string;
+  ext: string;
+  size: number | string;
+}
+
+export interface FontHost {
+  fontUrl(): Promise<string>;
+  releaseUrl?(url: string): void;
+  saveCopy(): Promise<void>;
+}
+
+export interface DocumentDoc {
+  id: string;
+  name: string;
+  ext: string;
+}
+
+export interface DocumentHost {
+  readText(): Promise<string>;
+  saveCopy(): Promise<void>;
+  notify(message: string): void;
+}
