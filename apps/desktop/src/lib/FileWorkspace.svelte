@@ -498,7 +498,7 @@
   .rail-tool:hover{background:var(--bg-subtle)}
   .rail-note{margin:18px 0 0;font-size:var(--text-xs);line-height:1.5;color:var(--text-secondary)}
   .rail-tool:disabled{opacity:.45;cursor:default}
-  .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px}
+  .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px;display:flex;flex-direction:column}
   .status{margin:12px 0 0;font-size:var(--text-xs);color:var(--text-secondary)}
   .empty{
     max-width:560px;margin:8vh auto;padding:24px;

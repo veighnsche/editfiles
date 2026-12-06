@@ -48,9 +48,10 @@ These are mechanics, not missing capabilities:
 ## Verification
 
 - `pnpm check` — clean.
-- `pnpm test` — 19/19, including a format-coverage test against the native
-  extension list and a capability-registry gate that fails if anything is still
-  `planned` or unavailable on one platform.
+- `pnpm test` — 20/20, including a format-coverage test against the native
+  extension list, a capability-registry gate that fails if anything is still
+  `planned` or unavailable on one platform, and a workspace-boundary test that
+  keeps shared views free of Tauri, web-state and shell imports.
 - Native Rust — 77/77.
 - Shared cores — PDF, table, office, text, archive, image and QR fixtures pass.
 - axe WCAG 2.1/2.2 A/AA — clean for desk, palette, dialogs, document, image,
@@ -60,8 +61,8 @@ These are mechanics, not missing capabilities:
 
 ## Remaining architecture work
 
-Feature parity is complete, but most document views still have separate native
-and browser implementations. PDF, image, document, archive, media, generator and
-batch views should be extracted into shared Svelte components with platform
-adapters for file access, dialogs and engine calls. Table is currently the only
-fully shared engine + view.
+Feature parity is complete. Table, text, font, document, archive and image
+workspaces now have one shared view each, with native and browser adapters for
+file access, dialogs and engine calls. PDF, media, generator and batch views
+still have separate native and browser implementations and are the remaining
+consolidation work.

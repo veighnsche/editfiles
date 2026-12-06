@@ -62,10 +62,13 @@ Still open:
 - **Feature parity is complete.** Every file type and operation offered by the
   native app has a browser equivalent. What remains is the final cross-platform
   audit and consolidation of duplicate workspace views.
-- The native document workspace is still in `routes/+page.svelte`; the web
-  document views are not yet the same shared components. Extracting
-  `DocumentWindow`/`PdfWorkspace` remains the largest architecture task and is
-  now required for parity rather than only for deduplication.
+- Table, text, font, document, archive and image workspaces now render from
+  `src/lib/workspaces/` through native and browser host adapters. The shared
+  workspaces import no Tauri, web-state or shell modules; a source test enforces
+  that boundary.
+- PDF, media, generator and batch views still have separate native and browser
+  implementations. Extracting `PdfWorkspace` and the media workspace remains the
+  largest architecture task.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
 

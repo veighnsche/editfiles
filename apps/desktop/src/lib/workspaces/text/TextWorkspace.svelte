@@ -129,3 +129,41 @@
   <span class="desk-footer-right">Saved</span>
 </footer>
 {/if}
+
+<style>
+  .desk-text {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 12px 16px 0;
+    background: var(--bg-canvas);
+  }
+  .desk-workspace-tools {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex: none;
+    margin-bottom: 8px;
+    color: var(--text-secondary);
+    font-size: 12px;
+  }
+  .desk-footer-right { margin-left: auto; }
+  .desk-textarea {
+    flex: 1;
+    min-height: 0;
+    margin-bottom: 14px;
+    padding: 18px 20px;
+    resize: none;
+    border: 1px solid var(--control-border);
+    border-radius: 8px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: 400 14px/1.65 var(--font-ui);
+  }
+  .desk-textarea:focus { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+  .desk-empty { padding: 18px; color: var(--text-secondary); font-size: 13px; }
+  @media (max-width: 720px) {
+    .desk-workspace-tools { flex-wrap: wrap; }
+  }
+</style>
