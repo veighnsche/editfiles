@@ -13,6 +13,7 @@
   export let workspaceLabel = "PDF";
   export let showHistory = true;
   export let showView = true;
+  export let showTheme = true;
   export let canUndo = true;
   export let canRedo = true;
   export let saved = "Saved 12:03";
@@ -219,11 +220,13 @@
       </span>
     {/if}
 
-    <button class="iconbtn" onclick={onTheme} title="Switch appearance" aria-label="Switch appearance">
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
-        <use href={theme === "dark" ? "#i-sun" : "#i-moon"} />
-      </svg>
-    </button>
+    {#if showTheme}
+      <button class="iconbtn" onclick={onTheme} title="Switch appearance" aria-label="Switch appearance">
+        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+          <use href={theme === "dark" ? "#i-sun" : "#i-moon"} />
+        </svg>
+      </button>
+    {/if}
     <button class="iconbtn" onclick={onHelp} title="Help" aria-label="Help">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-help" /></svg>
     </button>

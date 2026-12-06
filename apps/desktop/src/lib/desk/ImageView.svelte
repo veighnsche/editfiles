@@ -1,0 +1,325 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { get } from "svelte/store";
+  import type { Doc } from "./types";
+  import { readDocUrl } from "./storage";
+  import { addGeneratedDoc, deskMetrics, openDoc, updateDocMeta } from "./state";
+  import { showToast } from "./ui";
+  import { openMenu } from "./menu";
+
+  export let doc: Doc;
+
+  let url = "";
+  let loading = true;
+  let error = "";
+  let mode: "fit" | "actual" = "fit";
+  let width = doc.width ?? 0;
+  let height = doc.height ?? 0;
+  let image: HTMLImageElement | undefined;
+  let tool: "resize" | "convert" | null = null;
+  let targetWidth = 0;
+  let targetHeight = 0;
+  let lockRatio = true;
+  let format = "image/png";
+  let quality = 0.85;
+  let working = false;
+
+  function formatBytes(bytes: number): string {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function loaded() {
+    if (!image) return;
+    width = image.naturalWidth;
+    height = image.naturalHeight;
+    updateDocMeta(doc.id, { width, height });
+  }
+
+  async function copyImage() {
+    try {
+      const response = await fetch(url);
+      const blob = await response.blob();
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+      showToast("Image copied.");
+    } catch {
+      showToast("The image could not be copied. Use Save a copy instead.");
+    }
+  }
+
+  const FORMATS = [
+    { mime: "image/png", label: "PNG", ext: "png" },
+    { mime: "image/jpeg", label: "JPEG", ext: "jpg" },
+    { mime: "image/webp", label: "WebP", ext: "webp" },
+  ];
+
+  function originalFormat(): { mime: string; ext: string } {
+    if (doc.ext === "jpg" || doc.ext === "jpeg") return { mime: "image/jpeg", ext: "jpg" };
+    if (doc.ext === "webp") return { mime: "image/webp", ext: "webp" };
+    return { mime: "image/png", ext: "png" };
+  }
+
+  function openTool(next: "resize" | "convert") {
+    tool = next;
+    targetWidth = width || image?.naturalWidth || 1;
+    targetHeight = height || image?.naturalHeight || 1;
+    format = originalFormat().mime;
+    quality = 0.85;
+  }
+
+  function changeWidth(event: Event) {
+    targetWidth = Math.max(1, Math.min(12000, Math.round(Number((event.currentTarget as HTMLInputElement).value) || 1)));
+    if (lockRatio && width && height) targetHeight = Math.max(1, Math.round(targetWidth * (height / width)));
+  }
+
+  function changeHeight(event: Event) {
+    targetHeight = Math.max(1, Math.min(12000, Math.round(Number((event.currentTarget as HTMLInputElement).value) || 1)));
+    if (lockRatio && width && height) targetWidth = Math.max(1, Math.round(targetHeight * (width / height)));
+  }
+
+  function canvasBlob(canvas: HTMLCanvasElement, mime: string, level: number): Promise<Blob | null> {
+    return new Promise((resolve) => canvas.toBlob(resolve, mime, mime === "image/png" ? undefined : level));
+  }
+
+  async function renderCopy(widthValue: number, heightValue: number, mime: string, level: number): Promise<Blob> {
+    if (!image || !image.complete) throw new Error("The image is still loading.");
+    if (widthValue < 1 || heightValue < 1 || widthValue > 12000 || heightValue > 12000 || widthValue * heightValue > 40_000_000) {
+      throw new Error("Choose a size below 12,000 pixels per side and 40 megapixels.");
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = widthValue;
+    canvas.height = heightValue;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("This browser could not prepare the image.");
+    if (mime === "image/jpeg") {
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, widthValue, heightValue);
+    }
+    context.imageSmoothingEnabled = true;
+    context.imageSmoothingQuality = "high";
+    context.drawImage(image, 0, 0, widthValue, heightValue);
+    const blob = await canvasBlob(canvas, mime, level);
+    if (!blob) throw new Error("This browser could not save the image.");
+    return blob;
+  }
+
+  async function applyResize() {
+    if (working) return;
+    working = true;
+    try {
+      const source = originalFormat();
+      const copy = await renderCopy(targetWidth, targetHeight, source.mime, quality);
+      const base = doc.name.replace(/\.[^.]+$/, "");
+      const next = await addGeneratedDoc(`${base}-${targetWidth}x${targetHeight}.${source.ext}`, copy, "image", source.ext);
+      const { w, h } = get(deskMetrics);
+      openDoc(next.id, w, h);
+      tool = null;
+      showToast(`Saved ${next.name}. The original is unchanged.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "The image could not be resized.");
+    } finally {
+      working = false;
+    }
+  }
+
+  async function applyConvert() {
+    if (working) return;
+    working = true;
+    try {
+      const chosen = FORMATS.find((item) => item.mime === format) ?? FORMATS[0];
+      const copy = await renderCopy(width || image?.naturalWidth || 1, height || image?.naturalHeight || 1, chosen.mime, quality);
+      const base = doc.name.replace(/\.[^.]+$/, "");
+      const next = await addGeneratedDoc(`${base}-converted.${chosen.ext}`, copy, "image", chosen.ext);
+      const { w, h } = get(deskMetrics);
+      openDoc(next.id, w, h);
+      tool = null;
+      showToast(`Saved ${next.name}. The original is unchanged.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "The image could not be converted.");
+    } finally {
+      working = false;
+    }
+  }
+
+  function imageMenu(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(event.clientX, event.clientY, [
+      { label: "Copy image", icon: "image", action: () => void copyImage() },
+      { label: "Save a copy", icon: "save", action: download },
+      { separator: true },
+      { label: "Fit", icon: "fit", action: () => (mode = "fit") },
+      { label: "Actual size", icon: "zoom", action: () => (mode = "actual") },
+    ]);
+  }
+
+  function download() {
+    if (!url) return;
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = doc.name;
+    link.click();
+    showToast("Saved a copy. The original stays untouched.");
+  }
+
+  onMount(async () => {
+    try {
+      url = await readDocUrl(doc);
+    } catch (err) {
+      error = err instanceof Error ? err.message : "This image could not be read.";
+    } finally {
+      loading = false;
+    }
+  });
+
+  onDestroy(() => {
+    if (doc.source === "imported" && url) URL.revokeObjectURL(url);
+  });
+</script>
+
+<div class="desk-image">
+  <aside class="desk-image-rail">
+    <p class="desk-rail-title">Image</p>
+    <dl class="desk-facts">
+      <div><dt>Format</dt><dd>{doc.ext.toUpperCase()}</dd></div>
+      <div><dt>Size</dt><dd>{formatBytes(doc.size)}</dd></div>
+      <div><dt>Dimensions</dt><dd>{width} × {height}</dd></div>
+    </dl>
+    <p class="desk-rail-title tools">Tools</p>
+    <button type="button" class="desk-rail-tool" onclick={download}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy
+    </button>
+    <button type="button" class="desk-rail-tool" class:selected={tool === "resize"} onclick={() => openTool("resize")}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-resize"></use></svg>Resize
+    </button>
+    <button type="button" class="desk-rail-tool" class:selected={tool === "convert"} onclick={() => openTool("convert")}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Convert
+    </button>
+  </aside>
+
+  <section class="desk-image-stage">
+    <div class="desk-image-bar">
+      <span>Rendered from the local file. Nothing is uploaded.</span>
+      <span class="desk-seg">
+        <button type="button" class:active={mode === "fit"} onclick={() => (mode = "fit")}>Fit</button>
+        <button type="button" class:active={mode === "actual"} onclick={() => (mode = "actual")}>Actual</button>
+      </span>
+    </div>
+    {#if tool}
+      <div class="desk-image-tool" role="dialog" aria-label={tool === "resize" ? "Resize image" : "Convert image"}>
+        <div class="desk-image-tool-head">
+          <b>{tool === "resize" ? "Resize image" : "Convert image"}</b>
+          <button type="button" aria-label="Close" onclick={() => (tool = null)}>×</button>
+        </div>
+        {#if tool === "resize"}
+          <div class="desk-image-field-row">
+            <label>Width <input type="number" min="1" max="12000" value={targetWidth} oninput={changeWidth} /></label>
+            <label>Height <input type="number" min="1" max="12000" value={targetHeight} oninput={changeHeight} /></label>
+          </div>
+          <label class="desk-image-check"><input type="checkbox" bind:checked={lockRatio} /> Keep proportions</label>
+          <p class="desk-image-hint">Original: {width} × {height}</p>
+          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyResize}>{working ? "Saving…" : "Save a resized copy"}</button>
+        {:else}
+          <label class="desk-image-field">Format
+            <select bind:value={format}>
+              {#each FORMATS as item}<option value={item.mime}>{item.label}</option>{/each}
+            </select>
+          </label>
+          {#if format !== "image/png"}
+            <label class="desk-image-field">Quality
+              <input type="range" min="0.5" max="0.95" step="0.05" bind:value={quality} />
+              <span>{Math.round(quality * 100)}%</span>
+            </label>
+          {/if}
+          <p class="desk-image-hint">{width} × {height} · original stays untouched</p>
+          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyConvert}>{working ? "Saving…" : "Save a converted copy"}</button>
+        {/if}
+      </div>
+    {/if}
+    <div class="desk-image-canvas" class:actual={mode === "actual"}>
+      {#if loading}
+        <p class="desk-empty">Reading the image…</p>
+      {:else if error}
+        <p class="desk-empty">{error}</p>
+      {:else}
+        <img bind:this={image} src={url} alt={doc.name} onload={loaded} draggable="false" oncontextmenu={imageMenu} />
+      {/if}
+    </div>
+  </section>
+</div>
+
+<footer class="desk-window-footer">
+  <span>{width || "—"} × {height || "—"}</span>
+  <span>{formatBytes(doc.size)}</span>
+  <span>{doc.ext.toUpperCase()}</span>
+  <span class="desk-footer-right">{mode === "actual" ? "100%" : "Fit"}</span>
+</footer>
+
+
+<style>
+  .desk-image-rail .desk-rail-tool.selected {
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+    font-weight: 500;
+  }
+  .desk-image-stage { position: relative; }
+  .desk-image-tool {
+    position: absolute;
+    top: 50px;
+    right: 14px;
+    z-index: 6;
+    width: min(310px, calc(100% - 28px));
+    padding: 12px;
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-float);
+  }
+  .desk-image-tool-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+    font-size: 13px;
+  }
+  .desk-image-tool-head button {
+    width: 24px;
+    height: 24px;
+    border: 0;
+    border-radius: 3px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 16px;
+    cursor: pointer;
+  }
+  .desk-image-tool-head button:hover { background: var(--bg-subtle); color: var(--text-primary); }
+  .desk-image-field-row { display: flex; gap: 8px; }
+  .desk-image-field-row label,
+  .desk-image-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 8px;
+    font-size: 11px;
+    color: var(--text-secondary);
+  }
+  .desk-image-field-row label { flex: 1; }
+  .desk-image-field-row input,
+  .desk-image-field select {
+    width: 100%;
+    height: 30px;
+    padding: 0 7px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12px;
+  }
+  .desk-image-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); }
+  .desk-image-field input[type="range"] { width: 100%; }
+  .desk-image-hint { margin: 8px 0 10px; font-size: 11px; color: var(--text-secondary); }
+  .desk-image-apply { width: 100%; height: 32px; font-size: 12px; }
+</style>

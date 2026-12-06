@@ -1,0 +1,241 @@
+<script lang="ts">
+  import type { Bounds, DeskWin } from "./types";
+  import { docs, minimizeWindow, closeWindow, toggleMaximize, updateWindowBounds, focusWindow } from "./state";
+  import { openMenu } from "./menu";
+  import { openHelp, showToast } from "./ui";
+  import { downloadOriginal } from "./files";
+  import PageView from "./PageView.svelte";
+  import PdfView from "./PdfView.svelte";
+  import TextView from "./TextView.svelte";
+  import TableView from "./TableView.svelte";
+  import ImageView from "./ImageView.svelte";
+
+  export let win: DeskWin;
+  export let active = false;
+  export let deskW = 1024;
+  export let deskH = 768;
+
+  let x = win.bounds.x;
+  let y = win.bounds.y;
+  let w = win.bounds.w;
+  let h = win.bounds.h;
+  let dragging = false;
+  let resizing = false;
+  let startX = 0;
+  let startY = 0;
+  let startBounds: Bounds = { ...win.bounds };
+  let moved = false;
+
+  $: x = win.bounds.x;
+  $: y = win.bounds.y;
+  $: w = win.bounds.w;
+  $: h = win.bounds.h;
+  $: doc = $docs.find((item) => item.id === win.docId);
+  $: workspaceLabel = win.kind === "page"
+    ? win.title
+    : doc?.kind === "pdf" ? "PDF" : doc?.kind === "table" ? "Table" : doc?.kind === "image" ? "Image" : "Text";
+  $: iconName = win.kind === "page"
+    ? win.page === "welcome" ? "info" : win.page === "download" ? "download" : "folder"
+    : doc?.kind === "pdf" ? "file-pdf" : doc?.kind === "table" ? "file-csv" : doc?.kind === "image" ? "file-image" : "file-text";
+
+  function bounds(): Bounds {
+    return { x, y, w, h };
+  }
+
+  function onHeaderPointerDown(event: PointerEvent) {
+    if (event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest("button, input, textarea, select, a, [contenteditable]")) return;
+    focusWindow(win.id);
+    if (win.maximized) return;
+    event.preventDefault();
+    dragging = true;
+    moved = false;
+    startX = event.clientX;
+    startY = event.clientY;
+    startBounds = bounds();
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+  }
+
+  function onHeaderPointerMove(event: PointerEvent) {
+    if (!dragging) return;
+    const dx = event.clientX - startX;
+    const dy = event.clientY - startY;
+    if (Math.abs(dx) + Math.abs(dy) > 4) moved = true;
+    x = Math.min(Math.max(0, startBounds.x + dx), Math.max(0, deskW - 120));
+    y = Math.min(Math.max(0, startBounds.y + dy), Math.max(0, deskH - 40));
+  }
+
+  function onHeaderPointerUp(event: PointerEvent) {
+    if (!dragging) return;
+    dragging = false;
+    if (!moved) return;
+    const pointerX = event.clientX;
+    const pointerY = event.clientY;
+    if (pointerX < 18) {
+      updateWindowBounds(win.id, { x: 0, y: 0, w: Math.floor(deskW / 2), h: deskH });
+    } else if (pointerX > deskW - 18) {
+      updateWindowBounds(win.id, { x: Math.ceil(deskW / 2), y: 0, w: Math.floor(deskW / 2), h: deskH });
+    } else if (pointerY < 8) {
+      toggleMaximize(win.id, deskW, deskH);
+    } else {
+      updateWindowBounds(win.id, bounds());
+    }
+  }
+
+  function onResizeStart(event: PointerEvent, direction: string) {
+    if (event.button !== 0 || win.maximized) return;
+    event.preventDefault();
+    event.stopPropagation();
+    focusWindow(win.id);
+    resizing = true;
+    startX = event.clientX;
+    startY = event.clientY;
+    startBounds = bounds();
+    (event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
+    const handle = event.currentTarget as HTMLElement;
+    const move = (moveEvent: PointerEvent) => {
+      const dx = moveEvent.clientX - startX;
+      const dy = moveEvent.clientY - startY;
+      let next = { ...startBounds };
+      if (direction.includes("e")) next.w = Math.max(360, startBounds.w + dx);
+      if (direction.includes("s")) next.h = Math.max(280, startBounds.h + dy);
+      if (direction.includes("w")) {
+        next.w = Math.max(360, startBounds.w - dx);
+        next.x = startBounds.x + startBounds.w - next.w;
+      }
+      if (direction.includes("n")) {
+        next.h = Math.max(280, startBounds.h - dy);
+        next.y = startBounds.y + startBounds.h - next.h;
+      }
+      x = next.x;
+      y = next.y;
+      w = next.w;
+      h = next.h;
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.removeEventListener("pointercancel", up);
+      resizing = false;
+      updateWindowBounds(win.id, bounds());
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+    handle.addEventListener("pointercancel", up);
+  }
+
+  function fileMenu(event: MouseEvent) {
+    event.stopPropagation();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    openMenu(rect.left, rect.bottom + 4, [
+      { label: "Download original", icon: "export", action: () => doc && downloadOriginal(doc) },
+      { label: "File info", icon: "info", action: () => showToast(doc ? `${doc.name} · ${doc.kind.toUpperCase()} · local only` : "No file info") },
+      { separator: true },
+      { label: "Close window", icon: "close", shortcut: "Alt W", action: () => closeWindow(win.id) },
+    ]);
+  }
+
+  function viewMenu(event: MouseEvent) {
+    event.stopPropagation();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    openMenu(rect.left, rect.bottom + 4, [
+      { label: "Fit page", icon: "fit", action: () => showToast("Use the zoom controls in the window footer.") },
+      { label: "Zoom in", icon: "zoom", action: () => showToast("Use the zoom controls in the window footer.") },
+      { label: "Zoom out", icon: "zoom", action: () => showToast("Use the zoom controls in the window footer.") },
+    ]);
+  }
+</script>
+
+<section
+  class="desk-window"
+  class:active
+  class:maximized={win.maximized}
+  class:dragging
+  class:resizing
+  style={`left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${win.z}`}
+  data-win-id={win.id}
+  data-doc-id={win.docId}
+  aria-label={`${win.title} window`}
+  onpointerdown={() => focusWindow(win.id)}
+>
+  <header
+    class="desk-shell"
+    role="toolbar"
+    tabindex="-1"
+    aria-label="Window"
+    onpointerdown={onHeaderPointerDown}
+    onpointermove={onHeaderPointerMove}
+    onpointerup={onHeaderPointerUp}
+    onpointercancel={onHeaderPointerUp}
+    ondblclick={() => toggleMaximize(win.id, deskW, deskH)}
+  >
+    <nav class="desk-tabs" aria-label="Sections">
+      {#if win.kind === "page"}
+        <button type="button" class="desk-tab active">{win.title}</button>
+        <button type="button" class="desk-tab" onclick={openHelp}>Help</button>
+      {:else}
+        <button type="button" class="desk-tab" onclick={fileMenu}>File</button>
+        <button type="button" class="desk-tab active">{workspaceLabel}</button>
+        <button type="button" class="desk-tab" onclick={viewMenu}>View</button>
+        <button type="button" class="desk-tab" onclick={openHelp}>Help</button>
+      {/if}
+    </nav>
+
+    {#if win.kind === "doc"}
+      <div class="desk-docname">
+        <svg class="ico" viewBox="0 0 256 256"><use href={`#i-${iconName}`}></use></svg>
+        <span>{win.title}</span>
+      </div>
+    {/if}
+
+    <div class="desk-shell-actions">
+      {#if win.kind === "doc"}
+        <span class="desk-saved">{doc?.source === "sample" ? "Sample" : "Saved"}</span>
+      {/if}
+      <button type="button" class="desk-iconbtn" title="Help" aria-label="Help" onclick={openHelp}>
+        <svg class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
+      </button>
+    </div>
+
+    <div class="desk-controls">
+      <button type="button" aria-label="Minimize" title="Minimize" onclick={(e) => { e.stopPropagation(); minimizeWindow(win.id); }}>
+        <svg viewBox="0 0 10 10"><path d="M2 5h6"/></svg>
+      </button>
+      <button type="button" aria-label={win.maximized ? "Restore" : "Maximize"} title={win.maximized ? "Restore" : "Maximize"} onclick={(e) => { e.stopPropagation(); toggleMaximize(win.id, deskW, deskH); }}>
+        {#if win.maximized}
+          <svg viewBox="0 0 10 10"><rect x="1.5" y="3.5" width="5" height="5"/><path d="M3.5 3.5V1.5h5v5h-2"/></svg>
+        {:else}
+          <svg viewBox="0 0 10 10"><rect x="2" y="2" width="6" height="6"/></svg>
+        {/if}
+      </button>
+      <button type="button" class="close" aria-label="Close" title="Close" onclick={(e) => { e.stopPropagation(); closeWindow(win.id); }}>
+        <svg viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="desk-window-body">
+    {#if win.kind === "page"}
+      <PageView {win} />
+    {:else if doc?.kind === "pdf"}
+      <PdfView {win} {doc} />
+    {:else if doc?.kind === "table"}
+      <TableView {doc} />
+    {:else if doc?.kind === "image"}
+      <ImageView {doc} />
+    {:else if doc?.kind === "text"}
+      <TextView {doc} />
+    {:else}
+      <div class="desk-page"><p class="desk-empty">This file is no longer available.</p></div>
+    {/if}
+  </div>
+
+  <div class="desk-resize n" role="separator" aria-label="Resize n" onpointerdown={(event) => onResizeStart(event, "n")}></div>
+  <div class="desk-resize s" role="separator" aria-label="Resize s" onpointerdown={(event) => onResizeStart(event, "s")}></div>
+  <div class="desk-resize e" role="separator" aria-label="Resize e" onpointerdown={(event) => onResizeStart(event, "e")}></div>
+  <div class="desk-resize w" role="separator" aria-label="Resize w" onpointerdown={(event) => onResizeStart(event, "w")}></div>
+  <div class="desk-resize ne" role="separator" aria-label="Resize ne" onpointerdown={(event) => onResizeStart(event, "ne")}></div>
+  <div class="desk-resize nw" role="separator" aria-label="Resize nw" onpointerdown={(event) => onResizeStart(event, "nw")}></div>
+  <div class="desk-resize se" role="separator" aria-label="Resize se" onpointerdown={(event) => onResizeStart(event, "se")}></div>
+  <div class="desk-resize sw" role="separator" aria-label="Resize sw" onpointerdown={(event) => onResizeStart(event, "sw")}></div>
+</section>

@@ -1949,6 +1949,7 @@
     workspaceLabel={batchMode ? "Batch" : generatorMode ? "Generator" : doc ? kindLabel(doc.kind) : "PDF"}
     showHistory={!batchMode && (doc?.kind === "pdf" || doc?.kind === "media")}
     showView={doc?.kind === "pdf"}
+    showTheme={!batchMode && !generatorMode && mode === "start"}
     canUndo={doc?.kind === "media" ? mediaCanUndo : ops.length > 0}
     canRedo={doc?.kind === "media" ? mediaCanRedo : redoOps.length > 0}
     saved={batchMode

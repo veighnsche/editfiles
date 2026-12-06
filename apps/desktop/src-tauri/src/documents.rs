@@ -1,3 +1,4 @@
+use editfiles_core_pdf as pdf_core;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -107,195 +108,16 @@ mod tests {
     }
 }
 
-fn load_pdf(path: &Path) -> Result<lopdf::Document, String> {
-    let canonical = canonical_pdf(path)?;
-    let document = lopdf::Document::load(&canonical).map_err(|error| {
-        let message = error.to_string().to_lowercase();
-        if message.contains("encrypt") || message.contains("password") {
-            "This PDF is password-protected. Unlock it first.".to_string()
-        } else {
-            "Could not read this PDF. It may be damaged or use an unsupported format.".to_string()
-        }
-    })?;
-    if document.is_encrypted() {
-        return Err("This PDF is password-protected. Unlock it first.".into());
-    }
-    Ok(document)
+fn read_pdf_bytes(source: &Path) -> Result<Vec<u8>, String> {
+    let canonical = canonical_pdf(source)?;
+    fs::read(&canonical).map_err(|_| "This PDF could not be read from disk.".to_string())
 }
 
-fn inherited_page_attribute(
-    doc: &lopdf::Document,
-    page_id: lopdf::ObjectId,
-    key: &[u8],
-) -> Option<lopdf::Object> {
-    let mut current = page_id;
-    let mut visited = std::collections::HashSet::new();
-    loop {
-        if !visited.insert(current) {
-            return None;
-        }
-        let node = doc.get_dictionary(current).ok()?;
-        if let Ok(value) = node.get(key) {
-            match doc.dereference(value) {
-                Ok((_, lopdf::Object::Null)) | Err(_) => {}
-                Ok(_) => return Some(value.clone()),
-            }
-        }
-        match node.get(b"Parent") {
-            Err(_) | Ok(lopdf::Object::Null) => return None,
-            Ok(parent) => current = parent.as_reference().ok()?,
-        }
-    }
-}
-
-fn materialized_page(
-    doc: &lopdf::Document,
-    page_id: lopdf::ObjectId,
-) -> Result<lopdf::Dictionary, String> {
-    let mut page = doc
-        .get_dictionary(page_id)
-        .map_err(|_| "A PDF page could not be read.".to_string())?
-        .clone();
-    for key in [b"MediaBox".as_slice(), b"CropBox", b"Resources", b"Rotate"] {
-        if let Some(value) = inherited_page_attribute(doc, page_id, key) {
-            page.set(key.to_vec(), value);
-        }
-    }
-    page.remove(b"Parent");
-    page.remove(b"B");
-    page.remove(b"StructParents");
-    Ok(page)
-}
-
-const MAX_COPY_DEPTH: usize = 128;
-
-fn is_structural_document_node(object: &lopdf::Object) -> bool {
-    let lopdf::Object::Dictionary(dict) = object else {
-        return false;
-    };
-    matches!(
-        dict.get(b"Type").and_then(|value| value.as_name()).ok(),
-        Some(b"Page" | b"Pages" | b"Catalog")
-    )
-}
-
-fn copy_object(
-    source: &lopdf::Document,
-    object: &lopdf::Object,
-    target: &mut lopdf::Document,
-    copied: &mut std::collections::HashMap<lopdf::ObjectId, lopdf::ObjectId>,
-    depth: usize,
-) -> Result<lopdf::Object, String> {
-    if depth > MAX_COPY_DEPTH {
-        return Err("This PDF has too many nested objects to copy safely.".into());
-    }
-    match object {
-        lopdf::Object::Reference(id) => {
-            if let Some(mapped) = copied.get(id) {
-                return Ok(lopdf::Object::Reference(*mapped));
-            }
-            let value = source
-                .get_object(*id)
-                .map_err(|_| "A PDF object could not be copied.".to_string())?;
-            if is_structural_document_node(value) {
-                return Ok(lopdf::Object::Null);
-            }
-            let new_id = target.new_object_id();
-            copied.insert(*id, new_id);
-            let cloned = copy_object(source, value, target, copied, depth + 1)?;
-            target.objects.insert(new_id, cloned);
-            Ok(lopdf::Object::Reference(new_id))
-        }
-        lopdf::Object::Array(items) => {
-            let mut copy = Vec::with_capacity(items.len());
-            for item in items {
-                copy.push(copy_object(source, item, target, copied, depth + 1)?);
-            }
-            Ok(lopdf::Object::Array(copy))
-        }
-        lopdf::Object::Dictionary(dictionary) => {
-            let mut copy = lopdf::Dictionary::new();
-            for (key, value) in dictionary.iter() {
-                if key == b"Parent" || key == b"P" {
-                    continue;
-                }
-                copy.set(
-                    key.clone(),
-                    copy_object(source, value, target, copied, depth + 1)?,
-                );
-            }
-            Ok(lopdf::Object::Dictionary(copy))
-        }
-        lopdf::Object::Stream(stream) => {
-            let mut dictionary = lopdf::Dictionary::new();
-            for (key, value) in stream.dict.iter() {
-                dictionary.set(
-                    key.clone(),
-                    copy_object(source, value, target, copied, depth + 1)?,
-                );
-            }
-            Ok(lopdf::Object::Stream(lopdf::Stream::new(
-                dictionary,
-                stream.content.clone(),
-            )))
-        }
-        other => Ok(other.clone()),
-    }
-}
-
-fn write_pages(
-    source: &lopdf::Document,
-    destination: &Path,
-    pages: &[u32],
-) -> Result<u64, String> {
-    if pages.is_empty() {
-        return Err("Choose at least one page.".into());
-    }
-    let available = source.get_pages();
-    let mut target = lopdf::Document::with_version("1.5");
-    let pages_id = target.new_object_id();
-    let mut page_refs = Vec::with_capacity(pages.len());
-    let mut copied = std::collections::HashMap::new();
-
-    for number in pages {
-        let page_id = *available
-            .get(number)
-            .ok_or_else(|| format!("Page {number} does not exist in this PDF."))?;
-        let page = materialized_page(source, page_id)?;
-        let mut page_object = copy_object(
-            source,
-            &lopdf::Object::Dictionary(page),
-            &mut target,
-            &mut copied,
-            0,
-        )?;
-        if let lopdf::Object::Dictionary(ref mut dict) = page_object {
-            dict.set("Parent", pages_id);
-        }
-        page_refs.push(target.add_object(page_object));
-    }
-
-    let kids: Vec<lopdf::Object> = page_refs
-        .iter()
-        .map(|id| lopdf::Object::Reference(*id))
-        .collect();
-    let mut pages_dictionary = lopdf::Dictionary::new();
-    pages_dictionary.set("Type", "Pages");
-    pages_dictionary.set("Kids", kids);
-    pages_dictionary.set("Count", page_refs.len() as u32);
-    target
-        .objects
-        .insert(pages_id, lopdf::Object::Dictionary(pages_dictionary));
-    let mut catalog = lopdf::Dictionary::new();
-    catalog.set("Type", "Catalog");
-    catalog.set("Pages", pages_id);
-    let catalog_id = target.add_object(catalog);
-    target.trailer.set("Root", catalog_id);
-    target.compress();
+fn write_pdf_bytes(destination: &Path, bytes: &[u8]) -> Result<u64, String> {
     let temp = crate::files::temp_sibling(destination)?;
-    if let Err(_) = target.save(&temp) {
+    if fs::write(&temp, bytes).is_err() {
         let _ = fs::remove_file(&temp);
-        return Err("The PDF copy could not be written.".into());
+        return Err("The PDF copy could not be written.".to_string());
     }
     crate::files::finish_atomic(&temp, destination)
 }
@@ -305,68 +127,19 @@ pub fn extract_pdf_pages(
     destination: &Path,
     pages: &[u32],
 ) -> Result<u64, String> {
-    let document = load_pdf(source)?;
-    write_pages(&document, destination, pages)
+    let bytes = read_pdf_bytes(source)?;
+    let output = pdf_core::extract_pdf_pages(&bytes, pages)?;
+    write_pdf_bytes(destination, &output)
 }
 
 pub fn merge_pdfs<P: AsRef<Path>>(sources: &[P], destination: &Path) -> Result<(usize, u64), String> {
-    if sources.len() < 2 {
-        return Err("Choose at least two PDFs to combine.".into());
-    }
-    let mut source_documents = Vec::with_capacity(sources.len());
-    let mut total_pages = 0;
+    let mut documents = Vec::with_capacity(sources.len());
     for source in sources {
-        let document = load_pdf(source.as_ref())?;
-        total_pages += document.get_pages().len();
-        source_documents.push(document);
+        documents.push(read_pdf_bytes(source.as_ref())?);
     }
-
-    let mut target = lopdf::Document::with_version("1.5");
-    let pages_id = target.new_object_id();
-    let mut page_refs = Vec::with_capacity(total_pages);
-
-    for document in &source_documents {
-        let mut copied = std::collections::HashMap::new();
-        for (_, page_id) in document.get_pages() {
-            let page = materialized_page(document, page_id)?;
-            let mut page_object = copy_object(
-                document,
-                &lopdf::Object::Dictionary(page),
-                &mut target,
-                &mut copied,
-                0,
-            )?;
-            if let lopdf::Object::Dictionary(ref mut dict) = page_object {
-                dict.set("Parent", pages_id);
-            }
-            page_refs.push(target.add_object(page_object));
-        }
-    }
-
-    let kids: Vec<lopdf::Object> = page_refs
-        .iter()
-        .map(|id| lopdf::Object::Reference(*id))
-        .collect();
-    let mut pages_dictionary = lopdf::Dictionary::new();
-    pages_dictionary.set("Type", "Pages");
-    pages_dictionary.set("Kids", kids);
-    pages_dictionary.set("Count", page_refs.len() as u32);
-    target
-        .objects
-        .insert(pages_id, lopdf::Object::Dictionary(pages_dictionary));
-    let mut catalog = lopdf::Dictionary::new();
-    catalog.set("Type", "Catalog");
-    catalog.set("Pages", pages_id);
-    let catalog_id = target.add_object(catalog);
-    target.trailer.set("Root", catalog_id);
-    target.compress();
-    let temp = crate::files::temp_sibling(destination)?;
-    if let Err(_) = target.save(&temp) {
-        let _ = fs::remove_file(&temp);
-        return Err("The combined PDF could not be written.".into());
-    }
-    let bytes = crate::files::finish_atomic(&temp, destination)?;
-    Ok((page_refs.len(), bytes))
+    let (output, pages) = pdf_core::merge_pdfs(&documents)?;
+    let bytes = write_pdf_bytes(destination, &output)?;
+    Ok((pages, bytes))
 }
 
 pub fn rotate_pdf_pages(
@@ -375,63 +148,16 @@ pub fn rotate_pdf_pages(
     pages: &[u32],
     degrees: i64,
 ) -> Result<u64, String> {
-    if degrees % 90 != 0 {
-        return Err("Rotation must be a multiple of 90 degrees.".into());
-    }
-    let mut document = load_pdf(source)?;
-    let available = document.get_pages();
-    let mut seen = std::collections::HashSet::new();
-    let targets: Vec<lopdf::ObjectId> = if pages.is_empty() {
-        available.values().copied().collect()
-    } else {
-        let mut selected = Vec::new();
-        for number in pages {
-            let page_id = available
-                .get(number)
-                .copied()
-                .ok_or_else(|| format!("Page {number} does not exist in this PDF."))?;
-            if seen.insert(page_id) {
-                selected.push(page_id);
-            }
-        }
-        selected
-    };
-
-    let delta = degrees.rem_euclid(360);
-    for page_id in targets {
-        let current = inherited_page_attribute(&document, page_id, b"Rotate")
-            .and_then(|value| {
-                document
-                    .dereference(&value)
-                    .ok()
-                    .and_then(|(_, resolved)| resolved.as_i64().ok())
-            })
-            .unwrap_or(0)
-            .rem_euclid(360);
-        let page = document
-            .get_object_mut(page_id)
-            .and_then(|object| object.as_dict_mut())
-            .map_err(|_| "A PDF page could not be rotated.".to_string())?;
-        page.set("Rotate", (current + delta).rem_euclid(360));
-    }
-
-    document.compress();
-    let temp = crate::files::temp_sibling(destination)?;
-    if let Err(_) = document.save(&temp) {
-        let _ = fs::remove_file(&temp);
-        return Err("The rotated PDF could not be written.".into());
-    }
-    crate::files::finish_atomic(&temp, destination)
+    let bytes = read_pdf_bytes(source)?;
+    let output = pdf_core::rotate_pdf_pages(&bytes, pages, degrees)?;
+    write_pdf_bytes(destination, &output)
 }
 
 pub fn split_pdf(source: &Path, destination: &Path) -> Result<(usize, u64), String> {
-    let document = load_pdf(source)?;
-    let count = document.get_pages().len();
-    if count == 0 {
+    let bytes = read_pdf_bytes(source)?;
+    let pages = pdf_core::split_pdf(&bytes)?;
+    if pages.is_empty() {
         return Err("This PDF has no pages.".into());
-    }
-    if count > 500 {
-        return Err("Split is limited to 500 pages at a time.".into());
     }
     fs::create_dir_all(destination)
         .map_err(|_| "The output folder could not be created.".to_string())?;
@@ -439,9 +165,10 @@ pub fn split_pdf(source: &Path, destination: &Path) -> Result<(usize, u64), Stri
         .file_stem()
         .and_then(|stem| stem.to_str())
         .unwrap_or("document");
-    let width = count.to_string().len().max(2);
-    let mut bytes = 0;
-    for number in 1..=count {
+    let width = pages.len().to_string().len().max(2);
+    let mut written = 0;
+    for (index, page) in pages.iter().enumerate() {
+        let number = index + 1;
         let base = format!("{stem}-page-{number:0width$}");
         let mut path = destination.join(format!("{base}.pdf"));
         let mut suffix = 2;
@@ -449,9 +176,9 @@ pub fn split_pdf(source: &Path, destination: &Path) -> Result<(usize, u64), Stri
             path = destination.join(format!("{base}-{suffix}.pdf"));
             suffix += 1;
         }
-        bytes += write_pages(&document, &path, &[number as u32])?;
+        written += write_pdf_bytes(&path, page)?;
     }
-    Ok((count, bytes))
+    Ok((pages.len(), written))
 }
 
 #[cfg(test)]

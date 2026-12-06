@@ -1,0 +1,373 @@
+<script lang="ts">
+  import { onDestroy, onMount } from "svelte";
+  import { get } from "svelte/store";
+  import type { DeskWin, Doc } from "./types";
+  import { readDocBytes } from "./storage";
+  import { addGeneratedDoc, deskMetrics, openDoc, updateDocMeta, updateWindowView } from "./state";
+  import { showToast } from "./ui";
+  import { openMenu } from "./menu";
+  import { chooseFiles } from "./files";
+  import { compressPdf, extractPdfPages, mergePdfs, rotatePdfPages } from "./pdfCore";
+
+  export let win: DeskWin;
+  export let doc: Doc;
+
+  let pdfDoc: import("pdfjs-dist").PDFDocumentProxy | null = null;
+  let page = win.pdfPage ?? 1;
+  let zoom = win.pdfZoom ?? 1;
+  let loading = true;
+  let working = false;
+  let error = "";
+  let thumbs: Record<number, string> = {};
+  let canvasArea: HTMLElement | undefined;
+  let pageEl: HTMLElement | undefined;
+  let token = 0;
+
+  const formatBytes = (bytes: number) => {
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  };
+
+  function markView() {
+    updateWindowView(win.id, { pdfPage: page, pdfZoom: zoom });
+  }
+
+  async function load() {
+    loading = true;
+    error = "";
+    try {
+      const pdfjs = await import("pdfjs-dist");
+      const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
+      pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      const bytes = await readDocBytes(doc);
+      const loaded = await pdfjs.getDocument({ data: bytes }).promise;
+      pdfDoc = loaded;
+      page = Math.min(Math.max(1, page), loaded.numPages);
+      updateDocMeta(doc.id, { pages: loaded.numPages });
+      loading = false;
+      await renderPage(page);
+      void renderThumbs();
+    } catch (err) {
+      loading = false;
+      error = err instanceof Error ? err.message : "This PDF could not be rendered.";
+    }
+  }
+
+  async function renderPage(number: number) {
+    if (!pdfDoc || !canvasArea) return;
+    const seq = ++token;
+    try {
+      const pdfPage = await pdfDoc.getPage(number);
+      if (seq !== token) return;
+      const base = pdfPage.getViewport({ scale: 1 });
+      const available = Math.max(280, canvasArea.clientWidth - 40);
+      const fitWidth = Math.max(280, Math.min(720, available));
+      const display = Math.max(280, Math.round(fitWidth * zoom));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const viewport = pdfPage.getViewport({ scale: (display / base.width) * dpr });
+      const element = document.createElement("canvas");
+      element.width = Math.ceil(viewport.width);
+      element.height = Math.ceil(viewport.height);
+      element.style.width = "100%";
+      element.style.height = "auto";
+      const context = element.getContext("2d");
+      if (!context) throw new Error("Canvas rendering is unavailable.");
+      await pdfPage.render({ canvas: element, canvasContext: context, viewport }).promise;
+      if (seq !== token) return;
+      page = number;
+      if (pageEl) {
+        pageEl.style.width = `${display}px`;
+        pageEl.replaceChildren(element);
+      }
+      markView();
+    } catch (err) {
+      if (seq === token) error = err instanceof Error ? err.message : "This page could not be rendered.";
+    }
+  }
+
+  async function renderThumbs() {
+    if (!pdfDoc) return;
+    const total = Math.min(pdfDoc.numPages, 24);
+    for (let number = 1; number <= total; number += 1) {
+      try {
+        const pdfPage = await pdfDoc.getPage(number);
+        const base = pdfPage.getViewport({ scale: 1 });
+        const viewport = pdfPage.getViewport({ scale: (120 / base.width) * 1.5 });
+        const element = document.createElement("canvas");
+        element.width = Math.ceil(viewport.width);
+        element.height = Math.ceil(viewport.height);
+        const context = element.getContext("2d");
+        if (!context) return;
+        await pdfPage.render({ canvas: element, canvasContext: context, viewport }).promise;
+        thumbs = { ...thumbs, [number]: element.toDataURL("image/jpeg", 0.8) };
+      } catch {
+        return;
+      }
+    }
+  }
+
+  function setPage(number: number) {
+    page = Math.min(Math.max(1, number), pdfDoc?.numPages ?? 1);
+    void renderPage(page);
+  }
+
+  function setZoom(next: number) {
+    zoom = Math.min(2, Math.max(0.5, next));
+    void renderPage(page);
+  }
+
+  function pageCanvas(): HTMLCanvasElement | null {
+    return pageEl?.querySelector("canvas") ?? null;
+  }
+
+  function exportPage() {
+    const canvas = pageCanvas();
+    if (!canvas) {
+      showToast("The page is still being prepared.");
+      return;
+    }
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        showToast("This page could not be exported.");
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${doc.name.replace(/\.pdf$/i, "")}-page-${page}.png`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      showToast(`Saved page ${page} as an image.`);
+    }, "image/png");
+  }
+
+  async function copyPageImage() {
+    const canvas = pageCanvas();
+    if (!canvas) {
+      showToast("The page is still being prepared.");
+      return;
+    }
+    try {
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("no image");
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      showToast("Page image copied.");
+    } catch {
+      showToast("The page image could not be copied. Use Export page instead.");
+    }
+  }
+
+  const BROWSER_LIMIT = 256 * 1024 * 1024;
+
+  function tooLarge(): boolean {
+    if (doc.size <= BROWSER_LIMIT) return false;
+    showToast("This PDF is too large for the browser. Use the desktop app for files over 256 MB.");
+    return true;
+  }
+
+  async function saveCopy(output: Uint8Array, suffix: string): Promise<string> {
+    const blob = new Blob([output as unknown as BlobPart], { type: "application/pdf" });
+    const next = await addGeneratedDoc(`${doc.name.replace(/\.pdf$/i, "")}-${suffix}.pdf`, blob, "pdf", "pdf");
+    const { w, h } = get(deskMetrics);
+    openDoc(next.id, w, h);
+    return next.name;
+  }
+
+  async function extractPage() {
+    if (working || tooLarge()) return;
+    working = true;
+    showToast(`Extracting page ${page}…`);
+    try {
+      const bytes = await readDocBytes(doc);
+      const output = await extractPdfPages(bytes, [page]);
+      const name = await saveCopy(output, `page-${page}`);
+      showToast(`Saved ${name}. The original is unchanged.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "This page could not be extracted.");
+    } finally {
+      working = false;
+    }
+  }
+
+  async function compress() {
+    if (working || tooLarge()) return;
+    working = true;
+    showToast("Compressing a copy…");
+    try {
+      const bytes = await readDocBytes(doc);
+      const output = await compressPdf(bytes);
+      const name = await saveCopy(output, "compressed");
+      showToast(`Saved ${name} · ${Math.round(bytes.byteLength / 1024)} KB → ${Math.round(output.byteLength / 1024)} KB.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "This PDF could not be compressed.");
+    } finally {
+      working = false;
+    }
+  }
+
+  async function combine() {
+    if (working) return;
+    const files = await chooseFiles(".pdf", true);
+    if (!files.length) return;
+    if (files.length < 2) {
+      showToast("Choose at least two PDFs to combine.");
+      return;
+    }
+    if (files.reduce((total, file) => total + file.size, 0) > BROWSER_LIMIT) {
+      showToast("These PDFs are too large to combine in the browser. Use the desktop app.");
+      return;
+    }
+    working = true;
+    showToast("Combining PDFs…");
+    try {
+      const sources = await Promise.all(files.map(async (file) => new Uint8Array(await file.arrayBuffer())));
+      const output = await mergePdfs(sources);
+      const name = await saveCopy(output, "combined");
+      showToast(`Saved ${name} from ${files.length} files. The originals are unchanged.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "These PDFs could not be combined.");
+    } finally {
+      working = false;
+    }
+  }
+
+  async function rotate(pages: number[], degrees: number) {
+    if (working || tooLarge()) return;
+    working = true;
+    showToast(pages.length ? "Rotating this page…" : "Rotating all pages…");
+    try {
+      const bytes = await readDocBytes(doc);
+      const output = await rotatePdfPages(bytes, pages, degrees);
+      const copy = new Blob([output as unknown as BlobPart], { type: "application/pdf" });
+      const next = await addGeneratedDoc(`${doc.name.replace(/\.pdf$/i, "")}-rotated.pdf`, copy, "pdf", "pdf");
+      const { w, h } = get(deskMetrics);
+      openDoc(next.id, w, h);
+      showToast(`Saved ${next.name}. The original is unchanged.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "This PDF could not be rotated.");
+    } finally {
+      working = false;
+    }
+  }
+
+  function rotateMenu(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(event.clientX, event.clientY, [
+      { label: "Rotate this page 90°", icon: "rotate", disabled: working, action: () => void rotate([page], 90) },
+      { label: "Rotate all pages 90°", icon: "rotate", disabled: working, action: () => void rotate([], 90) },
+      { label: "Rotate all pages 180°", icon: "rotate", disabled: working, action: () => void rotate([], 180) },
+    ]);
+  }
+
+  function pageMenu(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(event.clientX, event.clientY, [
+      { label: "Copy page image", icon: "image", action: () => void copyPageImage() },
+      { label: "Export page as image", icon: "export", action: exportPage },
+      { label: "Save a copy", icon: "save", action: download },
+      { separator: true },
+      { label: "Fit page", icon: "fit", action: () => setZoom(1) },
+      { label: "Zoom in", icon: "zoom", action: () => setZoom(zoom + 0.25) },
+      { label: "Zoom out", icon: "zoom", action: () => setZoom(zoom - 0.25) },
+    ]);
+  }
+
+  function download() {
+    readDocBytes(doc).then((bytes) => {
+      const blob = new Blob([bytes as unknown as BlobPart], { type: "application/pdf" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = doc.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      showToast("Saved a copy. The original stays untouched.");
+    }).catch(() => showToast("The copy could not be saved."));
+  }
+
+  let observer: ResizeObserver | undefined;
+
+  onMount(() => {
+    void load();
+    if (canvasArea) {
+      observer = new ResizeObserver(() => {
+        if (pdfDoc && !loading) void renderPage(page);
+      });
+      observer.observe(canvasArea);
+    }
+  });
+
+  onDestroy(() => {
+    observer?.disconnect();
+    void pdfDoc?.cleanup().catch(() => {});
+  });
+</script>
+
+<div class="desk-pdf">
+  <aside class="desk-pdf-rail">
+    <p class="desk-rail-title">Pages</p>
+    {#if loading}
+      <p class="desk-rail-note">Reading…</p>
+    {:else if pdfDoc}
+      {#each Array.from({ length: pdfDoc.numPages }, (_, index) => index + 1) as number}
+        <button type="button" class="desk-thumb" class:selected={page === number} onclick={() => setPage(number)} aria-label={`Page ${number}`}>
+          {#if thumbs[number]}<img src={thumbs[number]} alt="" />{:else}<span>Page {number}</span>{/if}
+          <span class="desk-thumb-number">{number}</span>
+        </button>
+      {/each}
+    {/if}
+
+    <p class="desk-rail-title tools">Tools</p>
+    <button type="button" class="desk-rail-tool" onclick={download}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={rotateMenu} disabled={working}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>{working ? "Rotating…" : "Rotate"}
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={combine} disabled={working}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-combine"></use></svg>Combine
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={extractPage} disabled={working}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Extract this page
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={compress} disabled={working}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress a copy
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={() => showToast("Cryptographic signing is not part of this release. EditFiles does not fake a signature.")}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-sign"></use></svg>Sign
+    </button>
+  </aside>
+
+  <section class="desk-pdf-stage" bind:this={canvasArea}>
+    <div class="desk-docbar">
+      <span><b>Opened</b></span>
+      {#if error}<span class="desk-error">{error}</span>{/if}
+      <span class="desk-docbar-note">Local file · original untouched</span>
+    </div>
+    <div class="desk-pdf-page-wrap">
+      <div class="desk-pdf-page" bind:this={pageEl} role="region" aria-label={`Page ${page}`} oncontextmenu={pageMenu}>
+        {#if loading}
+          <div class="desk-pdf-skeleton">
+            <span></span><span></span><span></span><span></span>
+            <p>Reading the page from this browser…</p>
+          </div>
+        {/if}
+      </div>
+    </div>
+  </section>
+</div>
+
+<footer class="desk-window-footer">
+  <span>Page {page} of {pdfDoc?.numPages ?? doc.pages ?? 1}</span>
+  <span>{formatBytes(doc.size)}</span>
+  <span>Local only</span>
+  <span class="desk-footer-right">
+    <button type="button" onclick={() => setZoom(zoom - 0.25)} aria-label="Zoom out">−</button>
+    <span>{Math.round(zoom * 100)}%</span>
+    <button type="button" onclick={() => setZoom(zoom + 0.25)} aria-label="Zoom in">+</button>
+    <button type="button" onclick={() => setZoom(1)} aria-label="Fit page">Fit</button>
+  </span>
+</footer>

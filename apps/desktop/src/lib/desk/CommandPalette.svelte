@@ -1,0 +1,186 @@
+<script lang="ts">
+  import { get } from "svelte/store";
+  import { tick } from "svelte";
+  import type { CommandItem } from "./types";
+  import { commandOpen } from "./ui";
+
+  export let items: CommandItem[] = [];
+
+  let query = "";
+  let active = 0;
+  let inputEl: HTMLInputElement | undefined;
+
+  $: filtered = items.filter((item) => {
+    const needle = query.trim().toLowerCase();
+    if (!needle) return true;
+    return `${item.label} ${item.hint ?? ""}`.toLowerCase().includes(needle);
+  });
+  $: if (active >= filtered.length) active = Math.max(0, filtered.length - 1);
+
+  $: if ($commandOpen) {
+    query = "";
+    active = 0;
+    tick().then(() => inputEl?.focus());
+  }
+
+  function close() {
+    commandOpen.set(false);
+  }
+
+  function run(item: CommandItem) {
+    close();
+    item.run();
+  }
+
+  function onKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      return;
+    }
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (filtered.length) active = (active + 1) % filtered.length;
+      return;
+    }
+    if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (filtered.length) active = (active - 1 + filtered.length) % filtered.length;
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      const item = filtered[active];
+      if (item) run(item);
+    }
+  }
+</script>
+
+{#if $commandOpen}
+  <div
+    class="desk-command-scrim"
+    role="presentation"
+    onclick={(event) => { if (event.target === event.currentTarget) close(); }}
+  >
+    <div class="desk-command" role="dialog" aria-modal="true" aria-label="Command palette">
+      <input
+        bind:this={inputEl}
+        bind:value={query}
+        class="desk-command-input"
+        placeholder="Type a command…"
+        aria-label="Search commands"
+        spellcheck="false"
+        onkeydown={onKeydown}
+      />
+      <div class="desk-command-list" role="listbox" aria-label="Commands">
+        {#each filtered as item, index (item.label)}
+          <button
+            type="button"
+            class="desk-command-item"
+            class:active={index === active}
+            role="option"
+            aria-selected={index === active}
+            onpointerenter={() => (active = index)}
+            onclick={() => run(item)}
+          >
+            {#if item.icon}
+              <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href={`#i-${item.icon}`}></use></svg>
+            {:else}
+              <span class="desk-command-spacer"></span>
+            {/if}
+            <span>{item.label}</span>
+            {#if item.hint}<kbd>{item.hint}</kbd>{/if}
+          </button>
+        {:else}
+          <p class="desk-command-empty">No matching command.</p>
+        {/each}
+      </div>
+      <footer class="desk-command-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> choose</span>
+        <span><kbd>Enter</kbd> run</span>
+        <span><kbd>Esc</kbd> close</span>
+      </footer>
+    </div>
+  </div>
+{/if}
+
+<style>
+  .desk-command-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 260;
+    display: flex;
+    align-items: flex-start;
+    justify-content: center;
+    padding: 12vh 16px 16px;
+    background: color-mix(in srgb, var(--scrim) 88%, transparent);
+  }
+  .desk-command {
+    width: min(560px, 100%);
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-float);
+  }
+  .desk-command-input {
+    width: 100%;
+    height: 48px;
+    padding: 0 16px;
+    border: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-primary);
+    font: 400 15px var(--font-ui);
+    outline: none;
+  }
+  .desk-command-list {
+    max-height: min(360px, 50vh);
+    overflow: auto;
+    padding: 5px;
+  }
+  .desk-command-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    height: 36px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 13px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .desk-command-item.active { background: var(--bg-hover); }
+  .desk-command-item .ico { width: 17px; height: 17px; color: var(--text-secondary); }
+  .desk-command-spacer { width: 17px; flex: none; }
+  .desk-command-item span { flex: 1; }
+  .desk-command-item kbd {
+    color: var(--text-secondary);
+    font: inherit;
+    font-size: 11px;
+  }
+  .desk-command-empty { padding: 18px 12px; color: var(--text-secondary); font-size: 13px; }
+  .desk-command-foot {
+    display: flex;
+    gap: 16px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+    font-size: 11px;
+  }
+  .desk-command-foot kbd {
+    display: inline-block;
+    margin-right: 3px;
+    padding: 0 4px;
+    border: 1px solid var(--border-strong);
+    border-radius: 3px;
+    background: var(--bg-subtle);
+    font: inherit;
+    font-size: 10px;
+  }
+</style>

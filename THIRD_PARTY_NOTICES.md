@@ -37,6 +37,7 @@ patents in some jurisdictions.
 |---|---|
 | Tauri (`tauri`, `tauri-plugin-dialog`, `tauri-plugin-single-instance`) | `Apache-2.0 OR MIT` |
 | Svelte, SvelteKit, Vite, `svelte-check` | `MIT` |
+| `wasm-bindgen`, `js-sys`, `console_error_panic_hook`, `getrandom` (WebAssembly PDF core) | `MIT` / `Apache-2.0` |
 | TypeScript | `Apache-2.0` |
 | PDF.js (`pdfjs-dist`) | `Apache-2.0` |
 | `avif-decode`, `rav1d`, `avif-parse` | `BSD-3-Clause`, `BSD-2-Clause`, `MPL-2.0` |
@@ -47,6 +48,6 @@ patents in some jurisdictions.
 | Source Sans 3, Source Serif 4 | `OFL-1.1` (SIL Open Font License 1.1) |
 
 The complete transitive dependency graph and exact pinned versions are recorded in
-`apps/desktop/src-tauri/Cargo.lock`, `apps/desktop/pnpm-lock.yaml`, and
-`apps/desktop/scripts/engines.lock.json`. License compliance is enforced in CI via
+`apps/desktop/src-tauri/Cargo.lock`, `crates/core-pdf/Cargo.lock`,
+`apps/desktop/pnpm-lock.yaml`, and `apps/desktop/scripts/engines.lock.json`. License compliance is enforced in CI via
 `apps/desktop/src-tauri/deny.toml` (`cargo-deny`) and `scripts/verify-pnpm-licenses.py`.

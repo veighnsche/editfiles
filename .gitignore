@@ -17,3 +17,4 @@ apps/desktop/src-tauri/resources/legal/*
 dist/
 
 manual-test-kit/
+crates/*/target/

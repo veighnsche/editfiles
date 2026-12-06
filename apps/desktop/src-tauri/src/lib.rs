@@ -264,20 +264,11 @@ fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), Strin
     let destination_path = Path::new(&destination);
     files::refuse_same_path(&source_path, destination_path)?;
 
-    let mut document = match lopdf::Document::load(&source_path) {
-        Ok(document) => document,
-        Err(lopdf::Error::Decryption(_)) => {
-            return Err("This PDF is password-protected. Unlock it first.".into());
-        }
-        Err(_) => return Err("This PDF could not be read for compression.".into()),
-    };
-    if document.is_encrypted() {
-        return Err("This PDF is password-protected. Unlock it first.".into());
-    }
-
-    document.compress();
+    let bytes = std::fs::read(&source_path)
+        .map_err(|_| "This PDF could not be read for compression.".to_string())?;
+    let compressed = editfiles_core_pdf::compress_pdf(&bytes)?;
     let temp = files::temp_sibling(destination_path)?;
-    if let Err(_) = document.save(&temp) {
+    if std::fs::write(&temp, &compressed).is_err() {
         let _ = std::fs::remove_file(&temp);
         return Err("The compressed copy could not be written.".into());
     }

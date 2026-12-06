@@ -99,6 +99,9 @@ jobs:
           EDITFILES_TYPST: ${{ github.workspace }}\apps\desktop\src-tauri\resources\bin\typst.exe
           EDITFILES_BSDTAR: ${{ github.workspace }}\apps\desktop\src-tauri\resources\bin\bsdtar.exe
 
+      - name: Run shared PDF core tests
+        run: cargo test --manifest-path crates/core-pdf/Cargo.toml
+
       - name: Build the NSIS installer
         working-directory: apps/desktop
         run: pnpm tauri build --bundles nsis

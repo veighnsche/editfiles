@@ -5,13 +5,15 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build",
+    "build": "vite build && node scripts/precache-sw.mjs",
     "preview": "vite preview",
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "test": "node --test tests/media.test.mjs tests/batch.test.mjs",
-    "tauri": "tauri"
+    "test": "node --test tests/media.test.mjs tests/batch.test.mjs tests/pdf-core.test.mjs",
+    "tauri": "tauri",
+    "build:web": "vite build && node scripts/precache-sw.mjs",
+    "build:pdf-core": "bash scripts/build-pdf-core.sh"
   },
   "license": "GPL-3.0-or-later",
   "dependencies": {

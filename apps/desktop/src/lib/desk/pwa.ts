@@ -1,0 +1,59 @@
+import { get, writable } from "svelte/store";
+import { browser } from "$app/environment";
+
+interface InstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
+}
+
+export const installPrompt = writable<InstallPromptEvent | null>(null);
+export const installed = writable(false);
+export const pwaReady = writable(false);
+
+let started = false;
+
+export function isDesktopHost(): boolean {
+  if (typeof window === "undefined") return false;
+  if ("__TAURI_INTERNALS__" in window) return true;
+  return location.protocol === "tauri:" || location.hostname === "tauri.localhost";
+}
+
+export function isStandalone(): boolean {
+  if (!browser) return false;
+  return window.matchMedia("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
+export function initPwa(): void {
+  if (!browser || started || isDesktopHost() || import.meta.env.DEV) return;
+  started = true;
+  window.addEventListener("beforeinstallprompt", (event) => {
+    event.preventDefault();
+    installPrompt.set(event as InstallPromptEvent);
+  });
+  window.addEventListener("appinstalled", () => {
+    installPrompt.set(null);
+    installed.set(true);
+  });
+  if ("serviceWorker" in navigator) {
+    const register = () => {
+      void navigator.serviceWorker
+        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .then((registration) => {
+          pwaReady.set(true);
+          void registration.update();
+        })
+        .catch(() => pwaReady.set(false));
+    };
+    if (document.readyState === "complete") register();
+    else window.addEventListener("load", register, { once: true });
+  }
+}
+
+export async function promptInstall(): Promise<"accepted" | "dismissed" | "unavailable"> {
+  const event = get(installPrompt);
+  if (!event) return "unavailable";
+  await event.prompt();
+  const choice = await event.userChoice;
+  installPrompt.set(null);
+  return choice.outcome;
+}

@@ -1,0 +1,20 @@
+[package]
+name = "editfiles-core-pdf"
+version = "0.1.0"
+description = "Shared PDF manipulation core for EditFiles"
+authors = ["EditFiles Contributors"]
+license = "GPL-3.0-or-later"
+edition = "2024"
+
+[lib]
+name = "editfiles_core_pdf"
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+lopdf = "0.48.0"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.129"
+js-sys = "0.3"
+console_error_panic_hook = "0.1"
+getrandom = { version = "0.4", features = ["wasm_js"] }

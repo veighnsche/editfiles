@@ -71,6 +71,9 @@ jobs:
           EDITFILES_TYPST: ${{ github.workspace }}/apps/desktop/src-tauri/resources/bin/typst
           EDITFILES_BSDTAR: ${{ github.workspace }}/apps/desktop/src-tauri/resources/bin/bsdtar
 
+      - name: Run shared PDF core tests
+        run: cargo test --manifest-path crates/core-pdf/Cargo.toml
+
       - name: Build macOS app bundle
         working-directory: apps/desktop
         run: pnpm tauri build --bundles app

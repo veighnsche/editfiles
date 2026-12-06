@@ -1,7 +1,8 @@
 # EditFiles
 
-A local-first desktop file suite: one window per file, real engines, no account,
-no upload and no telemetry. Built with Tauri v2, Svelte 5 and Rust.
+A local-first file suite: a native desktop app with real folders and the full engine
+set, plus a browser/PWA build with an app-owned desk. No account, no upload, no
+telemetry. Built with Tauri v2, Svelte 5 and Rust.
 
 Source: <https://github.com/veighnsche/editfiles> · Releases: <https://github.com/veighnsche/editfiles/releases>
 
@@ -25,6 +26,35 @@ pnpm install
 pnpm tauri dev
 ```
 
+## Run the web app
+
+```bash
+cd apps/desktop
+pnpm install
+pnpm dev
+```
+
+Open `/desk` for the web desk and `/download` for the public comparison page.
+The browser build stores files in OPFS and workspace state in IndexedDB; the
+native app works with real files and folders.
+
+```bash
+cd apps/desktop
+pnpm build:web
+pnpm preview
+```
+
+After changing the shared PDF core, rebuild its WebAssembly wrapper:
+
+```bash
+cd apps/desktop
+pnpm build:pdf-core
+```
+
+The native app and the web build use the same byte-oriented `crates/core-pdf`
+crate for PDF merge, split, extract, rotate and compress. There is no second
+PDF manipulation engine.
+
 ## Build and package a release
 
 ```bash
@@ -46,6 +76,8 @@ pnpm check
 pnpm test
 cd src-tauri
 cargo test
+cd ../../..
+cargo test --manifest-path crates/core-pdf/Cargo.toml
 cd ../..
 python3 scripts/audit-macos-release.py
 python3 scripts/smoke-macos-release.py

@@ -1,0 +1,44 @@
+import { createHash } from "node:crypto";
+import { readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("../build", import.meta.url));
+const swPath = join(root, "sw.js");
+
+async function walk(directory, files = []) {
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const full = join(directory, entry.name);
+    if (entry.isDirectory()) await walk(full, files);
+    else files.push(full);
+  }
+  return files;
+}
+
+const skip = new Set(["sw.js"]);
+const entries = (await walk(root))
+  .map((file) => relative(root, file).split(sep).join("/"))
+  .filter((file) => !skip.has(file))
+  .sort();
+
+const precache = entries.map((file) => `/${file}`);
+const digest = createHash("sha256");
+for (const file of entries) {
+  digest.update(file);
+  digest.update(await readFile(join(root, file)));
+}
+const hash = digest.digest("hex").slice(0, 12);
+const targets = [swPath, join(root, "..", ".svelte-kit", "output", "client", "sw.js")];
+for (const target of targets) {
+  try {
+    const source = await readFile(target, "utf8");
+    const output = source
+      .replace('const CACHE = "editfiles-desk-v1";', `const CACHE = "editfiles-desk-${hash}";`)
+      .replace("const PRECACHE = [];", `const PRECACHE = ${JSON.stringify(precache, null, 2)};`);
+    await writeFile(target, output);
+  } catch {
+    // A target that does not exist for this build is ignored.
+  }
+}
+const bytes = precache.reduce(async (total, path) => (await total) + (await stat(join(root, path))).size, Promise.resolve(0));
+console.log(`Precached ${precache.length} files (${((await bytes) / 1024 / 1024).toFixed(1)} MB) in ${hash}`);
