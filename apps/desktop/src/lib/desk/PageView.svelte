@@ -76,7 +76,7 @@
 {#if win.page === "generator"}
   <GeneratorView />
 {:else if win.page === "batch"}
-  <BatchView />
+  <BatchView {win} />
 {:else if win.page === "welcome"}
   <div class="desk-page desk-welcome">
     <p class="desk-kicker">{COPY.landing.kicker}</p>

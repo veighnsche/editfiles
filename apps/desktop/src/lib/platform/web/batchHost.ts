@@ -1,0 +1,392 @@
+import { addGeneratedDoc } from "../../desk/state";
+import { showToast } from "../../desk/ui";
+import { IMAGE_EXTENSIONS, MEDIA_EXTENSIONS } from "../../desk/fileTypes";
+import { inspectImage, transformImage } from "../../desk/imageCore";
+import {
+  cancelMediaOperation,
+  convertMedia,
+  editMedia,
+  mediaOutputExtension,
+} from "../../desk/mediaCore";
+import type {
+  BatchDestination,
+  BatchHost,
+  BatchImageOperation,
+  BatchItem,
+  BatchKind,
+  BatchOutcome,
+  BatchSettings,
+} from "../../workspaces/batch/contracts";
+
+const AUDIO = new Set(["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma"]);
+const MEDIA_LIMIT = 2000;
+
+function extOf(name: string): string {
+  const dot = name.lastIndexOf(".");
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+function mimeFor(ext: string): string {
+  if (ext === "png") return "image/png";
+  if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+  if (ext === "webp") return "image/webp";
+  if (ext === "avif") return "image/avif";
+  if (ext === "bmp") return "image/bmp";
+  if (ext === "tif" || ext === "tiff") return "image/tiff";
+  if (ext === "gif") return "image/gif";
+  if (ext === "ico") return "image/x-icon";
+  if (ext === "mp4" || ext === "m4v") return "video/mp4";
+  if (ext === "webm") return "video/webm";
+  if (ext === "mov") return "video/quicktime";
+  if (ext === "mkv") return "video/x-matroska";
+  if (ext === "avi") return "video/x-msvideo";
+  if (ext === "mp3") return "audio/mpeg";
+  if (ext === "wav") return "audio/wav";
+  if (ext === "m4a") return "audio/mp4";
+  if (ext === "ogg" || ext === "opus") return "audio/ogg";
+  return "application/octet-stream";
+}
+
+function pickInput(kind: BatchKind | null, folder = false): Promise<File[]> {
+  return new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.style.display = "none";
+    if (folder) {
+      (input as HTMLInputElement & { webkitdirectory: boolean }).webkitdirectory = true;
+    } else {
+      const extensions =
+        kind === "media"
+          ? [...MEDIA_EXTENSIONS]
+          : kind === "images"
+            ? [...IMAGE_EXTENSIONS]
+            : [...IMAGE_EXTENSIONS, ...MEDIA_EXTENSIONS];
+      input.accept = extensions.map((extension) => `.${extension}`).join(",");
+    }
+    document.body.appendChild(input);
+    const finish = (files: File[]) => {
+      input.remove();
+      resolve(files);
+    };
+    input.onchange = () => finish([...(input.files ?? [])]);
+    input.addEventListener("cancel", () => finish([]), { once: true });
+    input.click();
+  });
+}
+
+function kindOf(file: File): "image" | "media" | null {
+  const ext = extOf(file.name);
+  if ((IMAGE_EXTENSIONS as readonly string[]).includes(ext)) return "image";
+  if ((MEDIA_EXTENSIONS as readonly string[]).includes(ext)) return "media";
+  return null;
+}
+
+function imageTarget(
+  width: number,
+  height: number,
+  settings: BatchSettings,
+): { width: number; height: number } {
+  const image = settings.images;
+  if (image.resizeMode === "percent") {
+    const factor = Math.max(1, Math.min(1000, image.percent || 1)) / 100;
+    return {
+      width: Math.max(1, Math.round(width * factor)),
+      height: Math.max(1, Math.round(height * factor)),
+    };
+  }
+  let targetWidth = Math.max(1, Math.round(image.width || width));
+  let targetHeight = Math.max(1, Math.round(image.height || height));
+  if (image.preserve) {
+    const scale = Math.min(targetWidth / width, targetHeight / height);
+    targetWidth = Math.max(1, Math.round(width * scale));
+    targetHeight = Math.max(1, Math.round(height * scale));
+  }
+  if (!image.allowUpscale) {
+    const scale = Math.min(1, targetWidth / width, targetHeight / height);
+    targetWidth = Math.max(1, Math.round(width * scale));
+    targetHeight = Math.max(1, Math.round(height * scale));
+  }
+  return { width: targetWidth, height: targetHeight };
+}
+
+export function createWebBatchHost(): BatchHost {
+  const items = new Map<string, File>();
+  const destinations = new Map<string, FileSystemDirectoryHandle>();
+  let sequence = 0;
+
+  function addFiles(files: File[]): BatchItem[] {
+    const added: BatchItem[] = [];
+    for (const file of files) {
+      const kind = kindOf(file);
+      if (!kind) continue;
+      const ref = `web-batch-${Date.now()}-${sequence++}`;
+      items.set(ref, file);
+      added.push({ ref, name: file.name, bytes: file.size, kind });
+    }
+    return added;
+  }
+
+  async function writeOutput(
+    settings: BatchSettings,
+    name: string,
+    bytes: Uint8Array,
+    mime: string,
+    kind: "image" | "media",
+    ext: string,
+  ) {
+    const directory = destinations.get(settings.destinationRef);
+    if (directory) {
+      const handle = await directory.getFileHandle(name, { create: true });
+      const writable = await handle.createWritable();
+      await writable.write(new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime }));
+      await writable.close();
+      return;
+    }
+    await addGeneratedDoc(name, new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime }), kind, ext);
+  }
+
+  async function prepareImage(file: File): Promise<{ bytes: Uint8Array; ext: string }> {
+    const ext = extOf(file.name);
+    if (["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico"].includes(ext)) {
+      return { bytes: new Uint8Array(await file.arrayBuffer()), ext };
+    }
+    if (ext === "heic" || ext === "heif") {
+      const { default: heic2any } = await import("heic2any");
+      const converted = await heic2any({ blob: file, toType: "image/png" });
+      const png = Array.isArray(converted) ? converted[0] : converted;
+      return { bytes: new Uint8Array(await png.arrayBuffer()), ext: "png" };
+    }
+    const url = URL.createObjectURL(file);
+    try {
+      const image = new Image();
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error("Preview failed."));
+        image.src = url;
+      });
+      const canvas = document.createElement("canvas");
+      canvas.width = image.naturalWidth || 1024;
+      canvas.height = image.naturalHeight || 1024;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("Canvas unavailable.");
+      context.drawImage(image, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+      if (!blob) throw new Error("Conversion failed.");
+      return { bytes: new Uint8Array(await blob.arrayBuffer()), ext: "png" };
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  function mediaDimensions(file: File): Promise<{ width: number; height: number } | null> {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const video = document.createElement("video");
+      video.preload = "metadata";
+      video.onloadedmetadata = () => {
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        URL.revokeObjectURL(url);
+        resolve(width && height ? { width, height } : null);
+      };
+      video.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      };
+      video.src = url;
+    });
+  }
+
+  async function processImage(item: BatchItem, file: File, settings: BatchSettings): Promise<{ bytes: number; destination: string }> {
+    const source = await prepareImage(file);
+    const image = settings.images;
+    let outputExt = image.operation === "convert" && image.format !== "source" ? image.format : source.ext;
+    let spec;
+    if (image.operation === "resize") {
+      const info = await inspectImage(source.bytes, source.ext);
+      const target = imageTarget(info.width, info.height, settings);
+      spec = { kind: "resize" as const, width: target.width, height: target.height, preserve: false };
+    } else {
+      spec = { kind: "none" as const };
+    }
+    const output = await transformImage(
+      source.bytes,
+      source.ext,
+      spec,
+      outputExt === source.ext ? null : outputExt,
+      image.quality,
+    );
+    const stem = item.name.replace(/\.[^.]+$/, "");
+    const name = `${stem}-batch.${outputExt}`;
+    await writeOutput(settings, name, output, mimeFor(outputExt), "image", outputExt);
+    return { bytes: output.length, destination: name };
+  }
+
+  async function processMedia(item: BatchItem, file: File, settings: BatchSettings): Promise<{ bytes: number; destination: string }> {
+    const media = settings.media;
+    const sourceExt = extOf(item.name);
+    const audioOnly = AUDIO.has(sourceExt);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    let output: Uint8Array;
+    let outputExt = mediaOutputExtension(sourceExt);
+    if (media.operation === "convert") {
+      output = await convertMedia(bytes, sourceExt, media.format as "mp4" | "webm" | "mp3" | "wav");
+      outputExt = media.format;
+    } else if (media.operation === "resize") {
+      if (audioOnly) throw new Error("Resize needs a video file.");
+      const dimensions = await mediaDimensions(file);
+      if (!dimensions) throw new Error("This media file cannot be resized here.");
+      let width = Math.max(1, Number(media.width) || dimensions.width);
+      let height = Math.max(1, Number(media.height) || dimensions.height);
+      if (media.resizeMode === "percent") {
+        const factor = Math.max(1, Math.min(1000, media.percent || 1)) / 100;
+        width = Math.max(1, Math.round(dimensions.width * factor));
+        height = Math.max(1, Math.round(dimensions.height * factor));
+      } else if (media.preserve) {
+        const scale = Math.min(width / dimensions.width, height / dimensions.height);
+        width = Math.max(1, Math.round(dimensions.width * scale));
+        height = Math.max(1, Math.round(dimensions.height * scale));
+      }
+      if (!media.allowUpscale) {
+        const scale = Math.min(1, width / dimensions.width, height / dimensions.height);
+        width = Math.max(1, Math.round(dimensions.width * scale));
+        height = Math.max(1, Math.round(dimensions.height * scale));
+      }
+      output = await editMedia(bytes, sourceExt, { kind: "resize", width, height });
+    } else if (media.operation === "rotate") {
+      if (audioOnly) throw new Error("Rotate needs a video file.");
+      output = await editMedia(bytes, sourceExt, {
+        kind: "rotate",
+        quarterTurns: media.quarterTurns,
+        flipHorizontal: media.flipH,
+        flipVertical: media.flipV,
+      });
+    } else if (media.operation === "speed") {
+      output = await editMedia(bytes, sourceExt, { kind: "speed", factor: media.speed, audioOnly });
+    } else {
+      output = await editMedia(bytes, sourceExt, {
+        kind: "compress",
+        quality: media.quality,
+        maxHeight: media.maxHeight === "source" ? null : Number(media.maxHeight),
+        audioBitrate: media.audioBitrate,
+        audioOnly,
+      });
+    }
+    const stem = item.name.replace(/\.[^.]+$/, "");
+    const kind = outputExt === "gif" ? "image" : "media";
+    const name = `${stem}-batch.${outputExt}`;
+    await writeOutput(settings, name, output, mimeFor(outputExt), kind, outputExt);
+    return { bytes: output.length, destination: name };
+  }
+
+  return {
+    async resolveRefs() {
+      return [];
+    },
+
+    async pickFiles(kind) {
+      const files = await pickInput(kind);
+      return addFiles(files);
+    },
+
+    async scanFolder(kind) {
+      const files = await pickInput(kind, true);
+      const supported = files.filter((file) => kindOf(file));
+      const filtered = supported.filter((file) => {
+        const fileKind = kindOf(file);
+        return kind === "images" ? fileKind === "image" : kind === "media" ? fileKind === "media" : true;
+      });
+      return {
+        items: addFiles(filtered.slice(0, MEDIA_LIMIT)),
+        truncated: filtered.length > MEDIA_LIMIT,
+        skipped: files.length - filtered.length,
+      };
+    },
+
+    async chooseDestination(): Promise<BatchDestination | null> {
+      const picker = (window as unknown as {
+        showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle>;
+      }).showDirectoryPicker;
+      if (!picker) {
+        return { label: "Saved copies on the desk", ref: "desk" };
+      }
+      try {
+        const handle = await picker();
+        const ref = `web-destination-${Date.now()}-${sequence++}`;
+        destinations.set(ref, handle);
+        return { label: handle.name, ref };
+      } catch (error) {
+        if ((error as { name?: string } | null)?.name === "AbortError") return null;
+        throw error;
+      }
+    },
+
+    async run(list, settings, options) {
+      const results: BatchOutcome[] = [];
+      let canceled = false;
+      for (let index = 0; index < list.length; index += 1) {
+        if (options.signal.aborted) {
+          canceled = true;
+          break;
+        }
+        const item = list[index];
+        const file = items.get(item.ref);
+        options.onProgress(0, item.name, index, list.length);
+        if (!file) {
+          results.push({
+            ref: item.ref,
+            source: item.name,
+            destination: null,
+            bytes: 0,
+            width: 0,
+            height: 0,
+            duration: 0,
+            error: "This file is no longer available.",
+          });
+          continue;
+        }
+        try {
+          const outcome = await (settings.kind === "images"
+            ? processImage(item, file, settings)
+            : processMedia(item, file, settings));
+          results.push({
+            ref: item.ref,
+            source: item.name,
+            destination: outcome.destination,
+            bytes: outcome.bytes,
+            width: 0,
+            height: 0,
+            duration: 0,
+            error: null,
+          });
+        } catch (error) {
+          results.push({
+            ref: item.ref,
+            source: item.name,
+            destination: null,
+            bytes: 0,
+            width: 0,
+            height: 0,
+            duration: 0,
+            error: error instanceof Error ? error.message : "This file could not be processed.",
+          });
+        }
+        options.onProgress(100, item.name, index, list.length);
+      }
+      if (options.signal.aborted) {
+        cancelMediaOperation();
+        canceled = true;
+      }
+      return { results, canceled };
+    },
+
+    notify(message) {
+      showToast(message);
+    },
+
+    guardClose() {
+      return () => undefined;
+    },
+  };
+}

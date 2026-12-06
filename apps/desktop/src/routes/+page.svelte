@@ -12,7 +12,8 @@
     renderPdfThumbnail,
     searchPdfText,
   } from "../lib/pdf/pdfjs";
-  import BatchWorkspace from "../lib/batch/BatchWorkspace.svelte";
+  import BatchWorkspace from "../lib/workspaces/batch/BatchWorkspace.svelte";
+  import { createTauriBatchHost } from "../lib/platform/tauri/batchHost";
   import FormatsDialog from "../lib/FormatsDialog.svelte";
   import HelpDialog from "../lib/HelpDialog.svelte";
   import MediaWorkspace from "../lib/media/MediaWorkspace.svelte";
@@ -235,6 +236,7 @@
   let batchKind: BatchKind | null = null;
   let batchSeedPaths: string[] = [];
   let batchBusy = false;
+  const batchHost = createTauriBatchHost((message) => showToast(message));
   let batchWorkspace:
     | { addPaths: (paths: string[]) => Promise<void> }
     | undefined;
@@ -1982,9 +1984,9 @@
         bind:this={batchWorkspace}
         kind={batchKind}
         seedPaths={batchSeedPaths}
+        host={batchHost}
         onHome={closeBatch}
-        onNotify={showToast}
-        onBusyChange={(busy) => (batchBusy = busy)}
+        onBusyChange={(busy: boolean) => (batchBusy = busy)}
       />
     {:else if generatorMode}
       <Generator bind:this={generatorRef} onNotify={showToast} />

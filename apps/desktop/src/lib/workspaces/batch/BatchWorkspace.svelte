@@ -4,53 +4,44 @@
     formatBatchSummary,
     formatBytes,
     formatTimecode,
-    type BatchOperation as MediaBatchOperation,
-    type BatchResult as MediaBatchResult,
-    type MediaProgress,
     type TrimQuality,
-  } from "../media/media";
-  import {
-    IMAGE_EXTENSIONS,
-    MEDIA_EXTENSIONS,
-    batchEntryFromInfo,
-    batchKindForPath,
-    nameForPath,
-    type BatchEntry,
-    type BatchFileInfo,
-    type BatchKind,
-    type BatchOutcomeItem,
-    type BatchScan,
-    type ImageBatchOutcome,
-  } from "./batch";
+  } from "../../media/media";
+  import type {
+    BatchDestination,
+    BatchHost,
+    BatchImageOperation,
+    BatchItem,
+    BatchKind,
+    BatchMediaOperation,
+    BatchMediaQuality,
+    BatchSettings,
+  } from "./contracts";
 
   export let kind: BatchKind | null = null;
   export let seedPaths: string[] = [];
+  export let host: BatchHost;
   export let onHome: () => void = () => {};
-  export let onNotify: (message: string) => void = () => {};
   export let onBusyChange: (busy: boolean) => void = () => {};
 
   type Stage = "setup" | "running" | "results";
-  type ImageOperation = "resize" | "convert";
-  type MediaOperation = "compress" | "resize" | "rotate" | "speed" | "convert";
 
   let activeKind: BatchKind | null = kind;
-  let files: BatchEntry[] = [];
+  let files: BatchItem[] = [];
   let destination = "";
+  let destinationRef = "";
   let stage: Stage = "setup";
   let busy = false;
   let canceling = false;
-  let job = "";
+  let controller: AbortController | null = null;
   let progress: number | null = null;
   let progressLabel = "";
   let progressIndex = 0;
   let progressTotal = 0;
   let error = "";
-  let results: BatchOutcomeItem[] = [];
+  let results: import("./contracts").BatchOutcome[] = [];
   let canceled = false;
-  let unlisten: (() => void) | undefined;
-  let unlistenClose: (() => void) | undefined;
 
-  let imageOperation: ImageOperation = "resize";
+  let imageOperation: BatchImageOperation = "resize";
   let imageResizeMode: "pixels" | "percent" = "pixels";
   let imageWidth = 1920;
   let imageHeight = 1080;
@@ -60,8 +51,8 @@
   let imageFormat = "source";
   let imageQuality = 82;
 
-  let mediaOperation: MediaOperation = "compress";
-  let compressQuality: TrimQuality = "balanced";
+  let mediaOperation: BatchMediaOperation = "compress";
+  let compressQuality: BatchMediaQuality = "balanced";
   let compressMaxHeight: "source" | "1080" | "720" | "480" = "source";
   let compressAudioBitrate = 160;
   let mediaResizeMode: "pixels" | "percent" = "percent";
@@ -104,7 +95,7 @@
     stage === "setup" &&
     !!activeKind &&
     visibleFiles.length > 0 &&
-    destination.trim().length > 0 &&
+    destinationRef.length > 0 &&
     validOperation;
   $: startReason = busy
     ? "A batch is running."
@@ -112,7 +103,7 @@
       ? "Choose images or media."
       : !visibleFiles.length
         ? "Add at least one file."
-        : !destination.trim()
+        : !destinationRef
           ? "Choose an output folder."
           : !validOperation
             ? "Finish the operation settings."
@@ -132,17 +123,16 @@
   $: resultSummary = `${written} of ${results.length} files written${failed ? ` · ${failed} failed` : ""}${canceled ? " · canceled" : ""}.`;
 
   let destroyed = false;
+  let unguardClose: (() => void) | undefined;
 
   onMount(() => {
     void initialize();
-    void listenForProgress();
-    void listenForClose();
+    unguardClose = host.guardClose?.(() => busy, host.notify);
   });
 
   onDestroy(() => {
     destroyed = true;
-    unlisten?.();
-    unlistenClose?.();
+    unguardClose?.();
   });
 
   async function initialize() {
@@ -157,44 +147,9 @@
     }
   }
 
-  async function listenForProgress() {
-    try {
-      const { listen } = await import("@tauri-apps/api/event");
-      const stop = await listen<MediaProgress>("media-progress", (event) => {
-        if (!job || event.payload.job !== job) return;
-        progress = event.payload.percent;
-        progressLabel = event.payload.label ?? "";
-        progressIndex = event.payload.index ?? 0;
-        progressTotal = event.payload.total ?? 0;
-      });
-      if (destroyed) stop();
-      else unlisten = stop;
-    } catch {
-      // Progress events are optional.
-    }
-  }
-
-  async function listenForClose() {
-    try {
-      const { getCurrentWindow } = await import("@tauri-apps/api/window");
-      const stop = await getCurrentWindow().onCloseRequested((event) => {
-        if (busy) {
-          event.preventDefault();
-          onNotify("Cancel the batch before closing this window.");
-        }
-      });
-      if (destroyed) stop();
-      else unlistenClose = stop;
-    } catch {
-      // Browser preview, or the window API is not available.
-    }
-  }
-
-  function addInfos(infos: BatchFileInfo[]) {
-    const existing = new Set(files.map((file) => file.path));
-    const incoming = infos
-      .map(batchEntryFromInfo)
-      .filter((file) => !existing.has(file.path));
+  function addItems(items: BatchItem[]) {
+    const existing = new Set(files.map((file) => file.ref));
+    const incoming = items.filter((file) => !existing.has(file.ref));
     const accepted = activeKind
       ? incoming.filter((file) =>
           activeKind === "images" ? file.kind === "image" : file.kind === "media",
@@ -203,23 +158,22 @@
     const skipped = incoming.length - accepted.length;
     files = [...files, ...accepted];
     if (skipped > 0) {
-      onNotify(
+      host.notify(
         `${skipped} file${skipped === 1 ? "" : "s"} skipped because it is not ${activeKind === "images" ? "an image" : "media"}.`,
       );
     }
   }
 
   /** Called by the parent window when files are dropped while this workspace is open. */
-  export async function addPaths(paths: string[]) {
-    const uniquePaths = [...new Set(paths)];
-    if (!uniquePaths.length) return;
+  export async function addPaths(refs: string[]) {
+    const uniqueRefs = [...new Set(refs)];
+    if (!uniqueRefs.length) return;
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const infos = await invoke<BatchFileInfo[]>("batch_files_info", { paths: uniquePaths });
-      addInfos(infos);
-      if (infos.length < uniquePaths.length) {
-        const skipped = uniquePaths.length - infos.length;
-        onNotify(
+      const items = await host.resolveRefs(uniqueRefs);
+      addItems(items);
+      if (items.length < uniqueRefs.length) {
+        const skipped = uniqueRefs.length - items.length;
+        host.notify(
           `${skipped} file${skipped === 1 ? "" : "s"} skipped because the format is not supported in a batch.`,
         );
       }
@@ -230,49 +184,34 @@
         }
       }
     } catch {
-      onNotify("Those files could not be read.");
+      host.notify("Those files could not be read.");
     }
   }
 
   async function addFiles() {
     if (busy) return;
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const extensions =
-        activeKind === "media"
-          ? [...MEDIA_EXTENSIONS]
-          : activeKind === "images"
-            ? [...IMAGE_EXTENSIONS]
-            : [...IMAGE_EXTENSIONS, ...MEDIA_EXTENSIONS];
-      const selected = await open({
-        multiple: true,
-        filters: [{ name: activeKind === "media" ? "Media" : activeKind === "images" ? "Images" : "Images and media", extensions }],
-      });
-      if (!selected) return;
-      await addPaths(Array.isArray(selected) ? selected : [selected]);
+      const items = await host.pickFiles(activeKind);
+      addItems(items);
     } catch {
-      onNotify("The file dialog could not open.");
+      host.notify("The file dialog could not open.");
     }
   }
 
   async function addFolder() {
     if (busy) return;
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const directory = await open({ directory: true });
-      if (typeof directory !== "string") return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const scan = await invoke<BatchScan>("scan_batch_folder", { directory });
-      if (!scan.files.length) {
-        onNotify("No images or media were found in that folder.");
+      const scan = await host.scanFolder(activeKind);
+      if (!scan.items.length) {
+        host.notify("No images or media were found in that folder.");
         return;
       }
-      addInfos(scan.files);
+      addItems(scan.items);
       if (scan.truncated) {
-        onNotify("The folder was too large; only the first 2,000 files were added.");
+        host.notify("The folder was too large; only the first 2,000 files were added.");
       }
       if (scan.skipped > 0) {
-        onNotify(
+        host.notify(
           `${scan.skipped} unsupported file${scan.skipped === 1 ? "" : "s"} skipped.`,
         );
       }
@@ -283,14 +222,14 @@
         }
       }
     } catch {
-      onNotify("That folder could not be read.");
+      host.notify("That folder could not be read.");
     }
   }
 
   function chooseKind(next: BatchKind) {
     if (busy) return;
     if (files.length && activeKind && next !== activeKind) {
-      onNotify("Clear the queue before switching between images and media.");
+      host.notify("Clear the queue before switching between images and media.");
       return;
     }
     activeKind = next;
@@ -299,7 +238,7 @@
         next === "images" ? file.kind === "image" : file.kind === "media",
       );
       if (filtered.length !== files.length) {
-        onNotify(
+        host.notify(
           `${files.length - filtered.length} file${files.length - filtered.length === 1 ? "" : "s"} removed for this batch type.`,
         );
       }
@@ -307,9 +246,9 @@
     }
   }
 
-  function removeFile(path: string) {
+  function removeFile(ref: string) {
     if (busy) return;
-    files = files.filter((file) => file.path !== path);
+    files = files.filter((file) => file.ref !== ref);
   }
 
   function clearFiles() {
@@ -324,84 +263,49 @@
   async function chooseDestination() {
     if (busy) return;
     try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const selected = await open({ directory: true });
-      if (typeof selected === "string") destination = selected;
+      const selected: BatchDestination | null = await host.chooseDestination();
+      if (selected) {
+        destination = selected.label;
+        destinationRef = selected.ref;
+      }
     } catch {
-      onNotify("The folder dialog could not open.");
+      host.notify("The folder dialog could not open.");
     }
   }
 
-  function buildImageRequest() {
-    if (imageOperation === "convert") {
-      return {
-        sources: visibleFiles.map((file) => file.path),
-        destinationDirectory: destination,
-        width: null,
-        height: null,
-        percent: null,
-        preserveAspect: true,
-        allowUpscale: false,
-        format: imageFormat,
-        quality: ["source", "jpg", "jpeg", "webp", "avif"].includes(imageFormat)
-          ? imageQuality
-          : null,
-      };
-    }
+  function settings(): BatchSettings {
     return {
-      sources: visibleFiles.map((file) => file.path),
-      destinationDirectory: destination,
-      width:
-        imageResizeMode === "pixels" && imageWidth > 0 ? imageWidth : null,
-      height:
-        imageResizeMode === "pixels" && imageHeight > 0 ? imageHeight : null,
-      percent: imageResizeMode === "percent" ? imagePercent : null,
-      preserveAspect: imagePreserve,
-      allowUpscale: imageAllowUpscale,
-      format: imageFormat,
-      quality: ["source", "jpg", "jpeg", "webp", "avif"].includes(imageFormat)
-        ? imageQuality
-        : null,
+      kind: activeKind as BatchKind,
+      destinationRef,
+      images: {
+        operation: imageOperation,
+        resizeMode: imageResizeMode,
+        width: imageWidth,
+        height: imageHeight,
+        percent: imagePercent,
+        preserve: imagePreserve,
+        allowUpscale: imageAllowUpscale,
+        format: imageFormat,
+        quality: imageQuality,
+      },
+      media: {
+        operation: mediaOperation,
+        quality: compressQuality,
+        maxHeight: compressMaxHeight,
+        audioBitrate: compressAudioBitrate,
+        resizeMode: mediaResizeMode,
+        width: mediaResizeWidth,
+        height: mediaResizeHeight,
+        percent: mediaResizePercent,
+        preserve: mediaResizePreserve,
+        allowUpscale: mediaResizeAllowUpscale,
+        quarterTurns: rotateQuarterTurns,
+        flipH: rotateFlipH,
+        flipV: rotateFlipV,
+        speed: speedFactor,
+        format: convertFormat,
+      },
     };
-  }
-
-  function buildMediaOperation(): MediaBatchOperation {
-    switch (mediaOperation) {
-      case "compress":
-        return {
-          kind: "compress",
-          quality: compressQuality,
-          maxHeight:
-            compressMaxHeight === "source" ? null : Number(compressMaxHeight),
-          audioBitrate: compressAudioBitrate,
-        };
-      case "resize":
-        return {
-          kind: "resize",
-          width:
-            mediaResizeMode === "pixels" && mediaResizeWidth > 0
-              ? mediaResizeWidth
-              : null,
-          height:
-            mediaResizeMode === "pixels" && mediaResizeHeight > 0
-              ? mediaResizeHeight
-              : null,
-          percent: mediaResizeMode === "percent" ? mediaResizePercent : null,
-          preserveAspect: mediaResizePreserve,
-          allowUpscale: mediaResizeAllowUpscale,
-        };
-      case "rotate":
-        return {
-          kind: "rotate",
-          quarterTurns: rotateQuarterTurns,
-          flipHorizontal: rotateFlipH,
-          flipVertical: rotateFlipV,
-        };
-      case "speed":
-        return { kind: "speed", factor: speedFactor };
-      default:
-        return { kind: "convert", format: convertFormat };
-    }
   }
 
   async function startBatch() {
@@ -416,80 +320,48 @@
     progressLabel = "";
     progressIndex = 0;
     progressTotal = visibleFiles.length;
-    job =
-      globalThis.crypto?.randomUUID?.() ??
-      `batch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    controller = new AbortController();
     onBusyChange(true);
-    if (!unlisten) await listenForProgress();
     try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      if (activeKind === "images") {
-        const outcome = await invoke<ImageBatchOutcome>("batch_images", {
-          job,
-          request: buildImageRequest(),
-        });
-        results = outcome.items.map((item) => ({
-          source: item.source,
-          destination: item.path,
-          bytes: item.bytes,
-          width: item.width,
-          height: item.height,
-          duration: 0,
-          error: item.error,
-        }));
-        canceled = outcome.canceled;
-      } else {
-        const outcome = await invoke<MediaBatchResult>("batch_media", {
-          job,
-          request: {
-            sources: visibleFiles.map((file) => file.path),
-            destination,
-            operation: buildMediaOperation(),
-          },
-        });
-        results = outcome.items.map((item) => ({ ...item }));
-        canceled = outcome.canceled;
-      }
+      const outcome = await host.run(visibleFiles, settings(), {
+        signal: controller.signal,
+        onProgress: (percent, label, index, total) => {
+          progress = percent;
+          progressLabel = label;
+          progressIndex = index;
+          progressTotal = total;
+        },
+      });
+      results = outcome.results;
+      canceled = outcome.canceled;
       stage = "results";
-      onNotify(formatBatchSummary(results, canceled));
+      host.notify(formatBatchSummary(results, canceled));
     } catch (caught) {
-      error =
-        typeof caught === "string"
-          ? caught
-          : "The batch could not be completed.";
+      error = caught instanceof Error ? caught.message : "The batch could not be completed.";
       stage = "setup";
-      onNotify(error);
+      host.notify(error);
     } finally {
       busy = false;
       canceling = false;
       onBusyChange(false);
-      job = "";
+      controller = null;
       progress = null;
-      unlisten?.();
-      unlisten = undefined;
     }
   }
 
   function cancelBatch() {
-    if (!job || canceling) return;
+    if (!controller || canceling) return;
     canceling = true;
-    void (async () => {
-      try {
-        const { invoke } = await import("@tauri-apps/api/core");
-        await invoke("cancel_media_job", { job });
-        onNotify("Canceling the batch…");
-      } catch {
-        canceling = false;
-      }
-    })();
+    controller.abort();
+    host.notify("Canceling the batch…");
   }
 
   function retryFailed() {
     if (busy) return;
     const failedSources = new Set(
-      results.filter((item) => item.error).map((item) => item.source),
+      results.filter((item) => item.error).map((item) => item.ref),
     );
-    files = files.filter((file) => failedSources.has(file.path));
+    files = files.filter((file) => failedSources.has(file.ref));
     results = [];
     canceled = false;
     error = "";
@@ -603,14 +475,14 @@
             <tbody>
               {#each results as item}
                 <tr class:failed={!!item.error}>
-                  <td class="batchfilecell" title={item.source}>{nameForPath(item.source)}</td>
+                  <td class="batchfilecell" title={item.source}>{item.source}</td>
                   <td>
                     <span class="batchstatus" class:ok={!item.error} class:bad={!!item.error}>
                       {item.error ? "Failed" : "Written"}
                     </span>
                   </td>
                   <td class="batchoutput" title={item.error ? "" : item.destination ?? ""}>
-                    {item.destination && !item.error ? nameForPath(item.destination) : "—"}
+                    {item.destination && !item.error ? item.destination : "—"}
                   </td>
                   <td class="batchdetail">
                     {#if item.error}
@@ -662,14 +534,14 @@
                     <use href={file.kind === "image" ? "#i-file-image" : "#i-file-audio"} />
                   </svg>
                 </span>
-                <span class="batchfile-name" title={file.path}>{file.name}</span>
+                <span class="batchfile-name" title={file.ref}>{file.name}</span>
                 <span class="batchfile-size">{file.bytes ? formatBytes(file.bytes) : ""}</span>
                 <button
                   class="batchremove"
                   type="button"
                   aria-label={`Remove ${file.name}`}
                   disabled={busy}
-                  onclick={() => removeFile(file.path)}
+                  onclick={() => removeFile(file.ref)}
                 >
                   <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
                 </button>
@@ -748,7 +620,7 @@
                   type="button"
                   class:active={mediaOperation === value}
                   disabled={busy}
-                  onclick={() => (mediaOperation = value as MediaOperation)}
+                  onclick={() => (mediaOperation = value as BatchMediaOperation)}
                 >{label}</button>
               {/each}
             </div>
