@@ -6,18 +6,20 @@ Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later*
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-0.1.0-aarch64.dmg` | 41.27 MB | `f7241b4068a7bd358596b7072e5ec1cf61cc32d2f02195393797b94d30fcb14b` |
-| `EditFiles-0.1.0-aarch64.zip` | 37.66 MB | `68d27c0693bc9af612a331fdeb4093533ce41ff05e78741901f6719b97009c77` |
-| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `99adf51c479e3f6d2e208a97ff5eaac6cb254c277f69d0c02030433be062f1e0` |
+| `EditFiles-0.1.0-aarch64.dmg` | 41.48 MB | `7e40f52b8be15ecbfd5b2bc76e02c56ff72df280db66096e85baca4e164b6b50` |
+| `EditFiles-0.1.0-aarch64.zip` | 37.68 MB | `1e767148bd278aea34452f49eca4a74af6bb15d5bf8fa7d6cb86fe24befe6570` |
+| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `ad63efd3246819dc8a98853d4020ffc3a9d68af604a7cad5d30b359806812f09` |
+| `EditFiles-0.1.0-source.tar.xz` | ~28.6 MB | Generated from `HEAD`; exact digest in `dist/SHA256SUMS` |
 
-`dist/SHA256SUMS` is generated alongside these artifacts by `python3 scripts/package-macos-release.py`.
+`dist/SHA256SUMS` is generated alongside all four artifacts by `python3 scripts/package-macos-release.py`.
 
-The app bundle itself is **72.97 MiB** (down 30.14 MiB from the 103.11 MiB nonfree baseline) because it carries:
+The app bundle itself is **73.03 MiB** (down 30.08 MiB from the 103.11 MiB nonfree baseline) because it carries:
 - Minimal GPL-3.0-or-later **FFmpeg 7.1.6** (**11 MiB**, `--enable-gpl --enable-version3 --disable-nonfree --disable-network`; no `ffprobe`, no `ffplay`),
 - Official **Typst 0.15.1** (**43 MiB**, `Apache-2.0`, SHA-256 verified),
-- Minimal **libarchive `bsdtar 3.8.11`** (**765 KB**, `BSD-2-Clause`, clean-room RAR/RAR5 read-only).
+- Minimal **libarchive `bsdtar 3.8.11`** (**768 KB**, `BSD-2-Clause`, RAR/RAR5 read-only),
+- Bundled GPL legal notices (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `engines.lock.json`) in `EditFiles.app/Contents/Resources/legal/` (plus `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `SOURCE_OFFER.txt` at the root of the DMG).
 
-No Intel slices or `ffprobe` binary are included. Every bundled sidecar is SHA-256 pinned in `apps/desktop/scripts/engines.lock.json`.
+No Intel slices or `ffprobe` binary are included. Upstream source tarballs (and published `typst` binary/archive digests) are SHA-256 pinned in `apps/desktop/scripts/engines.lock.json`, and `scripts/build-ffmpeg.sh` / `scripts/build-libarchive.sh` build with fixed prefixes and `SOURCE_DATE_EPOCH`.
 
 ## Install
 
@@ -31,27 +33,31 @@ stays on this computer.
 
 ## Manual test kit
 
-`dist/EditFiles-Manual-Test-Kit.zip` contains **77 generated files** across
+`dist/EditFiles-Manual-Test-Kit.zip` contains **79 generated files** across
 documents, tables (including legacy `.xls`), images (including `.avif` and `.heic`),
-audio, video (including a rotated-metadata fixture), archives, text and fonts,
-plus `Launch EditFiles.command` and `CHECKLIST.md` (copied from
-`scripts/test-kit/CHECKLIST.md`). All files are generated; no personal documents
-are included.
+audio, video (including a rotated-metadata fixture), archives (including `sample-v4.rar`
+and `sample-v5.rar`), text and fonts, plus `Launch EditFiles.command` and `CHECKLIST.md`
+(copied from `scripts/test-kit/CHECKLIST.md`). All files are generated; no personal
+documents are included.
 
 ## What was verified
 
-- **Build, audit & packaging**: `pnpm tauri build --bundles app` (**72.97 MiB**),
-  `python3 scripts/package-macos-release.py` (repeatable DMG via `hdiutil`, ZIP,
-  manual test kit ZIP, and `dist/SHA256SUMS`), and hardened
+- **Build, audit & packaging**: `pnpm tauri build --bundles app` (**73.03 MiB**),
+  `python3 scripts/package-macos-release.py` (repeatable DMG via `hdiutil` with
+  `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `SOURCE_OFFER.txt`, ZIP, 79-file manual
+  test kit ZIP, `EditFiles-0.1.0-source.tar.xz`, and `dist/SHA256SUMS`), and hardened
   `python3 scripts/audit-macos-release.py` (4 arm64 Mach-O files — `editfiles`,
-  `ffmpeg`, `bsdtar`, `typst` — system libraries only, exact `engines.lock.json`
-  SHA-256 match, GPL-3.0-or-later `ffmpeg -L` with zero `nonfree`, no `ffprobe`).
+  `ffmpeg`, `bsdtar`, `typst` — system libraries only, exact sidecar version checks,
+  GPL-3.0-or-later `ffmpeg -L` with zero `--enable-nonfree`, no `ffprobe`, and
+  bundled `Contents/Resources/legal/` files).
 - **Release smoke & Info.plist checks**: `python3 scripts/smoke-macos-release.py`
   verified both the release `.app` (PDF + XLS + MP4) and the app inside the
-  mounted read-only DMG (`--generator` + PDF) plus bundled `typst` and `ffmpeg`
-  sidecars. Verified `LSMinimumSystemVersion = 14.4` and macOS-only `heic`/`heif`
-  associations in `Info.plist`.
-- **Automated tests & license gates**: **64 Rust tests** (`cargo test`, 0 warnings),
+  mounted read-only DMG (`--generator` + PDF, plus DMG-root `LICENSE`,
+  `THIRD_PARTY_NOTICES.md`, and `SOURCE_OFFER.txt`), along with bundled `typst`,
+  `ffmpeg`, and `bsdtar` (real RAR4 & RAR5 listing and extraction). Verified
+  `LSMinimumSystemVersion = 14.4` and macOS-only `heic`/`heif` associations in
+  `Info.plist`.
+- **Automated tests & license gates**: **71 Rust tests** (`cargo test`, 0 warnings),
   **6 frontend unit tests** (`pnpm test`), `pnpm check` (0 errors, 0 warnings),
   `python3 scripts/verify-pnpm-licenses.py` (63/63 packages GPL-3.0-or-later
   compatible), and `apps/desktop/src-tauri/deny.toml` (`sevenz-rust` replaced by
@@ -62,12 +68,17 @@ are included.
 - **Images, AVIF & metadata**: Pure-Rust `avif-decode 3.0.0` (`rav1d`) verified
   with real AVIF open/inspect/preview in the built release `.app` (`1200 × 800`,
   5 KB) plus round-trip AVIF batch conversion tests; lossless EXIF/IPTC/XMP/comment
-  stripping (`img-parts 0.4.2`) verified on JPEG/PNG/WebP without re-encoding
-  pixels; cooperative mid-file image-batch cancellation verified leaving zero
-  output or temp files.
+  stripping (`img-parts 0.4.2`) verified on JPEG, PNG (`eXIf`/`tEXt`/`iTXt`), and
+  WebP (`EXIF`/`XMP `, with `VP8X` cleanup) without re-encoding pixels, using the
+  active working copy's extension and rejecting mismatched target extensions;
+  cooperative mid-file image-batch cancellation verified leaving zero output or
+  temp files.
 - **Archives & RAR**: ZIP/TAR/TGZ/GZ/7Z (`sevenz-rust2`) list/extract/create, plus
-  clean-room BSD-2-Clause RAR/RAR5 read-only list and staging-verified extraction
-  via bundled `bsdtar` (`libarchive 3.8.11`) with path-traversal and symlink guards.
+  `BSD-2-Clause` `libarchive` (`bsdtar 3.8.11`) RAR4 and RAR5 read-only list and
+  staging-verified extraction tested against real `fixtures/sample-v4.rar` and
+  `fixtures/sample-v5.rar` via the bundled `bsdtar` sidecar, plus real-RAR
+  path-traversal/symlink blocking, encrypted RAR4/RAR5 password errors, and
+  corrupt RAR4/RAR5 error tests.
 - **Text encoding**: `encoding_rs` + `chardetng` verified on UTF-16LE BOM and
   Windows-1252 text while preserving binary NUL rejection.
 - **Batch workspace & Media**: Top-level `BatchWorkspace` (Images + Media tabs)
@@ -86,10 +97,11 @@ are included.
   place (`apps/desktop/src-tauri/Entitlements.plist`, `scripts/sign-macos-release.sh`);
   see `SIGNING.md`.
 - **Windows is configured, not interactively verified.** CI (`engines.yml` +
-  `windows.yml`), NSIS packaging, `audit-windows-release.py`, single-instance
-  forwarding, `CREATE_NO_WINDOW`, and macOS-only HEIC scoping are in the repo,
-  but no Windows 10/11 host/VM or GitHub remote run has verified installation,
-  DPI, codecs, or Windows Authenticode signing yet. See `WINDOWS.md`.
+  `windows.yml` with MSYS2 MinGW64 toolchain for sidecar builds), NSIS packaging,
+  `audit-windows-release.py`, single-instance forwarding, `CREATE_NO_WINDOW`, and
+  macOS-only HEIC scoping are in the repo, but no Windows 10/11 host/VM or GitHub
+  remote run has verified installation, DPI, codecs, or Windows Authenticode
+  signing yet. See `WINDOWS.md`.
 - **DOC and PPT** require a headless LibreOffice engine; opening them displays an
   honest read-only message. Office layout editing and Office → PDF conversion are
   not implemented (DOCX/PPTX/ODT/ODP/RTF/EPUB open as read-only text preview).

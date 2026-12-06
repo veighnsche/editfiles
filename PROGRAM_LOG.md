@@ -471,12 +471,16 @@ Implemented:
   path-traversal and symlink guards.
 
 Verified:
-- `EditFiles.app` shrank from **103.11 MiB → 72.97 MiB** (DMG **41.27 MB**, ZIP
-  **37.66 MB**); `audit-macos-release.py` and `smoke-macos-release.py` (`.app` +
-  mounted read-only DMG) pass; `Info.plist` confirms `LSMinimumSystemVersion = 14.4`
-  and macOS-only `heic`/`heif`.
-- 64 Rust tests (0 warnings), 6 frontend unit tests, `pnpm check` (0 errors/warnings),
-  and `verify-pnpm-licenses.py` (63/63 packages pass).
+- `EditFiles.app` shrank from **103.11 MiB → 73.03 MiB** (DMG **41.48 MB**, ZIP
+  **37.68 MB**, plus `EditFiles-0.1.0-source.tar.xz` and bundled `Contents/Resources/legal/`
+  + DMG-root `LICENSE`/`THIRD_PARTY_NOTICES.md`/`SOURCE_OFFER.txt`);
+  `audit-macos-release.py` and `smoke-macos-release.py` (`.app` + mounted read-only
+  DMG + bundled `typst`/`ffmpeg`/`bsdtar` on real RAR4 & RAR5 fixtures) pass;
+  `Info.plist` confirms `LSMinimumSystemVersion = 14.4` and macOS-only `heic`/`heif`.
+- 71 Rust tests (0 warnings — including real RAR4/RAR5, traversal/symlink, encrypted,
+  corrupt, and JPEG/PNG/WebP metadata strip + mismatched-extension tests), 6 frontend
+  unit tests, `pnpm check` (0 errors/warnings), and `verify-pnpm-licenses.py` (63/63
+  packages pass).
 - Live verification screenshots: `sample.avif` in release `.app` (`1200 × 800`, 5 KB),
   native macOS `NSPrintOperation` print sheet on `sample-3-page.pdf`, and
   `BatchWorkspace` with AVIF + PNG.
