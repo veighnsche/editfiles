@@ -24,3 +24,10 @@ test("the shipped parity surface is ready on both platforms", () => {
     assert.equal(capability.native, "ready", `${capability.id} is not native-ready`);
   }
 });
+
+test("the parity gate has no planned capabilities left", () => {
+  const planned = CAPABILITIES.filter(
+    (capability) => capability.native !== "ready" || capability.web !== "ready",
+  );
+  assert.deepEqual(planned, []);
+});

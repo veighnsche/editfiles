@@ -8,7 +8,7 @@
 
 <svelte:head>
   <title>Download EditFiles</title>
-  <meta name="description" content="Edit and convert PDFs, images, tables and text without uploading them. Use EditFiles in the browser or install the desktop app for real folders and the full engine set." />
+  <meta name="description" content="Edit and convert PDFs, images, tables and text without uploading them. Use EditFiles in the browser or install the desktop app for real folders and native speed." />
   <meta name="theme-color" content="#f4f2ed" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/desk-assets/pwa/apple-touch-icon.png" />

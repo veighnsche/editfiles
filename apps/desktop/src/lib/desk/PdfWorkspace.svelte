@@ -179,7 +179,7 @@
 
   function tooLarge(): boolean {
     if (doc.size <= BROWSER_LIMIT) return false;
-    showToast("This PDF is too large for the browser. Use the desktop app for files over 256 MB.");
+    showToast("This PDF is larger than the 256 MB browser limit.");
     return true;
   }
 
@@ -251,7 +251,7 @@
   async function splitEveryPage() {
     if (working || tooLarge()) return;
     if ((pdfDoc?.numPages ?? doc.pages ?? 0) > 50) {
-      showToast("This PDF has too many pages to split in the browser. Use the desktop app.");
+      showToast("This PDF is larger than the browser split limit.");
       return;
     }
     working = true;
@@ -260,7 +260,7 @@
       const bytes = await readDocBytes(doc);
       const pages = await splitPdf(bytes);
       if (pages.length > 50) {
-        showToast("This PDF has too many pages to split in the browser. Use the desktop app.");
+        showToast("This PDF is larger than the browser split limit.");
         return;
       }
       const { w, h } = get(deskMetrics);
@@ -284,7 +284,7 @@
   async function printPdf() {
     if (!pdfDoc || working) return;
     if (pdfDoc.numPages > 50) {
-      showToast("Printing from the browser is limited to 50 pages. Use the desktop app for longer documents.");
+      showToast("Browser printing is limited to 50 pages per copy.");
       return;
     }
     working = true;
@@ -349,7 +349,7 @@
       return;
     }
     if (files.reduce((total, file) => total + file.size, 0) > BROWSER_LIMIT) {
-      showToast("These PDFs are too large to combine in the browser. Use the desktop app.");
+      showToast("These PDFs are larger than the browser combine limit.");
       return;
     }
     working = true;

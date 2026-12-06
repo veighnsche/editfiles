@@ -365,7 +365,7 @@
     const point = overWindow || !rect ? null : { x: event.clientX - rect.left, y: event.clientY - rect.top };
     const { w, h } = metrics();
     const count = await importFiles(files, { mode: overWindow ? "open" : "desktop", point, deskW: w, deskH: h });
-    showToast(count ? `${count} file${count === 1 ? "" : "s"} ${overWindow ? "opened" : "added to the desktop"}.` : "This file type needs the desktop app.");
+    showToast(count ? `${count} file${count === 1 ? "" : "s"} ${overWindow ? "opened" : "added to the desktop"}.` : "This file type is not supported yet.");
   }
 
   async function exportBackup() {

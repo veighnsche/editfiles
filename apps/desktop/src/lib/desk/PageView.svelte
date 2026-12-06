@@ -46,7 +46,7 @@
     const { w, h } = metrics();
     const count = await importFiles(files, { mode: "open", deskW: w, deskH: h });
     if (count) showToast(`${count} file${count === 1 ? "" : "s"} opened.`);
-    else showToast("This file type needs the desktop app.");
+    else showToast("This file type is not supported yet.");
   }
 
   function addToDesktop(doc: Doc) {

@@ -59,10 +59,9 @@ Working now:
 
 Still open:
 
-- **Parity is the core requirement.** Every file type and operation offered by
-  the native app must be available in the browser with the same result. Several
-  feature parity is complete; what remains is the final cross-platform audit
-  and consolidation of duplicate workspace views.
+- **Feature parity is complete.** Every file type and operation offered by the
+  native app has a browser equivalent. What remains is the final cross-platform
+  audit and consolidation of duplicate workspace views.
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task and is

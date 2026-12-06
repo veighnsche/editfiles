@@ -27,7 +27,7 @@ export async function pickFiles(mode: "open" | "desktop", point?: { x: number; y
   const metrics = get(deskMetrics);
   const count = await importFiles(files, { mode, point, deskW: metrics.w, deskH: metrics.h });
   if (count) showToast(`${count} file${count === 1 ? "" : "s"} ${mode === "desktop" ? "added to the desktop" : "opened"}.`);
-  else showToast("This file type needs the desktop app.");
+  else showToast("This file type is not supported yet.");
 }
 
 export async function downloadOriginal(doc: import("./types").Doc): Promise<void> {
