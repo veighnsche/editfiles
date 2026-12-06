@@ -24,7 +24,7 @@ export const CAPABILITIES: Capability[] = [
   { id: "image.edit", label: "Resize, crop, rotate, flip and convert images", native: "ready", web: "ready", engine: "core-image (planned Rust + WASM)" },
   { id: "image.formats", label: "Open HEIC, TIFF, AVIF and SVG", native: "ready", web: "planned", engine: "libheif + core-image", plan: "Phase 2" },
   { id: "image.batch", label: "Batch image resize and metadata stripping", native: "ready", web: "planned", engine: "core-image", plan: "Phase 2" },
-  { id: "office.text", label: "Read DOCX, PPTX, ODT, ODP, EPUB and RTF text", native: "ready", web: "planned", engine: "core-office (planned Rust + WASM)", plan: "Phase 1" },
+  { id: "office.text", label: "Read DOCX, PPTX, ODT, ODP, EPUB and RTF text", native: "ready", web: "ready", engine: "core-office (Rust + WASM)" },
   { id: "archive.read", label: "List and extract ZIP, 7Z, TAR, GZ and RAR", native: "ready", web: "planned", engine: "core-archive + libarchive", plan: "Phase 1" },
   { id: "archive.write", label: "Create ZIP, 7Z, TAR and GZ archives", native: "ready", web: "planned", engine: "core-archive", plan: "Phase 1" },
   { id: "media.inspect", label: "Inspect media and generate waveform, filmstrip and proxy", native: "ready", web: "planned", engine: "ffmpeg.wasm", plan: "Phase 3" },

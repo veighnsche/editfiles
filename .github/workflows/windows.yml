@@ -108,6 +108,12 @@ jobs:
       - name: Run shared table core tests
         run: cargo test --manifest-path crates/core-table/Cargo.toml
 
+      - name: Run shared text core tests
+        run: cargo test --manifest-path crates/core-text/Cargo.toml
+
+      - name: Run shared office core tests
+        run: cargo test --manifest-path crates/core-office/Cargo.toml
+
       - name: Build the NSIS installer
         working-directory: apps/desktop
         run: pnpm tauri build --bundles nsis

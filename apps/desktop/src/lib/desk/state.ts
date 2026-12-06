@@ -67,6 +67,7 @@ const DOC_SIZES: Record<DocKind, { w: number; h: number }> = {
   table: { w: 900, h: 650 },
   image: { w: 900, h: 680 },
   text: { w: 820, h: 640 },
+  document: { w: 820, h: 640 },
 };
 
 export const docs = writable<Doc[]>(SAMPLE_DOCS);

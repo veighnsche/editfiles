@@ -1295,15 +1295,16 @@ dependencies = [
  "base64 0.23.1",
  "chardetng",
  "csv",
+ "editfiles-core-office",
  "editfiles-core-pdf",
  "editfiles-core-table",
+ "editfiles-core-text",
  "encoding_rs",
  "flate2",
  "image",
  "img-parts",
  "lopdf",
  "qrcode",
- "quick-xml",
  "resvg",
  "rusqlite",
  "serde",
@@ -1316,6 +1317,16 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-single-instance",
  "webp",
+ "zip",
+]
+
+[[package]]
+name = "editfiles-core-office"
+version = "0.1.0"
+dependencies = [
+ "console_error_panic_hook",
+ "quick-xml",
+ "wasm-bindgen",
  "zip",
 ]
 
@@ -1341,6 +1352,16 @@ dependencies = [
  "encoding_rs",
  "serde",
  "serde_json",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "editfiles-core-text"
+version = "0.1.0"
+dependencies = [
+ "chardetng",
+ "console_error_panic_hook",
+ "encoding_rs",
  "wasm-bindgen",
 ]
 

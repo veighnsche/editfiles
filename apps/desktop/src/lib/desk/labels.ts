@@ -5,6 +5,7 @@ const DOC_ICONS: Record<DocKind, string> = {
   table: "file-csv",
   image: "file-image",
   text: "file-text",
+  document: "file-doc",
 };
 
 const DOC_LABELS: Record<DocKind, string> = {
@@ -12,6 +13,7 @@ const DOC_LABELS: Record<DocKind, string> = {
   table: "Table",
   image: "Image",
   text: "Text",
+  document: "Document",
 };
 
 export function docIcon(kind: DocKind | undefined, ext?: string): string {

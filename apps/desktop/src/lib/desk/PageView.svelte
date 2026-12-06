@@ -100,7 +100,7 @@
       </button>
     </div>
 
-    <p class="desk-note">No account. No upload. No telemetry. PDF, images, tables and text work in this browser; video, audio and archives are available in the desktop app.</p>
+    <p class="desk-note">No account. No upload. No telemetry. PDF, images, tables, text and Office documents work in this browser; video, audio and archives are available in the desktop app.</p>
   </div>
 {:else if win.page === "files"}
   <div class="desk-page desk-files-page" role="region" aria-label="Files" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>

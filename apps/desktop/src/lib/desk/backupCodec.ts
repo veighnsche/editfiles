@@ -36,6 +36,15 @@ export function mimeFor(doc: Doc): string {
   if (doc.kind === "pdf") return "application/pdf";
   if (doc.kind === "table") return doc.ext === "tsv" ? "text/tab-separated-values" : "text/csv";
   if (doc.kind === "text") return "text/plain";
+  if (doc.kind === "document") {
+    if (doc.ext === "docx") return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    if (doc.ext === "pptx") return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    if (doc.ext === "odt") return "application/vnd.oasis.opendocument.text";
+    if (doc.ext === "odp") return "application/vnd.oasis.opendocument.presentation";
+    if (doc.ext === "epub") return "application/epub+zip";
+    if (doc.ext === "rtf") return "application/rtf";
+    return "application/octet-stream";
+  }
   if (doc.ext === "jpg" || doc.ext === "jpeg") return "image/jpeg";
   if (doc.ext === "svg") return "image/svg+xml";
   if (doc.ext === "avif") return "image/avif";

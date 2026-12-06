@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Read};
 use std::path::Path;
 
-pub use editfiles_core_table::{SheetData, TableData};
+pub use editfiles_core_table::TableData;
 
 pub fn read_table(path: &Path) -> Result<TableData, String> {
     let canonical = canonical_file(path)?;

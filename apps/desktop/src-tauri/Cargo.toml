@@ -29,6 +29,8 @@ tauri-plugin-dialog = "2"
 lopdf = "0.48.0"
 editfiles-core-pdf = { path = "../../../crates/core-pdf" }
 editfiles-core-table = { path = "../../../crates/core-table" }
+editfiles-core-text = { path = "../../../crates/core-text" }
+editfiles-core-office = { path = "../../../crates/core-office" }
 sha2 = "0.11.3"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 base64 = "0.23.1"
@@ -37,7 +39,6 @@ image = "0.25.10"
 avif-decode = "3"
 webp = "0.3.1"
 csv = "1.4.0"
-quick-xml = "0.42.0"
 tar = "0.4.46"
 flate2 = "1.1.11"
 qrcode = "0.15.0"

@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Doc } from "./types";
-  import { loadWorking, readDocBytes, readDocText, saveWorking } from "./storage";
+  import { loadWorking, readDocBytes, saveWorking } from "./storage";
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
   import { editMenuItems } from "./editMenu";
@@ -20,26 +20,6 @@
   let loading = true;
   let error = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
-
-  function parse(text: string, sep: string): string[][] {
-    const result: string[][] = [];
-    let row: string[] = [];
-    let field = "";
-    let quoted = false;
-    for (let index = 0; index < text.length; index += 1) {
-      const char = text[index];
-      if (quoted) {
-        if (char === '"') {
-          if (text[index + 1] === '"') { field += '"'; index += 1; } else quoted = false;
-        } else field += char;
-      } else if (char === '"') quoted = true;
-      else if (char === sep) { row.push(field); field = ""; }
-      else if (char === "\n") { row.push(field); result.push(row); row = []; field = ""; }
-      else if (char !== "\r") field += char;
-    }
-    if (field.length || row.length) { row.push(field); result.push(row); }
-    return result.filter((item) => item.some((cell) => cell.trim() !== ""));
-  }
 
   function toCsv(data: string[][], sep: string): string {
     return data.map((row) => row.map((cell) => {
@@ -200,11 +180,6 @@
         delimiter = working.delimiter ?? delimiter;
         format = working.format ?? (delimiter === "\t" ? "TSV" : "CSV");
         sheets = [{ name: "Data", rows, truncated: false }];
-      } else if (DELIMITED) {
-        const text = await readDocText(doc);
-        rows = parse(text, delimiter);
-        sheets = [{ name: "Data", rows, truncated: false }];
-        format = delimiter === "\t" ? "TSV" : "CSV";
       } else {
         const bytes = await readDocBytes(doc);
         const data = await readTable(bytes, doc.ext);

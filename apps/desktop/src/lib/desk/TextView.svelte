@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import type { Doc } from "./types";
-  import { readDocText, loadWorking, saveWorking } from "./storage";
+  import { readDocBytes, loadWorking, saveWorking } from "./storage";
+  import { decodeTextBytes } from "./textCoreWasm";
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
   import { editMenuItems } from "./editMenu";
@@ -76,7 +77,9 @@
 
   onMount(async () => {
     try {
-      const [original, working] = await Promise.all([readDocText(doc), loadWorking(doc.id)]);
+      const [bytes, working] = await Promise.all([readDocBytes(doc), loadWorking(doc.id)]);
+      if (bytes.length > 8 * 1024 * 1024) throw new Error("This text file is larger than the 8 MB preview limit.");
+      const original = await decodeTextBytes(bytes);
       text = working?.kind === "text" ? working.text ?? original : original;
     } catch (err) {
       error = err instanceof Error ? err.message : "This file could not be read.";
@@ -88,8 +91,8 @@
 
 <div class="desk-text">
   <div class="desk-workspace-tools">
-    <span>UTF-8</span>
-    <span>Plain text</span>
+    <span>{doc.ext.toUpperCase()}</span>
+    <span>Detected locally</span>
     <span class="desk-footer-right">
       <button type="button" class="btn-outline" onclick={saveCopy}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>Save a copy
@@ -116,6 +119,6 @@
 <footer class="desk-window-footer">
   <span>{text ? text.split(/\r\n|\r|\n/).length : 0} lines</span>
   <span>{text.length} characters</span>
-  <span>UTF-8</span>
+  <span>{doc.ext.toUpperCase()}</span>
   <span class="desk-footer-right">Saved</span>
 </footer>
