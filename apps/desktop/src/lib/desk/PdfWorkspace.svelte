@@ -588,12 +588,14 @@
     {#if loading}
       <p class="desk-rail-note">Reading…</p>
     {:else if pdfDoc}
-      {#each Array.from({ length: pdfDoc.numPages }, (_, index) => index + 1) as number}
-        <button type="button" class="desk-thumb" class:selected={page === number} onclick={() => setPage(number)} aria-label={`Page ${number}`}>
-          {#if thumbs[number]}<img src={thumbs[number]} alt="" />{:else}<span>Page {number}</span>{/if}
-          <span class="desk-thumb-number">{number}</span>
-        </button>
-      {/each}
+      <div class="desk-pdf-thumbs">
+        {#each Array.from({ length: pdfDoc.numPages }, (_, index) => index + 1) as number}
+          <button type="button" class="desk-thumb" class:selected={page === number} onclick={() => setPage(number)} aria-label={`Page ${number}`}>
+            {#if thumbs[number]}<img src={thumbs[number]} alt="" />{:else}<span>Page {number}</span>{/if}
+            <span class="desk-thumb-number">{number}</span>
+          </button>
+        {/each}
+      </div>
     {/if}
 
     <p class="desk-rail-title tools">Tools</p>
