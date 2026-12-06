@@ -14,6 +14,7 @@
     highlightPdfTextLayer,
     loadPdfJs,
     renderPdfPageCanvas,
+    renderPdfPageDataUrl,
     renderPdfThumbnail,
     searchPdfText,
     type PdfJs,
@@ -239,6 +240,48 @@
     }
   }
 
+  async function printPdf() {
+    if (!pdfDoc || working) return;
+    if (pdfDoc.numPages > 50) {
+      showToast("Printing from the browser is limited to 50 pages. Use the desktop app for longer documents.");
+      return;
+    }
+    working = true;
+    showToast(`Preparing ${pdfDoc.numPages} page${pdfDoc.numPages === 1 ? "" : "s"} for printing…`);
+    try {
+      const images: string[] = [];
+      for (let number = 1; number <= pdfDoc.numPages; number += 1) {
+        const pdfPage = await pdfDoc.getPage(number);
+        images.push(await renderPdfPageDataUrl(pdfPage, 1100, "image/png", undefined, 1));
+      }
+      const html = `<!doctype html><html><head><meta charset="utf-8"><title>${doc.name.replace(/</g, "&lt;")}</title>
+        <style>@page{margin:0}html,body{margin:0;padding:0}img{display:block;width:100%;break-after:page}img:last-child{break-after:auto}</style>
+        </head><body>${images.map((src) => `<img src="${src}" alt="">`).join("")}</body></html>`;
+      const frame = document.createElement("iframe");
+      frame.setAttribute("aria-hidden", "true");
+      frame.style.cssText = "position:fixed;left:-10000px;top:0;width:816px;height:1056px;border:0;";
+      document.body.appendChild(frame);
+      let removed = false;
+      const cleanup = () => {
+        if (removed) return;
+        removed = true;
+        frame.remove();
+      };
+      await new Promise<void>((resolve) => {
+        frame.onload = () => resolve();
+        frame.srcdoc = html;
+      });
+      frame.contentWindow?.addEventListener("afterprint", cleanup, { once: true });
+      frame.contentWindow?.focus();
+      frame.contentWindow?.print();
+      window.setTimeout(cleanup, 60_000);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "The print view could not be prepared.");
+    } finally {
+      working = false;
+    }
+  }
+
   async function compress() {
     if (working || tooLarge()) return;
     working = true;
@@ -321,6 +364,7 @@
       { label: "Copy page image", icon: "image", action: () => void copyPageImage() },
       { label: "Export page as image", icon: "export", action: exportPage },
       { label: "Save a copy", icon: "save", action: download },
+      { label: "Print…", icon: "print", action: () => void printPdf() },
       { separator: true },
       { label: "Fit page", icon: "fit", action: () => setZoom(1) },
       { label: "Zoom in", icon: "zoom", action: () => setZoom(zoom + 0.25) },
@@ -425,6 +469,13 @@
       void openFind();
       return;
     }
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "p") {
+      if (get(activeId) !== win.id) return;
+      if (event.target instanceof Element && event.target.closest(".desk-command-scrim, .desk-dialog")) return;
+      event.preventDefault();
+      void printPdf();
+      return;
+    }
     if (event.key === "Escape" && findOpen) {
       event.preventDefault();
       closeFind();
@@ -494,6 +545,9 @@
     <p class="desk-rail-title tools">Tools</p>
     <button type="button" class="desk-rail-tool" onclick={openFind}>
       <svg class="ico" viewBox="0 0 256 256"><use href="#i-search"></use></svg>Find in PDF
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={printPdf} disabled={working}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-print"></use></svg>Print
     </button>
     <button type="button" class="desk-rail-tool" onclick={download}>
       <svg class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export a copy

@@ -19,8 +19,8 @@ Working now:
   component. Manifest, icons, service worker, offline shell and install prompt.
 - Text working copies and CSV working copies; PDF page/zoom restore.
 - Image resize, convert, rotate and flip through a small Canvas browser adapter.
-- PDF text layer, selection, find, rotate, combine, extract, split and compress in
-  the browser through the shared `crates/core-pdf` crate compiled to WebAssembly.
+- PDF text layer, selection, find, print, rotate, combine, extract, split and
+  compress in the browser through the shared `crates/core-pdf` crate compiled to WebAssembly.
   Native PDF merge, split, extract, rotate and compress call the same byte-oriented
   crate, and both PDF viewers share PDF.js load/render/thumbnail/text-layer/search
   helpers in `src/lib/pdf/pdfjs.ts`.
@@ -33,7 +33,6 @@ Still open:
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task.
-- App-owned PDF print in the web viewer.
 - Workspace backup/export and a multi-tab writer guard.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
