@@ -6,10 +6,10 @@ Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later*
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-1.0.0-unsigned-aarch64.dmg` | 41.49 MB | `4db1aae3c0c615b7380b0e5148e1ec4865cf87c10252834ebea5cbd7df8a2a2a` |
-| `EditFiles-1.0.0-unsigned-aarch64.zip` | 37.68 MB | `0ac64212d0c92238078391cd968fb18d1cbd27e9ecc98ea94b7a1fe8432a9212` |
-| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `8dfb20f9cc72f49883e39f1e019b2fa133d3dd62211d280f2a0b759cafad5ff7` |
-| `EditFiles-1.0.0-unsigned-source.tar.xz` | 28.57 MB | `eb10d1cf4fbdd1618729906d42db7b1dd3bd2b71d8e89c0dc9de07fb9ea917e2` |
+| `EditFiles-1.0.0-unsigned-aarch64.dmg` | 41.49 MB | `cdd0fab8efd444b1b3e793c8cd5b26d66d220a39cf9d181857cad90b11a111d5` |
+| `EditFiles-1.0.0-unsigned-aarch64.zip` | 37.68 MB | `e1046600f0303dc4c353632fa2b6c490537f8a9980795eb271a33968688f8ad1` |
+| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `1270440b6280f86ff30690c389bd7782af08e9284dd0eb7cb1a4dc1087795b23` |
+| `EditFiles-1.0.0-unsigned-source.tar.xz` | 28.57 MB | `2280a82f5cfd657ac16ffbd0303077e4c08528c3ecb79c2ff64dfed97d8f5630` |
 
 `dist/SHA256SUMS` is generated alongside all four artifacts by `python3 scripts/package-macos-release.py`.
 
