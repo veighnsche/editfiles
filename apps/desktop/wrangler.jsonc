@@ -3,6 +3,9 @@
   "name": "editfiles",
   "main": "worker/index.js",
   "compatibility_date": "2026-12-06",
+  "routes": [
+    { "pattern": "editfiles.app", "custom_domain": true }
+  ],
   "assets": {
     "directory": "./build",
     "binding": "ASSETS",
