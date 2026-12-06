@@ -55,17 +55,8 @@ jobs:
         working-directory: apps/desktop
         run: pnpm test
 
-      - name: Install native build tools (dav1d/avif-native + sidecar fallback)
+      - name: Install native build tools (rav1d/avif decoder)
         run: brew install cmake ninja pkgconf meson nasm
-
-      - name: Build bundled GPL sidecars if release URLs are not yet published
-        run: |
-          if [ ! -f apps/desktop/src-tauri/resources/bin/ffmpeg ]; then
-            ./scripts/build-ffmpeg.sh apps/desktop/src-tauri/resources/bin
-          fi
-          if [ ! -f apps/desktop/src-tauri/resources/bin/bsdtar ]; then
-            ./scripts/build-libarchive.sh apps/desktop/src-tauri/resources/bin
-          fi
 
       - name: Fetch and verify pinned macOS sidecars and legal notices
         working-directory: apps/desktop
