@@ -12,7 +12,7 @@
     type TrimQuality,
     type TrimResult,
     type TrimSettings,
-  } from "./media";
+  } from "../../media/media";
 
   export let info: MediaInfo | null = null;
   export let activeTool: MediaTool = "trim";

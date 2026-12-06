@@ -66,9 +66,10 @@ Still open:
   workspaces now render from `src/lib/workspaces/` through native and browser
   host adapters. The shared workspaces import no Tauri, web-state or shell
   modules; a source test enforces that boundary.
-- Media is the remaining workspace family with separate native and browser
-  implementations. It needs the staged extraction from `MediaWorkspace.svelte`
-  and `MediaView.svelte` described in the media plan.
+- Media remains the last workspace family with separate native and browser
+  implementations. Its presentational pieces (`MediaTimeline`,
+  `MediaInspector`, `MediaCropOverlay`, `Waveform`) now live under
+  `src/lib/workspaces/media/`; the shared shell and host adapters are next.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
 

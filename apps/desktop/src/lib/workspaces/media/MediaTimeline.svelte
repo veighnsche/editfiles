@@ -9,7 +9,7 @@
     frameDuration,
     snapToFrame,
     type Peak,
-  } from "./media";
+  } from "../../media/media";
 
   export let duration = 0;
   export let inPoint = 0;

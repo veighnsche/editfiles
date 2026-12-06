@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy } from "svelte";
-  import type { CropRect } from "./media";
+  import type { CropRect } from "../../media/media";
 
   export let rect: CropRect = { x: 0, y: 0, width: 1, height: 1 };
   export let aspect: number | null = null;

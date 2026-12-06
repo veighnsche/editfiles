@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
   import { convertFileSrc } from "@tauri-apps/api/core";
-  import MediaTimeline from "./MediaTimeline.svelte";
-  import MediaInspector from "./MediaInspector.svelte";
-  import MediaCropOverlay from "./MediaCropOverlay.svelte";
-  import Waveform from "./Waveform.svelte";
+  import MediaTimeline from "../workspaces/media/MediaTimeline.svelte";
+  import MediaInspector from "../workspaces/media/MediaInspector.svelte";
+  import MediaCropOverlay from "../workspaces/media/MediaCropOverlay.svelte";
+  import Waveform from "../workspaces/media/Waveform.svelte";
   import {
     canPlayDirect,
     clamp,

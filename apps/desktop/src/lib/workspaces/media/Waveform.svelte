@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import type { Peak } from "./media";
+  import type { Peak } from "../../media/media";
 
   export let peaks: Peak[] | null = null;
 
