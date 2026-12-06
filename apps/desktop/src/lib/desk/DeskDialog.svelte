@@ -16,7 +16,7 @@
   }
 </script>
 
-<dialog class="desk-dialog {extraClass}" bind:this={dialogEl} onclose={close}>
+<dialog class="desk-dialog {extraClass}" bind:this={dialogEl} aria-label={title} onclose={close}>
   <div class="desk-dialog-head">
     <b>{title}</b>
     <button type="button" onclick={close} aria-label="Close">×</button>
