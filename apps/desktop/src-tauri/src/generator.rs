@@ -167,7 +167,7 @@ pub fn generate_preview(
     kind: String,
     data: String,
 ) -> Result<GeneratorPreview, String> {
-    if !matches!(kind.as_str(), "invoice" | "receipt" | "quote" | "resume") {
+    if !matches!(kind.as_str(), "invoice" | "receipt" | "quote" | "resume" | "document") {
         return Err("That document type is not supported.".into());
     }
     if data.len() > MAX_DATA_BYTES {
@@ -373,6 +373,9 @@ mod tests {
             "discount": 5,
             "taxRate": 8.5,
             "notes": "Payment by bank transfer.",
+            "paper": "a4",
+            "paymentMethod": "Card",
+            "document": {"title": "Project update", "paragraphs": ["First paragraph.", "Second paragraph."]},
             "resume": {
                 "name": "Avery Morgan",
                 "role": "Product Designer",
@@ -394,7 +397,7 @@ mod tests {
             eprintln!("Typst is not installed; generator compile check skipped.");
             return;
         };
-        for kind in ["invoice", "receipt", "quote", "resume"] {
+        for kind in ["invoice", "receipt", "quote", "resume", "document"] {
             let directory = temp_dir().join(kind);
             fs::create_dir_all(&directory).expect("work dir");
             fs::write(directory.join("data.json"), sample_data(kind)).expect("data");

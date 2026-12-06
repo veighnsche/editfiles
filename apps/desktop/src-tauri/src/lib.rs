@@ -174,6 +174,76 @@ fn document_script(payload: &serde_json::Value) -> String {
     format!("window.__EF_DOC = {payload};")
 }
 
+/// Untitled documents live here until their first Save puts them somewhere real.
+fn untitled_root(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    app.path()
+        .app_data_dir()
+        .map(|dir| dir.join("untitled"))
+        .map_err(|_| "The app data folder is unavailable.".to_string())
+}
+
+/// Remove untitled documents left by earlier sessions.
+fn clean_untitled(app: &tauri::AppHandle) {
+    if let Ok(root) = untitled_root(app) {
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+static UNTITLED_WINDOWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A blank text document or spreadsheet in its own window, not yet saved anywhere, like
+/// File > New in TextEdit. The first Save asks where it goes (`adopt_untitled`).
+#[tauri::command]
+fn new_untitled(app: tauri::AppHandle, kind: String) -> Result<(), String> {
+    let (name, contents, file_kind, extension) = match kind.as_str() {
+        "text" => ("Untitled.txt", "", "text", "txt"),
+        "spreadsheet" => ("Untitled.csv", ",,\n,,\n,,\n", "table", "csv"),
+        _ => return Err("EditFiles can't make that kind of document.".into()),
+    };
+    let count = UNTITLED_WINDOWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let folder = untitled_root(&app)?.join(count.to_string());
+    std::fs::create_dir_all(&folder).map_err(|_| "The new document could not be created.".to_string())?;
+    let path = folder.join(name);
+    std::fs::write(&path, contents).map_err(|_| "The new document could not be created.".to_string())?;
+    let path_text = path.to_string_lossy().to_string();
+    let display = if count == 1 { name.to_string() } else { name.replacen(".", &format!(" {count}."), 1) };
+    let payload = serde_json::json!({
+        "kind": "file",
+        "path": path_text,
+        "name": display,
+        "size": contents.len(),
+        "fileKind": file_kind,
+        "extension": extension,
+        "pages": 0,
+        "entries": [],
+        "detail": "",
+        "untitled": true
+    });
+    build_document_window(&app, format!("untitled-{count}"), display, document_script(&payload))
+}
+
+/// After an untitled document's first Save: `path` is now the window's file.
+#[tauri::command]
+fn adopt_untitled(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    window: tauri::WebviewWindow,
+    path: String,
+) -> Result<FileInfo, String> {
+    use tauri::{Emitter, Manager};
+    let info: FileInfo = files::inspect_file(Path::new(&path))?;
+    files::protect_original(Path::new(&info.path));
+    let _ = app.asset_protocol_scope().allow_file(Path::new(&info.path));
+    let _ = window.set_title(&info.name);
+    macos_window::set_represented_file(&window, &info.path);
+    if let Ok(mut connection) = state.db.lock() {
+        let _ = recents::record_meta(&mut connection, &info.path, &info.name, info.size, info.pages);
+    }
+    let _ = app.emit("recents-updated", ());
+    Ok(info)
+}
+
 fn open_sample(app: &tauri::AppHandle, doc: &str) -> Result<(), String> {
     if doc.is_empty()
         || doc.len() > 64
@@ -350,31 +420,41 @@ fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), Strin
     Ok((before, after))
 }
 
-fn generator_script() -> String {
-    #[cfg(debug_assertions)]
-    if let Ok(mode) = std::env::var("EF_GENERATOR_MODE") {
-        if matches!(
-            mode.as_str(),
-            "invoice" | "receipt" | "quote" | "resume" | "qr" | "vcard"
-        ) {
-            return format!(
-                "window.__EF_GENERATOR = true; window.__EF_GENERATOR_MODE = {mode:?};"
-            );
-        }
+const TEMPLATE_MODES: [(&str, &str); 7] = [
+    ("invoice", "New invoice"),
+    ("quote", "New quote"),
+    ("receipt", "New receipt"),
+    ("resume", "New résumé"),
+    ("document", "New PDF document"),
+    ("qr", "New QR code"),
+    ("vcard", "New contact card"),
+];
+
+fn generator_script(mode: Option<&str>) -> String {
+    match mode {
+        Some(mode) => format!("window.__EF_GENERATOR = true; window.__EF_GENERATOR_MODE = {mode:?};"),
+        None => "window.__EF_GENERATOR = true;".into(),
     }
-    "window.__EF_GENERATOR = true;".into()
 }
 
+static GENERATOR_WINDOWS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// Open a Templates window, on `mode` when given. Each call opens its own window, so
+/// an invoice and a résumé can be made side by side.
 #[tauri::command]
-fn open_generator(app: tauri::AppHandle) -> Result<(), String> {
-    if focus_existing(&app, "generator") {
-        return Ok(());
-    }
+fn open_generator(app: tauri::AppHandle, mode: Option<String>) -> Result<(), String> {
+    #[cfg(debug_assertions)]
+    let mode = mode.or_else(|| std::env::var("EF_GENERATOR_MODE").ok());
+    let entry = mode
+        .as_deref()
+        .and_then(|value| TEMPLATE_MODES.iter().find(|(id, _)| *id == value));
+    let count = GENERATOR_WINDOWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let label = if count == 0 { "generator".to_string() } else { format!("generator-{count}") };
     build_document_window(
         &app,
-        "generator".into(),
-        "Templates".into(),
-        generator_script(),
+        label,
+        entry.map(|(_, title)| *title).unwrap_or("Templates").into(),
+        generator_script(entry.map(|(id, _)| *id)),
     )
 }
 
@@ -560,6 +640,9 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         ..Default::default()
     };
 
+    let new_item = MenuItemBuilder::with_id("new", "New…")
+        .accelerator("CmdOrCtrl+N")
+        .build(app)?;
     let open = MenuItemBuilder::with_id("open", "Open…")
         .accelerator("CmdOrCtrl+O")
         .build(app)?;
@@ -608,6 +691,7 @@ fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
         .build()?;
 
     let file_menu = SubmenuBuilder::new(app, "File")
+        .item(&new_item)
         .item(&open)
         .item(&save)
         .item(&save_copy)
@@ -707,6 +791,8 @@ pub fn run() {
             batch_files::batch_files_info,
             batch_files::scan_batch_folder,
             open_generator,
+            new_untitled,
+            adopt_untitled,
             generator::generate_preview,
             generator::generate_qr,
             generator::preview_qr,
@@ -759,6 +845,7 @@ pub fn run() {
             use tauri::Manager;
 
             save_in_place::clean_kept(app.handle());
+            clean_untitled(app.handle());
 
             let db_path = app
                 .path()
@@ -798,7 +885,7 @@ pub fn run() {
             });
 
             if std::env::args().any(|argument| argument == "--generator") {
-                let _ = open_generator(app.handle().clone());
+                let _ = open_generator(app.handle().clone(), None);
             }
 
             let pending: Vec<std::path::PathBuf> = PENDING_OPEN_FILES
@@ -812,7 +899,7 @@ pub fn run() {
 
             #[cfg(debug_assertions)]
             if std::env::var("EF_GENERATOR_TEST").is_ok() {
-                let _ = open_generator(app.handle().clone());
+                let _ = open_generator(app.handle().clone(), None);
             }
             #[cfg(debug_assertions)]
             if std::env::var("EF_GENERATOR_EDIT").is_ok() {
@@ -1183,7 +1270,8 @@ pub fn run() {
                 }
                 if matches!(
                     id,
-                    "open"
+                    "new"
+                        | "open"
                         | "save"
                         | "save-copy"
                         | "export"

@@ -2,107 +2,67 @@
   import { onMount, onDestroy, tick } from "svelte";
   import { formatBytes as formatByteSize } from "../../format";
   import type { PDFDocumentProxy } from "pdfjs-dist";
-  import type { GeneratorHost, GeneratorMode } from "./contracts";
+  import type { GeneratorHost } from "./contracts";
+  import {
+    CURRENCIES,
+    TEMPLATES,
+    advanceNumber,
+    buildSnapshot,
+    emptyForm,
+    exampleForm,
+    fileStem,
+    formDataFile,
+    hasContent,
+    isBillingMode,
+    isPdfMode,
+    isTemplateMode,
+    loadDraft,
+    missingHint,
+    nextNumber,
+    parseFormData,
+    saveDraft,
+    templateTitle,
+    type TemplateForm,
+    type TemplateMode,
+  } from "./templates";
 
-  type Mode = GeneratorMode;
+  type Mode = TemplateMode;
 
   export let host: GeneratorHost;
+  /** The template to open with. */
+  export let initialMode: Mode | undefined = undefined;
+  /** Told the window title ("New invoice") whenever the template changes. */
+  export let onTitle: (title: string) => void = () => {};
 
-  const modes: Array<{ id: Mode; label: string }> = [
-    { id: "invoice", label: "Invoice" },
-    { id: "receipt", label: "Receipt" },
-    { id: "quote", label: "Quote" },
-    { id: "resume", label: "Résumé" },
-    { id: "qr", label: "QR code" },
-    { id: "vcard", label: "Contact" },
-  ];
+  const locale = typeof navigator === "undefined" ? "en-US" : navigator.language || "en-US";
+  const web = host.surface === "web";
 
   function bootMode(): Mode {
+    if (initialMode && isTemplateMode(initialMode)) return initialMode;
     if (typeof window === "undefined") return "invoice";
     const value = (window as { __EF_GENERATOR_MODE?: unknown }).__EF_GENERATOR_MODE;
-    const match = modes.find((entry) => entry.id === value);
-    return match ? match.id : "invoice";
+    return isTemplateMode(value) ? value : "invoice";
+  }
+
+  /** The draft for `mode`, or an empty form with the next number. */
+  function formFor(next: Mode): TemplateForm {
+    return loadDraft(host.storage, next, locale) ?? emptyForm(next, { locale, number: nextNumber(host.storage, next) });
   }
 
   let mode: Mode = bootMode();
+  let form: TemplateForm = formFor(mode);
+  /** The form changed since the last file was written from it. */
+  let unsaved = false;
+  let draftTimer: number | undefined;
+  let formDataInput: HTMLInputElement | undefined;
 
-  function isoDay(offset = 0): string {
-    const date = new Date();
-    date.setDate(date.getDate() + offset);
-    return date.toISOString().slice(0, 10);
-  }
-
-  function formatDate(iso: string): string {
-    if (!iso) return "";
-    const date = new Date(`${iso}T12:00:00`);
-    if (Number.isNaN(date.getTime())) return iso;
-    return date.toLocaleDateString("en-US", {
-      year: "numeric",
-      month: "long",
-      day: "numeric",
-    });
-  }
-
-  // Document fields
-  let fromName = "Northwind Studio";
-  let fromLines = "1200 Market Street\nSan Francisco, CA 94102\nhello@northwind.studio";
-  let toName = "Acme Corporation";
-  let toLines = "Accounts Payable\n1200 Market Street\nSan Francisco, CA 94102";
-  let number = "INV-1042";
-  let dateISO = isoDay();
-  let dueISO = isoDay(30);
-  let currency = "$";
-  let discount = 0;
-  let taxRate = 0;
-  let notes = "Payment by bank transfer within 30 days. Thank you for your business.";
-  let items = [
-    { description: "Discovery workshop", quantity: 2, rate: 450 },
-    { description: "Logo system", quantity: 1, rate: 1800 },
-    { description: "Brand guidelines", quantity: 1, rate: 1200 },
-  ];
-
-  // Résumé fields
-  let resumeName = "Avery Morgan";
-  let resumeRole = "Product Designer";
-  let resumeEmail = "avery@example.com";
-  let resumePhone = "+1 415 555 0134";
-  let resumeLocation = "San Francisco, CA";
-  let resumeSummary =
-    "Product designer with eight years of experience turning complex workflows into calm, legible interfaces. Comfortable from research through production.";
-  let experience = [
-    {
-      role: "Senior Product Designer",
-      company: "Northwind Studio",
-      period: "2022 — present",
-      details: "Led the design system and the cross-platform editor used by 40,000 people.",
-    },
-    {
-      role: "Product Designer",
-      company: "Field Notes",
-      period: "2019 — 2022",
-      details: "Shipped the research archive and the first mobile reading app.",
-    },
-  ];
-
-  // QR fields
-  let qrText = "https://example.com";
-  let qrFormat: "png" | "svg" = "png";
-  let qrSize = 512;
+  // QR preview
   let qrPreviewPath = "";
   let qrBytes = 0;
   let qrError = "";
   let qrTimer: number | undefined;
 
-  // vCard fields
-  let cardName = "Avery Morgan";
-  let cardOrg = "Northwind Studio";
-  let cardTitle = "Product Designer";
-  let cardEmail = "avery@example.com";
-  let cardPhone = "+1 415 555 0134";
-  let cardWebsite = "https://example.com";
-  let cardNote = "";
-
-  // Preview state
+  // PDF preview
   let previewData: Uint8Array | null = null;
   let previewBytes = 0;
   let previewPages = 0;
@@ -117,48 +77,30 @@
   let resizeTimer: number | undefined;
   let previewPage = 1;
 
-  $: isDocument =
-    mode === "invoice" || mode === "receipt" || mode === "quote" || mode === "resume";
-  $: docTitle =
-    mode === "invoice" ? "Invoice" : mode === "receipt" ? "Receipt" : "Quote";
+  $: isDocument = isPdfMode(mode);
+  $: billing = isBillingMode(mode);
+  $: filled = hasContent(form, mode);
+  $: onTitle(templateTitle(mode));
 
-  function buildSnapshot(): string {
-    return JSON.stringify({
-      kind: mode,
-      title: docTitle,
-      number,
-      date: formatDate(dateISO),
-      due: formatDate(dueISO),
-      currency: currency || "$",
-      from: { name: fromName, lines: fromLines.split("\n").filter((line) => line.trim()) },
-      to: { name: toName, lines: toLines.split("\n").filter((line) => line.trim()) },
-      items: items.map((item) => ({
-        description: item.description,
-        quantity: Number(item.quantity) || 0,
-        rate: Number(item.rate) || 0,
-      })),
-      discount: Number(discount) || 0,
-      taxRate: Number(taxRate) || 0,
-      notes,
-      resume: {
-        name: resumeName,
-        role: resumeRole,
-        email: resumeEmail,
-        phone: resumePhone,
-        location: resumeLocation,
-        summary: resumeSummary,
-        experience: experience.map((job) => ({ ...job })),
-      },
-    });
+  function markUnsaved(next: boolean) {
+    if (unsaved === next) return;
+    unsaved = next;
+    host.setUnsaved?.(next);
+  }
+
+  function queueDraft() {
+    window.clearTimeout(draftTimer);
+    draftTimer = window.setTimeout(() => saveDraft(host.storage, mode, form), 400);
   }
 
   function queuePreview() {
     if (!isDocument) return;
     window.clearTimeout(previewTimer);
     previewTimer = window.setTimeout(() => {
+      previewTimer = undefined;
       if (!isDocument) return;
       generating = true;
-      void generatePreview(mode, buildSnapshot());
+      void generatePreview(mode, buildSnapshot(form, mode, locale));
     }, 320);
   }
 
@@ -167,9 +109,21 @@
     qrTimer = window.setTimeout(() => void generateQrPreview(), 320);
   }
 
-  function onFormInput() {
+  function refresh() {
     if (mode === "qr") queueQrPreview();
     else if (isDocument) queuePreview();
+  }
+
+  /** Every edit: keep the draft, refresh the preview, and remember there is unsaved work. */
+  function changed() {
+    form = form;
+    queueDraft();
+    markUnsaved(hasContent(form, mode));
+    refresh();
+  }
+
+  function escapeVcard(value: string): string {
+    return value.replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/;/g, "\\;").replace(/,/g, "\\,");
   }
 
   function structuredName(fullName: string): string {
@@ -185,23 +139,22 @@
   $: vcard = [
     "BEGIN:VCARD",
     "VERSION:3.0",
-    `N:${structuredName(cardName)}`,
-    `FN:${escapeVcard(cardName)}`,
-    cardOrg ? `ORG:${escapeVcard(cardOrg)}` : "",
-    cardTitle ? `TITLE:${escapeVcard(cardTitle)}` : "",
-    cardEmail ? `EMAIL:${escapeVcard(cardEmail)}` : "",
-    cardPhone ? `TEL:${escapeVcard(cardPhone)}` : "",
-    cardWebsite ? `URL:${escapeVcard(cardWebsite)}` : "",
-    cardNote ? `NOTE:${escapeVcard(cardNote)}` : "",
+    `N:${structuredName(form.cardName)}`,
+    `FN:${escapeVcard(form.cardName)}`,
+    form.cardOrg ? `ORG:${escapeVcard(form.cardOrg)}` : "",
+    form.cardTitle ? `TITLE:${escapeVcard(form.cardTitle)}` : "",
+    form.cardEmail ? `EMAIL:${escapeVcard(form.cardEmail)}` : "",
+    form.cardPhone ? `TEL:${escapeVcard(form.cardPhone)}` : "",
+    form.cardWebsite ? `URL:${escapeVcard(form.cardWebsite)}` : "",
+    form.cardNote ? `NOTE:${escapeVcard(form.cardNote)}` : "",
     "END:VCARD",
   ]
     .filter(Boolean)
     .join("\r\n");
 
   onMount(() => {
-    if (isDocument) queuePreview();
-    else if (mode === "qr") queueQrPreview();
-
+    refresh();
+    markUnsaved(hasContent(form, mode));
     const onResize = () => {
       window.clearTimeout(resizeTimer);
       resizeTimer = window.setTimeout(() => void renderCanvas(), 200);
@@ -211,44 +164,78 @@
   });
 
   onDestroy(() => {
+    if (draftTimer !== undefined) {
+      window.clearTimeout(draftTimer);
+      saveDraft(host.storage, mode, form);
+    }
     window.clearTimeout(previewTimer);
     window.clearTimeout(qrTimer);
     window.clearTimeout(resizeTimer);
+    host.setUnsaved?.(false);
     void pdfDoc?.loadingTask.destroy().catch(() => {});
   });
 
-  function setMode(next: Mode) {
+  /** Switch template. The current form is kept as that template's draft. */
+  export function setMode(next: Mode) {
+    if (next === mode) return;
+    window.clearTimeout(draftTimer);
+    saveDraft(host.storage, mode, form);
     mode = next;
+    form = formFor(next);
     previewSeq += 1;
-    if (next === "qr") {
-      qrError = "";
-      queueQrPreview();
-    } else if (next !== "vcard") {
-      queuePreview();
-    }
+    previewData = null;
+    lastSnapshot = "";
+    qrError = "";
+    markUnsaved(hasContent(form, mode));
+    refresh();
+  }
+
+  /** Replace the whole form, with Undo in the notice. */
+  function replaceForm(next: TemplateForm, message: string) {
+    const before = form;
+    form = next;
+    changed();
+    host.notify(message, [
+      {
+        label: "Undo",
+        run: () => {
+          form = before;
+          changed();
+        },
+      },
+    ]);
+  }
+
+  function fillExample() {
+    replaceForm(exampleForm(mode, form), "Filled with example data.");
+  }
+
+  function clearForm() {
+    replaceForm(emptyForm(mode, { locale, number: form.number }), "Cleared the form.");
   }
 
   function addItem() {
-    items = [...items, { description: "", quantity: 1, rate: 0 }];
-    queuePreview();
+    form.items = [...form.items, { description: "", quantity: 1, rate: 0 }];
+    changed();
   }
 
   function removeItem(index: number) {
-    items = items.filter((_, position) => position !== index);
-    queuePreview();
+    const before = form.items;
+    form.items = form.items.filter((_, position) => position !== index);
+    changed();
+    host.notify("Removed the item.", [{ label: "Undo", run: () => { form.items = before; changed(); } }]);
   }
 
   function addJob() {
-    experience = [
-      ...experience,
-      { role: "", company: "", period: "", details: "" },
-    ];
-    queuePreview();
+    form.experience = [...form.experience, { role: "", company: "", period: "", details: "" }];
+    changed();
   }
 
   function removeJob(index: number) {
-    experience = experience.filter((_, position) => position !== index);
-    queuePreview();
+    const before = form.experience;
+    form.experience = form.experience.filter((_, position) => position !== index);
+    changed();
+    host.notify("Removed the role.", [{ label: "Undo", run: () => { form.experience = before; changed(); } }]);
   }
 
   async function generatePreview(kind: Mode, value: string) {
@@ -265,8 +252,7 @@
       await loadPdf(result.bytes);
     } catch (error) {
       if (seq === previewSeq) {
-        previewError =
-          error instanceof Error ? error.message : "The preview could not be generated.";
+        previewError = error instanceof Error ? error.message : "The preview could not be generated.";
       }
     } finally {
       if (seq === previewSeq) generating = false;
@@ -312,13 +298,13 @@
 
   async function generateQrPreview() {
     qrError = "";
-    if (!qrText.trim()) {
+    if (!form.qrText.trim()) {
       qrPreviewPath = "";
       qrBytes = 0;
       return;
     }
     try {
-      const result = await host.renderQrPreview(qrText, qrSize);
+      const result = await host.renderQrPreview(form.qrText, form.qrSize);
       qrPreviewPath = result.url;
       qrBytes = result.bytes;
     } catch (error) {
@@ -332,25 +318,16 @@
     return bytes ? formatByteSize(bytes) : "—";
   }
 
-  function safeName(value: string, fallback: string): string {
-    const cleaned = value
-      .trim()
-      .replace(/[\\/:*?"<>|]+/g, "-")
-      .replace(/\s+/g, " ")
-      .slice(0, 64);
-    return cleaned || fallback;
+  /** Save PDF… / Create PDF, Save QR code…, Save contact card…: the template's file. */
+  export async function savePrimary(): Promise<boolean> {
+    if (isDocument) return savePdf();
+    if (mode === "qr") return saveQr();
+    return saveVcard();
   }
 
-  function documentFileName(): string {
-    if (mode === "resume") return safeName(resumeName, "Resume");
-    const label = mode === "invoice" ? "Invoice" : mode === "receipt" ? "Receipt" : "Quote";
-    return `${label}-${safeName(number, "draft")}`;
-  }
-
-  export async function savePrimary() {
-    if (isDocument) await savePdf();
-    else if (mode === "qr") await saveQr();
-    else await saveVcard();
+  /** True while the form holds work that was not written to a file. */
+  export function hasUnsavedWork(): boolean {
+    return unsaved;
   }
 
   function stepPreviewPage(delta: number) {
@@ -362,144 +339,201 @@
     }
   }
 
-  async function savePdf() {
-    if (generating) return;
-    const currentSnapshot = buildSnapshot();
+  /** After a file is written: the next document continues the numbering. */
+  function wrote() {
+    advanceNumber(host.storage, mode, form.number);
+    markUnsaved(false);
+  }
+
+  async function savePdf(): Promise<boolean> {
+    if (generating) return false;
+    const hint = missingHint(form, mode);
+    const currentSnapshot = buildSnapshot(form, mode, locale);
     if (previewTimer !== undefined || currentSnapshot !== lastSnapshot || !previewData) {
       window.clearTimeout(previewTimer);
       previewTimer = undefined;
       await generatePreview(mode, currentSnapshot);
     }
-    if (!previewData) return;
+    if (!previewData) return false;
     try {
-      const name = await host.saveBytes(`${documentFileName()}.pdf`, previewData);
-      if (!name) return;
-      host.notify(`Saved ${name} (${formatBytes(previewBytes)}). Nothing was uploaded.`);
+      const name = await host.saveBytes(`${fileStem(form, mode)}.pdf`, previewData);
+      if (!name) return false;
+      wrote();
+      const where = web ? `Created ${name} in Files.` : `Saved ${name}.`;
+      host.notify(hint ? `${where} ${hint}` : where);
+      return true;
     } catch (error) {
       host.notify(error instanceof Error ? error.message : "The PDF could not be saved.");
+      return false;
     }
   }
 
-  async function saveJson() {
-    if (!lastSnapshot) return;
+  async function saveFormData() {
     try {
-      const pretty = JSON.stringify(JSON.parse(lastSnapshot), null, 2);
-      const bytes = new TextEncoder().encode(pretty);
-      const name = await host.saveBytes(`${documentFileName()}.json`, bytes);
+      const bytes = new TextEncoder().encode(formDataFile(form, mode));
+      const name = await host.saveBytes(`${fileStem(form, mode)} form.json`, bytes);
       if (!name) return;
-      host.notify(`Saved the document data (${formatBytes(bytes.length)}).`);
+      markUnsaved(false);
+      host.notify(web ? `Downloaded ${name}. Open form data reads it back.` : `Saved ${name}. Open form data reads it back.`);
     } catch (error) {
-      host.notify(error instanceof Error ? error.message : "The data could not be saved.");
+      host.notify(error instanceof Error ? error.message : "The form data could not be saved.");
     }
   }
 
-  async function saveQr() {
-    if (!qrText.trim()) return;
+  async function openFormData(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    if (!file) return;
     try {
-      const name = await host.saveQr(
-        qrText,
-        qrFormat,
-        qrSize,
-        `QR-code.${qrFormat}`,
-      );
-      if (!name) return;
-      host.notify(`Saved the QR ${qrFormat.toUpperCase()}.`);
+      const opened = parseFormData(await file.text(), locale);
+      window.clearTimeout(draftTimer);
+      saveDraft(host.storage, mode, form);
+      mode = opened.mode;
+      form = opened.form;
+      previewData = null;
+      lastSnapshot = "";
+      changed();
+      host.notify(`Opened ${file.name}.`);
+    } catch (error) {
+      host.notify(error instanceof Error ? error.message : "That form data could not be read.");
+    }
+  }
+
+  async function saveQr(): Promise<boolean> {
+    if (!form.qrText.trim()) return false;
+    try {
+      const name = await host.saveQr(form.qrText, form.qrFormat, form.qrSize, `QR code.${form.qrFormat}`);
+      if (!name) return false;
+      wrote();
+      host.notify(web ? `Created ${name} in Files.` : `Saved ${name}.`);
+      return true;
     } catch (error) {
       host.notify(error instanceof Error ? error.message : "The QR image could not be saved.");
+      return false;
     }
   }
 
-  function escapeVcard(value: string): string {
-    return value
-      .replace(/\\/g, "\\\\")
-      .replace(/\n/g, "\\n")
-      .replace(/;/g, "\\;")
-      .replace(/,/g, "\\,");
-  }
-
-  async function saveVcard() {
-    if (!cardName.trim()) return;
+  async function saveVcard(): Promise<boolean> {
+    if (!form.cardName.trim()) return false;
     try {
       const bytes = new TextEncoder().encode(`${vcard}\r\n`);
-      const name = await host.saveBytes(`${safeName(cardName, "Contact")}.vcf`, bytes);
-      if (!name) return;
-      host.notify(`Saved the contact card (${formatBytes(bytes.length)}).`);
+      const name = await host.saveBytes(`${fileStem(form, mode)}.vcf`, bytes);
+      if (!name) return false;
+      wrote();
+      host.notify(web ? `Downloaded ${name}.` : `Saved ${name}.`);
+      return true;
     } catch (error) {
       host.notify(error instanceof Error ? error.message : "The contact card could not be saved.");
+      return false;
     }
   }
 </script>
 
 <section class="generator">
-  <aside class="gen-form" aria-label="Document form" oninput={onFormInput} onchange={onFormInput}>
-    <div class="gen-modes">
-      {#each modes as entry}
+  <aside class="gen-form" aria-label="Form" oninput={changed} onchange={changed}>
+    <div class="gen-modes" role="tablist" aria-label="Template">
+      {#each TEMPLATES as entry}
         <button
+          type="button"
           class="gen-mode"
+          role="tab"
+          aria-selected={mode === entry.id}
           class:active={mode === entry.id}
           onclick={() => setMode(entry.id)}
         >{entry.label}</button>
       {/each}
     </div>
 
-    {#if isDocument && mode === "resume"}
+    <div class="gen-tools">
+      <button type="button" class="mini" onclick={fillExample}>Fill with example</button>
+      <button type="button" class="mini" onclick={clearForm} disabled={!filled}>Clear</button>
+    </div>
+
+    {#if mode === "resume"}
       <div class="form-block">
         <h3>Identity</h3>
-        <label class="gfield">Full name<input bind:value={resumeName} /></label>
-        <label class="gfield">Role<input bind:value={resumeRole} /></label>
-        <label class="gfield">Email<input bind:value={resumeEmail} /></label>
-        <label class="gfield">Phone<input bind:value={resumePhone} /></label>
-        <label class="gfield">Location<input bind:value={resumeLocation} /></label>
+        <label class="gfield">Full name<input bind:value={form.resumeName} placeholder="Your name" /></label>
+        <label class="gfield">Role<input bind:value={form.resumeRole} placeholder="What you do" /></label>
+        <label class="gfield">Email<input type="email" bind:value={form.resumeEmail} placeholder="you@example.com" /></label>
+        <label class="gfield">Phone<input bind:value={form.resumePhone} /></label>
+        <label class="gfield">Location<input bind:value={form.resumeLocation} placeholder="City, country" /></label>
       </div>
       <div class="form-block">
         <h3>Profile</h3>
-        <label class="gfield">Summary<textarea rows="5" bind:value={resumeSummary}></textarea></label>
+        <label class="gfield">Summary<textarea rows="5" bind:value={form.resumeSummary} placeholder="Two or three sentences about your work"></textarea></label>
       </div>
       <div class="form-block">
-        <h3>Experience <button class="mini" onclick={addJob}>Add role</button></h3>
-        {#each experience as job, index}
+        <h3>Experience <button type="button" class="mini" onclick={addJob}>Add role</button></h3>
+        {#each form.experience as job, index}
           <div class="repeat">
             <div class="repeat-head">
               <span>Role {index + 1}</span>
-              <button class="mini" onclick={() => removeJob(index)}>Remove</button>
+              <button type="button" class="mini" onclick={() => removeJob(index)}>Remove</button>
             </div>
             <label class="gfield">Title<input bind:value={job.role} /></label>
             <label class="gfield">Company<input bind:value={job.company} /></label>
-            <label class="gfield">Period<input bind:value={job.period} /></label>
+            <label class="gfield">Period<input bind:value={job.period} placeholder="2022 — present" /></label>
             <label class="gfield">Details<textarea rows="3" bind:value={job.details}></textarea></label>
           </div>
         {/each}
       </div>
-    {:else if isDocument}
+    {:else if mode === "document"}
       <div class="form-block">
-        <h3>Parties</h3>
-        <label class="gfield">From<input bind:value={fromName} /></label>
-        <label class="gfield">From details<textarea rows="3" bind:value={fromLines}></textarea></label>
-        <label class="gfield">To<input bind:value={toName} /></label>
-        <label class="gfield">To details<textarea rows="3" bind:value={toLines}></textarea></label>
+        <h3>Document</h3>
+        <label class="gfield">Title<input bind:value={form.docTitle} placeholder="Title" /></label>
+        <label class="gfield">Text<textarea rows="14" bind:value={form.docBody} placeholder="Type here. A blank line starts a new paragraph."></textarea></label>
+        <label class="gfield">Paper
+          <select bind:value={form.paper}>
+            <option value="a4">A4</option>
+            <option value="us-letter">Letter</option>
+          </select>
+        </label>
+      </div>
+    {:else if billing}
+      <div class="form-block">
+        <h3>{mode === "receipt" ? "Payment" : "Parties"}</h3>
+        <label class="gfield">From<input bind:value={form.fromName} placeholder="Your business name" /></label>
+        <label class="gfield">From details<textarea rows="3" bind:value={form.fromLines} placeholder="Address, email, tax number"></textarea></label>
+        <label class="gfield">{mode === "receipt" ? "Received from" : mode === "quote" ? "Prepared for" : "Bill to"}<input bind:value={form.toName} placeholder="Client name" /></label>
+        <label class="gfield">{mode === "receipt" ? "Payer details" : "Client details"}<textarea rows="3" bind:value={form.toLines} placeholder="Address"></textarea></label>
       </div>
 
       <div class="form-block">
         <h3>Details</h3>
         <div class="two">
-          <label class="gfield">Number<input bind:value={number} /></label>
-          <label class="gfield">Currency<input maxlength="3" bind:value={currency} /></label>
+          <label class="gfield">Number<input bind:value={form.number} /></label>
+          <label class="gfield">Currency
+            <select bind:value={form.currency}>
+              {#each CURRENCIES as code}<option value={code}>{code}</option>{/each}
+            </select>
+          </label>
         </div>
         <div class="two">
-          <label class="gfield">Date<input type="date" bind:value={dateISO} /></label>
-          <label class="gfield">{mode === "quote" ? "Valid until" : "Due"}<input type="date" bind:value={dueISO} /></label>
+          <label class="gfield">{mode === "receipt" ? "Paid on" : "Date"}<input type="date" bind:value={form.dateISO} /></label>
+          {#if mode === "receipt"}
+            <label class="gfield">Payment method<input bind:value={form.paymentMethod} placeholder="Card, cash, transfer" /></label>
+          {:else}
+            <label class="gfield">{mode === "quote" ? "Valid until" : "Due"}<input type="date" bind:value={form.dueISO} /></label>
+          {/if}
         </div>
+        <label class="gfield">Paper
+          <select bind:value={form.paper}>
+            <option value="a4">A4</option>
+            <option value="us-letter">Letter</option>
+          </select>
+        </label>
       </div>
 
       <div class="form-block">
-        <h3>Items <button class="mini" onclick={addItem}>Add item</button></h3>
-        {#each items as item, index}
+        <h3>Items <button type="button" class="mini" onclick={addItem}>Add item</button></h3>
+        {#each form.items as item, index}
           <div class="repeat">
             <div class="repeat-head">
               <span>Item {index + 1}</span>
-              <button class="mini" onclick={() => removeItem(index)}>Remove</button>
+              <button type="button" class="mini" onclick={() => removeItem(index)}>Remove</button>
             </div>
-            <label class="gfield">Description<input bind:value={item.description} /></label>
+            <label class="gfield">Description<input bind:value={item.description} placeholder="What you provided" /></label>
             <div class="two">
               <label class="gfield">Qty<input type="number" min="0" step="1" bind:value={item.quantity} /></label>
               <label class="gfield">Rate<input type="number" min="0" step="0.01" bind:value={item.rate} /></label>
@@ -511,27 +545,27 @@
       <div class="form-block">
         <h3>Totals and notes</h3>
         <div class="two">
-          <label class="gfield">Discount %<input type="number" min="0" max="100" step="0.5" bind:value={discount} /></label>
-          <label class="gfield">Tax %<input type="number" min="0" max="100" step="0.5" bind:value={taxRate} /></label>
+          <label class="gfield">Discount %<input type="number" min="0" max="100" step="0.5" bind:value={form.discount} /></label>
+          <label class="gfield">Tax %<input type="number" min="0" max="100" step="0.5" bind:value={form.taxRate} /></label>
         </div>
-        <label class="gfield">Notes<textarea rows="3" bind:value={notes}></textarea></label>
+        <label class="gfield">Notes<textarea rows="3" bind:value={form.notes} placeholder={mode === "invoice" ? "Payment terms" : ""}></textarea></label>
       </div>
     {:else if mode === "qr"}
       <div class="form-block">
         <h3>Content</h3>
-        <label class="gfield">Text or link<textarea rows="6" bind:value={qrText} placeholder="https://…"></textarea></label>
+        <label class="gfield">Text or link<textarea rows="6" bind:value={form.qrText} placeholder="https://…"></textarea></label>
         <p class="hint">Encoded on this computer with a real QR encoder. PNG or SVG.</p>
       </div>
     {:else}
       <div class="form-block">
         <h3>Contact</h3>
-        <label class="gfield">Name<input bind:value={cardName} /></label>
-        <label class="gfield">Organisation<input bind:value={cardOrg} /></label>
-        <label class="gfield">Title<input bind:value={cardTitle} /></label>
-        <label class="gfield">Email<input bind:value={cardEmail} /></label>
-        <label class="gfield">Phone<input bind:value={cardPhone} /></label>
-        <label class="gfield">Website<input bind:value={cardWebsite} /></label>
-        <label class="gfield">Note<textarea rows="3" bind:value={cardNote}></textarea></label>
+        <label class="gfield">Name<input bind:value={form.cardName} placeholder="Full name" /></label>
+        <label class="gfield">Organisation<input bind:value={form.cardOrg} /></label>
+        <label class="gfield">Title<input bind:value={form.cardTitle} /></label>
+        <label class="gfield">Email<input type="email" bind:value={form.cardEmail} /></label>
+        <label class="gfield">Phone<input bind:value={form.cardPhone} /></label>
+        <label class="gfield">Website<input bind:value={form.cardWebsite} placeholder="https://…" /></label>
+        <label class="gfield">Note<textarea rows="3" bind:value={form.cardNote}></textarea></label>
       </div>
     {/if}
   </aside>
@@ -563,7 +597,7 @@
             bind:this={previewCanvas}
             class="preview-canvas"
             class:waiting={generating}
-            aria-label="Generated PDF preview"
+            aria-label="PDF preview"
           ></canvas>
         {/if}
       </div>
@@ -577,7 +611,7 @@
           <div class="gen-empty"><b>QR preview unavailable</b><p>{qrError}</p></div>
         {:else if qrPreviewPath}
           <img src={qrPreviewPath} alt="QR code preview" />
-          <p>{qrText}</p>
+          <p>{form.qrText}</p>
         {:else}
           <p>Type a link or message to see the code.</p>
         {/if}
@@ -590,13 +624,13 @@
       <div class="card-stage">
         <article class="contact-card">
           <p class="card-kicker">Contact</p>
-          <h2>{cardName || "Unnamed contact"}</h2>
-          <p class="card-role">{cardTitle}{#if cardTitle && cardOrg} · {/if}{cardOrg}</p>
+          <h2>{form.cardName || "Unnamed contact"}</h2>
+          <p class="card-role">{form.cardTitle}{#if form.cardTitle && form.cardOrg} · {/if}{form.cardOrg}</p>
           <dl>
-            {#if cardEmail}<div><dt>Email</dt><dd>{cardEmail}</dd></div>{/if}
-            {#if cardPhone}<div><dt>Phone</dt><dd>{cardPhone}</dd></div>{/if}
-            {#if cardWebsite}<div><dt>Web</dt><dd>{cardWebsite}</dd></div>{/if}
-            {#if cardNote}<div><dt>Note</dt><dd>{cardNote}</dd></div>{/if}
+            {#if form.cardEmail}<div><dt>Email</dt><dd>{form.cardEmail}</dd></div>{/if}
+            {#if form.cardPhone}<div><dt>Phone</dt><dd>{form.cardPhone}</dd></div>{/if}
+            {#if form.cardWebsite}<div><dt>Web</dt><dd>{form.cardWebsite}</dd></div>{/if}
+            {#if form.cardNote}<div><dt>Note</dt><dd>{form.cardNote}</dd></div>{/if}
           </dl>
         </article>
         <pre class="vcard-code">{vcard}</pre>
@@ -604,42 +638,42 @@
     {/if}
   </section>
 
-  <aside class="gen-export" aria-label="Export">
-    <p class="rail-title">Export</p>
+  <aside class="gen-export" aria-label="Save">
+    <p class="rail-title">{templateTitle(mode)}</p>
     {#if isDocument}
-      <p class="file-detail">Real PDF from Typst</p>
       <p class="file-detail">{formatBytes(previewBytes)} · {previewPages} {previewPages === 1 ? "page" : "pages"}</p>
-      <button class="btn-primary btn-block" onclick={savePdf} disabled={!previewData || generating}>
-        Save PDF…
+      <button class="btn-primary btn-block" onclick={() => void savePdf()} disabled={!previewData || generating}>
+        {web ? "Create PDF" : "Save PDF…"}
       </button>
-      <button class="gen-secondary" onclick={saveJson} disabled={!lastSnapshot}>Save data (JSON)…</button>
-      <p class="gen-note">Generated on this computer. Nothing is uploaded, and the form stays in this window.</p>
     {:else if mode === "qr"}
       <label class="gfield">Format
-        <select bind:value={qrFormat}>
+        <select bind:value={form.qrFormat} onchange={changed}>
           <option value="png">PNG</option>
           <option value="svg">SVG</option>
         </select>
       </label>
       <label class="gfield">Size
-        <select bind:value={qrSize}>
+        <select bind:value={form.qrSize} onchange={changed}>
           <option value={256}>256 px</option>
           <option value={512}>512 px</option>
           <option value={1024}>1024 px</option>
         </select>
       </label>
-      <button class="btn-primary btn-block" onclick={saveQr} disabled={!qrText.trim()}>
-        Save QR…
+      <button class="btn-primary btn-block" onclick={() => void saveQr()} disabled={!form.qrText.trim()}>
+        {web ? "Create QR image" : "Save QR code…"}
       </button>
-      <p class="gen-note">The preview is the same encoder that writes the file. PNG or SVG stays local.</p>
     {:else}
-      <p class="file-detail">vCard 3.0</p>
-      <p class="file-detail">{vcard.length} characters</p>
-      <button class="btn-primary btn-block" onclick={saveVcard} disabled={!cardName.trim()}>
-        Save contact (.vcf)…
+      <p class="file-detail">vCard 3.0 · {vcard.length} characters</p>
+      <button class="btn-primary btn-block" onclick={() => void saveVcard()} disabled={!form.cardName.trim()}>
+        {web ? "Download contact card (.vcf)" : "Save contact card…"}
       </button>
-      <p class="gen-note">Opens in Contacts, Outlook and other address books. Nothing is uploaded.</p>
     {/if}
+    <button class="gen-secondary" onclick={() => void saveFormData()}>Save form data…</button>
+    <button class="gen-secondary" onclick={() => formDataInput?.click()}>Open form data…</button>
+    <input bind:this={formDataInput} type="file" accept=".json,application/json" hidden onchange={openFormData} />
+    <p class="gen-note">
+      Made on this computer; nothing is uploaded. Your draft is kept {web ? "in this browser" : "on this computer"} and comes back next time.
+    </p>
   </aside>
 </section>
 
@@ -684,6 +718,15 @@
     border-color: var(--border-subtle);
     color: var(--text-primary);
     font-weight: 500;
+  }
+  .gen-tools {
+    display: flex;
+    gap: 6px;
+    margin: -6px 0 14px;
+  }
+  .mini:disabled {
+    opacity: 0.45;
+    cursor: default;
   }
   .form-block {
     margin: 0 0 18px;

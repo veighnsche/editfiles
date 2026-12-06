@@ -116,6 +116,17 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_blank_new_spreadsheet() {
+        // What File > New > Spreadsheet writes: three empty rows of three columns.
+        let path = temp_path();
+        fs::write(&path, ",,\n,,\n,,\n").expect("write");
+        let table = read_table(&path).expect("blank csv");
+        let _ = fs::remove_file(&path);
+        assert_eq!(table.sheets[0].rows.len(), 3);
+        assert_eq!(table.sheets[0].rows[0].len(), 3);
+    }
+
+    #[test]
     fn reads_csv_rows() {
         let table = read_table(&fixture()).expect("csv");
         let sheet = &table.sheets[0];

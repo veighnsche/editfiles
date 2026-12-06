@@ -10,6 +10,8 @@ export const toast = writable<Toast | null>(null);
 export const helpOpen = writable(false);
 export const wallpaperOpen = writable(false);
 export const commandOpen = writable(false);
+/** The New chooser (Alt+N). */
+export const newOpen = writable(false);
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 

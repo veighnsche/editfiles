@@ -32,9 +32,30 @@
     size: string;
     detail?: string;
     entries?: string[];
+    untitled?: boolean;
   };
 
   export let doc: Props;
+  /** An untitled document was saved to `info.path` and is now that file. */
+  export let onAdopt: (info: { path: string; name: string; size: number }) => void = () => {};
+
+  /**
+   * First Save of an untitled document: ask where, write it there with `write`, and make
+   * that file this window's document. Resolves false when the user cancels.
+   */
+  async function saveUntitled(write: (destination: string) => Promise<void>, extension: string): Promise<boolean> {
+    const { save } = await import("@tauri-apps/plugin-dialog");
+    const destination = await save({
+      defaultPath: doc.name,
+      filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+    });
+    if (typeof destination !== "string") return false;
+    await write(destination);
+    const info = await invokeSave<{ path: string; name: string; size: number }>("adopt_untitled", { path: destination });
+    onAdopt(info);
+    onNotify(`Saved ${describeWrite(info.path)}.`, after(info.path));
+    return true;
+  }
   export let onNotify: (message: string, actions?: ToastAction[]) => void = () => {};
 
   /** Toast actions after writing `path`: Open and Show in Finder. */
@@ -57,6 +78,16 @@
     } catch (error) {
       throw new Error(typeof error === "string" ? error : "The original could not be restored.");
     }
+  }
+
+  function utf8Base64(text: string): string {
+    const bytes = new TextEncoder().encode(text);
+    let binary = "";
+    const chunk = 0x8000;
+    for (let index = 0; index < bytes.length; index += chunk) {
+      binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
+    }
+    return btoa(binary);
   }
 
   function saveError(error: unknown, fallback: string): never {
@@ -298,6 +329,16 @@
       return true;
     },
     async save(rows, _delimiter, sheet) {
+      if (doc.untitled) {
+        const saved = await saveUntitled(async (destination) => {
+          await invokeSave<number>("write_table_csv", { destination, rows, source: doc.path, sheet: sheet ?? null });
+        }, "csv");
+        if (saved) {
+          tableBaseline = tableCurrent;
+          setUnsaved("table", false);
+        }
+        return saved;
+      }
       if (ext !== "csv" && ext !== "tsv") {
         // Workbooks have no writer: Save exports the sheet as CSV and keeps the original.
         await tableHost.exportCsv(rows, ",", exportName(doc.name, "csv"), sheet);
@@ -346,16 +387,10 @@
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({ defaultPath: besideSource(doc.path, suggestedName) });
       if (typeof destination !== "string") return;
-      const bytes = new TextEncoder().encode(text);
-      let binary = "";
-      const chunk = 0x8000;
-      for (let index = 0; index < bytes.length; index += chunk) {
-        binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-      }
       const { invoke } = await import("@tauri-apps/api/core");
       const written = await invoke<number>("write_base64_file", {
         destination,
-        data: btoa(binary),
+        data: utf8Base64(text),
         source: doc.path,
       });
       textBaseline = text;
@@ -363,6 +398,16 @@
       onNotify(`Saved ${describeWrite(destination)} (${formatBytes(written)}).`, after(destination));
     },
     async save(text) {
+      if (doc.untitled) {
+        const saved = await saveUntitled(async (destination) => {
+          await invokeSave<number>("write_base64_file", { destination, data: utf8Base64(text), source: doc.path });
+        }, ext || "txt");
+        if (saved) {
+          textBaseline = text;
+          setUnsaved("text", false);
+        }
+        return saved;
+      }
       let result: { bytes: number; convertedToUtf8: boolean } | undefined;
       try {
         result = await invokeSave("save_text_in_place", { path: doc.path, text });

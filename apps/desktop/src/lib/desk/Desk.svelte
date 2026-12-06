@@ -23,8 +23,11 @@
   import { closeMenu, openMenu } from "./menu";
   import { editMenuItems } from "./editMenu";
   import { runDocCommand } from "./commands";
+  import { createNew, openNewChooser } from "./create";
+  import NewChooser from "../NewChooser.svelte";
+  import { BLANK_OPTIONS, TEMPLATE_OPTIONS } from "../newChoices";
   import { linkMenuItems, windowMenuItems } from "./menus";
-  import { commandOpen, helpOpen, wallpaperOpen, toast, showToast, holdToast, runToastAction, openHelp, closeHelp, openWallpaperPicker, closeWallpaperPicker } from "./ui";
+  import { newOpen, commandOpen, helpOpen, wallpaperOpen, toast, showToast, holdToast, runToastAction, openHelp, closeHelp, openWallpaperPicker, closeWallpaperPicker } from "./ui";
   import ContextMenu from "../ContextMenu.svelte";
   import DeskWindow from "./DeskWindow.svelte";
   import CommandPalette from "./CommandPalette.svelte";
@@ -84,7 +87,8 @@
     { label: "Open files", icon: "folder", hint: "Files", run: () => shortcut("files") },
     { label: "Add files to desktop…", icon: "plus", run: () => pickFiles("desktop") },
     { label: "Open Welcome", icon: "info", run: () => shortcut("welcome") },
-    { label: "Create a document…", icon: "wand", run: () => shortcut("generator") },
+    { label: "New…", icon: "plus", hint: "Alt N", run: openNewChooser },
+    { label: "Templates", icon: "wand", run: () => shortcut("generator") },
     { label: "Batch process files…", icon: "list", run: () => shortcut("batch") },
     { label: "Download EditFiles", icon: "download", run: () => shortcut("download") },
     { label: "Change wallpaper…", icon: "image", run: openWallpaperPicker },
@@ -247,8 +251,21 @@
     ]);
   }
 
-  function shortcutMenu(page: "welcome" | "files" | "download", x: number, y: number) {
+  function shortcutMenu(page: "welcome" | "files" | "download" | "new", x: number, y: number) {
     const { w, h } = metrics();
+    if (page === "new") {
+      // Straight to a new file, skipping the chooser.
+      openMenu(x, y, [
+        { label: "New…", icon: "plus", shortcut: "Alt N", action: openNewChooser },
+        { separator: true },
+        ...[...BLANK_OPTIONS, ...TEMPLATE_OPTIONS].map((option) => ({
+          label: option.label,
+          icon: option.icon,
+          action: () => void createNew(option.id),
+        })),
+      ]);
+      return;
+    }
     if (page === "files") {
       openMenu(x, y, [
         { label: "Open Files", icon: "open", action: () => openPage("files", w, h) },
@@ -274,6 +291,7 @@
   function openDesktopMenu(x: number, y: number) {
     const { w, h } = metrics();
     openMenu(x, y, [
+      { label: "New…", icon: "plus", shortcut: "Alt N", action: openNewChooser },
       { label: "Open files", icon: "folder", action: () => openPage("files", w, h) },
       { label: "Add files to desktop…", icon: "plus", action: () => pickFiles("desktop") },
       { label: "Welcome", icon: "info", action: () => openPage("welcome", w, h) },
@@ -315,7 +333,7 @@
 
     const shortcutEl = target.closest(".desk-shortcut") as HTMLElement | null;
     if (shortcutEl) {
-      const page = shortcutEl.dataset.page as "welcome" | "files" | "download" | undefined;
+      const page = shortcutEl.dataset.page as "welcome" | "files" | "download" | "new" | undefined;
       if (page) shortcutMenu(page, event.clientX, event.clientY);
       return;
     }
@@ -476,6 +494,11 @@
       return;
     }
     if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
+    if (event.altKey && event.code === "KeyN") {
+      event.preventDefault();
+      openNewChooser();
+      return;
+    }
     if (event.altKey && (event.key === "w" || event.key === "m")) {
       const id = get(activeId);
       if (!id) return;
@@ -600,9 +623,9 @@
           <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>
           <span>Files</span>
         </button>
-        <button type="button" class="desk-shortcut" data-page="generator" onclick={() => shortcut("generator")}>
-          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-wand"></use></svg>
-          <span>Create</span>
+        <button type="button" class="desk-shortcut" data-page="new" onclick={openNewChooser}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>
+          <span>New</span>
         </button>
         <button type="button" class="desk-shortcut" data-page="download" onclick={() => shortcut("download")}>
           <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
@@ -713,6 +736,9 @@
   </nav>
 
   <CommandPalette items={commandItems} />
+  {#if $newOpen}
+    <NewChooser onCreate={(choice) => void createNew(choice)} onClose={() => newOpen.set(false)} />
+  {/if}
   {/if}
 </div>
 

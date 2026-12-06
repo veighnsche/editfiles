@@ -4,6 +4,8 @@
   import { formatBytes } from "../lib/format";
   import FileWorkspace from "../lib/FileWorkspace.svelte";
   import GeneratorWorkspace from "../lib/workspaces/generator/GeneratorWorkspace.svelte";
+  import NewChooser from "../lib/NewChooser.svelte";
+  import type { NewChoice } from "../lib/newChoices";
   import { createTauriGeneratorHost } from "../lib/platform/tauri/generatorHost";
   import {
     createPdfTextLayer,
@@ -65,6 +67,8 @@
     sample?: boolean;
     detail?: string;
     entries?: string[];
+    /** A new document not saved anywhere yet; its first Save asks where. */
+    untitled?: boolean;
   };
   type BootDoc =
     | { kind: "sample"; id: string }
@@ -78,6 +82,7 @@
         pages: number;
         entries: string[];
         detail: string;
+        untitled?: boolean;
       };
   type RecentDoc = {
     path: string;
@@ -186,8 +191,10 @@
     pages: number;
     entries: string[];
     detail: string;
+    untitled?: boolean;
   }): Doc {
     return {
+      untitled: info.untitled === true,
       id: info.path,
       name: info.name,
       kind: info.fileKind,
@@ -352,7 +359,7 @@
     | undefined;
   let generatorRef:
     | {
-        savePrimary: () => Promise<void>;
+        savePrimary: () => Promise<boolean>;
       }
     | undefined;
   let mediaStatus: MediaStatus = {
@@ -403,10 +410,11 @@
     ...(!generatorMode
       ? [
           {
-            id: "generator",
-            label: "Create a document…",
-            detail: "Invoice, receipt, quote, résumé, QR or contact",
-            run: openGenerator,
+            id: "new",
+            label: ACTIONS.new,
+            detail: "Text, spreadsheet, PDF document or a template",
+            shortcut: isMac ? "⌘N" : "Ctrl+N",
+            run: openNew,
           },
         ]
       : []),
@@ -667,8 +675,15 @@
     let cancelled = false;
     const unlisteners: Array<() => void> = [];
     // Ask before Cmd-W, the close button, Close file or Quit discard unsaved edits.
-    unlisteners.push(addCloseGuard(() => confirmDiscard(doc?.name ? `“${doc.name}”` : "this file")));
-    setSaveHandler(async () => (doc && doc.kind !== "pdf" && fileWorkspace ? fileWorkspace.save() : false));
+    unlisteners.push(
+      addCloseGuard(() =>
+        confirmDiscard(generatorMode ? `this ${templatesTitle.replace(/^New /, "")}` : doc?.name ? `“${doc.name}”` : "this file"),
+      ),
+    );
+    setSaveHandler(async () => {
+      if (generatorMode) return generatorRef ? generatorRef.savePrimary() : false;
+      return doc && doc.kind !== "pdf" && fileWorkspace ? fileWorkspace.save() : false;
+    });
 
     (async () => {
       try {
@@ -717,12 +732,21 @@
     applyTheme();
   }
 
+  let templatesTitle = "Templates";
+
+  /** An untitled document was saved: the window now shows that file. */
+  function adoptUntitled(info: { path: string; name: string; size: number }) {
+    if (!doc) return;
+    doc = { ...doc, id: info.path, path: info.path, name: info.name, size: formatBytes(info.size), untitled: false };
+    void updateTitle();
+  }
+
   async function updateTitle() {
     // A document window is titled by its file name alone, like every Mac document app.
     const title = batchMode
       ? "Batch"
       : generatorMode
-        ? "Templates"
+        ? templatesTitle
         : (mode === "pdf" || mode === "media") && doc
           ? doc.name
           : "EditFiles";
@@ -772,16 +796,44 @@
     return date.toLocaleDateString([], { month: "short", day: "numeric" });
   }
 
-  async function openGenerator() {
+  /** Open a Templates window, on `mode` when given. */
+  async function openGenerator(mode?: string) {
     if (!("__TAURI_INTERNALS__" in window)) {
-      showToast("Open the desktop app to use the generator.");
+      showToast("Open the desktop app to use Templates.");
       return;
     }
     try {
       const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("open_generator");
+      await invoke("open_generator", { mode: mode ?? null });
     } catch {
-      showToast("The generator window could not open.");
+      showToast("The Templates window could not open.");
+    }
+  }
+
+  let newOpen = false;
+
+  /** The New chooser (⌘N). */
+  function openNew() {
+    newOpen = true;
+  }
+
+  function createNew(choice: NewChoice) {
+    newOpen = false;
+    if (choice === "text" || choice === "spreadsheet") void newUntitled(choice);
+    else void openGenerator(choice);
+  }
+
+  /** A blank text document or spreadsheet in a new untitled window. */
+  async function newUntitled(kind: "text" | "spreadsheet") {
+    if (!("__TAURI_INTERNALS__" in window)) {
+      showToast("Open the desktop app to make a new document.");
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("new_untitled", { kind });
+    } catch (error) {
+      showToast(typeof error === "string" ? error : "The new document could not be created.");
     }
   }
 
@@ -1223,6 +1275,9 @@
 
   function handleMenu(id: string) {
     switch (id) {
+      case "new":
+        openNew();
+        break;
       case "open":
         openFileDialog();
         break;
@@ -1332,7 +1387,7 @@
     }
     return [
       { label: "Open a file…", icon: "open", action: () => openFileDialog() },
-      { label: "Create a document", icon: "file", action: openGenerator },
+      { label: ACTIONS.new, icon: "plus", action: openNew },
       { separator: true },
       { label: "Batch images", icon: "image", action: () => openBatch("images") },
       { label: "Batch media", icon: "waveform", action: () => openBatch("media") },
@@ -1443,6 +1498,9 @@
     if (key === "k") {
       event.preventDefault();
       openSearch();
+    } else if (key === "n" && !event.shiftKey) {
+      event.preventDefault();
+      openNew();
     } else if (key === "o") {
       event.preventDefault();
       openFileDialog();
@@ -2152,7 +2210,14 @@
         onBusyChange={(busy: boolean) => (batchBusy = busy)}
       />
     {:else if generatorMode}
-      <GeneratorWorkspace bind:this={generatorRef} host={generatorHost} />
+      <GeneratorWorkspace
+        bind:this={generatorRef}
+        host={generatorHost}
+        onTitle={(title) => {
+          templatesTitle = title;
+          void updateTitle();
+        }}
+      />
     {:else if mode === "start"}
       <section class="start">
         <div class="start-inner">
@@ -2244,9 +2309,9 @@
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg>
                 <span><b>Resize or compress a photo</b><span>Open an image in Canvas for resize, crop, convert or compress</span></span>
               </button>
-              <button class="task" onclick={openGenerator}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-file" /></svg>
-                <span><b>Create a document</b><span>Invoice, receipt, quote, résumé, QR code or contact card</span></span>
+              <button class="task" onclick={openNew}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-plus" /></svg>
+                <span><b>{ACTIONS.new}</b><span>A text document, spreadsheet, PDF document, invoice, résumé and more</span></span>
               </button>
               <button class="task" onclick={() => openFileDialog("media")}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-waveform" /></svg>
@@ -2273,7 +2338,7 @@
         onHistoryState={handleMediaHistory}
       />
     {:else if doc && doc.kind !== "pdf" && doc.path}
-      <FileWorkspace bind:this={fileWorkspace} doc={{ ...doc, path: doc.path }} onNotify={showToast} />
+      <FileWorkspace bind:this={fileWorkspace} doc={{ ...doc, path: doc.path }} onNotify={showToast} onAdopt={adoptUntitled} />
     {:else}
       <section class="workspace">
         <aside class="rail" aria-label="Pages and tools">
@@ -2755,9 +2820,9 @@
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-folder" /></svg>
                 <span><b>This computer</b><span>Browse any of the 57 supported file types</span></span>
               </button>
-              <button class="fp-tile" onclick={openGenerator}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-file" /></svg>
-                <span><b>Create a document</b><span>Invoice, receipt, quote, résumé, QR code or vCard</span></span>
+              <button class="fp-tile" onclick={() => { filePanelOpen = false; openNew(); }}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-plus" /></svg>
+                <span><b>{ACTIONS.new}</b><span>A text document, spreadsheet, PDF document, invoice, résumé and more</span></span>
               </button>
               <button class="fp-tile" onclick={() => openDocument("invoice-march")}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-sample" /></svg>
@@ -2853,6 +2918,10 @@
         </div>
       </section>
     </div>
+  {/if}
+
+  {#if newOpen}
+    <NewChooser onCreate={createNew} onClose={() => (newOpen = false)} />
   {/if}
 
   {#if formatsOpen}

@@ -5,7 +5,9 @@
   "windows": [
     "main",
     "doc-*",
-    "generator"
+    "generator",
+    "generator-*",
+    "untitled-*"
   ],
   "permissions": [
     "core:default",

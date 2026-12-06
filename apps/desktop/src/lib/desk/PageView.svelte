@@ -12,6 +12,7 @@
   import BatchView from "./BatchView.svelte";
   import { docIcon, docKindLabel, formatBytes } from "./labels";
   import { editedDocs } from "./edited";
+  import { openNewChooser } from "./create";
 
   export let win: DeskWin;
 
@@ -74,7 +75,7 @@
 </script>
 
 {#if win.page === "generator"}
-  <GeneratorView />
+  <GeneratorView {win} />
 {:else if win.page === "batch"}
   <BatchView {win} />
 {:else if win.page === "welcome"}
@@ -125,6 +126,9 @@
     </button>
 
     <div class="desk-add-row">
+      <button type="button" class="btn-outline" onclick={openNewChooser}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>New…
+      </button>
       <button type="button" class="btn-outline" onclick={() => pickFiles("desktop")}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>
         {COPY.files.add}

@@ -223,9 +223,16 @@ export function openDoc(docId: string, deskW: number, deskH: number): DeskWin | 
   return win;
 }
 
-export function openPage(page: PageKind, deskW: number, deskH: number): DeskWin {
-  const docId = `page:${page}`;
-  const existing = get(windows).find((win) => win.docId === docId);
+/**
+ * Open (or focus) a page window. Templates opened on a `mode` always get a window of their
+ * own, so an invoice and a résumé can be made side by side.
+ */
+export function openPage(page: PageKind, deskW: number, deskH: number, options: { mode?: string } = {}): DeskWin {
+  const own = page === "generator" && !!options.mode;
+  const docId = own ? `page:generator:${createId("t")}` : `page:${page}`;
+  const existing = own
+    ? undefined
+    : get(windows).find((win) => (page === "generator" ? win.page === "generator" : win.docId === docId));
   if (existing) {
     focusWindow(existing.id);
     return existing;
@@ -234,16 +241,24 @@ export function openPage(page: PageKind, deskW: number, deskH: number): DeskWin 
     welcome: "Welcome",
     files: "Files",
     download: "Download EditFiles",
-    generator: "Create",
+    generator: "Templates",
     batch: "Batch",
   };
+  const bounds = pageBounds(page, deskW, deskH);
+  // Stagger another Templates window so it doesn't hide the first.
+  const others = get(windows).filter((win) => win.page === page).length;
+  if (others) {
+    bounds.x = Math.min(Math.max(0, deskW - bounds.w), bounds.x + 28 * others);
+    bounds.y = Math.min(Math.max(0, deskH - bounds.h), bounds.y + 28 * others);
+  }
   const win: DeskWin = {
     id: createId("win"),
     docId,
     kind: "page",
     page,
+    templateMode: options.mode,
     title: titles[page],
-    bounds: pageBounds(page, deskW, deskH),
+    bounds,
     minimized: false,
     maximized: false,
     z: nextZ(),
@@ -302,6 +317,13 @@ export function toggleMaximize(id: string, deskW: number, deskH: number) {
 
 export function updateWindowBounds(id: string, bounds: Bounds) {
   windows.update((list) => list.map((win) => (win.id === id ? { ...win, bounds } : win)));
+  saveSoon();
+}
+
+export function updateWindowTitle(id: string, title: string) {
+  const current = get(windows).find((win) => win.id === id);
+  if (!current || current.title === title) return;
+  windows.update((list) => list.map((win) => (win.id === id ? { ...win, title } : win)));
   saveSoon();
 }
 

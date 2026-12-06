@@ -4,6 +4,7 @@ import { showToast } from "../../desk/ui";
 import { generateTypstPdf } from "../../desk/typstCore";
 import { qrPng, qrSvg } from "../../desk/qrCoreWasm";
 import type { GeneratorHost } from "../../workspaces/generator/contracts";
+import type { TemplateStorage } from "../../workspaces/generator/templates";
 
 function download(name: string, bytes: Uint8Array, mime: string) {
   const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime });
@@ -17,8 +18,23 @@ function download(name: string, bytes: Uint8Array, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
+// Drafts stay in this browser with the rest of the desk.
+const storage: TemplateStorage = {
+  get: (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set: (key, value) => localStorage.setItem(key, value),
+  remove: (key) => localStorage.removeItem(key),
+};
+
 export function createWebGeneratorHost(): GeneratorHost {
   const urls = new Set<string>();
+  // The last file added to Files, so the next notice can offer Download.
+  let added: { name: string; bytes: Uint8Array; mime: string } | null = null;
 
   async function openGenerated(
     name: string,
@@ -29,12 +45,15 @@ export function createWebGeneratorHost(): GeneratorHost {
   ): Promise<string> {
     const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime });
     const next = await addGeneratedDoc(name, blob, kind, ext);
+    added = { name: next.name, bytes, mime };
     const { w, h } = get(deskMetrics);
     openDoc(next.id, w, h);
     return next.name;
   }
 
   return {
+    surface: "web",
+    storage,
     async renderDocument(_mode, data) {
       const bytes = await generateTypstPdf(JSON.parse(data));
       return { bytes, engine: "Typst (WASM)" };
@@ -71,8 +90,13 @@ export function createWebGeneratorHost(): GeneratorHost {
       return name;
     },
 
-    notify(message) {
-      showToast(message);
+    notify(message, actions) {
+      const file = added;
+      added = null;
+      showToast(
+        message,
+        actions?.length ? actions : file ? [{ label: "Download", run: () => download(file.name, file.bytes, file.mime) }] : [],
+      );
     },
 
     dispose() {

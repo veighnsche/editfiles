@@ -29,6 +29,11 @@ const MIGRATED = [
   "src/lib/workspaces/archive/ArchiveWorkspace.svelte",
   "src/lib/workspaces/media/MediaInspector.svelte",
   "src/lib/platform/tauri/closeGuard.ts",
+  "src/lib/workspaces/generator/GeneratorWorkspace.svelte",
+  "src/lib/workspaces/generator/templates.ts",
+  "src/lib/NewChooser.svelte",
+  "src/lib/newChoices.ts",
+  "src/lib/desk/create.ts",
 ];
 
 /** String literals and Svelte markup text: the places UI copy lives. */

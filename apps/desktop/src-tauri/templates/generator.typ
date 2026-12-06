@@ -7,7 +7,8 @@
 #let rule = rgb("#d8d8dd")
 #let accent = rgb("#2f6fed")
 
-#set page(paper: "us-letter", margin: (x: 0.85in, top: 0.7in, bottom: 0.7in))
+#let field(key, fallback) = if key in data and data.at(key) != none { data.at(key) } else { fallback }
+#set page(paper: field("paper", "us-letter"), margin: (x: 0.85in, top: 0.7in, bottom: 0.7in))
 #set text(font: "Libertinus Serif", size: 10pt, fill: ink)
 #set par(leading: 0.65em)
 
@@ -38,7 +39,19 @@
   v(14pt)
 }
 
-#if data.kind == "resume" [
+#if data.kind == "document" [
+  #let doc = data.document
+  #if doc.title != "" [
+    #text(size: 22pt, weight: "bold")[#doc.title]
+    #v(12pt)
+  ]
+  #set par(justify: true, leading: 0.7em)
+  #set text(size: 11pt)
+  #for paragraph in doc.paragraphs [
+    #par(paragraph)
+    #v(0.6em)
+  ]
+] else if data.kind == "resume" [
   #let resume = data.resume
   #text(size: 26pt, weight: "bold")[#resume.name]
   #v(3pt)
@@ -110,7 +123,7 @@
   #grid(
     columns: (1fr, 1fr),
     [
-      #text(size: 8pt, fill: muted, tracking: 0.08em)[BILLED TO] \
+      #text(size: 8pt, fill: muted, tracking: 0.08em)[#if data.kind == "receipt" [RECEIVED FROM] else if data.kind == "quote" [PREPARED FOR] else [BILLED TO]] \
       #v(3pt)
       #text(weight: "bold")[#data.to.name] \
       #for line in data.to.lines [
@@ -118,6 +131,17 @@
       ]
     ],
     [
+      #if data.kind == "receipt" [
+        #text(size: 8pt, fill: muted, tracking: 0.08em)[PAID ON] \
+        #v(3pt)
+        #text(size: 9pt)[#data.date] \
+        #if field("paymentMethod", "") != "" [
+          #v(6pt)
+          #text(size: 8pt, fill: muted, tracking: 0.08em)[PAYMENT METHOD] \
+          #v(3pt)
+          #text(size: 9pt)[#data.paymentMethod]
+        ]
+      ]
       #if data.due != "" and data.kind != "receipt" [
         #text(
           size: 8pt,

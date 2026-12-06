@@ -38,6 +38,8 @@ export interface DeskWin {
   z: number;
   pdfPage?: number;
   pdfZoom?: number;
+  /** The template a Templates window opened on. */
+  templateMode?: string;
 }
 
 export interface Point {

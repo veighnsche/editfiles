@@ -1,5 +1,9 @@
 import { convertFileSrc } from "@tauri-apps/api/core";
 import type { GeneratorHost, GeneratorMode } from "../../workspaces/generator/contracts";
+import type { TemplateStorage } from "../../workspaces/generator/templates";
+import type { ToastAction } from "../../workspaces/capabilities";
+import { setUnsaved as markUnsaved } from "./closeGuard";
+import { writtenFileActions } from "./paths";
 
 type PreviewResult = {
   path: string;
@@ -26,8 +30,28 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary);
 }
 
-export function createTauriGeneratorHost(notify: (message: string) => void): GeneratorHost {
+// The app's webview keeps localStorage between launches, in the app's own data folder.
+const storage: TemplateStorage = {
+  get: (key) => {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  },
+  set: (key, value) => localStorage.setItem(key, value),
+  remove: (key) => localStorage.removeItem(key),
+};
+
+export function createTauriGeneratorHost(notify: (message: string, actions?: ToastAction[]) => void): GeneratorHost {
+  // The last file written, so the next notice can offer Open and Show in Finder.
+  let written: string | null = null;
   return {
+    surface: "native",
+    storage,
+    setUnsaved(unsaved) {
+      markUnsaved("templates", unsaved);
+    },
     async renderDocument(mode: GeneratorMode, data: string) {
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<PreviewResult>("generate_preview", { kind: mode, data });
@@ -62,6 +86,7 @@ export function createTauriGeneratorHost(notify: (message: string) => void): Gen
         destination,
         size,
       });
+      written = destination;
       return basename(destination);
     },
 
@@ -78,9 +103,14 @@ export function createTauriGeneratorHost(notify: (message: string) => void): Gen
         destination,
         data: toBase64(bytes),
       });
+      written = destination;
       return basename(destination);
     },
 
-    notify,
+    notify(message, actions) {
+      const path = written;
+      written = null;
+      notify(message, actions?.length ? actions : path ? writtenFileActions(path, { onError: (text) => notify(text) }) : []);
+    },
   };
 }
