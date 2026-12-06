@@ -15,7 +15,8 @@ let started = false;
 export function isDesktopHost(): boolean {
   if (typeof window === "undefined") return false;
   if ("__TAURI_INTERNALS__" in window) return true;
-  return location.protocol === "tauri:" || location.hostname === "tauri.localhost";
+  if (location.protocol === "tauri:" || location.hostname === "tauri.localhost") return true;
+  return /Tauri/i.test(navigator.userAgent);
 }
 
 export function isStandalone(): boolean {

@@ -148,6 +148,8 @@ export async function restoreWorkspaceBackup(backup: WorkspaceBackup): Promise<v
   }
   for (const working of backup.working) await saveWorking(working);
   await saveWorkspace(backup.workspace);
+  const samples = get(docs).filter((doc) => doc.source === "sample");
+  docs.set([...samples, ...backup.docs.map((entry) => ({ ...entry.meta, source: "imported" as const }))]);
   windows.set(backup.workspace.windows);
   icons.set(backup.workspace.icons);
   activeId.set(backup.workspace.activeId);

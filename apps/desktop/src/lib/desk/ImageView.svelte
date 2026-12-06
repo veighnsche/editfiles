@@ -169,6 +169,10 @@
       showToast("Choose a crop inside the image.");
       return;
     }
+    if (w > 12000 || h > 12000 || w * h > 40_000_000) {
+      showToast("Choose a crop below 12,000 pixels per side and 40 megapixels.");
+      return;
+    }
     working = true;
     try {
       const source = originalFormat();
