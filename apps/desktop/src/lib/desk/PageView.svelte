@@ -9,6 +9,7 @@
   import { openMenu } from "./menu";
   import DownloadContent from "./DownloadContent.svelte";
   import GeneratorView from "./GeneratorView.svelte";
+  import BatchView from "./BatchView.svelte";
   import { docIcon, docKindLabel, formatBytes } from "./labels";
 
   export let win: DeskWin;
@@ -74,6 +75,8 @@
 
 {#if win.page === "generator"}
   <GeneratorView />
+{:else if win.page === "batch"}
+  <BatchView />
 {:else if win.page === "welcome"}
   <div class="desk-page desk-welcome">
     <p class="desk-kicker">{COPY.landing.kicker}</p>
@@ -125,6 +128,9 @@
       <button type="button" class="btn-outline" onclick={() => pickFiles("desktop")}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>
         {COPY.files.add}
+      </button>
+      <button type="button" class="btn-outline" onclick={() => openPage("batch", metrics().w, metrics().h)}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-list"></use></svg>Batch process…
       </button>
       <span>{COPY.files.addNote}</span>
     </div>

@@ -61,6 +61,7 @@ const PAGE_SIZES: Record<PageKind, Bounds> = {
   files: { x: 0, y: 0, w: 820, h: 600 },
   download: { x: 0, y: 0, w: 760, h: 650 },
   generator: { x: 0, y: 0, w: 900, h: 720 },
+  batch: { x: 0, y: 0, w: 960, h: 750 },
 };
 
 const DOC_SIZES: Record<DocKind, { w: number; h: number }> = {
@@ -230,6 +231,7 @@ export function openPage(page: PageKind, deskW: number, deskH: number): DeskWin 
     files: "Files",
     download: "Download EditFiles",
     generator: "Create",
+    batch: "Batch",
   };
   const win: DeskWin = {
     id: createId("win"),

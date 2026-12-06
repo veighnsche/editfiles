@@ -84,6 +84,7 @@
     { label: "Add files to desktop…", icon: "plus", run: () => pickFiles("desktop") },
     { label: "Open Welcome", icon: "info", run: () => shortcut("welcome") },
     { label: "Create a document…", icon: "wand", run: () => shortcut("generator") },
+    { label: "Batch process files…", icon: "list", run: () => shortcut("batch") },
     { label: "Download EditFiles", icon: "download", run: () => shortcut("download") },
     { label: "Change wallpaper…", icon: "image", run: openWallpaperPicker },
     ...(!isStandalone() ? [{ label: "Install EditFiles", icon: "install", run: installApp }] : []),
@@ -107,7 +108,7 @@
     return { w: deskW || 1024, h: deskH || 768 };
   }
 
-  function shortcut(page: "welcome" | "files" | "download" | "generator") {
+  function shortcut(page: "welcome" | "files" | "download" | "generator" | "batch") {
     const { w, h } = metrics();
     openPage(page, w, h);
   }

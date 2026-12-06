@@ -31,14 +31,19 @@ Working now:
   the shared `crates/core-image` crate compiled to WASM. HEIC decode uses
   heic2any in the browser and `sips` natively; SVG and common codecs use browser
   decoding.
-- Video and audio playback, trim, audio extraction, frame capture and
-  MP4/WebM/MP3/WAV/GIF conversion through ffmpeg WASM, with progress and local
-  file handling.
+- Video and audio playback, trim, crop, resize, rotate/flip, speed, compress,
+  audio extraction, frame capture, proxy preview, waveform, filmstrip and
+  MP4/WebM/MP3/WAV/GIF conversion through ffmpeg WASM, with progress, cancel
+  and local file handling.
 - Invoice, receipt, quote and résumé PDFs through the same Typst template,
   compiled with typst.ts WASM and locally bundled Libertinus fonts. QR codes
   (PNG/SVG) and contact QR codes through the shared `core-qr` crate.
 - TTF/OTF/WOFF/WOFF2 font preview through the browser FontFace API. PSD files
   are recognized and show the same honest unsupported error on both platforms.
+- Batch queue for images and media, including folder intake, image resize and
+  conversion, media compress/resize/rotate/speed/convert, progress and cancel.
+  Outputs go to a chosen folder where available; otherwise they are added to
+  the workspace.
 - Image crop, resize, convert, rotate and flip through a small Canvas browser adapter.
 - PDF text layer, selection, find, print, copy/save text, rotate, combine, extract,
   split and compress in the browser through the shared `crates/core-pdf` crate
@@ -56,8 +61,8 @@ Still open:
 
 - **Parity is the core requirement.** Every file type and operation offered by
   the native app must be available in the browser with the same result. Several
-  remaining parity gaps are media waveform/filmstrip/proxy previews, media
-  batches and image batches.
+  feature parity is complete; what remains is the final cross-platform audit
+  and consolidation of duplicate workspace views.
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task and is

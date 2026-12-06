@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy, onMount } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import { get } from "svelte/store";
   import type { Doc } from "./types";
   import { readDocBlob, readDocBytes } from "./storage";
@@ -7,7 +7,18 @@
   import { downloadOriginal } from "./files";
   import { formatBytes } from "./labels";
   import { showToast } from "./ui";
-  import { convertMedia, extractAudio, extractFrame, trimMedia } from "./mediaCore";
+  import {
+    cancelMediaOperation,
+    convertMedia,
+    editMedia,
+    extractAudio,
+    extractFrame,
+    extractWaveformAudio,
+    makeFilmstrip,
+    makeProxy,
+    trimMedia,
+    type MediaEdit,
+  } from "./mediaCore";
 
   export let doc: Doc;
 
@@ -30,6 +41,26 @@
   let audioFormat: "m4a" | "mp3" | "wav" = "m4a";
   let frameTime = 0;
   let convertFormat: "mp4" | "webm" | "mp3" | "wav" | "gif" = IS_AUDIO ? "mp3" : "mp4";
+  let resizedWidth = 0;
+  let resizedHeight = 0;
+  let resizePreserve = true;
+  let rotateQuarter = 1;
+  let rotateFlipH = false;
+  let rotateFlipV = false;
+  let speedFactor = 1.5;
+  let compressQuality: "smaller" | "balanced" | "better" = "balanced";
+  let compressMaxHeight = 720;
+  let cropX = 0;
+  let cropY = 0;
+  let cropW = 0;
+  let cropH = 0;
+  let proxyTried = false;
+  let proxyLoading = false;
+  let waveform: number[] = [];
+  let waveformLoading = false;
+  let filmstripUrl = "";
+  let filmstripLoading = false;
+  let waveformCanvas: HTMLCanvasElement | undefined;
 
   function mimeFor(ext: string): string {
     const values: Record<string, string> = {
@@ -58,8 +89,167 @@
     if (element instanceof HTMLVideoElement) {
       width = element.videoWidth;
       height = element.videoHeight;
+      resizedWidth = width;
+      resizedHeight = height;
+      cropW = width;
+      cropH = height;
     }
     previewError = false;
+    void loadWaveform();
+    if (!IS_AUDIO) void loadFilmstrip();
+  }
+
+  function drawWaveform() {
+    if (!waveformCanvas || !waveform.length) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssWidth = waveformCanvas.clientWidth || 480;
+    const cssHeight = 56;
+    waveformCanvas.width = Math.round(cssWidth * dpr);
+    waveformCanvas.height = Math.round(cssHeight * dpr);
+    const context = waveformCanvas.getContext("2d");
+    if (!context) return;
+    context.scale(dpr, dpr);
+    context.clearRect(0, 0, cssWidth, cssHeight);
+    context.fillStyle = "rgba(128, 138, 146, 0.65)";
+    const barWidth = Math.max(1, cssWidth / waveform.length - 1);
+    waveform.forEach((peak, index) => {
+      const height = Math.max(1, peak * (cssHeight - 6));
+      const x = index * (cssWidth / waveform.length);
+      context.fillRect(x, (cssHeight - height) / 2, barWidth, height);
+    });
+  }
+
+  async function loadWaveform() {
+    if (waveform.length || waveformLoading) return;
+    waveformLoading = true;
+    try {
+      const bytes = await readDocBytes(doc);
+      const audio = IS_AUDIO ? bytes : await extractWaveformAudio(bytes, doc.ext);
+      const context = new AudioContext();
+      try {
+        const buffer = await context.decodeAudioData(audio.slice().buffer as ArrayBuffer);
+        const data = buffer.getChannelData(0);
+        const buckets = 220;
+        const step = Math.max(1, Math.floor(data.length / buckets));
+        const peaks: number[] = [];
+        for (let bucket = 0; bucket < buckets; bucket += 1) {
+          let peak = 0;
+          const start = bucket * step;
+          for (let index = start; index < Math.min(data.length, start + step); index += 1) {
+            peak = Math.max(peak, Math.abs(data[index]));
+          }
+          peaks.push(peak);
+        }
+        waveform = peaks;
+        await tick();
+        drawWaveform();
+      } finally {
+        await context.close().catch(() => undefined);
+      }
+    } catch {
+      waveform = [];
+    } finally {
+      waveformLoading = false;
+    }
+  }
+
+  async function loadFilmstrip() {
+    if (filmstripUrl || filmstripLoading) return;
+    filmstripLoading = true;
+    try {
+      const bytes = await readDocBytes(doc);
+      const fps = duration > 0 && duration < 5 ? 5 : 1;
+      const png = await makeFilmstrip(bytes, doc.ext, fps);
+      filmstripUrl = URL.createObjectURL(new Blob([png.slice().buffer as ArrayBuffer], { type: "image/png" }));
+    } catch {
+      filmstripUrl = "";
+    } finally {
+      filmstripLoading = false;
+    }
+  }
+
+  async function retryWithProxy() {
+    if (proxyTried || proxyLoading || IS_AUDIO) return;
+    proxyTried = true;
+    proxyLoading = true;
+    status = "Preparing a browser proxy…";
+    try {
+      const bytes = await readDocBytes(doc);
+      const proxy = await makeProxy(bytes, doc.ext);
+      if (url) URL.revokeObjectURL(url);
+      url = URL.createObjectURL(new Blob([proxy.slice().buffer as ArrayBuffer], { type: "video/mp4" }));
+      previewError = false;
+      status = "";
+    } catch {
+      previewError = true;
+      status = "";
+    } finally {
+      proxyLoading = false;
+    }
+  }
+
+  function runEdit(edit: MediaEdit, suffix: string) {
+    void withOperation("Applying edit", async (bytes, onProgress) => {
+      const output = await editMedia(bytes, doc.ext, { ...edit, audioOnly: IS_AUDIO }, onProgress);
+      const base = doc.name.replace(/\.[^.]+$/, "");
+      return { bytes: output, name: `${base}-${suffix}.${doc.ext}`, kind: "media" as const, ext: doc.ext };
+    });
+  }
+
+  function resizeMedia() {
+    if (!width || !height) return;
+    let targetWidth = Math.max(1, Math.round(resizedWidth || width));
+    let targetHeight = Math.max(1, Math.round(resizedHeight || height));
+    if (resizePreserve) {
+      const scale = Math.min(targetWidth / width, targetHeight / height);
+      targetWidth = Math.max(1, Math.round(width * scale));
+      targetHeight = Math.max(1, Math.round(height * scale));
+    }
+    resizedWidth = targetWidth;
+    resizedHeight = targetHeight;
+    runEdit({ kind: "resize", width: targetWidth, height: targetHeight }, `resized-${targetWidth}x${targetHeight}`);
+  }
+
+  function rotateMedia() {
+    runEdit({
+      kind: "rotate",
+      quarterTurns: rotateQuarter,
+      flipHorizontal: rotateFlipH,
+      flipVertical: rotateFlipV,
+    }, "rotated");
+  }
+
+  function speedMedia() {
+    runEdit({ kind: "speed", factor: Math.min(4, Math.max(0.25, Number(speedFactor) || 1)) }, `speed-${speedFactor}x`);
+  }
+
+  function compressMedia() {
+    runEdit({
+      kind: "compress",
+      quality: compressQuality,
+      maxHeight: IS_AUDIO ? null : Math.max(0, Math.round(compressMaxHeight)),
+      audioBitrate: 128,
+    }, "compressed");
+  }
+
+  function cropMedia() {
+    if (!width || !height) return;
+    const x = Math.max(0, Math.round(cropX));
+    const y = Math.max(0, Math.round(cropY));
+    const w = Math.max(1, Math.round(cropW));
+    const h = Math.max(1, Math.round(cropH));
+    if (x + w > width || y + h > height) {
+      showToast("Choose a crop inside the video.");
+      return;
+    }
+    runEdit({ kind: "crop", x, y, width: w, height: h }, `cropped-${w}x${h}`);
+  }
+
+  function cancelOperation() {
+    cancelMediaOperation();
+    status = "Cancelling…";
+    busy = "";
+    progress = 0;
   }
 
   async function withOperation(
@@ -148,6 +338,7 @@
 
   onDestroy(() => {
     if (url) URL.revokeObjectURL(url);
+    if (filmstripUrl) URL.revokeObjectURL(filmstripUrl);
   });
 </script>
 
@@ -184,6 +375,79 @@
     <button type="button" class="btn-primary media-action" onclick={trim} disabled={!!busy}>
       {busy === "Trimming" ? "Trimming…" : "Trim a copy"}
     </button>
+
+    {#if !IS_AUDIO}
+      <p class="media-section">Resize</p>
+      <div class="media-row">
+        <label>Width <input type="number" min="1" bind:value={resizedWidth} /></label>
+        <label>Height <input type="number" min="1" bind:value={resizedHeight} /></label>
+      </div>
+      <label class="media-check"><input type="checkbox" bind:checked={resizePreserve} /> Keep proportions</label>
+      <button type="button" class="btn-outline media-action" onclick={resizeMedia} disabled={!!busy}>
+        {busy === "Applying edit" ? "Resizing…" : "Resize a copy"}
+      </button>
+
+      <p class="media-section">Crop</p>
+      <div class="media-row">
+        <label>X <input type="number" min="0" bind:value={cropX} /></label>
+        <label>Y <input type="number" min="0" bind:value={cropY} /></label>
+      </div>
+      <div class="media-row">
+        <label>Width <input type="number" min="1" bind:value={cropW} /></label>
+        <label>Height <input type="number" min="1" bind:value={cropH} /></label>
+      </div>
+      <button type="button" class="btn-outline media-action" onclick={cropMedia} disabled={!!busy}>
+        {busy === "Applying edit" ? "Cropping…" : "Crop a copy"}
+      </button>
+
+      <p class="media-section">Rotate / flip</p>
+      <label class="media-field">Rotation
+        <select bind:value={rotateQuarter}>
+          <option value={1}>90° clockwise</option>
+          <option value={2}>180°</option>
+          <option value={3}>90° counter-clockwise</option>
+          <option value={0}>None</option>
+        </select>
+      </label>
+      <label class="media-check"><input type="checkbox" bind:checked={rotateFlipH} /> Flip horizontal</label>
+      <label class="media-check"><input type="checkbox" bind:checked={rotateFlipV} /> Flip vertical</label>
+      <button type="button" class="btn-outline media-action" onclick={rotateMedia} disabled={!!busy}>
+        {busy === "Applying edit" ? "Rotating…" : "Rotate a copy"}
+      </button>
+    {/if}
+
+    <p class="media-section">Speed</p>
+    <label class="media-field">Playback speed
+      <select bind:value={speedFactor}>
+        <option value={0.5}>0.5×</option>
+        <option value={0.75}>0.75×</option>
+        <option value={1.25}>1.25×</option>
+        <option value={1.5}>1.5×</option>
+        <option value={2}>2×</option>
+      </select>
+    </label>
+    <button type="button" class="btn-outline media-action" onclick={speedMedia} disabled={!!busy}>
+      {busy === "Applying edit" ? "Changing speed…" : "Change speed"}
+    </button>
+
+    <p class="media-section">Compress</p>
+    <label class="media-field">Quality
+      <select bind:value={compressQuality}>
+        <option value="smaller">Smaller file</option>
+        <option value="balanced">Balanced</option>
+        <option value="better">Better quality</option>
+      </select>
+    </label>
+    {#if !IS_AUDIO}
+      <label class="media-field">Maximum height <input type="number" min="0" step="2" bind:value={compressMaxHeight} /></label>
+    {/if}
+    <button type="button" class="btn-outline media-action" onclick={compressMedia} disabled={!!busy}>
+      {busy === "Applying edit" ? "Compressing…" : "Compress a copy"}
+    </button>
+
+    {#if busy}
+      <button type="button" class="btn-outline media-action" onclick={cancelOperation}>Cancel</button>
+    {/if}
 
     {#if !IS_AUDIO}
       <p class="media-section">Frame</p>
@@ -238,8 +502,19 @@
     {:else}
       <div class="media-video">
         <!-- svelte-ignore a11y_media_has_caption -->
-        <video controls playsinline src={url} onloadedmetadata={loadedMetadata} onerror={() => (previewError = true)}></video>
+        <!-- svelte-ignore a11y_media_has_caption -->
+        <video controls playsinline src={url} onloadedmetadata={loadedMetadata} onerror={() => void retryWithProxy()}></video>
         {#if previewError}<p class="media-note">Preview is not available in this browser. Trimming and conversion still work.</p>{/if}
+        {#if filmstripUrl}
+          <div class="media-filmstrip" role="img" aria-label="Video filmstrip">
+            <img src={filmstripUrl} alt="" />
+          </div>
+        {/if}
+      </div>
+    {/if}
+    {#if waveform.length}
+      <div class="media-waveform-wrap" role="img" aria-label="Audio waveform">
+        <canvas bind:this={waveformCanvas} class="media-waveform" aria-hidden="true"></canvas>
       </div>
     {/if}
     {#if status}
@@ -310,7 +585,12 @@
     font: inherit;
     font-size: 12px;
   }
+  .media-check { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--text-secondary); font-size: 11px; }
   .media-action { width: 100%; height: 32px; margin-bottom: 4px; font-size: 12px; }
+  .media-filmstrip { width: 100%; max-width: 720px; overflow: hidden; border: 1px solid var(--border-subtle); border-radius: 4px; }
+  .media-filmstrip img { display: block; width: 100%; height: auto; }
+  .media-waveform-wrap { width: 100%; max-width: 720px; flex: none; }
+  .media-waveform { display: block; width: 100%; height: 56px; }
   .rail-note { margin-top: 16px; color: var(--text-secondary); font-size: 11px; }
   @media (max-width: 860px) {
     .desk-media-rail { width: 200px; }

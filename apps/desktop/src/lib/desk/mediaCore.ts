@@ -4,6 +4,7 @@ import { wasmAssetUrl } from "./wasm";
 export type MediaProgress = (progress: number) => void;
 
 let engine: Promise<FFmpeg> | null = null;
+let activeEngine: FFmpeg | null = null;
 let activeProgress: MediaProgress | null = null;
 let activeLog: ((message: string) => void) | null = null;
 let lastLog = "";
@@ -13,6 +14,7 @@ async function loadEngine(): Promise<FFmpeg> {
     engine = (async () => {
       const { FFmpeg } = await import("@ffmpeg/ffmpeg");
       const ffmpeg = new FFmpeg();
+      activeEngine = ffmpeg;
       ffmpeg.on("log", ({ message }) => {
         lastLog = message;
         activeLog?.(message);
@@ -33,11 +35,9 @@ async function loadEngine(): Promise<FFmpeg> {
   return engine;
 }
 
-function extension(name: string): string {
-  return name.split(".").pop()?.toLowerCase() ?? "bin";
-}
+let queue: Promise<void> = Promise.resolve();
 
-async function run(
+async function executeRun(
   input: Uint8Array,
   inputName: string,
   args: string[],
@@ -45,6 +45,7 @@ async function run(
   onProgress?: MediaProgress,
 ): Promise<Uint8Array> {
   const ffmpeg = await loadEngine();
+  activeEngine = ffmpeg;
   activeProgress = onProgress ?? null;
   activeLog = null;
   lastLog = "";
@@ -148,6 +149,123 @@ export async function convertMedia(
   return run(input, `input.${inputExt}`, args, `output.${format}`);
 }
 
-export function mediaExtension(name: string): string {
-  return extension(name);
+function run(
+  input: Uint8Array,
+  inputName: string,
+  args: string[],
+  outputName: string,
+  onProgress?: MediaProgress,
+): Promise<Uint8Array> {
+  const task = queue.then(() => executeRun(input, inputName, args, outputName, onProgress));
+  queue = task.then(() => undefined, () => undefined);
+  return task;
+}
+
+export function mediaOutputExtension(inputExt: string): string {
+  return inputExt === "webm" ? "webm" : inputExt === "mkv" ? "mp4" : inputExt;
+}
+
+export function cancelMediaOperation(): void {
+  activeProgress = null;
+  activeLog = null;
+  if (activeEngine) {
+    activeEngine.terminate();
+    activeEngine = null;
+    engine = null;
+  }
+}
+
+export interface MediaEdit {
+  kind: "crop" | "resize" | "rotate" | "speed" | "compress";
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+  quarterTurns?: number;
+  flipHorizontal?: boolean;
+  flipVertical?: boolean;
+  factor?: number;
+  quality?: "smaller" | "balanced" | "better";
+  maxHeight?: number | null;
+  audioBitrate?: number | null;
+  audioOnly?: boolean;
+}
+
+export async function editMedia(
+  input: Uint8Array,
+  inputExt: string,
+  edit: MediaEdit,
+  onProgress?: MediaProgress,
+): Promise<Uint8Array> {
+  const args = ["-y", "-i", `input.${inputExt}`];
+  if (edit.kind === "crop") {
+    args.push("-vf", `crop=${Math.round(edit.width ?? 1)}:${Math.round(edit.height ?? 1)}:${Math.round(edit.x ?? 0)}:${Math.round(edit.y ?? 0)}`);
+  } else if (edit.kind === "resize") {
+    args.push("-vf", `scale=${Math.round(edit.width ?? 1)}:${Math.round(edit.height ?? 1)}`);
+  } else if (edit.kind === "rotate") {
+    const filters: string[] = [];
+    const quarter = ((edit.quarterTurns ?? 0) % 4 + 4) % 4;
+    if (quarter === 1) filters.push("transpose=clock");
+    if (quarter === 2) filters.push("transpose=clock,transpose=clock");
+    if (quarter === 3) filters.push("transpose=cclock");
+    if (edit.flipHorizontal) filters.push("hflip");
+    if (edit.flipVertical) filters.push("vflip");
+    if (filters.length) args.push("-vf", filters.join(","));
+  } else if (edit.kind === "speed") {
+    const factor = Math.min(4, Math.max(0.25, edit.factor ?? 1));
+    let atempo = factor;
+    const audioFilters: string[] = [];
+    while (atempo > 2) { audioFilters.push("atempo=2"); atempo /= 2; }
+    while (atempo < 0.5) { audioFilters.push("atempo=0.5"); atempo /= 0.5; }
+    audioFilters.push(`atempo=${atempo.toFixed(4)}`);
+    if (edit.audioOnly) {
+      args.push("-af", audioFilters.join(","), "-vn");
+    } else {
+      args.push("-filter_complex", `[0:v]setpts=PTS/${factor.toFixed(4)}[v];[0:a]${audioFilters.join(",")}[a]`, "-map", "[v]", "-map", "[a]");
+    }
+  } else {
+    const crf = edit.quality === "smaller" ? "28" : edit.quality === "better" ? "20" : "24";
+    if (edit.audioOnly) {
+      args.push("-vn");
+      if (inputExt === "wav") args.push("-c:a", "pcm_s16le");
+      else if (inputExt === "m4a" || inputExt === "mp4") args.push("-c:a", "aac", "-b:a", `${edit.audioBitrate ?? 128}k`);
+      else args.push("-c:a", "libmp3lame", "-b:a", `${edit.audioBitrate ?? 128}k`);
+    } else {
+      if (edit.maxHeight && edit.maxHeight > 0) {
+        args.push("-vf", `scale=-2:'min(${Math.round(edit.maxHeight)},ih)'`);
+      }
+      args.push("-c:v", "libx264", "-crf", crf, "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", `${edit.audioBitrate ?? 128}k`, "-movflags", "+faststart");
+    }
+  }
+  const outputExt = inputExt === "webm" ? "webm" : inputExt === "mkv" ? "mp4" : inputExt;
+  args.push(`output.${outputExt}`);
+  return run(input, `input.${inputExt}`, args, `output.${outputExt}`, onProgress);
+}
+
+export async function makeProxy(input: Uint8Array, inputExt: string): Promise<Uint8Array> {
+  const args = [
+    "-y", "-i", `input.${inputExt}`,
+    "-vf", "scale='min(1280,iw)':-2",
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "28", "-pix_fmt", "yuv420p",
+    "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart",
+    "proxy.mp4",
+  ];
+  return run(input, `input.${inputExt}`, args, "proxy.mp4");
+}
+
+export async function makeFilmstrip(input: Uint8Array, inputExt: string, fps: number): Promise<Uint8Array> {
+  const args = [
+    "-y", "-i", `input.${inputExt}`,
+    "-vf", `fps=${fps.toFixed(3)},scale=160:-2,tile=5x1`,
+    "-frames:v", "1", "filmstrip.png",
+  ];
+  return run(input, `input.${inputExt}`, args, "filmstrip.png");
+}
+
+export async function extractWaveformAudio(input: Uint8Array, inputExt: string): Promise<Uint8Array> {
+  const args = [
+    "-y", "-i", `input.${inputExt}`,
+    "-map", "0:a:0", "-vn", "-ac", "1", "-ar", "8000", "-f", "wav", "waveform.wav",
+  ];
+  return run(input, `input.${inputExt}`, args, "waveform.wav");
 }

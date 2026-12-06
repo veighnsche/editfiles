@@ -38,6 +38,7 @@ export function pageIcon(page: PageKind | undefined): string {
   if (page === "download") return "download";
   if (page === "welcome") return "info";
   if (page === "generator") return "wand";
+  if (page === "batch") return "list";
   return "folder";
 }
 export { formatBytes } from "../format";
