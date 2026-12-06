@@ -178,6 +178,13 @@ fn bsdtar_command(app: Option<&AppHandle>) -> Result<Command, String> {
         if let Ok(path) = std::env::var("EDITFILES_BSDTAR") {
             return Ok(Command::new(path));
         }
+        let binary = if cfg!(windows) { "bsdtar.exe" } else { "bsdtar" };
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("resources/bin")
+            .join(binary);
+        if bundled.is_file() {
+            return Ok(Command::new(bundled));
+        }
         return Ok(Command::new("bsdtar"));
     }
     #[cfg(not(debug_assertions))]
@@ -249,10 +256,14 @@ fn inspect_rar_entries(app: Option<&AppHandle>, path: &Path) -> Result<Vec<RarLi
     if !plain_out.status.success() {
         return Err("This RAR could not be read.".into());
     }
-    Ok(parse_bsdtar_verbose_lines(
+    let entries = parse_bsdtar_verbose_lines(
         &String::from_utf8_lossy(&verbose_out.stdout),
         &String::from_utf8_lossy(&plain_out.stdout),
-    ))
+    );
+    if entries.is_empty() {
+        return Err("This RAR could not be read or contains no readable entries.".into());
+    }
+    Ok(entries)
 }
 
 fn list_rar_with(app: Option<&AppHandle>, path: &Path) -> Result<Vec<ArchiveEntry>, String> {
@@ -896,15 +907,182 @@ lrwxr-xr-x  0 0 0   0 Jan  1 00:00 evil-link -> /etc/passwd\n\
         assert!(safe_relative(Path::new(&parsed[3].name)).is_none());
     }
 
+    fn crc32_ieee(bytes: &[u8]) -> u32 {
+        let mut crc: u32 = 0xFFFF_FFFF;
+        for &byte in bytes {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn rar4_block(head_type: u8, flags: u16, body: &[u8]) -> Vec<u8> {
+        let head_size = (7 + body.len()) as u16;
+        let mut rest = Vec::with_capacity(5 + body.len());
+        rest.push(head_type);
+        rest.extend_from_slice(&flags.to_le_bytes());
+        rest.extend_from_slice(&head_size.to_le_bytes());
+        rest.extend_from_slice(body);
+        let crc = (crc32_ieee(&rest) & 0xFFFF) as u16;
+        let mut out = Vec::with_capacity(2 + rest.len());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&rest);
+        out
+    }
+
+    fn rar4_file_entry(name: &str, data: &[u8], mode: u32) -> Vec<u8> {
+        let name_bytes = name.as_bytes();
+        let mut body = Vec::with_capacity(25 + name_bytes.len());
+        body.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        body.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        body.push(3); // Unix host OS
+        body.extend_from_slice(&crc32_ieee(data).to_le_bytes());
+        body.extend_from_slice(&0u32.to_le_bytes()); // ftime
+        body.push(20); // unp_ver
+        body.push(0x30); // store method
+        body.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+        body.extend_from_slice(&mode.to_le_bytes());
+        body.extend_from_slice(name_bytes);
+        let mut out = rar4_block(0x74, 0x8000, &body);
+        out.extend_from_slice(data);
+        out
+    }
+
+    fn build_rar4(main_flags: u16, entries: &[(&str, &[u8], u32)]) -> Vec<u8> {
+        let mut buf = vec![0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x00];
+        buf.extend_from_slice(&rar4_block(0x73, main_flags, &[0u8; 6]));
+        for &(name, data, mode) in entries {
+            buf.extend_from_slice(&rar4_file_entry(name, data, mode));
+        }
+        buf.extend_from_slice(&rar4_block(0x7B, 0x4000, &[]));
+        buf
+    }
+
+    fn build_encrypted_rar5() -> Vec<u8> {
+        let mut buf = vec![0x52, 0x61, 0x72, 0x21, 0x1A, 0x07, 0x01, 0x00];
+        // RAR5 encryption header (type = 4): size(1 byte vint) + type(4) + flags(0) + enc_ver(0) + enc_flags(0) + kdf_count(15) + 16-byte salt
+        let mut payload = vec![4u8, 0, 0, 0, 15];
+        payload.extend_from_slice(&[0x5Au8; 16]);
+        let mut body = Vec::with_capacity(1 + payload.len());
+        body.push(payload.len() as u8);
+        body.extend_from_slice(&payload);
+        let crc = crc32_ieee(&body);
+        buf.extend_from_slice(&crc.to_le_bytes());
+        buf.extend_from_slice(&body);
+        buf
+    }
+
     #[test]
-    fn bsdtar_sidecar_lists_and_extracts_cleanly() {
-        let listed = list_rar_with(None, &fixture()).expect("bsdtar lists zip fixture");
-        assert!(listed.iter().any(|e| e.name.ends_with("sample.md")));
+    fn rar4_fixture_lists_and_extracts_via_bundled_bsdtar() {
+        let rar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/sample-v4.rar");
+        let data = list_archive(&rar).expect("list rar4 fixture");
+        assert_eq!(data.format, "RAR");
+        assert!(data.entries.iter().any(|e| e.name == "sample.md"));
+        assert!(data.entries.iter().any(|e| e.name == "nested/note.txt"));
+
         let destination = temp_dir();
-        let extracted =
-            extract_rar_with(None, &fixture(), &destination).expect("bsdtar extracts fixture");
-        assert!(extracted.files >= 3);
+        let extracted = extract_archive(&rar, &destination).expect("extract rar4 fixture");
+        assert_eq!(extracted.files, 2);
+        assert!(extracted.bytes > 0);
         assert!(destination.join("sample.md").is_file());
+        assert_eq!(
+            fs::read_to_string(destination.join("nested/note.txt")).expect("read note"),
+            "Nested RAR4 text file.\n"
+        );
         let _ = fs::remove_dir_all(destination);
+    }
+
+    #[test]
+    fn rar5_fixture_lists_and_extracts_via_bundled_bsdtar() {
+        let rar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/sample-v5.rar");
+        let data = list_archive(&rar).expect("list rar5 fixture");
+        assert_eq!(data.format, "RAR");
+        assert!(data.entries.iter().any(|e| e.name == "sample.md"));
+        assert!(data.entries.iter().any(|e| e.name == "nested/note.txt"));
+
+        let destination = temp_dir();
+        let extracted = extract_archive(&rar, &destination).expect("extract rar5 fixture");
+        assert_eq!(extracted.files, 2);
+        assert!(extracted.bytes > 0);
+        assert!(destination.join("sample.md").is_file());
+        assert_eq!(
+            fs::read_to_string(destination.join("nested/note.txt")).expect("read note"),
+            "Nested RAR5 text file.\n"
+        );
+        let _ = fs::remove_dir_all(destination);
+    }
+
+    #[test]
+    fn rar_extraction_blocks_traversal_and_symlinks() {
+        let workspace = temp_dir();
+        let rar_path = workspace.join("unsafe.rar");
+        let destination = workspace.join("out");
+        let bytes = build_rar4(
+            0x0000,
+            &[
+                ("safe.txt", b"safe content\n", 0o100644),
+                ("../escape.txt", b"escaped\n", 0o100644),
+                ("evil-link", b"/etc/passwd", 0o120777),
+            ],
+        );
+        fs::write(&rar_path, bytes).expect("write unsafe rar");
+
+        let extracted = extract_archive(&rar_path, &destination).expect("extract safe subset");
+        assert_eq!(extracted.files, 1);
+        assert_eq!(
+            fs::read_to_string(destination.join("safe.txt")).expect("read safe.txt"),
+            "safe content\n"
+        );
+        assert!(!workspace.join("escape.txt").exists());
+        assert!(fs::symlink_metadata(destination.join("evil-link")).is_err());
+        let _ = fs::remove_dir_all(workspace);
+    }
+
+    #[test]
+    fn rar_encrypted_reports_password_error() {
+        let workspace = temp_dir();
+        let rar4_enc = workspace.join("encrypted-v4.rar");
+        fs::write(
+            &rar4_enc,
+            build_rar4(0x0080, &[("secret.txt", b"ciphertext", 0o100644)]),
+        )
+        .expect("write encrypted rar4");
+        let err4 = list_archive(&rar4_enc).expect_err("encrypted rar4 should fail");
+        assert!(
+            err4.to_lowercase().contains("password"),
+            "expected password error for rar4, got: {err4}"
+        );
+
+        let rar5_enc = workspace.join("encrypted-v5.rar");
+        fs::write(&rar5_enc, build_encrypted_rar5()).expect("write encrypted rar5");
+        let err5 = list_archive(&rar5_enc).expect_err("encrypted rar5 should fail");
+        assert!(
+            err5.to_lowercase().contains("password"),
+            "expected password error for rar5, got: {err5}"
+        );
+        let _ = fs::remove_dir_all(workspace);
+    }
+
+    #[test]
+    fn rar_corrupt_reports_honest_error() {
+        let workspace = temp_dir();
+        for (name, payload) in [
+            ("corrupt-v4.rar", b"Rar!\x1a\x07\x00not-a-valid-rar-header".as_slice()),
+            ("corrupt-v5.rar", b"Rar!\x1a\x07\x01\x00not-a-valid-rar-header".as_slice()),
+            ("garbage.rar", b"not a rar archive at all".as_slice()),
+        ] {
+            let corrupt = workspace.join(name);
+            fs::write(&corrupt, payload).expect("write corrupt");
+            assert!(list_archive(&corrupt).is_err(), "{name} should fail list");
+            let dest = workspace.join(format!("out-{name}"));
+            assert!(
+                extract_archive(&corrupt, &dest).is_err(),
+                "{name} should fail extract"
+            );
+        }
+        let _ = fs::remove_dir_all(workspace);
     }
 }

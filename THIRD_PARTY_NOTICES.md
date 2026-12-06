@@ -9,17 +9,21 @@ sidecar processes or links open-source libraries. Nothing is uploaded.
 | Component | Version | License | Source & Build |
 |---|---|---|---|
 | **FFmpeg** (minimal GPL build: `x264`, `libvpx`, `opus`, `lame`; `--enable-gpl --enable-version3 --disable-nonfree --disable-network`) | 7.1.6 | `GPL-3.0-or-later` (`x264`: `GPL-2.0-or-later`, `libvpx`/`opus`: `BSD-3-Clause`, `lame`: `LGPL-2.0-or-later`) | `https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz` · Built by `scripts/build-ffmpeg.sh` |
-| **libarchive (`bsdtar`)** (clean-room RAR/RAR5 read-only support; no RARLab UnRAR code) | 3.8.11 | `BSD-2-Clause` | `https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz` · Built by `scripts/build-libarchive.sh` |
+| **libarchive (`bsdtar`)** (RAR/RAR5 read-only listing and extraction) | 3.8.11 | `BSD-2-Clause` | `https://github.com/libarchive/libarchive/releases/download/v3.8.11/libarchive-3.8.11.tar.xz` · Built by `scripts/build-libarchive.sh` |
 | **Typst** (with bundled open-source fonts) | 0.15.1 | `Apache-2.0` (bundled fonts: `OFL-1.1` / `Apache-2.0`) | `https://github.com/typst/typst/releases/tag/v0.15.1` |
 
 ### Corresponding source offer (GPL-3.0 §6)
 
-Complete corresponding source code for EditFiles and all GPL/LGPL sidecar components
-(including exact pinned source tarball URLs, SHA-256 digests in
-`apps/desktop/scripts/engines.lock.json`, and build scripts `scripts/build-ffmpeg.sh`
-and `scripts/build-libarchive.sh`) is distributed alongside each binary release.
-FFmpeg is compiled strictly without `--enable-nonfree` and without network protocols.
-No separate `ffprobe` binary is bundled.
+Complete corresponding source code for EditFiles (`EditFiles-0.1.0-source.tar.xz`,
+listed in `dist/SHA256SUMS`) and all GPL/LGPL sidecar components (including exact
+pinned source tarball URLs and SHA-256 digests in `apps/desktop/scripts/engines.lock.json`,
+build scripts `scripts/build-ffmpeg.sh` and `scripts/build-libarchive.sh`, and
+`engines-gpl-sources.tar.xz` produced by `.github/workflows/engines.yml`) is distributed
+alongside each binary release. Copies of `LICENSE`, `THIRD_PARTY_NOTICES.md`, and
+`engines.lock.json` are bundled inside `EditFiles.app/Contents/Resources/legal/` (and
+`legal/` on Windows), and `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `SOURCE_OFFER.txt`
+are placed at the root of the macOS DMG. FFmpeg is compiled strictly without
+`--enable-nonfree` and without network protocols. No separate `ffprobe` binary is bundled.
 
 ### Codec patent notice
 

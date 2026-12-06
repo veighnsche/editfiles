@@ -18,7 +18,7 @@
     },
     {
       name: "Canvas (Images)",
-      summary: "Inspect and transform PNG, JPEG, WebP, BMP, TIFF, GIF, ICO, SVG (rasterized) and HEIC (macOS); AVIF output is supported but opening AVIF needs the optional decoder. Supports resize, crop, rotate, flip, convert, compress, undo/redo and reset. Use the Batch workspace for many files.",
+      summary: "Inspect and transform PNG, JPEG, WebP, AVIF, BMP, TIFF, GIF, ICO, SVG (rasterized) and HEIC (macOS). Supports resize, crop, rotate, flip, convert, compress, lossless metadata stripping (JPEG/PNG/WebP), undo/redo and reset. Use the Batch workspace for many files.",
     },
     {
       name: "Table",
@@ -38,7 +38,7 @@
     },
     {
       name: "Archive",
-      summary: "List and safely extract ZIP, 7Z, TAR, TGZ and GZ archives with path-traversal protection, and create new ZIP, 7Z, TAR, TAR.GZ and GZ archives.",
+      summary: "List and safely extract ZIP, 7Z, TAR, TGZ, GZ and read-only RAR/RAR5 (via bundled libarchive) with path-traversal and symlink protection, and create new ZIP, 7Z, TAR, TAR.GZ and GZ archives.",
     },
     {
       name: "Generator",
@@ -53,6 +53,7 @@
   $: shortcuts = [
     { keys: `${mod}O`, action: "Open a file from this computer" },
     { keys: `${mod}S`, action: "Save or export a copy" },
+    { keys: `${mod}P`, action: "Print active window" },
     { keys: isMac ? "⇧⌘E" : "Ctrl+Shift+E", action: "Export a copy (PDF or Media)" },
     { keys: `${mod}Z`, action: "Undo last step" },
     { keys: isMac ? "⇧⌘Z" : "Ctrl+Shift+Z", action: "Redo last step" },
@@ -70,11 +71,11 @@
     },
     {
       topic: "Local only",
-      detail: "There is no account, telemetry, cloud upload or remote network runtime. Typst and ffmpeg are bundled inside the application.",
+      detail: "There is no account, telemetry, cloud upload or remote network runtime. Typst, ffmpeg and libarchive (bsdtar) are bundled inside the application.",
     },
     {
-      topic: "Blocked legacy & licensed formats",
-      detail: "DOC and PPT require a headless LibreOffice engine; RAR requires a licensed unrar engine. They open with an honest read-only notice.",
+      topic: "Legacy & read-only formats",
+      detail: "DOC and PPT require a headless LibreOffice engine and open with an honest read-only notice. RAR/RAR5 supports read-only listing and safe extraction via bundled libarchive (bsdtar); creating RAR archives is unsupported.",
     },
     {
       topic: "PDF boundaries",
@@ -82,7 +83,7 @@
     },
     {
       topic: "Platform notes",
-      detail: "HEIC decoding uses macOS ImageIO and is currently macOS-only. Office documents open as read-only text previews rather than editable page layouts.",
+      detail: "macOS minimum is 14.4 (Apple Silicon). HEIC decoding uses macOS ImageIO and is currently macOS-only. Office documents open as read-only text previews rather than editable page layouts.",
     },
     {
       topic: "Media working copies",

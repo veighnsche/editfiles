@@ -903,6 +903,20 @@ pub fn strip_image_metadata_core(
         .map_err(|_| "The image could not be read.".to_string())?;
     let before_bytes = bytes.len() as u64;
     let ext = crate::files::extension(&source_path);
+    if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
+        return Err("Lossless metadata stripping supports JPEG, PNG, and WebP files.".into());
+    }
+    let dest_ext = crate::files::extension(destination);
+    let expected_ext = if ext == "jpeg" { "jpg" } else { ext.as_str() };
+    let same_family = match expected_ext {
+        "jpg" => matches!(dest_ext.as_str(), "jpg" | "jpeg"),
+        other => dest_ext == other,
+    };
+    if !dest_ext.is_empty() && !same_family {
+        return Err(format!(
+            "Lossless metadata stripping keeps the same image format; save as .{expected_ext}."
+        ));
+    }
 
     let (output_bytes, removed_chunks): (Vec<u8>, usize) = match ext.as_str() {
         "jpg" | "jpeg" => {
@@ -943,16 +957,13 @@ pub fn strip_image_metadata_core(
             (out, removed)
         }
         "webp" => {
+            use img_parts::ImageEXIF;
             let mut webp = img_parts::webp::WebP::from_bytes(bytes.into())
                 .map_err(|_| "The WebP could not be parsed.".to_string())?;
-            let mut removed = 0usize;
-            if webp.chunk_by_id(*b"EXIF").is_some() {
-                webp.remove_chunks_by_id(*b"EXIF");
-                removed += 1;
-            }
-            if webp.chunk_by_id(*b"XMP ").is_some() {
+            let removed = webp.chunks_by_id(*b"EXIF").count() + webp.chunks_by_id(*b"XMP ").count();
+            if removed > 0 {
                 webp.remove_chunks_by_id(*b"XMP ");
-                removed += 1;
+                webp.set_exif(None);
             }
             let mut out = Vec::new();
             webp.encoder()
@@ -1366,6 +1377,121 @@ mod tests {
         );
         let decoded = image::open(&cleaned).expect("decode cleaned jpg");
         assert_eq!(decoded.dimensions(), (1200, 800));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn strips_png_text_and_exif_metadata_losslessly() {
+        let directory = std::env::temp_dir().join(format!(
+            "editfiles-png-strip-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).expect("dir");
+        let png_with_meta = directory.join("with-meta.png");
+        let cleaned = directory.join("cleaned.png");
+
+        let raw = fs::read(fixture()).expect("read fixture png");
+        let mut png = img_parts::png::Png::from_bytes(raw.into()).expect("parse png");
+        let insert_at = png.chunks().len().saturating_sub(1);
+        png.chunks_mut().insert(
+            insert_at,
+            img_parts::png::PngChunk::new(*b"eXIf", b"II*\0SyntheticPngExif".to_vec().into()),
+        );
+        png.chunks_mut().insert(
+            insert_at,
+            img_parts::png::PngChunk::new(*b"tEXt", b"Author\0PrivateAuthor".to_vec().into()),
+        );
+        png.chunks_mut().insert(
+            insert_at,
+            img_parts::png::PngChunk::new(*b"iTXt", b"Comment\0\0\0\0\0PrivateNote".to_vec().into()),
+        );
+        let mut tagged = Vec::new();
+        png.encoder().write_to(&mut tagged).expect("write tagged png");
+        fs::write(&png_with_meta, &tagged).expect("save tagged png");
+
+        let result = strip_image_metadata_core(&png_with_meta, &cleaned).expect("strip png");
+        assert!(result.removed_chunks >= 3);
+        assert!(result.after_bytes < result.before_bytes);
+
+        let cleaned_bytes = fs::read(&cleaned).expect("read cleaned png");
+        assert!(!cleaned_bytes.windows(16).any(|w| w == b"SyntheticPngExif"));
+        assert!(!cleaned_bytes.windows(13).any(|w| w == b"PrivateAuthor"));
+        let reparsed = img_parts::png::Png::from_bytes(cleaned_bytes.into()).expect("reparse png");
+        assert!(reparsed.chunks().iter().all(|c| !matches!(
+            c.kind(),
+            [b'e', b'X', b'I', b'f']
+                | [b't', b'E', b'X', b't']
+                | [b'i', b'T', b'X', b't']
+                | [b'z', b'T', b'X', b't']
+        )));
+        let decoded = image::open(&cleaned).expect("decode cleaned png");
+        assert_eq!(decoded.dimensions(), (1200, 800));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn strips_webp_exif_and_xmp_metadata_losslessly() {
+        let directory = std::env::temp_dir().join(format!(
+            "editfiles-webp-strip-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).expect("dir");
+        let webp_with_meta = directory.join("with-meta.webp");
+        let cleaned = directory.join("cleaned.webp");
+
+        let source_img = image::open(fixture()).expect("open png");
+        save_image(&source_img, &webp_with_meta, ImageFormat::WebP, 80).expect("save webp");
+
+        let raw = fs::read(&webp_with_meta).expect("read webp");
+        let mut webp = img_parts::webp::WebP::from_bytes(raw.into()).expect("parse webp");
+        use img_parts::ImageEXIF;
+        webp.set_exif(Some(b"II*\0SyntheticWebpExif".to_vec().into()));
+        webp.chunks_mut().push(img_parts::riff::RiffChunk::new(
+            *b"XMP ",
+            img_parts::riff::RiffContent::Data(
+                b"<x:xmpmeta>SyntheticWebpXmp</x:xmpmeta>".to_vec().into(),
+            ),
+        ));
+        let mut tagged = Vec::new();
+        webp.encoder().write_to(&mut tagged).expect("write tagged webp");
+        fs::write(&webp_with_meta, &tagged).expect("save tagged webp");
+
+        let result = strip_image_metadata_core(&webp_with_meta, &cleaned).expect("strip webp");
+        assert_eq!(result.removed_chunks, 2);
+        assert!(result.after_bytes < result.before_bytes);
+
+        let cleaned_bytes = fs::read(&cleaned).expect("read cleaned webp");
+        assert!(!cleaned_bytes.windows(17).any(|w| w == b"SyntheticWebpExif"));
+        assert!(!cleaned_bytes.windows(16).any(|w| w == b"SyntheticWebpXmp"));
+        let decoded = image::open(&cleaned).expect("decode cleaned webp");
+        assert_eq!(decoded.dimensions(), (1200, 800));
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn strip_metadata_rejects_mismatched_extension() {
+        let directory = std::env::temp_dir().join(format!(
+            "editfiles-strip-mismatch-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).expect("dir");
+        let wrong_dest = directory.join("wrong.jpg");
+        let err = strip_image_metadata_core(&fixture(), &wrong_dest)
+            .expect_err("png stripped to .jpg must be rejected");
+        assert!(err.contains(".png"), "expected .png guidance, got: {err}");
+        assert!(!wrong_dest.exists());
         let _ = fs::remove_dir_all(directory);
     }
 }

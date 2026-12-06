@@ -17,7 +17,7 @@ Status: committed. The product is a native desktop app, not a PWA.
 | Media | **Minimal GPL-3.0 FFmpeg 7.1.6** sidecar (`--enable-gpl --enable-version3 --disable-nonfree --disable-network`; `libx264`, `libvpx`, `libopus`, `libmp3lame`, native AAC) — built by `scripts/build-ffmpeg.sh`, pinned in `engines.lock.json` |
 | Tables & Office | **`calamine`** (XLS/XLSX/ODS), **`csv`**, **`quick-xml`** + **`zip`** + RTF parser (read-only DOCX/PPTX/ODT/ODP/EPUB/RTF text preview) |
 | Text | Plain editor + **`encoding_rs`** / **`chardetng`** legacy encoding detection |
-| Archives | **`zip`**, **`tar`**, **`flate2`**, **`sevenz-rust2`** (`Apache-2.0`), and bundled **`libarchive` (`bsdtar`)** sidecar (`BSD-2-Clause`) for clean-room RAR/RAR5 read-only extraction |
+| Archives | **`zip`**, **`tar`**, **`flate2`**, **`sevenz-rust2`** (`Apache-2.0`), and bundled **`libarchive` (`bsdtar`)** sidecar (`BSD-2-Clause`) for RAR/RAR5 read-only listing and extraction |
 | Generator | Bundled **Typst 0.15.1** (`Apache-2.0`, SHA-256 pinned in `engines.lock.json`), **`qrcode`**, vCard 3.0 |
 | Platform targets | **macOS 14.4+ arm64** (primary, `LSMinimumSystemVersion = 14.4`); **Windows 10/11 x64** (configured in CI; requires CI + VM verification) |
 | Post-1.0 roadmap (not in 1.0) | PDFium (forms/annotations/redaction), `qpdf` (PDF encryption), Tesseract OCR, LibreOffice headless (DOC/PPT/Office layout), cryptographic PDF signing, Windows HEIC codec, signed Tauri updater |
@@ -88,7 +88,7 @@ resources/
 - Shell: one 44px window shell. macOS keeps native traffic lights and the system menu bar; Windows/Linux use custom caption buttons. No in-app brand row, no command bar.
 - Current UI: seven file workspaces with real engines, a separate Batch job surface,
   one window per file; command palette, multi-file drag/drop and theme toggle.
-- Bundled sidecars: minimal GPL-3.0 `ffmpeg` 7.1.6 (no `ffprobe`, no `--enable-nonfree`), `bsdtar` (`libarchive` 3.8.11, clean-room RAR read-only), and official `typst` 0.15.1. Pinned with SHA-256 in `apps/desktop/scripts/engines.lock.json` and verified by `apps/desktop/scripts/fetch-engines.mjs`; not committed.
+- Bundled sidecars: minimal GPL-3.0 `ffmpeg` 7.1.6 (no `ffprobe`, no `--enable-nonfree`), `bsdtar` (`libarchive` 3.8.11, `BSD-2-Clause`, RAR/RAR5 read-only), and official `typst` 0.15.1. Pinned in `apps/desktop/scripts/engines.lock.json` and verified by `apps/desktop/scripts/fetch-engines.mjs`; not committed.
 - Run: `pnpm tauri dev`; build: `pnpm tauri build --bundles app`. The unsigned macOS
   DMG/ZIP and checksums are in `dist/` (not committed).
 - Renderer note: PDF.js renders PDFs (including selectable text); PDFium is deferred

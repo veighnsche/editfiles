@@ -62,7 +62,7 @@ Implemented:
 - Rust image engine: inspect, resize (pixels/percent, preserve aspect), crop,
   rotate/flip, convert, compress, batch resize.
 - Real working copy per operation; originals untouched; cache paths in app cache.
-- PNG, JPEG, WebP, BMP, TIFF, GIF and ICO decode/encode; AVIF output is enabled, while AVIF input still needs the optional decoder.
+- PNG, JPEG, WebP, BMP, TIFF, GIF and ICO decode/encode; AVIF output is enabled, while AVIF input still needed an optional decoder at B01 (historical — superseded in 1.0 below with pure-Rust `avif-decode`).
 - Lossy JPEG and WebP quality. Batch writes actual per-file results.
 - Image workspace: real preview, fit/actual size, resize/crop/rotate/flip/convert/compress,
   undo/redo, reset, save-a-copy. Actual output dimensions/bytes shown. Batch lives in
@@ -102,8 +102,7 @@ Implemented:
 - ZIP and TAR/TGZ extraction with traversal protection and a chosen output folder.
 - GZ single-file decompression.
 - ZIP creation from selected files and folders, deflated, originals untouched.
-- RAR and 7Z are honest read-only boundaries: they need the optional unrar/7Z engine.
-  The archive workspace states the limit instead of faking entries.
+- At B03, RAR and 7Z were read-only boundaries pending optional engines (historical — 7Z added in B08 and migrated to `sevenz-rust2` in 1.0; RAR/RAR5 read-only extraction added via bundled `libarchive` `bsdtar` in 1.0 below).
 
 Verified:
 - sample.zip listed and extracted; archive screenshot.
@@ -232,7 +231,7 @@ Verified:
 Format coverage (the 57 listed types):
 - 54/57 have real open/preview or extraction plus the relevant tools on macOS.
 - DOC and PPT still need a LibreOffice headless engine.
-- RAR still needs the licensed unrar engine.
+- At B08: RAR was still blocked pending an engine (historical — superseded in 1.0 below by bundled `BSD-2-Clause` `libarchive` `bsdtar` for read-only RAR/RAR5 listing and extraction).
 - HEIC is macOS-only until the Windows HEIC codec is bundled (B09).
 
 
@@ -262,7 +261,7 @@ Not verified / blocked:
 - The build is unsigned and not notarized. No Developer ID certificate is available;
   `SIGNING.md` has the exact steps. Gatekeeper will warn.
 - Windows installer and interactive checks still need the CI workflow and a VM.
-- DOC/PPT need LibreOffice; RAR needs unrar; HEIC on Windows needs a codec; PDF forms,
+- At B09: DOC/PPT needed LibreOffice; RAR was blocked (historical — RAR/RAR5 read-only extraction added in 1.0 below); HEIC on Windows needs a codec; PDF forms,
   signatures and OCR need PDFium/Tesseract; Office layout conversion is not implemented.
 - CSP is still null and the asset protocol scope is broad. No remote content is loaded.
 
@@ -430,9 +429,10 @@ Still externally blocked / deferred product decisions:
 - Windows CI execution, Windows 10/11 VM verification, and Windows Authenticode
   signing (no GitHub remote configured and no Windows host/cert available).
 - Large-scope engine decisions requiring founder approval: headless LibreOffice
-  for DOC/PPT/Office layout, licensed `unrar` for RAR, PDFium for PDF forms/
+  for DOC/PPT/Office layout, PDFium for PDF forms/
   annotations, Tesseract for OCR, cryptographic PDF signing, Windows HEIC codec,
-  and signed auto-updater. See `RELEASE.md` for the single source of truth.
+  and signed auto-updater (historical note: RAR read-only extraction was subsequently
+  implemented in 1.0 below via bundled `BSD-2-Clause` `libarchive`). See `RELEASE.md` for the single source of truth.
 
 
 ## 1.0 Dependency, license & provenance migration
@@ -466,8 +466,8 @@ Implemented:
   and File → Print (`⌘P`) menu wiring.
 - **Lightweight 1.0 additions:** Added `encoding_rs` + `chardetng` legacy text
   encoding detection in `files.rs`, lossless JPEG/PNG/WebP EXIF/IPTC/XMP/comment
-  stripping (`img-parts 0.4.2`) + Canvas rail action, and clean-room RAR/RAR5
-  read-only listing & staging-verified extraction via bundled `bsdtar` with
+  stripping (`img-parts 0.4.2`) + Canvas rail action, and `BSD-2-Clause` `libarchive`
+  (`bsdtar`) RAR/RAR5 read-only listing & staging-verified extraction with
   path-traversal and symlink guards.
 
 Verified:

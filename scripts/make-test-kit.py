@@ -354,6 +354,8 @@ def main() -> None:
     archives = KIT / "archives"
     shutil.copy2(FIXTURES / "sample.zip", archives / "sample.zip")
     shutil.copy2(FIXTURES / "sample.7z", archives / "sample.7z")
+    shutil.copy2(FIXTURES / "sample-v4.rar", archives / "sample-v4.rar")
+    shutil.copy2(FIXTURES / "sample-v5.rar", archives / "sample-v5.rar")
     with zipfile.ZipFile(archives / "nested.zip", "w", zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("docs/readme.txt", "Nested archive fixture.\n")
         archive.writestr("images/sample.png", (FIXTURES / "sample-image.png").read_bytes())

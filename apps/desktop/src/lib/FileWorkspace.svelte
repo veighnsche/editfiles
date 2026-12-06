@@ -84,6 +84,7 @@
   let fontError = "";
 
   $: ext = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
+  $: workExt = ((workPath || doc.path || "").split(".").pop() || ext).toLowerCase();
   $: kindLabel =
     doc.kind === "image"
       ? "Image"
@@ -587,7 +588,7 @@
     try {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const stem = doc.name.replace(/\.[^.]+$/, "");
-      const extension = ext === "jpeg" ? "jpg" : ext;
+      const extension = workExt === "jpeg" ? "jpg" : workExt;
       const destination = await save({
         defaultPath: `${stem}-clean.${extension}`,
         filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
@@ -706,7 +707,7 @@
         <button class="rail-tool" onclick={() => rotateWorkingImage(0, false, true)}>Flip vertical</button>
         <button class="rail-tool" onclick={() => (imageTool = "encode")}>Convert</button>
         <button class="rail-tool" onclick={() => (imageTool = "compress")}>Compress</button>
-        {#if ext === "jpg" || ext === "jpeg" || ext === "png" || ext === "webp"}
+        {#if workExt === "jpg" || workExt === "jpeg" || workExt === "png" || workExt === "webp"}
           <button class="rail-tool" onclick={stripImageMetadata}>Strip metadata…</button>
         {/if}
         <div class="rail-gap"></div>

@@ -148,6 +148,7 @@ Notes:
 - [ ] `sample.zip` lists and extracts
 - [ ] `nested.zip` preserves folders and extracts safely
 - [ ] `sample.7z` lists and extracts
+- [ ] `sample-v4.rar` and `sample-v5.rar` list and extract read-only via bundled `libarchive`
 - [ ] `sample.tar`, `sample.tgz`, `sample.gz` list/extract
 - [ ] Create ZIP, 7Z, TAR, TAR.GZ from selected files
 - [ ] Compress a single file to GZ
