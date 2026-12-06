@@ -183,6 +183,47 @@
     return true;
   }
 
+  async function allText(): Promise<string> {
+    if (!pdfDoc) return "";
+    const pages: string[] = [];
+    for (let number = 1; number <= pdfDoc.numPages; number += 1) {
+      const pdfPage = await pdfDoc.getPage(number);
+      const content = await pdfPage.getTextContent();
+      pages.push(content.items.map((item) => ("str" in item ? item.str : "")).join(" "));
+    }
+    return pages.join("\n\n");
+  }
+
+  async function copyAllText() {
+    try {
+      const text = await allText();
+      if (!text.trim()) {
+        showToast("This PDF has no selectable text.");
+        return;
+      }
+      await navigator.clipboard.writeText(text);
+      showToast("Copied the text of this PDF.");
+    } catch {
+      showToast("The text could not be copied.");
+    }
+  }
+
+  async function saveTextCopy() {
+    try {
+      const text = await allText();
+      if (!text.trim()) {
+        showToast("This PDF has no selectable text.");
+        return;
+      }
+      const next = await addGeneratedDoc(`${doc.name.replace(/\.pdf$/i, "")}-text.txt`, new Blob([text], { type: "text/plain" }), "text", "txt");
+      const { w, h } = get(deskMetrics);
+      openDoc(next.id, w, h);
+      showToast(`Saved ${next.name}. The original is unchanged.`);
+    } catch {
+      showToast("The text copy could not be saved.");
+    }
+  }
+
   async function saveCopy(output: Uint8Array, suffix: string): Promise<string> {
     const blob = new Blob([output as unknown as BlobPart], { type: "application/pdf" });
     const next = await addGeneratedDoc(`${doc.name.replace(/\.pdf$/i, "")}-${suffix}.pdf`, blob, "pdf", "pdf");
@@ -361,6 +402,8 @@
     openMenu(event.clientX, event.clientY, [
       { label: "Copy selected text", icon: "file", disabled: !selected, action: () => void navigator.clipboard.writeText(selected).then(() => showToast("Copied.")).catch(() => showToast("The clipboard is not available.")) },
       { label: "Select all text", icon: "check", disabled: !textLayerEl, action: () => { const range = document.createRange(); if (!textLayerEl) return; range.selectNodeContents(textLayerEl); const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); } },
+      { label: "Copy all text", icon: "file", disabled: !pdfDoc, action: () => void copyAllText() },
+      { label: "Save text copy", icon: "save", disabled: !pdfDoc, action: () => void saveTextCopy() },
       { separator: true },
       { label: "Copy page image", icon: "image", action: () => void copyPageImage() },
       { label: "Export page as image", icon: "export", action: exportPage },
