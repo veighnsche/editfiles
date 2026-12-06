@@ -31,7 +31,7 @@ export const CAPABILITIES: Capability[] = [
   { id: "media.preview", label: "Generate waveform, filmstrip and proxy previews", native: "ready", web: "planned", engine: "ffmpeg.wasm", plan: "Phase 3b" },
   { id: "media.edit", label: "Trim, extract audio, extract frame and convert media", native: "ready", web: "ready", engine: "ffmpeg.wasm" },
   { id: "media.batch", label: "Batch media conversion", native: "ready", web: "planned", engine: "ffmpeg.wasm", plan: "Phase 3" },
-  { id: "typst.generate", label: "Generate invoices, receipts, quotes and resumes", native: "ready", web: "planned", engine: "typst (WASM)", plan: "Phase 4" },
-  { id: "qr.generate", label: "Generate QR codes as PNG or SVG", native: "ready", web: "planned", engine: "qrcode (Rust + WASM)", plan: "Phase 4" },
+  { id: "typst.generate", label: "Generate invoices, receipts, quotes and resumes", native: "ready", web: "ready", engine: "typst.ts (WASM)" },
+  { id: "qr.generate", label: "Generate QR codes as PNG or SVG", native: "ready", web: "ready", engine: "core-qr (Rust + WASM)" },
   { id: "batch.files", label: "Scan folders and batch-process files", native: "ready", web: "planned", engine: "File System Access API + shared engines", plan: "Phase 5" },
 ];

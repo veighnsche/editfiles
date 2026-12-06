@@ -1,5 +1,5 @@
 export type DocKind = "pdf" | "table" | "image" | "text" | "document" | "archive" | "media";
-export type PageKind = "welcome" | "files" | "download";
+export type PageKind = "welcome" | "files" | "download" | "generator";
 export type WinKind = "doc" | "page";
 
 export interface Doc {

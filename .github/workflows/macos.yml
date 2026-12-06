@@ -92,6 +92,9 @@ jobs:
       - name: Run shared image core tests
         run: cargo test --manifest-path crates/core-image/Cargo.toml
 
+      - name: Run shared QR core tests
+        run: cargo test --manifest-path crates/core-qr/Cargo.toml
+
       - name: Build macOS app bundle
         working-directory: apps/desktop
         run: pnpm tauri build --bundles app

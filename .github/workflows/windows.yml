@@ -120,6 +120,9 @@ jobs:
       - name: Run shared image core tests
         run: cargo test --manifest-path crates/core-image/Cargo.toml
 
+      - name: Run shared QR core tests
+        run: cargo test --manifest-path crates/core-qr/Cargo.toml
+
       - name: Build the NSIS installer
         working-directory: apps/desktop
         run: pnpm tauri build --bundles nsis

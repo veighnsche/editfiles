@@ -83,6 +83,7 @@
     { label: "Open files", icon: "folder", hint: "Files", run: () => shortcut("files") },
     { label: "Add files to desktop…", icon: "plus", run: () => pickFiles("desktop") },
     { label: "Open Welcome", icon: "info", run: () => shortcut("welcome") },
+    { label: "Create a document…", icon: "wand", run: () => shortcut("generator") },
     { label: "Download EditFiles", icon: "download", run: () => shortcut("download") },
     { label: "Change wallpaper…", icon: "image", run: openWallpaperPicker },
     ...(!isStandalone() ? [{ label: "Install EditFiles", icon: "install", run: installApp }] : []),
@@ -106,7 +107,7 @@
     return { w: deskW || 1024, h: deskH || 768 };
   }
 
-  function shortcut(page: "welcome" | "files" | "download") {
+  function shortcut(page: "welcome" | "files" | "download" | "generator") {
     const { w, h } = metrics();
     openPage(page, w, h);
   }
@@ -577,6 +578,10 @@
         <button type="button" class="desk-shortcut" data-page="files" onclick={() => shortcut("files")}>
           <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>
           <span>Files</span>
+        </button>
+        <button type="button" class="desk-shortcut" data-page="generator" onclick={() => shortcut("generator")}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-wand"></use></svg>
+          <span>Create</span>
         </button>
         <button type="button" class="desk-shortcut" data-page="download" onclick={() => shortcut("download")}>
           <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>

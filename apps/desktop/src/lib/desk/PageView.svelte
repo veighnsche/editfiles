@@ -8,6 +8,7 @@
   import { openHelp, showToast } from "./ui";
   import { openMenu } from "./menu";
   import DownloadContent from "./DownloadContent.svelte";
+  import GeneratorView from "./GeneratorView.svelte";
   import { docIcon, docKindLabel, formatBytes } from "./labels";
 
   export let win: DeskWin;
@@ -71,7 +72,9 @@
   ];
 </script>
 
-{#if win.page === "welcome"}
+{#if win.page === "generator"}
+  <GeneratorView />
+{:else if win.page === "welcome"}
   <div class="desk-page desk-welcome">
     <p class="desk-kicker">{COPY.landing.kicker}</p>
     <h1>{COPY.landing.headline}</h1>

@@ -34,6 +34,9 @@ Working now:
 - Video and audio playback, trim, audio extraction, frame capture and
   MP4/WebM/MP3/WAV/GIF conversion through ffmpeg WASM, with progress and local
   file handling.
+- Invoice, receipt, quote and résumé PDFs through the same Typst template,
+  compiled with typst.ts WASM and locally bundled Libertinus fonts. QR codes
+  (PNG/SVG) and contact QR codes through the shared `core-qr` crate.
 - Image crop, resize, convert, rotate and flip through a small Canvas browser adapter.
 - PDF text layer, selection, find, print, copy/save text, rotate, combine, extract,
   split and compress in the browser through the shared `crates/core-pdf` crate
@@ -51,8 +54,8 @@ Still open:
 
 - **Parity is the core requirement.** Every file type and operation offered by
   the native app must be available in the browser with the same result. Several
-  remaining parity gaps are Typst generation, media waveform/filmstrip/proxy
-  previews, media batches and image batches.
+  remaining parity gaps are media waveform/filmstrip/proxy previews, media
+  batches and image batches.
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task and is
@@ -422,8 +425,8 @@ One user-visible flow, with platform-specific engines only where the platform re
 | Text decoding | `encoding_rs` / `chardetng` | `core-text` compiled to WASM | yes |
 | Archives | `zip` / `tar` / `flate2` / `sevenz-rust2` / `bsdtar` | `core-archive` WASM; libarchive WASM for RAR | yes |
 | Media | `ffmpeg` sidecar | `ffmpeg` compiled to WASM | yes |
-| Typst generation | `typst` sidecar | `typst` compiled to WASM | target: same engine |
-| QR generation | `qrcode` | `qrcode` compiled to WASM | target: yes |
+| Typst generation | `typst` sidecar | typst.ts WASM + local Libertinus fonts | yes |
+| QR generation | `qrcode` | `core-qr` WASM | yes |
 
 Decisions:
 
