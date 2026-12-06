@@ -2,6 +2,9 @@
 
 Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later** (`LICENSE`). Unsigned and not notarized.
 
+Release: <https://github.com/veighnsche/editfiles/releases/tag/v1.0.0-unsigned>  
+Pinned engines: <https://github.com/veighnsche/editfiles/releases/tag/engines-v1>
+
 ## Artifacts
 
 | File | Size | SHA-256 |
