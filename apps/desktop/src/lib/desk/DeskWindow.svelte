@@ -5,7 +5,7 @@
   import { openHelp, showToast } from "./ui";
   import { downloadOriginal } from "./files";
   import PageView from "./PageView.svelte";
-  import PdfView from "./PdfView.svelte";
+  import PdfView from "./PdfWorkspace.svelte";
   import TextView from "./TextView.svelte";
   import TableView from "./TableView.svelte";
   import ImageView from "./ImageView.svelte";

@@ -13,6 +13,7 @@
   export let doc: Doc;
 
   let pdfDoc: import("pdfjs-dist").PDFDocumentProxy | null = null;
+  let pdfjsModule: typeof import("pdfjs-dist") | null = null;
   let page = win.pdfPage ?? 1;
   let zoom = win.pdfZoom ?? 1;
   let loading = true;
@@ -21,6 +22,8 @@
   let thumbs: Record<number, string> = {};
   let canvasArea: HTMLElement | undefined;
   let pageEl: HTMLElement | undefined;
+  let renderEl: HTMLDivElement | undefined;
+  let textLayerEl: HTMLDivElement | undefined;
   let token = 0;
 
   const formatBytes = (bytes: number) => {
@@ -40,6 +43,7 @@
       const pdfjs = await import("pdfjs-dist");
       const worker = await import("pdfjs-dist/build/pdf.worker.min.mjs?url");
       pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+      pdfjsModule = pdfjs;
       const bytes = await readDocBytes(doc);
       const loaded = await pdfjs.getDocument({ data: bytes }).promise;
       pdfDoc = loaded;
@@ -76,9 +80,28 @@
       await pdfPage.render({ canvas: element, canvasContext: context, viewport }).promise;
       if (seq !== token) return;
       page = number;
-      if (pageEl) {
-        pageEl.style.width = `${display}px`;
-        pageEl.replaceChildren(element);
+      if (renderEl && textLayerEl) {
+        renderEl.style.width = `${display}px`;
+        renderEl.style.height = `${Math.round(display * (base.height / base.width))}px`;
+        renderEl.querySelector("canvas")?.remove();
+        renderEl.insertBefore(element, textLayerEl);
+        textLayerEl.replaceChildren();
+        const cssViewport = pdfPage.getViewport({ scale: display / base.width });
+        textLayerEl.style.setProperty("--total-scale-factor", String(cssViewport.scale));
+        textLayerEl.style.setProperty("--scale-round-x", "1px");
+        textLayerEl.style.setProperty("--scale-round-y", "1px");
+        try {
+          if (!pdfjsModule) throw new Error("PDF engine unavailable");
+          const layer = new pdfjsModule.TextLayer({
+            textContentSource: pdfPage.streamTextContent({ includeMarkedContent: true }),
+            container: textLayerEl,
+            viewport: cssViewport,
+          });
+          await layer.render();
+        } catch {
+          // Text selection is an enhancement; the page itself is still readable.
+        }
+        if (seq !== token) return;
       }
       markView();
     } catch (err) {
@@ -264,7 +287,11 @@
   function pageMenu(event: MouseEvent) {
     event.preventDefault();
     event.stopPropagation();
+    const selected = window.getSelection()?.toString() ?? "";
     openMenu(event.clientX, event.clientY, [
+      { label: "Copy selected text", icon: "file", disabled: !selected, action: () => void navigator.clipboard.writeText(selected).then(() => showToast("Copied.")).catch(() => showToast("The clipboard is not available.")) },
+      { label: "Select all text", icon: "check", disabled: !textLayerEl, action: () => { const range = document.createRange(); if (!textLayerEl) return; range.selectNodeContents(textLayerEl); const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); } },
+      { separator: true },
       { label: "Copy page image", icon: "image", action: () => void copyPageImage() },
       { label: "Export page as image", icon: "export", action: exportPage },
       { label: "Save a copy", icon: "save", action: download },
@@ -355,6 +382,9 @@
             <p>Reading the page from this browser…</p>
           </div>
         {/if}
+        <div class="desk-pdf-render" bind:this={renderEl}>
+          <div class="desk-pdf-textLayer" bind:this={textLayerEl}></div>
+        </div>
       </div>
     </div>
   </section>
@@ -371,3 +401,57 @@
     <button type="button" onclick={() => setZoom(1)} aria-label="Fit page">Fit</button>
   </span>
 </footer>
+
+
+<style>
+  .desk-pdf-page {
+    position: relative;
+  }
+  .desk-pdf-render {
+    position: relative;
+    max-width: none;
+  }
+  .desk-pdf-textLayer {
+    position: absolute;
+    inset: 0;
+    overflow: clip;
+    line-height: 1;
+    text-align: initial;
+    letter-spacing: normal;
+    word-spacing: normal;
+    -webkit-text-size-adjust: none;
+    text-size-adjust: none;
+    forced-color-adjust: none;
+    transform-origin: 0 0;
+    z-index: 1;
+    --min-font-size: 1;
+    --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+    --min-font-size-inv: calc(1 / var(--min-font-size));
+  }
+  .desk-pdf-textLayer :global(span),
+  .desk-pdf-textLayer :global(br) {
+    position: absolute;
+    color: transparent;
+    white-space: pre;
+    cursor: text;
+    transform-origin: 0% 0%;
+    -webkit-user-select: text;
+    user-select: text;
+  }
+  .desk-pdf-textLayer :global(> :not(.markedContent)),
+  .desk-pdf-textLayer :global(.markedContent span:not(.markedContent)) {
+    z-index: 1;
+    --font-height: 0;
+    font-size: calc(var(--text-scale-factor) * var(--font-height));
+    --scale-x: 1;
+    --rotate: 0deg;
+    transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+  }
+  .desk-pdf-textLayer :global(.markedContent) {
+    display: contents;
+  }
+  .desk-pdf-textLayer :global(::selection) {
+    background: color-mix(in srgb, var(--action-primary) 40%, transparent);
+    color: transparent;
+  }
+</style>

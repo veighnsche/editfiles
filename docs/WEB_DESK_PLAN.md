@@ -29,7 +29,8 @@ Still open:
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task.
-- PDF text layer, find and print in the web viewer; split-to-files UI on web.
+- In-app PDF find and print in the web viewer; the text layer is selectable and
+  browser find works. Split-to-files UI on web is still open.
 - Workspace backup/export and a multi-tab writer guard.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
