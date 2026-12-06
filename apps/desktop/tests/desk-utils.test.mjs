@@ -10,6 +10,9 @@ test("the browser picker and importer agree on supported extensions", () => {
   assert.match(ACCEPT_ATTRIBUTE, /\.zip/);
   assert.equal(kindForExtension("pdf"), "pdf");
   assert.equal(kindForExtension("jpeg"), "image");
+  assert.equal(kindForExtension("heic"), "image");
+  assert.equal(kindForExtension("tiff"), "image");
+  assert.equal(kindForExtension("ico"), "image");
   assert.equal(kindForExtension("tsv"), "table");
   assert.equal(kindForExtension("docx"), "document");
   assert.equal(kindForExtension("zip"), "archive");

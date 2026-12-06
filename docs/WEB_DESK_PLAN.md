@@ -27,6 +27,10 @@ Working now:
 - ZIP, 7Z, TAR, TAR.GZ/TGZ and GZ listing, extraction and creation through the
   shared `crates/core-archive` crate compiled to WASM. RAR listing/extraction
   uses libarchive in the browser and `bsdtar` natively.
+- HEIC, TIFF and ICO image input, plus AVIF/BMP/TIFF/GIF/ICO conversion through
+  the shared `crates/core-image` crate compiled to WASM. HEIC decode uses
+  heic2any in the browser and `sips` natively; SVG and common codecs use browser
+  decoding.
 - Image crop, resize, convert, rotate and flip through a small Canvas browser adapter.
 - PDF text layer, selection, find, print, copy/save text, rotate, combine, extract,
   split and compress in the browser through the shared `crates/core-pdf` crate
@@ -44,8 +48,8 @@ Still open:
 
 - **Parity is the core requirement.** Every file type and operation offered by
   the native app must be available in the browser with the same result. Several
-  engines are still native-only: media, HEIC/TIFF images and Typst generation.
-  The UI and storage layer must also gain the corresponding windows.
+  engines are still native-only: media and Typst generation. Image batch
+  operations and metadata stripping are still missing on web.
 - The native document workspace is still in `routes/+page.svelte`; the web
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task and is
@@ -410,7 +414,7 @@ One user-visible flow, with platform-specific engines only where the platform re
 | PDF merge/split/rotate/extract/compress | `core-pdf` (Rust) | `core-pdf` compiled to WASM | yes |
 | PDF sign (when real) | `core-pdf` or one image-overlay engine | same | yes |
 | Tables | `calamine` / `csv` | `core-table` compiled to WASM | yes |
-| Images | `image` / AVIF / WebP / `sips` | WASM image core (Rust/WASM + libheif for HEIC) | target: yes |
+| Images | `image` / AVIF / WebP / `sips` | `core-image` WASM + heic2any for HEIC + Canvas | yes |
 | Office document text | `quick-xml` | `core-office` compiled to WASM | yes |
 | Text decoding | `encoding_rs` / `chardetng` | `core-text` compiled to WASM | yes |
 | Archives | `zip` / `tar` / `flate2` / `sevenz-rust2` / `bsdtar` | `core-archive` WASM; libarchive WASM for RAR | yes |

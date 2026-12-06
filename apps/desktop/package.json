@@ -18,6 +18,7 @@
     "build:text-core": "bash scripts/build-text-core.sh",
     "build:office-core": "bash scripts/build-office-core.sh",
     "build:archive-core": "bash scripts/build-archive-core.sh",
+    "build:image-core": "bash scripts/build-image-core.sh",
     "copy:libarchive": "node scripts/copy-libarchive.mjs",
     "build:desktop": "pnpm build && node scripts/prune-web-only.mjs"
   },
@@ -25,6 +26,7 @@
   "dependencies": {
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.9.0",
+    "heic2any": "0.0.4",
     "libarchive.js": "2.0.2",
     "pdfjs-dist": "^6.5.438"
   },

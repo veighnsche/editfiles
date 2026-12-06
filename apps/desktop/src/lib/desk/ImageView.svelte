@@ -2,15 +2,20 @@
   import { onDestroy, onMount, tick } from "svelte";
   import { get } from "svelte/store";
   import type { Doc } from "./types";
-  import { readDocUrl } from "./storage";
+  import { readDocBytes, readDocUrl } from "./storage";
   import { addGeneratedDoc, deskMetrics, openDoc, updateDocMeta } from "./state";
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
   import { formatBytes } from "./labels";
+  import { CORE_INPUT_FORMATS, CORE_OUTPUT_FORMATS, transformImage as transformImageCore } from "./imageCore";
 
   export let doc: Doc;
 
   let url = "";
+  let originalUrl = "";
+  let rawBytes: Uint8Array | null = null;
+  let sourceBytes: Uint8Array | null = null;
+  let sourceExt = doc.ext;
   let loading = true;
   let error = "";
   let mode: "fit" | "actual" = "fit";
@@ -62,9 +67,12 @@
 
   function loaded() {
     if (!image) return;
-    width = image.naturalWidth;
-    height = image.naturalHeight;
+    width = image.naturalWidth || 300;
+    height = image.naturalHeight || 150;
     updateDocMeta(doc.id, { width, height });
+    if ((doc.ext === "svg" || doc.ext === "avif") && !sourceBytes) {
+      void rasterizeSource().catch(() => undefined);
+    }
   }
 
   async function copyImage() {
@@ -82,12 +90,78 @@
     { mime: "image/png", label: "PNG", ext: "png" },
     { mime: "image/jpeg", label: "JPEG", ext: "jpg" },
     { mime: "image/webp", label: "WebP", ext: "webp" },
+    { mime: "image/avif", label: "AVIF", ext: "avif" },
+    { mime: "image/bmp", label: "BMP", ext: "bmp" },
+    { mime: "image/tiff", label: "TIFF", ext: "tiff" },
+    { mime: "image/gif", label: "GIF", ext: "gif" },
+    { mime: "image/x-icon", label: "ICO", ext: "ico" },
   ];
+
+  function mimeForExt(ext: string): string {
+    if (ext === "jpg" || ext === "jpeg") return "image/jpeg";
+    if (ext === "bmp") return "image/bmp";
+    if (ext === "tif" || ext === "tiff") return "image/tiff";
+    if (ext === "gif") return "image/gif";
+    if (ext === "ico") return "image/x-icon";
+    if (ext === "avif") return "image/avif";
+    if (ext === "webp") return "image/webp";
+    if (ext === "svg") return "image/svg+xml";
+    return "image/png";
+  }
+
+  async function rasterizeSource(): Promise<Uint8Array> {
+    if (sourceBytes) return sourceBytes;
+    if (!image || !image.complete) throw new Error("The image is still loading.");
+    const canvas = document.createElement("canvas");
+    canvas.width = image.naturalWidth || width || 300;
+    canvas.height = image.naturalHeight || height || 150;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("This browser could not prepare the image.");
+    context.drawImage(image, 0, 0);
+    const blob = await canvasBlob(canvas, "image/png", 1);
+    if (!blob) throw new Error("This browser could not prepare the image.");
+    sourceBytes = new Uint8Array(await blob.arrayBuffer());
+    sourceExt = "png";
+    return sourceBytes;
+  }
+
+  function coreSource(): { bytes: Uint8Array; ext: string } | null {
+    if (rawBytes && CORE_INPUT_FORMATS.has(doc.ext) && doc.ext !== "avif") {
+      return { bytes: rawBytes, ext: doc.ext };
+    }
+    return null;
+  }
 
   function originalFormat(): { mime: string; ext: string } {
     if (doc.ext === "jpg" || doc.ext === "jpeg") return { mime: "image/jpeg", ext: "jpg" };
     if (doc.ext === "webp") return { mime: "image/webp", ext: "webp" };
+    if (doc.ext === "bmp") return { mime: "image/bmp", ext: "bmp" };
+    if (doc.ext === "tif" || doc.ext === "tiff") return { mime: "image/tiff", ext: "tiff" };
+    if (doc.ext === "gif") return { mime: "image/gif", ext: "gif" };
+    if (doc.ext === "ico") return { mime: "image/x-icon", ext: "ico" };
+    if (doc.ext === "avif") return { mime: "image/avif", ext: "avif" };
     return { mime: "image/png", ext: "png" };
+  }
+
+  async function transformWithCore(
+    spec: import("./imageCoreWasm").TransformSpec,
+    outputExt: string,
+    quality: number,
+  ): Promise<Blob> {
+    const source = coreSource();
+    const bytes = source
+      ? await transformImageCore(source.bytes, source.ext, spec, outputExt, quality)
+      : await transformImageCore(await rasterizeSource(), sourceExt || "png", spec, outputExt, quality);
+    return new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeForExt(outputExt) });
+  }
+
+  async function coreOutput(
+    spec: import("./imageCoreWasm").TransformSpec,
+    outputExt: string,
+    quality: number,
+  ): Promise<Blob | null> {
+    if (!CORE_OUTPUT_FORMATS.has(outputExt)) return null;
+    return transformWithCore(spec, outputExt, quality);
   }
 
   function openTool(next: "resize" | "convert" | "crop") {
@@ -116,11 +190,17 @@
     return new Promise((resolve) => canvas.toBlob(resolve, mime, mime === "image/png" ? undefined : level));
   }
 
-  async function renderCopy(widthValue: number, heightValue: number, mime: string, level: number): Promise<Blob> {
+  async function renderCopy(widthValue: number, heightValue: number, mime: string, level: number, outputExt = originalFormat().ext): Promise<Blob> {
     if (!image || !image.complete) throw new Error("The image is still loading.");
     if (widthValue < 1 || heightValue < 1 || widthValue > 12000 || heightValue > 12000 || widthValue * heightValue > 40_000_000) {
       throw new Error("Choose a size below 12,000 pixels per side and 40 megapixels.");
     }
+    const core = await coreOutput(
+      { kind: "resize", width: widthValue, height: heightValue, preserve: false },
+      outputExt,
+      Math.round(level * 100),
+    );
+    if (core) return core;
     const canvas = document.createElement("canvas");
     canvas.width = widthValue;
     canvas.height = heightValue;
@@ -145,6 +225,26 @@
       const source = originalFormat();
       const naturalWidth = image.naturalWidth;
       const naturalHeight = image.naturalHeight;
+      const quarter = kind === "left" ? 3 : kind === "right" ? 1 : 0;
+      const core = await coreOutput(
+        {
+          kind: "rotate",
+          quarter_turns: quarter,
+          flip_horizontal: kind === "flipX",
+          flip_vertical: kind === "flipY",
+        },
+        source.ext,
+        90,
+      );
+      if (core) {
+        const base = doc.name.replace(/\.[^.]+$/, "");
+        const suffix = kind === "left" ? "rotated-left" : kind === "right" ? "rotated-right" : kind === "flipX" ? "flipped-horizontal" : "flipped-vertical";
+        const next = await addGeneratedDoc(`${base}-${suffix}.${source.ext}`, core, "image", source.ext);
+        const { w, h } = get(deskMetrics);
+        openDoc(next.id, w, h);
+        showToast(`Saved ${next.name}. The original is unchanged.`);
+        return;
+      }
       const rotate = kind === "left" || kind === "right";
       const canvas = document.createElement("canvas");
       canvas.width = rotate ? naturalHeight : naturalWidth;
@@ -207,6 +307,16 @@
     working = true;
     try {
       const source = originalFormat();
+      const core = await coreOutput({ kind: "crop", x, y, width: w, height: h }, source.ext, 90);
+      if (core) {
+        const base = doc.name.replace(/\.[^.]+$/, "");
+        const next = await addGeneratedDoc(`${base}-cropped.${source.ext}`, core, "image", source.ext);
+        const { w: deskW, h: deskH } = get(deskMetrics);
+        openDoc(next.id, deskW, deskH);
+        tool = null;
+        showToast(`Saved ${next.name}. The original is unchanged.`);
+        return;
+      }
       const canvas = document.createElement("canvas");
       canvas.width = w;
       canvas.height = h;
@@ -235,7 +345,7 @@
     working = true;
     try {
       const source = originalFormat();
-      const copy = await renderCopy(targetWidth, targetHeight, source.mime, 0.9);
+      const copy = await renderCopy(targetWidth, targetHeight, source.mime, 0.9, source.ext);
       const base = doc.name.replace(/\.[^.]+$/, "");
       const next = await addGeneratedDoc(`${base}-${targetWidth}x${targetHeight}.${source.ext}`, copy, "image", source.ext);
       const { w, h } = get(deskMetrics);
@@ -254,7 +364,7 @@
     working = true;
     try {
       const chosen = FORMATS.find((item) => item.mime === format) ?? FORMATS[0];
-      const copy = await renderCopy(width || image?.naturalWidth || 1, height || image?.naturalHeight || 1, chosen.mime, quality);
+      const copy = await renderCopy(width || image?.naturalWidth || 1, height || image?.naturalHeight || 1, chosen.mime, quality, chosen.ext);
       const base = doc.name.replace(/\.[^.]+$/, "");
       const next = await addGeneratedDoc(`${base}-converted.${chosen.ext}`, copy, "image", chosen.ext);
       const { w, h } = get(deskMetrics);
@@ -281,9 +391,9 @@
   }
 
   function download() {
-    if (!url) return;
+    if (!originalUrl && !url) return;
     const link = document.createElement("a");
-    link.href = url;
+    link.href = originalUrl || url;
     link.download = doc.name;
     link.click();
     showToast("Saved a copy. The original stays untouched.");
@@ -291,7 +401,27 @@
 
   onMount(async () => {
     try {
-      url = await readDocUrl(doc);
+      originalUrl = await readDocUrl(doc);
+      rawBytes = await readDocBytes(doc);
+      if (doc.ext === "heic" || doc.ext === "heif") {
+        const { default: heic2any } = await import("heic2any");
+        const blob = new Blob([rawBytes.slice().buffer as ArrayBuffer], { type: "image/heic" });
+        const converted = await heic2any({ blob, toType: "image/png" });
+        const png = Array.isArray(converted) ? converted[0] : converted;
+        sourceBytes = new Uint8Array(await png.arrayBuffer());
+        sourceExt = "png";
+        url = URL.createObjectURL(png);
+      } else if (doc.ext === "tif" || doc.ext === "tiff" || doc.ext === "ico") {
+        sourceBytes = await transformImageCore(rawBytes, doc.ext, { kind: "none" }, "png", 90);
+        sourceExt = "png";
+        url = URL.createObjectURL(new Blob([sourceBytes.slice().buffer as ArrayBuffer], { type: "image/png" }));
+      } else {
+        sourceBytes = doc.ext === "svg" || doc.ext === "avif" ? null : rawBytes;
+        sourceExt = doc.ext;
+        url = doc.source === "imported"
+          ? URL.createObjectURL(new Blob([rawBytes.slice().buffer as ArrayBuffer], { type: mimeForExt(doc.ext) }))
+          : originalUrl;
+      }
     } catch (err) {
       error = err instanceof Error ? err.message : "This image could not be read.";
     } finally {
@@ -318,7 +448,9 @@
   });
 
   onDestroy(() => {
-    if (doc.source === "imported" && url) URL.revokeObjectURL(url);
+    if (doc.source !== "imported") return;
+    if (url && url !== originalUrl) URL.revokeObjectURL(url);
+    if (originalUrl) URL.revokeObjectURL(originalUrl);
   });
 </script>
 
@@ -389,7 +521,7 @@
               {#each FORMATS as item}<option value={item.mime}>{item.label}</option>{/each}
             </select>
           </label>
-          {#if format !== "image/png"}
+          {#if ["image/jpeg", "image/webp", "image/avif"].includes(format)}
             <label class="desk-image-field">Quality
               <input type="range" min="0.5" max="0.95" step="0.05" bind:value={quality} />
               <span>{Math.round(quality * 100)}%</span>

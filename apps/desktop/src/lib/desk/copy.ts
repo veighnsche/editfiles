@@ -29,7 +29,7 @@ export const COPY = {
     nativeLines: [
       "Install once.",
       "Your workspace lives in a real folder on your disk, and your originals stay where they are.",
-      "Adds video, audio, HEIC and native file handling.",
+      "Adds video, audio and native file handling.",
       "No browser storage limits.",
       "macOS 14.4+ on Apple Silicon today. Windows is configured but not verified.",
     ],

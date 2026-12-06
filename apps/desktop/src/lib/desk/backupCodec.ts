@@ -57,6 +57,9 @@ export function mimeFor(doc: Doc): string {
   if (doc.ext === "svg") return "image/svg+xml";
   if (doc.ext === "avif") return "image/avif";
   if (doc.ext === "webp") return "image/webp";
+  if (doc.ext === "heic" || doc.ext === "heif") return "image/heic";
+  if (doc.ext === "tif" || doc.ext === "tiff") return "image/tiff";
+  if (doc.ext === "ico") return "image/x-icon";
   if (doc.ext === "gif") return "image/gif";
   if (doc.ext === "bmp") return "image/bmp";
   return "image/png";
