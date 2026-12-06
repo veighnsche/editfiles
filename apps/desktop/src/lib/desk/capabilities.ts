@@ -24,6 +24,7 @@ export const CAPABILITIES: Capability[] = [
   { id: "image.edit", label: "Resize, crop, rotate, flip and convert images", native: "ready", web: "ready", engine: "Canvas + core-image (Rust + WASM)" },
   { id: "image.formats", label: "Open HEIC, TIFF, AVIF and SVG", native: "ready", web: "ready", engine: "heic2any + core-image (Rust + WASM) + Canvas" },
   { id: "image.batch", label: "Batch image resize and metadata stripping", native: "ready", web: "planned", engine: "core-image", plan: "Phase 2" },
+  { id: "font.preview", label: "Preview TTF, OTF, WOFF and WOFF2 fonts", native: "ready", web: "ready", engine: "FontFace API" },
   { id: "office.text", label: "Read DOCX, PPTX, ODT, ODP, EPUB and RTF text", native: "ready", web: "ready", engine: "core-office (Rust + WASM)" },
   { id: "archive.read", label: "List and extract ZIP, 7Z, TAR, GZ and RAR", native: "ready", web: "ready", engine: "core-archive + libarchive" },
   { id: "archive.write", label: "Create ZIP, 7Z, TAR and GZ archives", native: "ready", web: "ready", engine: "core-archive (Rust + WASM)" },

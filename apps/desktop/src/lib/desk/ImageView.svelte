@@ -424,6 +424,9 @@
 
   onMount(async () => {
     try {
+      if (doc.ext === "psd") {
+        throw new Error("PSD files are recognised, but preview and editing are not supported yet. The original is unchanged.");
+      }
       originalUrl = await readDocUrl(doc);
       rawBytes = await readDocBytes(doc);
       if (doc.ext === "heic" || doc.ext === "heif") {

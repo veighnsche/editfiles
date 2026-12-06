@@ -37,6 +37,8 @@ Working now:
 - Invoice, receipt, quote and résumé PDFs through the same Typst template,
   compiled with typst.ts WASM and locally bundled Libertinus fonts. QR codes
   (PNG/SVG) and contact QR codes through the shared `core-qr` crate.
+- TTF/OTF/WOFF/WOFF2 font preview through the browser FontFace API. PSD files
+  are recognized and show the same honest unsupported error on both platforms.
 - Image crop, resize, convert, rotate and flip through a small Canvas browser adapter.
 - PDF text layer, selection, find, print, copy/save text, rotate, combine, extract,
   split and compress in the browser through the shared `crates/core-pdf` crate

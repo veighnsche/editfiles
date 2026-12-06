@@ -13,6 +13,8 @@ test("the browser picker and importer agree on supported extensions", () => {
   assert.equal(kindForExtension("heic"), "image");
   assert.equal(kindForExtension("tiff"), "image");
   assert.equal(kindForExtension("ico"), "image");
+  assert.equal(kindForExtension("psd"), "image");
+  assert.equal(kindForExtension("woff2"), "font");
   assert.equal(kindForExtension("tsv"), "table");
   assert.equal(kindForExtension("docx"), "document");
   assert.equal(kindForExtension("zip"), "archive");

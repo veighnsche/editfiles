@@ -36,6 +36,12 @@ export function mimeFor(doc: Doc): string {
   if (doc.kind === "pdf") return "application/pdf";
   if (doc.kind === "table") return doc.ext === "tsv" ? "text/tab-separated-values" : "text/csv";
   if (doc.kind === "text") return "text/plain";
+  if (doc.kind === "font") {
+    if (doc.ext === "otf") return "font/otf";
+    if (doc.ext === "woff") return "font/woff";
+    if (doc.ext === "woff2") return "font/woff2";
+    return "font/ttf";
+  }
   if (doc.kind === "media") {
     if (doc.ext === "mp3") return "audio/mpeg";
     if (doc.ext === "wav") return "audio/wav";

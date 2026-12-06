@@ -13,6 +13,7 @@
   import DocumentView from "./DocumentView.svelte";
   import ArchiveView from "./ArchiveView.svelte";
   import MediaView from "./MediaView.svelte";
+  import FontView from "./FontView.svelte";
 
   export let win: DeskWin;
   export let active = false;
@@ -273,6 +274,8 @@
       <ArchiveView {doc} />
     {:else if doc?.kind === "media"}
       <MediaView {doc} />
+    {:else if doc?.kind === "font"}
+      <FontView {doc} />
     {:else}
       <div class="desk-page"><p class="desk-empty">This file is no longer available.</p></div>
     {/if}

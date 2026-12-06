@@ -45,4 +45,5 @@ test("backup MIME mapping preserves the file kind", () => {
   assert.equal(mimeFor({ id: "f", name: "f.rar", kind: "archive", ext: "rar", size: 1, source: "imported", createdAt: 0, updatedAt: 0 }), "application/vnd.rar");
   assert.equal(mimeFor({ id: "g", name: "g.heic", kind: "image", ext: "heic", size: 1, source: "imported", createdAt: 0, updatedAt: 0 }), "image/heic");
   assert.equal(mimeFor({ id: "h", name: "h.tiff", kind: "image", ext: "tiff", size: 1, source: "imported", createdAt: 0, updatedAt: 0 }), "image/tiff");
+  assert.equal(mimeFor({ id: "i", name: "i.woff2", kind: "font", ext: "woff2", size: 1, source: "imported", createdAt: 0, updatedAt: 0 }), "font/woff2");
 });

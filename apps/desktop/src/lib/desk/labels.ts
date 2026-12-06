@@ -8,6 +8,7 @@ const DOC_ICONS: Record<DocKind, string> = {
   document: "file-doc",
   archive: "file-zip",
   media: "file-video",
+  font: "file-font",
 };
 
 const DOC_LABELS: Record<DocKind, string> = {
@@ -18,6 +19,7 @@ const DOC_LABELS: Record<DocKind, string> = {
   document: "Document",
   archive: "Archive",
   media: "Media",
+  font: "Font",
 };
 
 export function docIcon(kind: DocKind | undefined, ext?: string): string {
