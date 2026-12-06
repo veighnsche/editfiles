@@ -1255,7 +1255,39 @@
     }
   }
 
-  function nativeMenuItems() {
+  function nativeMenuItems(target?: Element) {
+    if (target?.closest(".generator")) {
+      return [
+        { label: "Save the document", icon: "save", action: () => void generatorRef?.savePrimary() },
+        { separator: true },
+        { label: "Open a file…", icon: "open", action: () => openFileDialog() },
+      ];
+    }
+    if (target?.closest(".batchworkspace") || batchMode) {
+      return [
+        { label: "Back to Home", icon: "back", disabled: batchBusy, action: closeBatch },
+        { label: "Open a file…", icon: "open", disabled: batchBusy, action: () => openFileDialog() },
+      ];
+    }
+    if (doc?.kind === "media") {
+      return [
+        { label: "Export a copy", icon: "export", action: () => mediaWorkspace?.exportCopy() },
+        { label: "Trim", icon: "split", action: () => mediaWorkspace?.focusTrim() },
+        { separator: true },
+        { label: "Undo", icon: "undo", action: () => mediaWorkspace?.undo() },
+        { label: "Redo", icon: "redo", action: () => mediaWorkspace?.redo() },
+        { separator: true },
+        { label: "File info", icon: "info", action: () => openFilePanel("info") },
+        { label: "Close file", icon: "close", action: () => void closeFile() },
+      ];
+    }
+    const row = target?.closest(".file-row") as HTMLElement | null;
+    if (row?.dataset.path) {
+      const path = row.dataset.path;
+      return [
+        { label: "Open", icon: "open", action: () => void openPath(path) },
+      ];
+    }
     if (doc) {
       return [
         { label: "Save a copy", icon: "save", action: () => saveNow() },
@@ -1279,7 +1311,7 @@
     if (!(target instanceof Element)) return;
     event.preventDefault();
     const editable = target.closest("input, textarea, [contenteditable='true']") as HTMLElement | null;
-    openMenu(event.clientX, event.clientY, editable ? editMenuItems(editable) : nativeMenuItems());
+    openMenu(event.clientX, event.clientY, editable ? editMenuItems(editable) : nativeMenuItems(target ?? undefined));
   }
 
   function handleKeydown(event: KeyboardEvent) {
@@ -1305,7 +1337,7 @@
       const target = event.target as HTMLElement | null;
       const rect = target?.getBoundingClientRect();
       const editable = target?.matches("input, textarea, [contenteditable='true']") ? target : null;
-      openMenu(rect ? rect.left + 8 : 24, rect ? rect.top + 8 : 24, editable ? editMenuItems(editable) : nativeMenuItems());
+      openMenu(rect ? rect.left + 8 : 24, rect ? rect.top + 8 : 24, editable ? editMenuItems(editable) : nativeMenuItems(target ?? undefined));
       return;
     }
 
@@ -2101,7 +2133,7 @@
                 {#each recents as recent}
                   {@const recentExt = extensionOf(recent.name)}
                   {@const recentKind = kindForExtension(recentExt)}
-                  <button class="file-row" onclick={() => openPath(recent.path)}>
+                  <button class="file-row" data-path={recent.path} onclick={() => openPath(recent.path)}>
                     <span class="file-ico {recentKind}"><svg class="ico" viewBox="0 0 24 24"><use href={iconForKind(recentKind, recentExt)} /></svg></span>
                     <span class="file-main">
                       <b>{recent.name}</b>
@@ -2666,7 +2698,7 @@
                 {#each recents.slice(0, 6) as recent}
                   {@const recentExt = extensionOf(recent.name)}
                   {@const recentKind = kindForExtension(recentExt)}
-                  <button class="file-row" onclick={() => openPath(recent.path)}>
+                  <button class="file-row" data-path={recent.path} onclick={() => openPath(recent.path)}>
                     <span class="file-ico {recentKind}"><svg class="ico" viewBox="0 0 24 24"><use href={iconForKind(recentKind, recentExt)} /></svg></span>
                     <span class="file-main">
                       <b>{recent.name}</b>
@@ -2697,7 +2729,7 @@
                 {#each recents as recent}
                   {@const recentExt = extensionOf(recent.name)}
                   {@const recentKind = kindForExtension(recentExt)}
-                  <button class="file-row" onclick={() => openPath(recent.path)}>
+                  <button class="file-row" data-path={recent.path} onclick={() => openPath(recent.path)}>
                     <span class="file-ico {recentKind}"><svg class="ico" viewBox="0 0 24 24"><use href={iconForKind(recentKind, recentExt)} /></svg></span>
                     <span class="file-main">
                       <b>{recent.name}</b>
