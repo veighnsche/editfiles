@@ -61,8 +61,7 @@ These are mechanics, not missing capabilities:
 
 ## Remaining architecture work
 
-Feature parity is complete. Table, text, font, document, archive and image
-workspaces now have one shared view each, with native and browser adapters for
-file access, dialogs and engine calls. PDF, media, generator and batch views
-still have separate native and browser implementations and are the remaining
-consolidation work.
+Feature parity is complete. Table, text, font, document, archive, image, PDF,
+batch and generator workspaces now have one shared view each, with native and
+browser adapters for file access, dialogs and engine calls. Media is the
+remaining workspace family with separate native and browser implementations.

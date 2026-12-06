@@ -62,13 +62,13 @@ Still open:
 - **Feature parity is complete.** Every file type and operation offered by the
   native app has a browser equivalent. What remains is the final cross-platform
   audit and consolidation of duplicate workspace views.
-- Table, text, font, document, archive and image workspaces now render from
-  `src/lib/workspaces/` through native and browser host adapters. The shared
-  workspaces import no Tauri, web-state or shell modules; a source test enforces
-  that boundary.
-- PDF, media, generator and batch views still have separate native and browser
-  implementations. Extracting `PdfWorkspace` and the media workspace remains the
-  largest architecture task.
+- Table, text, font, document, archive, image, PDF, batch and generator
+  workspaces now render from `src/lib/workspaces/` through native and browser
+  host adapters. The shared workspaces import no Tauri, web-state or shell
+  modules; a source test enforces that boundary.
+- Media is the remaining workspace family with separate native and browser
+  implementations. It needs the staged extraction from `MediaWorkspace.svelte`
+  and `MediaView.svelte` described in the media plan.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
 
