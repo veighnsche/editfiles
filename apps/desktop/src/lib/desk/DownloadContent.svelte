@@ -81,6 +81,10 @@
 
   {#if installNote}<p class="dl-note" role="status">{installNote}</p>{/if}
 
+  {#if !$installPrompt && !isStandalone()}
+    <p class="dl-note">To install the web app, use your browser’s Install app option, or Share → Add to Home Screen.</p>
+  {/if}
+
   <p class="dl-note">The macOS build is unsigned. On first launch, right-click the app and choose Open, or use System Settings → Privacy &amp; Security → Open Anyway. Check the release page for SHA-256 sums before installing.</p>
 
   <div class="dl-links">
