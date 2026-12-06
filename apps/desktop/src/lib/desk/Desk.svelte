@@ -685,7 +685,7 @@
     </div>
     <p class="desk-note">A backup keeps your files, edits, layout and desktop icons in one file you can move to another browser.</p>
     <h3>Shortcuts</h3>
-    <p><kbd>⌘K</kbd> commands · <kbd>Alt W</kbd> close focused · <kbd>Alt M</kbd> minimize focused · <kbd>Shift F10</kbd> menu on a control</p>
+    <p><kbd>⌘K</kbd> commands · <kbd>⌘F</kbd> find in PDF · <kbd>⌘P</kbd> print PDF · <kbd>Alt W</kbd> close focused · <kbd>Alt M</kbd> minimize focused · <kbd>Shift F10</kbd> menu on a control</p>
     <p class="desk-note">On a touch screen, press and hold for the same menu. PDF, image, table and text files open here. Video, audio and archives open in the desktop app.</p>
   </div>
   <div class="desk-dialog-actions">
