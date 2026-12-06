@@ -18,8 +18,8 @@ Working now:
 - `/download` public page and the in-app Download window share one content
   component. Manifest, icons, service worker, offline shell and install prompt.
 - Text working copies and CSV working copies; PDF page/zoom restore.
-- Image resize and convert through a small Canvas browser adapter.
-- PDF rotate, combine, extract and compress in the browser through the shared
+- Image resize, convert, rotate and flip through a small Canvas browser adapter.
+- PDF text layer, selection, rotate, combine, extract, split and compress in the browser through the shared
   `crates/core-pdf` crate compiled to WebAssembly. Native PDF merge, split,
   extract, rotate and compress now call the same byte-oriented crate.
 - Native `ShellBar` theme control is limited to the Start window.
@@ -30,11 +30,11 @@ Still open:
   document views are not yet the same shared components. Extracting
   `DocumentWindow`/`PdfWorkspace` remains the largest architecture task.
 - In-app PDF find and print in the web viewer; the text layer is selectable and
-  browser find works. Split-to-files UI on web is still open.
+  browser find works.
 - Workspace backup/export and a multi-tab writer guard.
 - PWA install-prompt verification on real hostnames, hosting choice and
   COOP/COEP decision.
-- Image crop/rotate/compress parity; web split UI.
+- Image crop parity.
 
 ## 1. Outcome
 

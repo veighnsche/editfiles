@@ -7,7 +7,7 @@
   import { showToast } from "./ui";
   import { openMenu } from "./menu";
   import { chooseFiles } from "./files";
-  import { compressPdf, extractPdfPages, mergePdfs, rotatePdfPages } from "./pdfCore";
+  import { compressPdf, extractPdfPages, mergePdfs, rotatePdfPages, splitPdf } from "./pdfCore";
 
   export let win: DeskWin;
   export let doc: Doc;
@@ -213,6 +213,39 @@
     }
   }
 
+  async function splitEveryPage() {
+    if (working || tooLarge()) return;
+    if ((pdfDoc?.numPages ?? doc.pages ?? 0) > 50) {
+      showToast("This PDF has too many pages to split in the browser. Use the desktop app.");
+      return;
+    }
+    working = true;
+    showToast("Splitting a copy…");
+    try {
+      const bytes = await readDocBytes(doc);
+      const pages = await splitPdf(bytes);
+      if (pages.length > 50) {
+        showToast("This PDF has too many pages to split in the browser. Use the desktop app.");
+        return;
+      }
+      const { w, h } = get(deskMetrics);
+      let firstName = "";
+      for (let index = 0; index < pages.length; index += 1) {
+        const blob = new Blob([pages[index] as unknown as BlobPart], { type: "application/pdf" });
+        const next = await addGeneratedDoc(`${doc.name.replace(/\.pdf$/i, "")}-page-${index + 1}.pdf`, blob, "pdf", "pdf");
+        if (index === 0) {
+          firstName = next.name;
+          openDoc(next.id, w, h);
+        }
+      }
+      showToast(`Saved ${pages.length} page copies${firstName ? `, starting with ${firstName}` : ""}. The original is unchanged.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "This PDF could not be split.");
+    } finally {
+      working = false;
+    }
+  }
+
   async function compress() {
     if (working || tooLarge()) return;
     working = true;
@@ -359,6 +392,9 @@
     </button>
     <button type="button" class="desk-rail-tool" onclick={extractPage} disabled={working}>
       <svg class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Extract this page
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={splitEveryPage} disabled={working}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Split every page
     </button>
     <button type="button" class="desk-rail-tool" onclick={compress} disabled={working}>
       <svg class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress a copy

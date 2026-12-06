@@ -104,6 +104,56 @@
     return blob;
   }
 
+  async function transformImage(kind: "left" | "right" | "flipX" | "flipY") {
+    if (working || !image) return;
+    working = true;
+    try {
+      const source = originalFormat();
+      const naturalWidth = image.naturalWidth;
+      const naturalHeight = image.naturalHeight;
+      const rotate = kind === "left" || kind === "right";
+      const canvas = document.createElement("canvas");
+      canvas.width = rotate ? naturalHeight : naturalWidth;
+      canvas.height = rotate ? naturalWidth : naturalHeight;
+      const context = canvas.getContext("2d");
+      if (!context) throw new Error("This browser could not prepare the image.");
+      if (source.mime === "image/jpeg") {
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+      }
+      context.translate(canvas.width / 2, canvas.height / 2);
+      if (kind === "left") context.rotate(-Math.PI / 2);
+      if (kind === "right") context.rotate(Math.PI / 2);
+      if (kind === "flipX") context.scale(-1, 1);
+      if (kind === "flipY") context.scale(1, -1);
+      context.drawImage(image, -naturalWidth / 2, -naturalHeight / 2);
+      const blob = await canvasBlob(canvas, source.mime, quality);
+      if (!blob) throw new Error("This browser could not save the image.");
+      const base = doc.name.replace(/\.[^.]+$/, "");
+      const suffix = kind === "left" ? "rotated-left" : kind === "right" ? "rotated-right" : kind === "flipX" ? "flipped-horizontal" : "flipped-vertical";
+      const next = await addGeneratedDoc(`${base}-${suffix}.${source.ext}`, blob, "image", source.ext);
+      const { w, h } = get(deskMetrics);
+      openDoc(next.id, w, h);
+      showToast(`Saved ${next.name}. The original is unchanged.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "The image could not be transformed.");
+    } finally {
+      working = false;
+    }
+  }
+
+  function transformMenu(event: MouseEvent) {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(event.clientX, event.clientY, [
+      { label: "Rotate left 90°", icon: "rotate", action: () => void transformImage("left") },
+      { label: "Rotate right 90°", icon: "rotate", action: () => void transformImage("right") },
+      { separator: true },
+      { label: "Flip horizontal", icon: "convert", action: () => void transformImage("flipX") },
+      { label: "Flip vertical", icon: "convert", action: () => void transformImage("flipY") },
+    ]);
+  }
+
   async function applyResize() {
     if (working) return;
     working = true;
@@ -195,6 +245,9 @@
     </button>
     <button type="button" class="desk-rail-tool" class:selected={tool === "convert"} onclick={() => openTool("convert")}>
       <svg class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Convert
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={transformMenu}>
+      <svg class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate / flip
     </button>
   </aside>
 
