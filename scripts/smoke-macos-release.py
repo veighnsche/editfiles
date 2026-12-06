@@ -23,11 +23,16 @@ def run(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
 
 def verify_sidecars(app: Path) -> None:
     bin_dir = app / "Contents/Resources/bin"
+    legal_dir = app / "Contents/Resources/legal"
     typst = bin_dir / "typst"
     ffmpeg = bin_dir / "ffmpeg"
+    bsdtar = bin_dir / "bsdtar"
     assert typst.is_file(), f"Missing bundled typst: {typst}"
     assert ffmpeg.is_file(), f"Missing bundled ffmpeg: {ffmpeg}"
+    assert bsdtar.is_file(), f"Missing bundled bsdtar: {bsdtar}"
     assert not (bin_dir / "ffprobe").exists(), "Unexpected ffprobe in bundle"
+    for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "engines.lock.json"):
+        assert (legal_dir / name).is_file(), f"Missing bundled legal file: {legal_dir / name}"
 
     with tempfile.TemporaryDirectory(prefix="editfiles-smoke-") as tmp_raw:
         tmp = Path(tmp_raw)
@@ -76,7 +81,17 @@ def verify_sidecars(app: Path) -> None:
             str(gif_out),
         )
         assert gif_out.is_file() and gif_out.stat().st_size > 1000, "ffmpeg GIF output invalid"
-    print("PASS: bundled typst and ffmpeg sidecars verified.")
+
+        # 3. Verify bundled bsdtar lists and extracts real RAR4 & RAR5 fixtures
+        for rar_name in ("sample-v4.rar", "sample-v5.rar"):
+            rar_path = FIXTURES / rar_name
+            listing = run(str(bsdtar), "-tf", str(rar_path))
+            assert "sample.md" in listing.stdout and "nested/note.txt" in listing.stdout, f"bsdtar list failed for {rar_name}"
+            out_dir = tmp / rar_name.replace(".rar", "")
+            out_dir.mkdir()
+            run(str(bsdtar), "--no-same-owner", "--no-same-permissions", "-xf", str(rar_path), "-C", str(out_dir))
+            assert (out_dir / "sample.md").is_file() and (out_dir / "nested/note.txt").is_file(), f"bsdtar extract failed for {rar_name}"
+    print("PASS: bundled typst, ffmpeg, bsdtar sidecars, and legal files verified.")
 
 
 def verify_app_launch(binary: Path, args: list[str], label: str) -> None:
@@ -120,6 +135,8 @@ def main() -> None:
             dmg_app = mount_dir / "EditFiles.app"
             assert dmg_app.is_dir(), "Mounted DMG missing EditFiles.app"
             assert (mount_dir / "Applications").is_symlink(), "Mounted DMG missing Applications symlink"
+            for name in ("LICENSE", "THIRD_PARTY_NOTICES.md", "SOURCE_OFFER.txt"):
+                assert (mount_dir / name).is_file(), f"Mounted DMG missing {name}"
             verify_sidecars(dmg_app)
             verify_app_launch(
                 dmg_app / "Contents/MacOS/editfiles",

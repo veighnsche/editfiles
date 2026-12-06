@@ -70,6 +70,11 @@ def main() -> None:
                 f"{target['outputName']}: SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
             )
 
+    legal_dir = bin_dir.parent / "legal"
+    for required_legal in ("LICENSE", "THIRD_PARTY_NOTICES.md", "engines.lock.json"):
+        if not (legal_dir / required_legal).is_file():
+            failures.append(f"Missing staged legal file: {legal_dir / required_legal}")
+
     ffmpeg_bin = bin_dir / "ffmpeg.exe"
     if ffmpeg_bin.is_file() and sys.platform == "win32":
         lic = subprocess.run([str(ffmpeg_bin), "-L"], capture_output=True, text=True)

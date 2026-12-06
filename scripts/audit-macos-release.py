@@ -74,11 +74,33 @@ def main() -> None:
                 f"{target['outputName']}: SHA-256 mismatch (expected {expected_sha}, got {actual_sha})"
             )
 
+    legal_dir = app / "Contents/Resources/legal"
+    for required_legal in ("LICENSE", "THIRD_PARTY_NOTICES.md", "engines.lock.json"):
+        if not (legal_dir / required_legal).is_file():
+            failures.append(f"Missing bundled legal file: Contents/Resources/legal/{required_legal}")
+
+    bsdtar_bin = bin_dir / "bsdtar"
+    if bsdtar_bin.is_file():
+        bsdtar_ver = run(str(bsdtar_bin), "--version", allow_failure=True)
+        expected_bsdtar = lock.get("engines", {}).get("bsdtar", {}).get("version", "")
+        if expected_bsdtar and expected_bsdtar not in bsdtar_ver:
+            failures.append(f"bsdtar: expected version {expected_bsdtar}, got {bsdtar_ver}")
+
+    typst_bin = bin_dir / "typst"
+    if typst_bin.is_file():
+        typst_ver = run(str(typst_bin), "--version", allow_failure=True)
+        expected_typst = lock.get("engines", {}).get("typst", {}).get("version", "")
+        if expected_typst and expected_typst not in typst_ver:
+            failures.append(f"typst: expected version {expected_typst}, got {typst_ver}")
+
     ffmpeg_bin = bin_dir / "ffmpeg"
     if ffmpeg_bin.is_file():
         license_out = run(str(ffmpeg_bin), "-L", allow_failure=True)
         buildconf_out = run(str(ffmpeg_bin), "-hide_banner", "-buildconf", allow_failure=True)
         combined = f"{license_out}\n{buildconf_out}"
+        expected_ff = lock.get("engines", {}).get("ffmpeg", {}).get("version", "")
+        if expected_ff and f"ffmpeg version {expected_ff}" not in license_out:
+            failures.append(f"ffmpeg: expected version {expected_ff}")
         if (
             "--enable-nonfree" in combined.lower()
             or "has nonfree parts" in combined.lower()

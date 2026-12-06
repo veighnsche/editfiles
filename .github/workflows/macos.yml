@@ -67,11 +67,18 @@ jobs:
             ./scripts/build-libarchive.sh apps/desktop/src-tauri/resources/bin
           fi
 
-      - name: Run Rust tests
+      - name: Fetch and verify pinned macOS sidecars and legal notices
+        working-directory: apps/desktop
+        run: node scripts/fetch-engines.mjs
+
+      - name: Run Rust tests against bundled macOS sidecars
         working-directory: apps/desktop/src-tauri
         run: cargo test
         env:
           RUST_BACKTRACE: 1
+          EDITFILES_FFMPEG: ${{ github.workspace }}/apps/desktop/src-tauri/resources/bin/ffmpeg
+          EDITFILES_TYPST: ${{ github.workspace }}/apps/desktop/src-tauri/resources/bin/typst
+          EDITFILES_BSDTAR: ${{ github.workspace }}/apps/desktop/src-tauri/resources/bin/bsdtar
 
       - name: Build macOS app bundle
         working-directory: apps/desktop

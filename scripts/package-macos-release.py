@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Repeatable macOS release packager: DMG (via hdiutil), ZIP, Manual Test Kit ZIP, and SHA256SUMS."""
+"""Repeatable macOS release packager: DMG (via hdiutil), ZIP, Manual Test Kit ZIP, Source archive, and SHA256SUMS."""
 from __future__ import annotations
 
 import hashlib
+import lzma
 import shutil
 import subprocess
 import tempfile
@@ -15,8 +16,26 @@ VERSION = "0.1.0"
 DMG = DIST / f"EditFiles-{VERSION}-aarch64.dmg"
 ZIP = DIST / f"EditFiles-{VERSION}-aarch64.zip"
 KIT_ZIP = DIST / "EditFiles-Manual-Test-Kit.zip"
+SOURCE_TAR = DIST / f"EditFiles-{VERSION}-source.tar.xz"
 KIT_DIR = ROOT / "manual-test-kit"
 SUMS = DIST / "SHA256SUMS"
+
+SOURCE_OFFER_TEXT = f"""EditFiles {VERSION} — GPL-3.0 Corresponding Source Notice
+
+EditFiles is free software distributed under the GNU General Public License,
+version 3 or later (GPL-3.0-or-later). See LICENSE and THIRD_PARTY_NOTICES.md
+in this image and inside EditFiles.app/Contents/Resources/legal/.
+
+Corresponding source:
+- Application source archive: EditFiles-{VERSION}-source.tar.xz (distributed
+  alongside the release binaries and listed in SHA256SUMS).
+- Bundled sidecar build recipes and pinned upstream source hashes:
+  apps/desktop/scripts/engines.lock.json, scripts/build-ffmpeg.sh,
+  scripts/build-libarchive.sh, and .github/workflows/engines.yml.
+- Upstream GPL/LGPL codec & FFmpeg source bundle: engines-gpl-sources.tar.xz
+  (produced by .github/workflows/engines.yml and distributed alongside
+  published releases).
+"""
 
 
 def run(*args: str, cwd: Path | None = None) -> None:
@@ -38,6 +57,19 @@ def dir_size(path: Path) -> int:
     return sum(entry.stat().st_size for entry in path.rglob("*") if entry.is_file() and not entry.is_symlink())
 
 
+def build_source_archive(output: Path) -> None:
+    print("+", f"git archive HEAD -> {output.name}")
+    proc = subprocess.run(
+        ["git", "archive", "--format=tar", f"--prefix=editfiles-{VERSION}/", "HEAD"],
+        cwd=ROOT,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        raise SystemExit(f"git archive failed:\n{proc.stderr.decode('utf-8', 'replace')}")
+    with lzma.open(output, "wb", preset=6) as handle:
+        handle.write(proc.stdout)
+
+
 def main() -> None:
     if not APP.is_dir():
         raise SystemExit(f"App bundle not found: {APP}. Build with `pnpm tauri build --bundles app` first.")
@@ -46,11 +78,12 @@ def main() -> None:
     run("python3", str(ROOT / "scripts/make-test-kit.py"))
 
     DIST.mkdir(parents=True, exist_ok=True)
-    for target in (DMG, ZIP, KIT_ZIP):
+    for target in (DMG, ZIP, KIT_ZIP, SOURCE_TAR):
         if target.exists():
             target.unlink()
 
     # Build ZIP with ditto to preserve bundle structure and permissions.
+    # EditFiles.app/Contents/Resources/legal/ already contains LICENSE, THIRD_PARTY_NOTICES.md, and engines.lock.json.
     run("ditto", "-c", "-k", "--keepParent", str(APP), str(ZIP))
 
     # Build DMG with hdiutil directly (avoids Tauri Finder AppleScript DMG timeout).
@@ -58,6 +91,9 @@ def main() -> None:
         stage = Path(stage_raw)
         run("ditto", str(APP), str(stage / "EditFiles.app"))
         (stage / "Applications").symlink_to("/Applications")
+        shutil.copy2(ROOT / "LICENSE", stage / "LICENSE")
+        shutil.copy2(ROOT / "THIRD_PARTY_NOTICES.md", stage / "THIRD_PARTY_NOTICES.md")
+        (stage / "SOURCE_OFFER.txt").write_text(SOURCE_OFFER_TEXT)
         run(
             "hdiutil",
             "create",
@@ -71,19 +107,19 @@ def main() -> None:
             str(DMG),
         )
 
-    # Package manual test kit ZIP.
+    # Package manual test kit ZIP and corresponding source archive.
     run("ditto", "-c", "-k", "--keepParent", str(KIT_DIR), str(KIT_ZIP))
+    build_source_archive(SOURCE_TAR)
 
-    lines = []
-    for artifact in (DMG, ZIP, KIT_ZIP):
-        lines.append(f"{sha256(artifact)}  {artifact.name}")
+    artifacts = (DMG, ZIP, KIT_ZIP, SOURCE_TAR)
+    lines = [f"{sha256(artifact)}  {artifact.name}" for artifact in artifacts]
     SUMS.write_text("\n".join(lines) + "\n")
 
     app_mib = dir_size(APP) / (1024 * 1024)
     print(f"\nApp bundle: {app_mib:.2f} MiB")
-    for artifact in (DMG, ZIP, KIT_ZIP):
+    for artifact in artifacts:
         mb = artifact.stat().st_size / 1_000_000
-        print(f"  {artifact.name:32} {mb:6.2f} MB  {sha256(artifact)}")
+        print(f"  {artifact.name:34} {mb:6.2f} MB  {sha256(artifact)}")
 
 
 if __name__ == "__main__":

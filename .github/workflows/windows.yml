@@ -9,7 +9,7 @@ on:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
 
     steps:
       - name: Checkout
@@ -55,14 +55,50 @@ jobs:
         working-directory: apps/desktop
         run: pnpm test
 
+      - name: Set up MSYS2 MinGW64 toolchain for sidecars
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-nasm
+            mingw-w64-x86_64-pkgconf
+            mingw-w64-x86_64-zlib
+            make
+            tar
+            xz
+            curl
+            diffutils
+
+      - name: Build bundled GPL FFmpeg and libarchive (bsdtar) sidecars
+        shell: msys2 {0}
+        run: |
+          mkdir -p apps/desktop/src-tauri/resources/bin
+          if [ ! -f apps/desktop/src-tauri/resources/bin/ffmpeg.exe ]; then
+            ./scripts/build-ffmpeg.sh apps/desktop/src-tauri/resources/bin
+          fi
+          if [ ! -f apps/desktop/src-tauri/resources/bin/bsdtar.exe ]; then
+            ./scripts/build-libarchive.sh apps/desktop/src-tauri/resources/bin
+          fi
+
+      - name: Fetch and verify pinned Windows sidecars and legal notices
+        working-directory: apps/desktop
+        run: node scripts/fetch-engines.mjs
+
       - name: Install NASM for rav1d x86_64 assembly
         run: choco install nasm -y
 
-      - name: Run Rust tests
+      - name: Run Rust tests against bundled Windows sidecars
         working-directory: apps/desktop/src-tauri
         run: cargo test
         env:
           RUST_BACKTRACE: 1
+          EDITFILES_FFMPEG: ${{ github.workspace }}\apps\desktop\src-tauri\resources\bin\ffmpeg.exe
+          EDITFILES_TYPST: ${{ github.workspace }}\apps\desktop\src-tauri\resources\bin\typst.exe
+          EDITFILES_BSDTAR: ${{ github.workspace }}\apps\desktop\src-tauri\resources\bin\bsdtar.exe
 
       - name: Build the NSIS installer
         working-directory: apps/desktop

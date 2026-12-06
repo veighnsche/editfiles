@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds a minimal, self-contained static bsdtar from libarchive (BSD-2-Clause)
-# for clean-room RAR/RAR5 read-only listing and extraction.
+# for RAR/RAR5 read-only listing and extraction.
 #
 # Usage:
 #   ./scripts/build-libarchive.sh [output_dir] [sources_dir]
@@ -17,8 +17,11 @@ LIBARCHIVE_SHA256="a3dc0872b1b39da34dc18ef1b944f0f11ffd37425d70ae04be679279f1cf4
 
 OUT_DIR="${1:-$(pwd)/apps/desktop/src-tauri/resources/bin}"
 SOURCES_DIR="${2:-}"
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/editfiles-libarchive.XXXXXX")"
+WORK_DIR="/tmp/editfiles-libarchive-build"
+rm -rf "$WORK_DIR"
+mkdir -p "$WORK_DIR"
 trap 'rm -rf "$WORK_DIR"' EXIT
+export SOURCE_DATE_EPOCH=1700000000
 
 mkdir -p "$OUT_DIR"
 

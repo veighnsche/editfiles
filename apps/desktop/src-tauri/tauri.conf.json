@@ -182,7 +182,8 @@
       }
     },
     "resources": {
-      "resources/bin": "bin"
+      "resources/bin": "bin",
+      "resources/legal": "legal"
     }
   }
 }

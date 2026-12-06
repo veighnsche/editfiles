@@ -93,3 +93,34 @@ jobs:
             out/ffmpeg-7.1.6-win32-x64.zip
             out/bsdtar-3.8.11-win32-x64.zip
             out/SHA256SUMS-win32-x64.txt
+
+  publish:
+    if: ${{ inputs.release_tag != '' }}
+    needs: [macos-arm64, windows-x64]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download built engine artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Publish sidecar archives and GPL corresponding sources to GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          cat release-assets/SHA256SUMS-*.txt > release-assets/SHA256SUMS.txt
+          gh release create "$TAG" \
+            --title "EditFiles Sidecar Engines ($TAG)" \
+            --notes "Pinned minimal GPL-3.0-or-later FFmpeg 7.1.6, BSD-2-Clause libarchive bsdtar 3.8.11, and complete corresponding GPL source tarballs." \
+            release-assets/*.tar.xz \
+            release-assets/*.zip \
+            release-assets/SHA256SUMS.txt \
+            LICENSE \
+            THIRD_PARTY_NOTICES.md \
+            scripts/build-ffmpeg.sh \
+            scripts/build-libarchive.sh

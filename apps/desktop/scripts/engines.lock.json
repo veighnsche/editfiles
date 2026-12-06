@@ -44,15 +44,15 @@
           "outputName": "ffmpeg",
           "arch": "arm64",
           "url": "",
-          "archiveSha256": "TBD",
-          "binarySha256": "12ee538cde27684f7c9fa26c541cc63e36bee938d08de6dedeecc7e914bed711"
+          "archiveSha256": "",
+          "binarySha256": ""
         },
         "win32-x64": {
           "outputName": "ffmpeg.exe",
           "arch": "x64",
           "url": "",
-          "archiveSha256": "TBD",
-          "binarySha256": "TBD"
+          "archiveSha256": "",
+          "binarySha256": ""
         }
       }
     },
@@ -67,15 +67,15 @@
           "outputName": "bsdtar",
           "arch": "arm64",
           "url": "",
-          "archiveSha256": "TBD",
-          "binarySha256": "97460048e375353dd49f0afa658f9a5a58986afa38592c7856723e8d220bec86"
+          "archiveSha256": "",
+          "binarySha256": ""
         },
         "win32-x64": {
           "outputName": "bsdtar.exe",
           "arch": "x64",
           "url": "",
-          "archiveSha256": "TBD",
-          "binarySha256": "TBD"
+          "archiveSha256": "",
+          "binarySha256": ""
         }
       }
     },

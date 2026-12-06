@@ -1,6 +1,7 @@
-// Fetches and verifies pinned release sidecars declared in engines.lock.json.
-// Never copies binaries from PATH; release builds must match pinned SHA-256 digests.
-import { execFileSync } from "node:child_process";
+// Fetches, builds (when uncached without a published URL), and verifies release
+// sidecars declared in engines.lock.json, and stages legal notices into resources/legal.
+// Never copies binaries from PATH.
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync } from "node:fs";
 import { chmod, copyFile, mkdir, readdir, readFile, rm } from "node:fs/promises";
@@ -13,6 +14,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const desktop = path.resolve(here, "..");
 const repoRoot = path.resolve(desktop, "..", "..");
 const targetDir = path.join(desktop, "src-tauri", "resources", "bin");
+const legalDir = path.join(desktop, "src-tauri", "resources", "legal");
 const lockPath = path.join(here, "engines.lock.json");
 
 const platformKey = `${process.platform}-${process.arch}`;
@@ -22,6 +24,19 @@ if (process.platform === "darwin" && process.arch !== "arm64") {
 
 const lock = JSON.parse(await readFile(lockPath, "utf8"));
 await mkdir(targetDir, { recursive: true });
+await mkdir(legalDir, { recursive: true });
+
+// Stage GPL-3.0 license, third-party notices, and engine manifest into bundle resources.
+for (const [src, destName] of [
+  [path.join(repoRoot, "LICENSE"), "LICENSE"],
+  [path.join(repoRoot, "THIRD_PARTY_NOTICES.md"), "THIRD_PARTY_NOTICES.md"],
+  [lockPath, "engines.lock.json"],
+]) {
+  if (!existsSync(src)) {
+    throw new Error(`Required release legal/provenance file missing: ${src}`);
+  }
+  await copyFile(src, path.join(legalDir, destName));
+}
 
 // Media inspection uses ffmpeg itself; ffprobe must never be bundled.
 await rm(path.join(targetDir, "ffprobe"), { force: true });
@@ -34,7 +49,8 @@ for (const [name, spec] of Object.entries(lock.engines)) {
   }
 
   const dest = path.join(targetDir, target.outputName);
-  const expectedBinSha = target.binarySha256 && target.binarySha256 !== "TBD" ? target.binarySha256 : "";
+  const expectedBinSha =
+    target.binarySha256 && target.binarySha256 !== "TBD" ? target.binarySha256 : "";
 
   if (existsSync(dest)) {
     const actualSha = await sha256File(dest);
@@ -52,7 +68,9 @@ for (const [name, spec] of Object.entries(lock.engines)) {
     await fetchPinnedArchive(name, target, dest);
   } else if (spec.buildScript) {
     const scriptPath = path.join(repoRoot, spec.buildScript);
-    console.log(`${target.outputName} not present; building from pinned source via ${spec.buildScript}...`);
+    console.log(
+      `${target.outputName} not present; building from pinned source via ${spec.buildScript}...`,
+    );
     execFileSync("bash", [scriptPath, targetDir], { stdio: "inherit" });
   } else {
     throw new Error(`No download URL or build script configured for ${name} (${platformKey}).`);
@@ -83,24 +101,39 @@ for (const [name, spec] of Object.entries(lock.engines)) {
   }
 
   if (name === "ffmpeg") {
-    const lic = execFileSync(dest, ["-L"], { encoding: "utf8" });
+    const licRun = spawnSync(dest, ["-L"], { encoding: "utf8" });
+    const lic = `${licRun.stdout ?? ""}\n${licRun.stderr ?? ""}`;
     if (/--enable-nonfree|has nonfree parts|not legally redistributable/i.test(lic)) {
       throw new Error("Refusing to bundle a nonfree FFmpeg binary.");
     }
     if (!/GNU General Public License/i.test(lic)) {
       throw new Error("Expected GPL license output from `ffmpeg -L`.");
     }
+    if (!lic.includes(`ffmpeg version ${spec.version}`)) {
+      throw new Error(`Expected ffmpeg version ${spec.version}, got:\n${lic.split("\n")[0]}`);
+    }
+  } else if (name === "bsdtar") {
+    const ver = execFileSync(dest, ["--version"], { encoding: "utf8" });
+    if (!ver.includes(spec.version)) {
+      throw new Error(`Expected bsdtar/libarchive ${spec.version}, got: ${ver.trim()}`);
+    }
+  } else if (name === "typst") {
+    const ver = execFileSync(dest, ["--version"], { encoding: "utf8" });
+    if (!ver.includes(spec.version)) {
+      throw new Error(`Expected typst ${spec.version}, got: ${ver.trim()}`);
+    }
   }
 }
 
-console.log(`Verified engines ready in ${targetDir}`);
+console.log(`Verified engines and legal notices ready in ${targetDir}`);
 
 async function fetchPinnedArchive(name, target, destination) {
   const work = path.join(targetDir, `.${name}-download`);
   await rm(work, { recursive: true, force: true });
   await mkdir(work, { recursive: true });
   try {
-    const ext = target.url.endsWith(".zip") ? "zip" : "tar.xz";
+    const isZip = target.url.endsWith(".zip");
+    const ext = isZip ? "zip" : "tar.xz";
     const archive = path.join(work, `${name}.${ext}`);
     console.log(`Downloading ${name} from ${target.url}`);
     const response = await fetch(target.url);
@@ -118,7 +151,26 @@ async function fetchPinnedArchive(name, target, destination) {
       }
     }
 
-    execFileSync("tar", ["-xf", archive, "-C", work], { stdio: "inherit" });
+    if (isZip && process.platform === "win32") {
+      // Use PowerShell Expand-Archive on Windows so GNU tar in PATH cannot break .zip extraction.
+      const escapedArchive = archive.replace(/'/g, "''");
+      const escapedWork = work.replace(/'/g, "''");
+      execFileSync(
+        "powershell",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `Expand-Archive -LiteralPath '${escapedArchive}' -DestinationPath '${escapedWork}' -Force`,
+        ],
+        { stdio: "inherit" },
+      );
+    } else if (isZip) {
+      execFileSync("unzip", ["-q", archive, "-d", work], { stdio: "inherit" });
+    } else {
+      execFileSync("tar", ["-xf", archive, "-C", work], { stdio: "inherit" });
+    }
+
     const entries = await readdir(work, { recursive: true, withFileTypes: true });
     const match = entries.find((entry) => entry.isFile() && entry.name === target.outputName);
     if (!match) {

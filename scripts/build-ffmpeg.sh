@@ -33,8 +33,12 @@ LAME_SHA256="ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e"
 
 OUT_DIR="${1:-$(pwd)/apps/desktop/src-tauri/resources/bin}"
 SOURCES_DIR="${2:-}"
-WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/editfiles-ffmpeg.XXXXXX")"
+# Use a fixed build path + SOURCE_DATE_EPOCH so binaries do not embed random temp paths.
+WORK_DIR="/tmp/editfiles-ffmpeg-build"
+rm -rf "$WORK_DIR"
+mkdir -p "$WORK_DIR"
 trap 'rm -rf "$WORK_DIR"' EXIT
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1700000000}"
 
 PREFIX="$WORK_DIR/prefix"
 SRC_CACHE="$WORK_DIR/sources"
@@ -181,9 +185,12 @@ if [[ "$OS_NAME" == "Darwin" ]]; then
   SDK_PATH="$(xcrun --show-sdk-path)"
   export CC="clang"
   export CXX="clang++"
-  export CFLAGS="-arch arm64 -mmacosx-version-min=14.4 -isysroot $SDK_PATH -O2"
+  export CFLAGS="-arch arm64 -mmacosx-version-min=14.4 -isysroot $SDK_PATH -ffile-prefix-map=$WORK_DIR=/build -O2"
   export CXXFLAGS="$CFLAGS"
   export LDFLAGS="-arch arm64 -mmacosx-version-min=14.4 -isysroot $SDK_PATH"
+else
+  export CFLAGS="-ffile-prefix-map=$WORK_DIR=/build -O2"
+  export CXXFLAGS="$CFLAGS"
 fi
 
 # 1. Fetch & verify all sources
