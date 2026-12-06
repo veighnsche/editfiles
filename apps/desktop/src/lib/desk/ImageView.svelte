@@ -165,7 +165,7 @@
     const h = Math.round(cropH);
     const naturalWidth = image.naturalWidth;
     const naturalHeight = image.naturalHeight;
-    if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > naturalWidth || y + h > naturalHeight) {
+    if (![x, y, w, h].every(Number.isFinite) || x < 0 || y < 0 || w < 1 || h < 1 || x + w > naturalWidth || y + h > naturalHeight) {
       showToast("Choose a crop inside the image.");
       return;
     }

@@ -87,6 +87,14 @@
       rows = [...rows];
       queueSave();
     };
+    const removeColumn = (at: number) => {
+      if (columns <= 1) {
+        showToast("A table needs at least one column.");
+        return;
+      }
+      rows = rows.map((row) => row.filter((_, index) => index !== at));
+      queueSave();
+    };
     const copyCell = async () => {
       if (selectedText(cell)) return copySelection(cell);
       try {
@@ -106,6 +114,7 @@
         { label: "Insert column right", icon: "plus", action: () => insertColumn(column + 1) },
         { separator: true },
         { label: "Delete row", icon: "trash", danger: true, action: () => removeRow(rowIndex) },
+        { label: "Delete column", icon: "trash", danger: true, action: () => removeColumn(column) },
         { label: "Export CSV", icon: "export", action: saveCopy },
       ],
     }));
