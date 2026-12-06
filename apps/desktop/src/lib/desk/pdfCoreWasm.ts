@@ -6,29 +6,11 @@ import init, {
   rotatePdfPages as wasmRotatePdfPages,
   splitPdf as wasmSplitPdf,
 } from "./pdf-core/core_pdf.js";
+import { createWasmLoader } from "./wasm";
 
-let loading: Promise<void> | null = null;
-
-function wasmUrl(): string {
-  const asset = "desk-assets/pdf-core/core_pdf_bg.wasm";
-  const base = import.meta.env.BASE_URL;
-  if (base.startsWith("http")) return `${base.replace(/\/?$/, "/")}${asset}`;
-  if (base.startsWith("/")) return `${base.replace(/\/?$/, "/")}${asset}`;
-  const path = self.location.pathname;
-  const marker = path.indexOf("/_app/");
-  const root = marker >= 0 ? path.slice(0, marker + 1) : "/";
-  return `${self.location.origin}${root}${asset}`;
-}
-
-async function load(): Promise<void> {
-  if (!loading) {
-    loading = init({ module_or_path: wasmUrl() }).then(() => undefined).catch((error) => {
-      loading = null;
-      throw error;
-    });
-  }
-  await loading;
-}
+const load = createWasmLoader("desk-assets/pdf-core/core_pdf_bg.wasm", (url) =>
+  init({ module_or_path: url }),
+);
 
 export async function countPdfPages(bytes: Uint8Array): Promise<number> {
   await load();

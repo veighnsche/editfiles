@@ -1293,10 +1293,10 @@ version = "1.0.0"
 dependencies = [
  "avif-decode",
  "base64 0.23.1",
- "calamine",
  "chardetng",
  "csv",
  "editfiles-core-pdf",
+ "editfiles-core-table",
  "encoding_rs",
  "flate2",
  "image",
@@ -1327,6 +1327,20 @@ dependencies = [
  "getrandom 0.4.3",
  "js-sys",
  "lopdf",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "editfiles-core-table"
+version = "0.1.0"
+dependencies = [
+ "calamine",
+ "chardetng",
+ "console_error_panic_hook",
+ "csv",
+ "encoding_rs",
+ "serde",
+ "serde_json",
  "wasm-bindgen",
 ]
 

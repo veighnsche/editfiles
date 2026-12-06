@@ -1,136 +1,40 @@
-use crate::files::{canonical_file, decode_text_bytes, finish_atomic, temp_sibling};
-use calamine::{Reader, open_workbook_auto};
-use serde::Serialize;
+use crate::files::{canonical_file, finish_atomic, temp_sibling};
+use editfiles_core_table::{
+    MAX_DELIMITED_READ_BYTES, MAX_WORKBOOK_BYTES, read_table as read_table_bytes,
+};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read};
 use std::path::Path;
 
-const MAX_ROWS: usize = 200;
-const MAX_COLUMNS: usize = 30;
-const MAX_DELIMITED_READ_BYTES: u64 = 4 * 1024 * 1024;
-const MAX_WORKBOOK_BYTES: u64 = 64 * 1024 * 1024;
-
-#[derive(Debug, Clone, Serialize)]
-pub struct SheetData {
-    pub name: String,
-    pub rows: Vec<Vec<String>>,
-    pub truncated: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-pub struct TableData {
-    pub format: String,
-    pub sheets: Vec<SheetData>,
-}
-
-fn extension(path: &Path) -> String {
-    path.extension()
-        .and_then(|extension| extension.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-}
-
-fn read_delimited(path: &Path, delimiter: u8) -> Result<(Vec<Vec<String>>, bool), String> {
-    let file = File::open(path).map_err(|_| "The table could not be opened.".to_string())?;
-    let mut raw = Vec::new();
-    file.take(MAX_DELIMITED_READ_BYTES + 1)
-        .read_to_end(&mut raw)
-        .map_err(|_| "The table could not be read.".to_string())?;
-    let hit_byte_cap = raw.len() as u64 > MAX_DELIMITED_READ_BYTES;
-    if hit_byte_cap {
-        raw.truncate(MAX_DELIMITED_READ_BYTES as usize);
-        if let Some(last_nl) = raw.iter().rposition(|&b| b == b'\n') {
-            raw.truncate(last_nl + 1);
-        }
-    }
-    let text = decode_text_bytes(&raw)?;
-    let mut reader = csv::ReaderBuilder::new()
-        .delimiter(delimiter)
-        .has_headers(false)
-        .flexible(true)
-        .from_reader(text.as_bytes());
-
-    let mut rows = Vec::new();
-    let mut more_rows = hit_byte_cap;
-    for record in reader.records() {
-        let record = record.map_err(|_| "The table could not be parsed.".to_string())?;
-        if rows.len() >= MAX_ROWS {
-            more_rows = true;
-            break;
-        }
-        rows.push(record.iter().map(|cell| cell.to_string()).collect());
-    }
-    Ok((rows, more_rows))
-}
+pub use editfiles_core_table::{SheetData, TableData};
 
 pub fn read_table(path: &Path) -> Result<TableData, String> {
     let canonical = canonical_file(path)?;
-    let extension = extension(&canonical);
+    let extension = canonical
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let metadata =
+        fs::metadata(&canonical).map_err(|_| "The table could not be opened.".to_string())?;
 
-    if extension == "csv" || extension == "tsv" {
-        let delimiter = if extension == "tsv" { b'\t' } else { b',' };
-        let (rows, more_rows) = read_delimited(&canonical, delimiter)?;
-        let truncated = more_rows || rows.iter().any(|row| row.len() > MAX_COLUMNS);
-        let rows = rows
-            .into_iter()
-            .map(|row| row.into_iter().take(MAX_COLUMNS).collect())
-            .collect();
-        return Ok(TableData {
-            format: extension.to_uppercase(),
-            sheets: vec![SheetData {
-                name: "Data".into(),
-                rows,
-                truncated,
-            }],
-        });
-    }
-
-    if !["xlsx", "xls", "ods"].contains(&extension.as_str()) {
-        return Err("This spreadsheet format is not supported yet.".into());
-    }
-
-    let metadata = fs::metadata(&canonical)
-        .map_err(|_| "The workbook could not be read.".to_string())?;
-    if metadata.len() > MAX_WORKBOOK_BYTES {
-        return Err("This workbook is larger than the 64 MB preview limit.".into());
-    }
-
-    let mut workbook = open_workbook_auto(&canonical)
-        .map_err(|_| "The workbook could not be opened.".to_string())?;
-    let names = workbook.sheet_names().to_vec();
-    let mut sheets = Vec::new();
-
-    for name in names {
-        let range = workbook
-            .worksheet_range(&name)
-            .map_err(|_| format!("Sheet “{name}” could not be read."))?;
-        let truncated = range.height() > MAX_ROWS || range.width() > MAX_COLUMNS;
-        let mut rows = Vec::new();
-
-        for row in range.rows().take(MAX_ROWS) {
-            let values: Vec<String> = row
-                .iter()
-                .take(MAX_COLUMNS)
-                .map(|cell| cell.to_string())
-                .collect();
-            rows.push(values);
+    let bytes = if extension == "csv" || extension == "tsv" {
+        let limit = (MAX_DELIMITED_READ_BYTES + 1) as u64;
+        let file =
+            File::open(&canonical).map_err(|_| "The table could not be opened.".to_string())?;
+        let mut bytes = Vec::new();
+        file.take(limit)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "The table could not be read.".to_string())?;
+        bytes
+    } else {
+        if metadata.len() > MAX_WORKBOOK_BYTES as u64 {
+            return Err("This workbook is larger than the 64 MB preview limit.".into());
         }
+        fs::read(&canonical).map_err(|_| "The workbook could not be read.".to_string())?
+    };
 
-        sheets.push(SheetData {
-            name,
-            rows,
-            truncated,
-        });
-    }
-
-    if sheets.is_empty() {
-        return Err("This workbook has no sheets.".into());
-    }
-
-    Ok(TableData {
-        format: extension.to_uppercase(),
-        sheets,
-    })
+    read_table_bytes(&bytes, &extension)
 }
 
 pub fn write_table_csv(destination: &Path, rows: &[Vec<String>]) -> Result<u64, String> {
@@ -164,6 +68,7 @@ pub fn write_table_csv(destination: &Path, rows: &[Vec<String>]) -> Result<u64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use editfiles_core_table::MAX_ROWS;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn fixture() -> std::path::PathBuf {
