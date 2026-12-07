@@ -9,6 +9,10 @@ export interface Doc {
   ext: string;
   size: number;
   source: "sample" | "imported";
+  /** Where an imported file came from, for the Files tags. Older records have none. */
+  origin?: "imported" | "created" | "batch";
+  /** When the file was last opened in a window, for "Last opened" sorting. */
+  openedAt?: number;
   src?: string;
   pages?: number;
   width?: number;
@@ -40,6 +44,8 @@ export interface DeskWin {
   pdfZoom?: number;
   /** The template a Templates window opened on. */
   templateMode?: string;
+  /** Files a Batch window opened with, as "doc:<id>" refs. */
+  batchSeed?: string[];
 }
 
 export interface Point {
@@ -49,7 +55,10 @@ export interface Point {
 
 export interface Prefs {
   wallpaper: string;
+  /** The theme in use, resolved from `appearance`. */
   theme: "light" | "dark";
+  /** What the user chose in Settings: follow the system, or always light or dark. */
+  appearance: "system" | "light" | "dark";
   welcomeSeen: boolean;
 }
 

@@ -34,6 +34,15 @@ const MIGRATED = [
   "src/lib/NewChooser.svelte",
   "src/lib/newChoices.ts",
   "src/lib/desk/create.ts",
+  "src/lib/desk/Desk.svelte",
+  "src/lib/desk/PageView.svelte",
+  "src/lib/desk/fileActions.ts",
+  "src/lib/desk/DownloadContent.svelte",
+  "src/lib/HelpDialog.svelte",
+  "src/lib/FormatsDialog.svelte",
+  "src/lib/SettingsWindow.svelte",
+  "src/lib/CombinePdfs.svelte",
+  "src/routes/+page.svelte",
 ];
 
 /** String literals and Svelte markup text: the places UI copy lives. */

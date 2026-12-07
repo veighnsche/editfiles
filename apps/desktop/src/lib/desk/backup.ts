@@ -80,5 +80,6 @@ export async function restoreWorkspaceBackup(backup: WorkspaceBackup): Promise<v
   windows.set(backup.workspace.windows);
   icons.set(backup.workspace.icons);
   activeId.set(backup.workspace.activeId);
-  setPrefs(backup.prefs);
+  // Backups from before Appearance kept only the theme, which was an explicit choice.
+  setPrefs({ ...backup.prefs, appearance: backup.prefs.appearance ?? backup.prefs.theme });
 }

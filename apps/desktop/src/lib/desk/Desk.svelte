@@ -6,10 +6,13 @@
   import {
     docs, windows, icons, activeId, prefs,
     initDesk, setDeskMetrics, openDoc, openPage, closeWindow, minimizeWindow,
-    placeIcon, removeIcon, showDesktop,
-    resetDesk, setWallpaper, toggleTheme, focusWindow, importFiles, importSummary, persistWorkspace,
-    tileWindows, cascadeWindows, claimDeskWriter,
+    placeIcon, showDesktop, clearDesktop, arrangeIcons,
+    setWallpaper, setAppearance, followSystemTheme, focusWindow, importFiles, importSummary, persistWorkspace,
+    tileWindows, cascadeWindows, claimDeskWriter, takeOverDeskWriter, LOST_WRITER_EVENT,
   } from "./state";
+  import { ACTIONS, APPEARANCE, PLACES } from "../vocabulary.ts";
+  import { fileMenuItems, removeFromDesktop, renameFile } from "./fileActions";
+  import PromptDialog from "../PromptDialog.svelte";
   import { pickFiles, selectFiles } from "./files";
   import { docIcon, formatBytes, pageIcon } from "./labels";
   import { isStandalone, requestInstall } from "./pwa";
@@ -27,7 +30,10 @@
   import NewChooser from "../NewChooser.svelte";
   import { BLANK_OPTIONS, TEMPLATE_OPTIONS } from "../newChoices";
   import { linkMenuItems, windowMenuItems } from "./menus";
-  import { newOpen, commandOpen, helpOpen, wallpaperOpen, toast, showToast, holdToast, runToastAction, openHelp, closeHelp, openWallpaperPicker, closeWallpaperPicker } from "./ui";
+  import {
+    newOpen, commandOpen, helpOpen, helpTopic, wallpaperOpen, settingsOpen, deskPrompt, deskConfirm, askConfirm,
+    toast, showToast, holdToast, runToastAction, openHelp, closeHelp, openWallpaperPicker, closeWallpaperPicker,
+  } from "./ui";
   import ContextMenu from "../ContextMenu.svelte";
   import DeskWindow from "./DeskWindow.svelte";
   import CommandPalette from "./CommandPalette.svelte";
@@ -44,6 +50,10 @@
   let pendingBackup: WorkspaceBackup | null = null;
   let backupBusy = false;
   let storageText = "Checking this browser’s storage…";
+  /** Selected desktop icons, by doc id. */
+  let selected = new Set<string>();
+  /** The pointer type of the last press, so a touch tap opens an icon in one go. */
+  let lastPointer = "mouse";
 
   async function readStorage() {
     const estimate = await storageEstimate();
@@ -84,29 +94,52 @@
     .map(([docId, position]) => ({ doc: $docs.find((item) => item.id === docId), position, docId }))
     .filter((entry): entry is { doc: Doc; position: Point; docId: string } => !!entry.doc);
   $: commandItems = [
-    { label: "Open files", icon: "folder", hint: "Files", run: () => shortcut("files") },
-    { label: "Add files to desktop…", icon: "plus", run: () => pickFiles("desktop") },
-    { label: "Open Welcome", icon: "info", run: () => shortcut("welcome") },
-    { label: "New…", icon: "plus", hint: "Alt N", run: openNewChooser },
-    { label: "Templates", icon: "wand", run: () => shortcut("generator") },
-    { label: "Batch process files…", icon: "list", run: () => shortcut("batch") },
-    { label: "Download EditFiles", icon: "download", run: () => shortcut("download") },
-    { label: "Change wallpaper…", icon: "image", run: openWallpaperPicker },
-    ...(!isStandalone() ? [{ label: "Install EditFiles", icon: "install", run: installApp }] : []),
-    { label: "Switch appearance", icon: $prefs.theme === "dark" ? "sun" : "moon", run: toggleTheme },
+    { label: PLACES.files, icon: "folder", run: () => shortcut("files") },
+    { label: ACTIONS.open, icon: "open", hint: "⌘O", run: () => void pickFiles("open") },
+    { label: "Add files to desktop…", icon: "plus", run: () => void pickFiles("desktop") },
+    { label: ACTIONS.new, icon: "plus", hint: "Alt N", run: openNewChooser },
+    { label: PLACES.templates, icon: "wand", run: () => shortcut("generator") },
+    { label: ACTIONS.batch, icon: "list", run: () => shortcut("batch") },
     { label: "Show desktop", icon: "window", run: showDesktop },
-    { label: "Export workspace backup", icon: "download", run: exportBackup },
-    { label: "Import workspace backup…", icon: "open", run: chooseBackup },
     ...(deskW >= 720
       ? [
-          { label: "Tile windows", icon: "window", run: () => { if (!tileWindows(deskW, deskH)) showToast("Too many windows to tile at this size. Use Cascade instead."); } },
+          { label: "Tile windows", icon: "window", run: tile },
           { label: "Cascade windows", icon: "window", run: () => cascadeWindows(deskW, deskH) },
         ]
       : []),
-    { label: "Help", icon: "help", hint: "?", run: openHelp },
+    { label: "Wallpaper…", icon: "image", run: openWallpaperPicker },
+    { label: `${APPEARANCE.label}: ${APPEARANCE.system}`, icon: "window", run: () => setAppearance("system") },
+    { label: `${APPEARANCE.label}: ${APPEARANCE.light}`, icon: "sun", run: () => setAppearance("light") },
+    { label: `${APPEARANCE.label}: ${APPEARANCE.dark}`, icon: "moon", run: () => setAppearance("dark") },
+    { label: PLACES.settings, icon: "sliders", run: () => settingsOpen.set(true) },
+    { label: ACTIONS.backUp, icon: "download", run: exportBackup },
+    { label: ACTIONS.restore, icon: "open", run: chooseBackup },
+    ...(!isStandalone() ? [{ label: "Install EditFiles", icon: "install", run: installApp }] : []),
+    { label: "Get the Mac app", icon: "download", run: () => shortcut("download") },
+    { label: PLACES.help, icon: "help", hint: "?", run: () => openHelp() },
+    ...$docs.map((doc) => ({ label: doc.name, icon: docIcon(doc.kind, doc.ext), hint: "File", run: () => openFile(doc.id) })),
   ];
 
   $: if ($helpOpen) void readStorage();
+
+  const HELP_TOPICS = [
+    { id: "start", label: "Getting started" },
+    { id: "desktop", label: "Desktop" },
+    { id: "files", label: "Files" },
+    { id: "windows", label: "Windows" },
+    { id: "batch", label: "Batch" },
+    { id: "storage", label: "Storage" },
+    { id: "keys", label: "Keyboard" },
+  ];
+  let helpSection = "start";
+  // A window's kind opens Help at "Working in a window"; Files and Batch at their own topic.
+  $: if ($helpOpen) helpSection = helpSectionFor($helpTopic);
+  function helpSectionFor(topic: string | null): string {
+    if (!topic) return "start";
+    if (HELP_TOPICS.some((item) => item.id === topic)) return topic;
+    if (topic === "welcome" || topic === "download" || topic === "generator") return "start";
+    return "windows";
+  }
 
 
   function metrics() {
@@ -127,7 +160,33 @@
     openDoc(docId, w, h);
   }
 
+  function docById(docId: string): Doc | undefined {
+    return $docs.find((doc) => doc.id === docId);
+  }
+
+  function selectedDocs(): Doc[] {
+    return [...selected].map(docById).filter((doc): doc is Doc => !!doc);
+  }
+
   function onIconKeydown(event: KeyboardEvent, docId: string) {
+    const doc = docById(docId);
+    if (event.key === "Enter" && doc) {
+      event.preventDefault();
+      openFile(docId);
+      return;
+    }
+    if ((event.key === "Delete" || event.key === "Backspace") && doc) {
+      event.preventDefault();
+      const list = selected.has(docId) ? selectedDocs() : [doc];
+      for (const item of list) removeFromDesktop(item);
+      selected = new Set();
+      return;
+    }
+    if (event.key === "F2" && doc) {
+      event.preventDefault();
+      renameFile(doc);
+      return;
+    }
     if (!event.shiftKey) return;
     const directions = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
     if (!directions.includes(event.key)) return;
@@ -142,18 +201,37 @@
     placeIcon(docId, next, deskW, deskH);
   }
 
+  /** Click selects (Shift or ⌘ adds to the selection); a touch tap opens. */
   function onIconClick(event: MouseEvent, docId: string) {
     const button = event.currentTarget as HTMLElement;
     if (button.dataset.suppress === "1") {
       event.preventDefault();
       return;
     }
-    openFile(docId);
+    if (lastPointer === "touch") {
+      openFile(docId);
+      return;
+    }
+    if (event.shiftKey || event.metaKey || event.ctrlKey) {
+      const next = new Set(selected);
+      if (next.has(docId)) next.delete(docId);
+      else next.add(docId);
+      selected = next;
+      return;
+    }
+    selected = new Set([docId]);
+  }
+
+  function onSurfaceClick(event: MouseEvent) {
+    if (event.target instanceof Element && event.target.closest(".desk-file-icon, .desk-shortcut, .desk-sponsor")) return;
+    selected = new Set();
   }
 
   function startIconDrag(event: PointerEvent, docId: string, button: HTMLElement) {
+    lastPointer = event.pointerType;
     if (event.button !== 0) return;
     event.preventDefault();
+    button.focus();
     const startX = event.clientX;
     const startY = event.clientY;
     const startLeft = parseFloat(button.style.left) || 0;
@@ -189,14 +267,10 @@
   function showFileMenu(event: MouseEvent, docId: string) {
     event.preventDefault();
     event.stopPropagation();
-    const { w, h } = metrics();
-    openMenu(event.clientX, event.clientY, [
-      { label: "Open", icon: "open", action: () => openFile(docId) },
-      { label: "Show in Files", icon: "folder", action: () => openPage("files", w, h) },
-      { label: "File info", icon: "info", action: () => showToast($docs.find((doc) => doc.id === docId)?.name ?? "File") },
-      { separator: true },
-      { label: "Remove from desktop", icon: "close", danger: true, action: () => removeIcon(docId) },
-    ]);
+    const doc = docById(docId);
+    if (!doc) return;
+    if (!selected.has(docId)) selected = new Set([docId]);
+    openMenu(event.clientX, event.clientY, fileMenuItems(doc));
   }
 
   function editMenu(target: HTMLElement, x: number, y: number) {
@@ -212,76 +286,73 @@
   }
 
   function docMenu(win: DeskWin, x: number, y: number) {
-    const doc = $docs.find((item) => item.id === win.docId);
+    const doc = win.docId ? docById(win.docId) : undefined;
+    if (!doc) return;
     openMenu(x, y, [
-      { label: doc ? `${doc.name} info` : "File info", icon: "info", action: () => showToast(doc ? `${doc.name} · local only` : "No file info") },
-      { label: "Show in Files", icon: "folder", action: () => openPage("files", metrics().w, metrics().h) },
+      ...fileMenuItems(doc).filter((item) => item.label !== ACTIONS.openFile),
       { separator: true },
-      { label: "Close", icon: "close", danger: true, action: () => closeWindow(win.id) },
+      { label: ACTIONS.closeWindow, icon: "close", action: () => closeWindow(win.id) },
     ]);
   }
 
   function pageMenu(win: DeskWin, x: number, y: number) {
-    const { w, h } = metrics();
-    if (win.page === "files") {
-      openMenu(x, y, [
-        { label: "Add files to desktop…", icon: "plus", action: () => pickFiles("desktop") },
-        { label: "Open files", icon: "folder", action: () => openPage("files", w, h) },
-        { separator: true },
-        { label: "Close", icon: "close", danger: true, action: () => closeWindow(win.id) },
-        { label: "Help", icon: "help", action: openHelp },
-      ]);
-      return;
-    }
-    if (win.page === "download") {
-      openMenu(x, y, [
-        { label: "Copy page link", icon: "file", action: () => void navigator.clipboard.writeText(`${window.location.origin}/download`).then(() => showToast("Link copied.")).catch(() => showToast("The clipboard is not available.")) },
-        { label: "Open the public page", icon: "open", action: () => window.open("/download", "_blank", "noopener,noreferrer") },
-        { separator: true },
-        { label: "Close", icon: "close", danger: true, action: () => closeWindow(win.id) },
-        { label: "Help", icon: "help", action: openHelp },
-      ]);
-      return;
-    }
     openMenu(x, y, [
-      { label: "Open files", icon: "folder", action: () => openPage("files", w, h) },
-      { separator: true },
-      { label: "Close", icon: "close", danger: true, action: () => closeWindow(win.id) },
-      { label: "Help", icon: "help", action: openHelp },
+      ...(win.page === "files"
+        ? [
+            { label: ACTIONS.open, icon: "open", action: () => void pickFiles("open") },
+            { label: "Add files to desktop…", icon: "plus", action: () => void pickFiles("desktop") },
+            { separator: true },
+          ]
+        : []),
+      { label: ACTIONS.closeWindow, icon: "close", action: () => closeWindow(win.id) },
+      { label: PLACES.help, icon: "help", action: () => openHelp(win.page ?? null) },
     ]);
   }
 
-  function shortcutMenu(page: "welcome" | "files" | "download" | "new", x: number, y: number) {
+  function newMenuItems() {
+    return [
+      { label: ACTIONS.new, icon: "plus", shortcut: "Alt N", action: openNewChooser },
+      { separator: true },
+      ...[...BLANK_OPTIONS, ...TEMPLATE_OPTIONS].map((option) => ({
+        label: option.label,
+        icon: option.icon,
+        action: () => void createNew(option.id),
+      })),
+    ];
+  }
+
+  function shortcutMenu(page: "files" | "new" | "batch", x: number, y: number) {
     const { w, h } = metrics();
     if (page === "new") {
       // Straight to a new file, skipping the chooser.
-      openMenu(x, y, [
-        { label: "New…", icon: "plus", shortcut: "Alt N", action: openNewChooser },
-        { separator: true },
-        ...[...BLANK_OPTIONS, ...TEMPLATE_OPTIONS].map((option) => ({
-          label: option.label,
-          icon: option.icon,
-          action: () => void createNew(option.id),
-        })),
-      ]);
+      openMenu(x, y, newMenuItems());
       return;
     }
     if (page === "files") {
       openMenu(x, y, [
-        { label: "Open Files", icon: "open", action: () => openPage("files", w, h) },
-        { label: "Add files to desktop…", icon: "plus", action: () => pickFiles("desktop") },
+        { label: ACTIONS.openFile, icon: "open", action: () => openPage("files", w, h) },
+        { label: ACTIONS.open, icon: "open", action: () => void pickFiles("open") },
+        { label: "Add files to desktop…", icon: "plus", action: () => void pickFiles("desktop") },
       ]);
       return;
     }
-    if (page === "download") {
-      openMenu(x, y, [
-        { label: "Open Download", icon: "open", action: () => openPage("download", w, h) },
-        { label: "Open the public page", icon: "open", action: () => window.open("/download", "_blank", "noopener,noreferrer") },
-        { label: "Copy link", icon: "file", action: () => void navigator.clipboard.writeText(`${window.location.origin}/download`).then(() => showToast("Link copied.")).catch(() => showToast("The clipboard is not available.")) },
-      ]);
-      return;
-    }
-    openMenu(x, y, [{ label: "Open Welcome", icon: "open", action: () => openPage("welcome", w, h) }]);
+    openMenu(x, y, [
+      { label: ACTIONS.openFile, icon: "open", action: () => openPage("batch", w, h) },
+      { label: PLACES.help, icon: "help", action: () => openHelp("batch") },
+    ]);
+  }
+
+  function tile() {
+    if (!tileWindows(deskW, deskH)) showToast("Too many windows to tile at this size. Use Cascade instead.");
+  }
+
+  function appearanceItems() {
+    const current = $prefs.appearance;
+    return (["system", "light", "dark"] as const).map((value) => ({
+      label: APPEARANCE[value],
+      icon: current === value ? "check" : value === "dark" ? "moon" : value === "light" ? "sun" : "window",
+      action: () => setAppearance(value),
+    }));
   }
 
   function dockChipMenu(item: DeskWin, x: number, y: number) {
@@ -291,25 +362,38 @@
   function openDesktopMenu(x: number, y: number) {
     const { w, h } = metrics();
     openMenu(x, y, [
-      { label: "New…", icon: "plus", shortcut: "Alt N", action: openNewChooser },
-      { label: "Open files", icon: "folder", action: () => openPage("files", w, h) },
-      { label: "Add files to desktop…", icon: "plus", action: () => pickFiles("desktop") },
-      { label: "Welcome", icon: "info", action: () => openPage("welcome", w, h) },
-      { label: "Download EditFiles", icon: "download", action: () => openPage("download", w, h) },
+      ...newMenuItems().slice(0, 1),
+      { label: ACTIONS.open, icon: "open", shortcut: "⌘O", action: () => void pickFiles("open") },
+      { label: "Add files to desktop…", icon: "plus", action: () => void pickFiles("desktop") },
       { separator: true },
-      { label: "Change wallpaper…", icon: "image", action: openWallpaperPicker },
-      { label: "Help", icon: "help", action: openHelp },
+      { label: "Clean up", icon: "frame", action: () => arrangeIcons("cleanup", w, h) },
+      { label: "Sort icons by name", icon: "list", action: () => arrangeIcons("name", w, h) },
+      { label: "Sort icons by kind", icon: "list", action: () => arrangeIcons("kind", w, h) },
+      { label: "Sort icons by date", icon: "list", action: () => arrangeIcons("date", w, h) },
+      ...(deskW >= 720
+        ? [
+            { separator: true },
+            { label: "Tile windows", icon: "window", action: tile },
+            { label: "Cascade windows", icon: "window", action: () => cascadeWindows(w, h) },
+          ]
+        : [{ separator: true }]),
+      { label: "Show desktop", icon: "window", action: showDesktop },
+      { separator: true },
+      { label: "Wallpaper…", icon: "image", action: openWallpaperPicker },
+      ...appearanceItems(),
+      { separator: true },
+      { label: PLACES.help, icon: "help", action: () => openHelp() },
     ]);
   }
 
   function dockMenu(x: number, y: number) {
     const { w, h } = metrics();
     openMenu(x, y, [
-      { label: "Files", icon: "folder", action: () => openPage("files", w, h) },
-      { label: "Add files to desktop…", icon: "plus", action: () => pickFiles("desktop") },
+      { label: PLACES.files, icon: "folder", action: () => openPage("files", w, h) },
       { label: "Show desktop", icon: "window", action: showDesktop },
-      { label: $prefs.theme === "dark" ? "Use the light theme" : "Use the dark theme", icon: $prefs.theme === "dark" ? "sun" : "moon", action: toggleTheme },
-      { label: "Help", icon: "help", action: openHelp },
+      { label: PLACES.settings, icon: "sliders", action: () => settingsOpen.set(true) },
+      { label: "Get the Mac app", icon: "download", action: () => openPage("download", w, h) },
+      { label: PLACES.help, icon: "help", action: () => openHelp() },
     ]);
   }
 
@@ -333,7 +417,7 @@
 
     const shortcutEl = target.closest(".desk-shortcut") as HTMLElement | null;
     if (shortcutEl) {
-      const page = shortcutEl.dataset.page as "welcome" | "files" | "download" | "new" | undefined;
+      const page = shortcutEl.dataset.page as "files" | "new" | "batch" | undefined;
       if (page) shortcutMenu(page, event.clientX, event.clientY);
       return;
     }
@@ -358,7 +442,7 @@
     }
 
     if (target.closest(".desk-dock")) { dockMenu(event.clientX, event.clientY); return; }
-    if (target.closest(".desk-dialog")) { openMenu(event.clientX, event.clientY, [{ label: "Close", icon: "close", action: () => { closeHelp(); closeWallpaperPicker(); } }]); return; }
+    if (target.closest(".desk-dialog")) { openMenu(event.clientX, event.clientY, [{ label: "Close", icon: "close", action: () => { closeHelp(); closeWallpaperPicker(); settingsOpen.set(false); } }]); return; }
     openDesktopMenu(event.clientX, event.clientY);
   }
 
@@ -395,10 +479,10 @@
   async function exportBackup() {
     if (backupBusy) return;
     backupBusy = true;
-    showToast("Packing a workspace backup…");
+    showToast("Making a backup…");
     try {
       await downloadWorkspaceBackup();
-      showToast("Workspace backup saved.");
+      showToast("Backup saved. Keep it somewhere safe.");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "The workspace backup could not be saved.");
     } finally {
@@ -441,15 +525,33 @@
     showToast(await requestInstall());
   }
 
-  function doReset() {
-    const { w, h } = metrics();
-    closeHelp();
-    try {
-      resetDesk(w, h);
-      showToast("Workspace reset.");
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : "The workspace could not be reset.");
+  function confirmClearDesktop() {
+    settingsOpen.set(false);
+    askConfirm({
+      title: "Clear desktop",
+      message: "Close every window and remove every icon from the desktop? Your files stay in Files.",
+      confirm: "Clear desktop",
+      run: () => {
+        clearDesktop();
+        showToast("Desktop cleared. Your files are still in Files.");
+      },
+    });
+  }
+
+  async function useHere() {
+    if (!(await takeOverDeskWriter())) {
+      showToast("EditFiles could not take over from the other tab. Close it, then try again.");
+      return;
     }
+    blocked = false;
+    await tick();
+    const { w, h } = metrics();
+    await initDesk(w, h);
+  }
+
+  function focusedDoc(): Doc | undefined {
+    const win = get(windows).find((item) => item.id === get(activeId));
+    return win?.docId ? get(docs).find((item) => item.id === win.docId) : undefined;
   }
 
   function selectWallpaper(id: string) {
@@ -488,15 +590,25 @@
     if (mod && event.key.toLowerCase() === "s") {
       // Save (⌘S) and Save a Copy (⇧⌘S) for the focused window, even while typing in it.
       event.preventDefault();
-      const win = get(windows).find((item) => item.id === get(activeId));
-      const doc = win?.docId ? get(docs).find((item) => item.id === win.docId) : undefined;
+      const doc = focusedDoc();
       if (doc) void runDocCommand(doc, event.shiftKey ? "saveCopy" : "save");
+      return;
+    }
+    if (mod && !event.shiftKey && event.key.toLowerCase() === "o") {
+      event.preventDefault();
+      void pickFiles("open");
       return;
     }
     if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
     if (event.altKey && event.code === "KeyN") {
       event.preventDefault();
       openNewChooser();
+      return;
+    }
+    if (event.key === "?" && !mod) {
+      event.preventDefault();
+      const win = get(windows).find((item) => item.id === get(activeId));
+      openHelp(win ? (win.kind === "page" ? win.page ?? null : win.docKind ?? null) : null);
       return;
     }
     if (event.altKey && (event.key === "w" || event.key === "m")) {
@@ -521,11 +633,15 @@
       }
       await initDesk(w, h);
       const requested = new URLSearchParams(location.search).get("open");
-      if (requested === "files" || requested === "download" || requested === "welcome") {
+      if (requested === "files" || requested === "download" || requested === "welcome" || requested === "batch") {
         openPage(requested, w, h);
         history.replaceState(null, "", location.pathname);
       }
     })();
+    const stopTheme = followSystemTheme();
+    // Another tab took over: stop writing here and offer to take it back.
+    const onLostWriter = () => { blocked = true; };
+    window.addEventListener(LOST_WRITER_EVENT, onLostWriter);
     const save = () => void persistWorkspace();
     const onVisibility = () => { if (document.visibilityState === "hidden") save(); };
     document.addEventListener("visibilitychange", onVisibility);
@@ -578,6 +694,8 @@
 
     return () => {
       cancelled = true;
+      stopTheme();
+      window.removeEventListener(LOST_WRITER_EVENT, onLostWriter);
       clearPress();
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("beforeunload", save);
@@ -609,15 +727,16 @@
   {#if blocked}
     <div class="desk-lock" role="alertdialog" aria-labelledby="desk-lock-title">
       <p class="desk-kicker">EditFiles</p>
-      <h1 id="desk-lock-title">Already open in another tab.</h1>
-      <p>Your files are safe. Close the other EditFiles tab, then try again here.</p>
-      <button type="button" class="btn-primary" onclick={() => location.reload()}>Try again</button>
+      <h1 id="desk-lock-title">EditFiles is open in another tab.</h1>
+      <p>Your files are safe. EditFiles works in one tab at a time, so the other tab keeps the files until you move here.</p>
+      <button type="button" class="btn-primary" onclick={() => void useHere()}>Use EditFiles here</button>
     </div>
   {/if}
 
   {#if !blocked}
   <div class="desk-area" bind:this={deskAreaEl} bind:clientWidth={deskW} bind:clientHeight={deskH} inert={$commandOpen}>
-    <main class="desk-surface">
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_noninteractive_element_interactions -->
+    <main class="desk-surface" onclick={onSurfaceClick}>
       <nav class="desk-shortcuts" class:covered={shortcutsCovered} aria-label="Desktop">
         <button type="button" class="desk-shortcut" data-page="files" onclick={() => shortcut("files")}>
           <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>
@@ -627,13 +746,9 @@
           <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>
           <span>New</span>
         </button>
-        <button type="button" class="desk-shortcut" data-page="download" onclick={() => shortcut("download")}>
-          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
-          <span>Download</span>
-        </button>
-        <button type="button" class="desk-shortcut" data-page="welcome" onclick={() => shortcut("welcome")}>
-          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-info"></use></svg>
-          <span>Welcome</span>
+        <button type="button" class="desk-shortcut" data-page="batch" onclick={() => shortcut("batch")}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-list"></use></svg>
+          <span>Batch</span>
         </button>
       </nav>
 
@@ -641,10 +756,13 @@
         <button
           type="button"
           class="desk-file-icon"
+          class:selected={selected.has(entry.docId)}
+          aria-pressed={selected.has(entry.docId)}
           data-doc-id={entry.docId}
           style={`left:${entry.position.x}px;top:${entry.position.y}px`}
-          title={`${entry.doc.name}. Shift plus arrow keys moves this icon.`}
-          aria-keyshortcuts="Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown"
+          title={`${entry.doc.name}. Double-click or Enter opens it.`}
+          aria-keyshortcuts="Enter F2 Delete Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown"
+          ondblclick={() => openFile(entry.docId)}
           onkeydown={(event) => onIconKeydown(event, entry.docId)}
           onpointerdown={(event) => startIconDrag(event, entry.docId, event.currentTarget as HTMLElement)}
           onclick={(event) => onIconClick(event, entry.docId)}
@@ -659,7 +777,7 @@
       <section class="desk-sponsors" class:covered={sponsorsCovered} aria-label="Sponsored by">
         <div class="desk-sponsors-head">
           <span>Sponsored by</span>
-          <span>Our sites</span>
+          <span>Sites we make</span>
         </div>
         <div class="desk-sponsor-grid">
           {#each SPONSORS as sponsor}
@@ -692,7 +810,13 @@
   <nav class="desk-dock" aria-label="Desk" inert={$commandOpen}>
     <button type="button" class="desk-dock-home" title="Show desktop" onclick={showDesktop}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-window"></use></svg>
-      <span>Desk</span>
+      <span>Desktop</span>
+    </button>
+    <button type="button" class="desk-dock-btn" onclick={() => shortcut("files")}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg><span>{PLACES.files}</span>
+    </button>
+    <button type="button" class="desk-dock-btn" aria-keyshortcuts="Meta+K" onclick={() => { closeMenu(); commandOpen.set(true); }}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-search"></use></svg><span>{PLACES.search}</span><kbd>⌘K</kbd>
     </button>
     <span class="desk-dock-divider"></span>
     <div class="desk-dock-windows">
@@ -719,17 +843,11 @@
       {/if}
     </div>
     <div class="desk-dock-actions">
-      <span class="desk-dock-status">Local only</span>
-      <button type="button" class="desk-dock-btn" aria-label="Files" onclick={() => shortcut("files")}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg><span>Files</span>
+      <button type="button" class="desk-dock-status" title="Where your files are kept" onclick={() => openHelp("storage")}>Stored in this browser</button>
+      <button type="button" class="desk-dock-btn icon-only" title={PLACES.settings} aria-label={PLACES.settings} onclick={() => settingsOpen.set(true)}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-sliders"></use></svg>
       </button>
-      <button type="button" class="desk-dock-btn icon-only" title="Download EditFiles" aria-label="Download EditFiles" onclick={() => shortcut("download")}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
-      </button>
-      <button type="button" class="desk-dock-btn icon-only" title="Switch appearance" aria-label={$prefs.theme === "dark" ? "Use light appearance" : "Use dark appearance"} onclick={toggleTheme}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={$prefs.theme === "dark" ? "#i-sun" : "#i-moon"}></use></svg>
-      </button>
-      <button type="button" class="desk-dock-btn icon-only" title="Help" aria-label="Help" onclick={openHelp}>
+      <button type="button" class="desk-dock-btn icon-only" title={PLACES.help} aria-label={PLACES.help} onclick={() => openHelp()}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
       </button>
     </div>
@@ -745,35 +863,121 @@
 {#if !blocked}
 <ContextMenu />
 
-<DeskDialog open={$helpOpen} title="EditFiles" onClose={closeHelp}>
-  <p class="desk-kicker">Help</p>
-  <h2>Edit and convert files on this computer.</h2>
-  <p class="desk-lede">Open a file from Files, or drop it on the background to keep it close. Everything stays in this browser on this device.</p>
-  <h3>Add files</h3>
-  <ul>
-    <li>Drop files on the background to keep their icons here.</li>
-    <li>Drop files on a window to open them without keeping an icon.</li>
-    <li>Use “Add files to desktop…” in Files to pin without opening.</li>
-  </ul>
-  <h3>Where files live</h3>
-  <p>The browser keeps your workspace on this device. Clearing browser data or a storage cleanup can remove it. The desktop app keeps a real folder on your computer.</p>
-  <p class="desk-note">{storageText}</p>
-  <button type="button" class="btn-outline" onclick={keepStorage}>Ask this browser to keep my files</button>
-  <div class="desk-backup-actions">
-    <button type="button" class="btn-outline" disabled={backupBusy} onclick={exportBackup}>Export a backup</button>
-    <button type="button" class="btn-outline" disabled={backupBusy} onclick={chooseBackup}>Restore a backup…</button>
-  </div>
-  <p class="desk-note">A backup keeps your files, edits, layout and desktop icons in one file you can move to another browser.</p>
-  <h3>Shortcuts</h3>
-  <p><kbd>⌘K</kbd> commands · <kbd>⌘F</kbd> find in PDF · <kbd>⌘P</kbd> print PDF · <kbd>Alt W</kbd> close focused · <kbd>Alt M</kbd> minimize focused · <kbd>Shift F10</kbd> menu on a control</p>
-  <p class="desk-note">On a touch screen, press and hold for the same menu. PDF, image, table, text, document, archive, video and audio files open here.</p>
+<DeskDialog open={$helpOpen} title={PLACES.help} extraClass="desk-help-dialog" onClose={closeHelp}>
+  <p class="desk-kicker">{PLACES.help}</p>
+  <h2>Edit and convert files in this browser.</h2>
+  <nav class="desk-help-topics" aria-label="Help topics">
+    {#each HELP_TOPICS as topic (topic.id)}
+      <button type="button" class:current={helpSection === topic.id} onclick={() => (helpSection = topic.id)}>{topic.label}</button>
+    {/each}
+  </nav>
+
+  {#if helpSection === "start"}
+    <h3>Getting started</h3>
+    <ul>
+      <li><b>{PLACES.files}</b> lists every file in EditFiles. Double-click one to open it in a window.</li>
+      <li><b>{ACTIONS.open}</b> (<kbd>⌘O</kbd>) brings files from your computer into EditFiles and opens them.</li>
+      <li><b>{ACTIONS.new}</b> (<kbd>Alt N</kbd>) makes a blank file or starts from a template.</li>
+      <li><b>{PLACES.search}</b> (<kbd>⌘K</kbd>) finds any command or file.</li>
+    </ul>
+  {:else if helpSection === "desktop"}
+    <h3>The desktop</h3>
+    <ul>
+      <li>Drop files on the background to keep an icon there. Drop them on a window to open them without an icon.</li>
+      <li>Click an icon to select it; double-click or press <kbd>Enter</kbd> to open it. Shift- or ⌘-click selects more.</li>
+      <li><kbd>Delete</kbd> removes the icon from the desktop (Undo puts it back). The file stays in Files.</li>
+      <li><kbd>F2</kbd> renames the file. Right-click the background to clean up or sort icons.</li>
+    </ul>
+  {:else if helpSection === "files"}
+    <h3>Files</h3>
+    <ul>
+      <li>Search, sort and filter the list. Tags say where a file came from: Imported, Created, Batch output or Example.</li>
+      <li>Select several files with ⌘- or Shift-click to download, combine, compress, batch or delete them together.</li>
+      <li><b>Download</b> saves the current version; <b>Download original</b> saves the file as it came in.</li>
+      <li><b>{ACTIONS.deleteFromEditFiles}</b> removes a file from this browser. It can't be undone.</li>
+    </ul>
+  {:else if helpSection === "storage"}
+    <h3>Where files are kept</h3>
+    <p>Your files are stored in this browser on this device. Nothing is uploaded. Clearing site data or a browser storage cleanup can remove them, so download anything important or keep a backup.</p>
+    <p class="desk-note">{storageText}</p>
+    <div class="desk-backup-actions">
+      <button type="button" class="btn-outline" onclick={keepStorage}>Ask this browser to keep my files</button>
+      <button type="button" class="btn-outline" disabled={backupBusy} onclick={exportBackup}>{ACTIONS.backUp}</button>
+      <button type="button" class="btn-outline" disabled={backupBusy} onclick={chooseBackup}>{ACTIONS.restore}</button>
+    </div>
+    <p class="desk-note">A backup keeps your files, edits, windows and desktop icons in one file you can restore in another browser. The Mac app keeps files in a real folder instead.</p>
+  {:else if helpSection === "windows"}
+    <h3>Working in a window</h3>
+    <ul>
+      <li><b>File</b> holds Save, Download, Export…, Print…, Rename… and Revert to original. <b>Tools</b> lists what this kind of file can do.</li>
+      <li><b>Save</b> (<kbd>⌘S</kbd>) keeps your edits in this browser. A file with unsaved or kept edits shows “Edited”.</li>
+      <li><kbd>⌘F</kbd> finds text in a PDF and <kbd>⌘P</kbd> prints it.</li>
+      <li><kbd>Alt W</kbd> closes the focused window and <kbd>Alt M</kbd> minimizes it.</li>
+    </ul>
+  {:else if helpSection === "batch"}
+    <h3>Batch</h3>
+    <p>Batch converts, resizes or compresses many images, videos or audio files at once. Select files in Files and choose <b>{ACTIONS.batch}</b>, or add them in the Batch window. Results land in Files tagged “Batch output”; the originals are unchanged.</p>
+  {:else}
+    <h3>Keyboard</h3>
+    <p><kbd>⌘K</kbd> search · <kbd>⌘O</kbd> open · <kbd>⌘S</kbd> save · <kbd>⌘F</kbd> find in PDF · <kbd>⌘P</kbd> print PDF · <kbd>Alt N</kbd> new · <kbd>Alt W</kbd> close window · <kbd>Alt M</kbd> minimize · <kbd>?</kbd> help · <kbd>Shift F10</kbd> menu for the focused control</p>
+    <p class="desk-note">On a touch screen, press and hold for the same menus. PDF, image, spreadsheet, text, document, archive, font, video and audio files open here.</p>
+  {/if}
 
   <svelte:fragment slot="actions">
-    <button type="button" class="btn-outline" onclick={() => { closeHelp(); openWallpaperPicker(); }}>Wallpaper…</button>
-    <button type="button" class="btn-outline" onclick={doReset}>Reset desk</button>
+    <button type="button" class="btn-outline" onclick={() => { const { w, h } = metrics(); closeHelp(); openPage("download", w, h); }}>Get the Mac app</button>
     <button type="button" class="btn-primary" onclick={closeHelp}>Done</button>
   </svelte:fragment>
 </DeskDialog>
+
+<DeskDialog open={$settingsOpen} title={PLACES.settings} onClose={() => settingsOpen.set(false)}>
+  <p class="desk-kicker">{PLACES.settings}</p>
+  <h2>How the desk looks, and your backups.</h2>
+  <fieldset class="desk-settings-group">
+    <legend>{APPEARANCE.label}</legend>
+    {#each ["system", "light", "dark"] as const as value}
+      <label><input type="radio" name="desk-appearance" checked={$prefs.appearance === value} onchange={() => setAppearance(value)} /> {APPEARANCE[value]}</label>
+    {/each}
+  </fieldset>
+  <div class="desk-backup-actions">
+    <button type="button" class="btn-outline" onclick={() => { settingsOpen.set(false); openWallpaperPicker(); }}>Wallpaper…</button>
+    <button type="button" class="btn-outline" disabled={backupBusy} onclick={exportBackup}>{ACTIONS.backUp}</button>
+    <button type="button" class="btn-outline" disabled={backupBusy} onclick={() => { settingsOpen.set(false); void chooseBackup(); }}>{ACTIONS.restore}</button>
+    <button type="button" class="btn-outline" onclick={confirmClearDesktop}>Clear desktop…</button>
+  </div>
+  <p class="desk-note">Clear desktop closes every window and removes every icon. Your files stay in Files.</p>
+
+  <svelte:fragment slot="actions">
+    <button type="button" class="btn-primary" onclick={() => settingsOpen.set(false)}>Done</button>
+  </svelte:fragment>
+</DeskDialog>
+
+<DeskDialog open={$deskConfirm !== null} title={$deskConfirm?.title ?? ""} onClose={() => deskConfirm.set(null)}>
+  <h2>{$deskConfirm?.title ?? ""}</h2>
+  <p class="desk-lede">{$deskConfirm?.message ?? ""}</p>
+  <svelte:fragment slot="actions">
+    <button type="button" class="btn-outline" onclick={() => deskConfirm.set(null)}>Cancel</button>
+    <button
+      type="button"
+      class="btn-primary"
+      class:desk-danger={$deskConfirm?.danger}
+      onclick={() => { const question = $deskConfirm; deskConfirm.set(null); question?.run(); }}
+    >{$deskConfirm?.confirm ?? "OK"}</button>
+  </svelte:fragment>
+</DeskDialog>
+
+{#if $deskPrompt}
+  {#key $deskPrompt}
+    <PromptDialog
+      title={$deskPrompt.title}
+      label={$deskPrompt.label}
+      value={$deskPrompt.value}
+      confirmLabel={$deskPrompt.confirm}
+      selectStem={$deskPrompt.selectStem ?? false}
+      onConfirm={(value) => { const prompt = $deskPrompt; deskPrompt.set(null); prompt?.run(value); }}
+      onClose={() => deskPrompt.set(null)}
+    />
+  {/key}
+{/if}
 
 <DeskDialog open={pendingBackup !== null} title="Restore workspace" onClose={cancelImport}>
   <p class="desk-kicker">Backup</p>
@@ -836,4 +1040,35 @@
     margin-top: 8px;
   }
   .desk-backup-actions .btn-outline { height: 34px; font-size: 12px; }
+  .desk-help-topics {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin: 4px 0 12px;
+  }
+  .desk-help-topics button {
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--line, rgba(0, 0, 0, 0.12));
+    border-radius: 999px;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .desk-help-topics button.current {
+    background: var(--ink, #111);
+    color: var(--paper, #fff);
+    border-color: transparent;
+  }
+  .desk-settings-group {
+    display: flex;
+    gap: 16px;
+    border: 0;
+    padding: 0;
+    margin: 8px 0 12px;
+  }
+  .desk-settings-group legend { font-weight: 600; margin-bottom: 6px; }
+  .desk-settings-group label { display: inline-flex; gap: 6px; align-items: center; }
 </style>

@@ -9,7 +9,16 @@ import { downloadOriginal } from "./files";
 import { showToast } from "./ui";
 import { ACTIONS } from "../vocabulary.ts";
 
-export type DocCommand = "save" | "saveCopy" | "export" | "download" | "revert";
+export type DocCommand =
+  | "save"
+  | "saveCopy"
+  | "export"
+  | "download"
+  | "revert"
+  | "print"
+  | "find"
+  /** A Tools menu item, by its id in workspaces/capabilities.ts TOOL_IDS. */
+  | `tool:${string}`;
 
 type Detail = { docId: string; command: DocCommand; handled: boolean };
 
@@ -50,6 +59,8 @@ export async function runDocCommand(doc: Doc, command: DocCommand): Promise<void
     ]);
   } else if (command === "revert") {
     showToast(`${doc.name} has no edits to revert.`);
+  } else if (command === "print" || command === "find" || command.startsWith("tool:")) {
+    showToast(`Open ${doc.name} in a window first.`);
   } else {
     await downloadOriginal(doc);
   }

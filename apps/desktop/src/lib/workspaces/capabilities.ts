@@ -51,6 +51,20 @@ export const TOOL_IDS: Record<string, string[]> = {
   image: ["rotate-left", "rotate-right", "resize", "crop", "convert", "flip-horizontal", "flip-vertical"],
 };
 
+/** Tools menu labels by id; src-tauri/src/menu.rs TOOL_ITEMS uses the same words. */
+export const TOOL_LABELS: Record<string, string> = {
+  "rotate-left": "Rotate Left",
+  "rotate-right": "Rotate Right",
+  "extract-page": "Extract Page…",
+  split: "Split into Pages…",
+  compress: "Compress…",
+  resize: "Adjust Size…",
+  crop: "Crop…",
+  convert: "Convert…",
+  "flip-horizontal": "Flip Horizontal",
+  "flip-vertical": "Flip Vertical",
+};
+
 /** What a toast or result offers next, such as Open or Show in Finder. */
 export interface ToastAction {
   label: string;

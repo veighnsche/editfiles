@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { ACTIONS, PLACES, WORKSPACE_NAMES } from "./vocabulary";
 
   export let initialSection: "guide" | "shortcuts" | "limits" = "guide";
   export let isMac = true;
@@ -13,56 +14,66 @@
 
   const workspaces = [
     {
-      name: "Page (PDF)",
-      summary: "Render pages locally with selectable text and in-document search, navigate thumbnails, compress streams, combine multiple PDFs, split pages, extract page ranges, rotate pages, print, and export PDF, PNG, JPG or text.",
+      name: WORKSPACE_NAMES.pdf,
+      summary: "Read pages with selectable text and search, go to a page, rotate, extract or split pages, compress, print, and export pages as PNG or the text as TXT. Combine PDFs… joins several into one.",
     },
     {
-      name: "Canvas (Images)",
-      summary: "Inspect and transform PNG, JPEG, WebP, AVIF, BMP, TIFF, GIF, ICO, SVG (rasterized) and HEIC (macOS). Supports resize, crop, rotate, flip, convert, compress, lossless metadata stripping (JPEG/PNG/WebP), undo/redo and reset. Use the Batch workspace for many files.",
+      name: WORKSPACE_NAMES.image,
+      summary: "Open PNG, JPEG, WebP, AVIF, BMP, TIFF, GIF, ICO, SVG and HEIC (macOS). Adjust size, crop, rotate, flip, convert and compress, with undo and redo. Use Batch for many files.",
     },
     {
-      name: "Table",
-      summary: "Open CSV, TSV, XLSX, XLS and ODS files with sheet tabs, edit cells in the grid, and save the active sheet as a new CSV file.",
+      name: WORKSPACE_NAMES.table,
+      summary: "Open CSV, TSV, XLSX, XLS and ODS files with sheet tabs, edit cells, save CSV and TSV in place, and export any sheet as CSV.",
     },
     {
-      name: "Text",
-      summary: "Edit plain text, Markdown, JSON, YAML, XML, HTML, CSS, JS, TS, Python, Rust and SQL files and save an edited copy.",
+      name: WORKSPACE_NAMES.text,
+      summary: "Edit plain text, Markdown, JSON, YAML, XML, HTML, CSS, JavaScript, TypeScript, Python, Rust and SQL, then save.",
     },
     {
-      name: "Media",
-      summary: "Inspect audio and video with bundled ffmpeg, generate real waveforms, filmstrips and proxy previews, trim (fast copy or accurate), crop, resize, rotate, change speed, compress, extract audio/frames, make GIFs and convert. Use the Batch workspace for many files.",
+      name: WORKSPACE_NAMES.media,
+      summary: "Play and inspect video and audio, then trim, crop, resize, rotate, change speed, compress, extract audio or frames, make GIFs and convert. Use Batch for many files.",
     },
     {
-      name: "Batch",
-      summary: "Start a batch before opening a file. Queue images or media, choose one operation, pick an output folder, and run with per-file progress, cancel and results. Crop stays per file.",
+      name: WORKSPACE_NAMES.batch,
+      summary: "Add images, videos or audio files, choose one operation, pick where results go, and run with progress for each file. The originals are unchanged.",
     },
     {
-      name: "Archive",
-      summary: "List and safely extract ZIP, 7Z, TAR, TGZ, GZ and read-only RAR/RAR5 (via bundled libarchive) with path-traversal and symlink protection, and create new ZIP, 7Z, TAR, TAR.GZ and GZ archives.",
+      name: WORKSPACE_NAMES.archive,
+      summary: "List and extract ZIP, 7Z, TAR, TGZ, GZ and RAR (read-only), safely, and make new ZIP, 7Z, TAR, TAR.GZ and GZ archives. Compress files… makes a ZIP from Home.",
     },
     {
-      name: "Generator",
-      summary: "Create invoices, receipts, quotes and résumés with live Typst PDF preview, generate PNG/SVG QR codes, and export vCard 3.0 contact files.",
+      name: WORKSPACE_NAMES.generator,
+      summary: "Start an invoice, receipt, quote or résumé with a live PDF preview, make PNG or SVG QR codes, and export vCard contacts. Open it from New….",
     },
     {
-      name: "Inspector",
-      summary: "Read-only text preview for DOCX, PPTX, ODT, ODP, EPUB and RTF, local font preview for TTF/OTF/WOFF/WOFF2, and honest boundaries for formats whose engines are not bundled.",
+      name: WORKSPACE_NAMES.document,
+      summary: "Read the text of DOCX, PPTX, ODT, ODP, EPUB and RTF files. Older DOC and PPT files can't be opened yet.",
+    },
+    {
+      name: WORKSPACE_NAMES.font,
+      summary: "Preview TTF, OTF, WOFF and WOFF2 fonts with your own sample text.",
     },
   ];
 
   $: shortcuts = [
-    { keys: `${mod}O`, action: "Open a file from this computer" },
-    { keys: `${mod}S`, action: "Save or export a copy" },
-    { keys: `${mod}P`, action: "Print active window" },
-    { keys: `${mod}F`, action: "Find in the current PDF" },
-    { keys: isMac ? "⇧⌘E" : "Ctrl+Shift+E", action: "Export a copy (PDF or Media)" },
-    { keys: `${mod}Z`, action: "Undo last step" },
-    { keys: isMac ? "⇧⌘Z" : "Ctrl+Shift+Z", action: "Redo last step" },
-    { keys: `${mod}K`, action: "Open command palette" },
-    { keys: `${mod}W`, action: "Close current window" },
-    { keys: "F1", action: "Open this help sheet" },
-    { keys: "← / →", action: "Previous / next page in PDF workspace" },
-    { keys: "Space · I · O", action: "Play/pause, set In point, set Out point in Media" },
+    { keys: `${mod}N`, action: ACTIONS.new },
+    { keys: `${mod}O`, action: ACTIONS.open },
+    { keys: `${mod}S`, action: ACTIONS.save },
+    { keys: isMac ? "⇧⌘S" : "Ctrl+Shift+S", action: ACTIONS.saveCopy },
+    { keys: isMac ? "⇧⌘E" : "Ctrl+Shift+E", action: ACTIONS.export },
+    { keys: `${mod}P`, action: ACTIONS.print },
+    { keys: `${mod}F`, action: `${ACTIONS.find} (G for the next match)` },
+    { keys: isMac ? "⌥⌘G" : "Ctrl+Alt+G", action: "Go to Page…" },
+    { keys: `${mod}Z`, action: ACTIONS.undo },
+    { keys: isMac ? "⇧⌘Z" : "Ctrl+Shift+Z", action: ACTIONS.redo },
+    { keys: `${mod}0 · ${mod}= · ${mod}- · ${mod}9`, action: "Actual size, zoom in, zoom out, zoom to fit" },
+    { keys: `${mod}L · ${mod}R`, action: "Rotate left or right (PDF and Image)" },
+    { keys: `${mod}K`, action: PLACES.search },
+    { keys: `${mod}W`, action: ACTIONS.closeWindow },
+    { keys: isMac ? "⇧⌘H" : "Ctrl+Shift+H", action: PLACES.home },
+    { keys: `${mod},`, action: PLACES.settings },
+    { keys: "F1", action: PLACES.help },
+    { keys: "Space · I · O", action: "Play or pause, set the In point, set the Out point (Video & audio)" },
   ];
 
   const limits = [
@@ -76,7 +87,7 @@
     },
     {
       topic: "Legacy & read-only formats",
-      detail: "DOC and PPT require a headless LibreOffice engine and open with an honest read-only notice. RAR/RAR5 supports read-only listing and safe extraction via bundled libarchive (bsdtar); creating RAR archives is unsupported.",
+      detail: "DOC and PPT need an engine EditFiles doesn't include yet, so they open with a notice instead. RAR/RAR5 supports read-only listing and safe extraction via bundled libarchive (bsdtar); creating RAR archives is unsupported.",
     },
     {
       topic: "PDF boundaries",
@@ -84,7 +95,7 @@
     },
     {
       topic: "Platform notes",
-      detail: "macOS minimum is 14.4 (Apple Silicon). HEIC decoding uses macOS ImageIO and is currently macOS-only. Office documents open as read-only text previews rather than editable page layouts.",
+      detail: "macOS minimum is 14.4 (Apple Silicon). HEIC decoding uses macOS ImageIO and is currently macOS-only. Office documents open as text to read, not as editable page layouts.",
     },
     {
       topic: "Media working copies",

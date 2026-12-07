@@ -12,6 +12,39 @@ export const wallpaperOpen = writable(false);
 export const commandOpen = writable(false);
 /** The New chooser (Alt+N). */
 export const newOpen = writable(false);
+/** Settings: appearance, wallpaper and backup. */
+export const settingsOpen = writable(false);
+/** The Help section to show when Help opens, such as "files" or a window's kind. */
+export const helpTopic = writable<string | null>(null);
+
+/** A one-field question (Rename…). */
+export interface DeskPrompt {
+  title: string;
+  label: string;
+  value: string;
+  confirm: string;
+  selectStem?: boolean;
+  run: (value: string) => void;
+}
+export const deskPrompt = writable<DeskPrompt | null>(null);
+
+/** A yes/no question before something that can't be undone (Delete, Clear desktop). */
+export interface DeskConfirm {
+  title: string;
+  message: string;
+  confirm: string;
+  danger?: boolean;
+  run: () => void;
+}
+export const deskConfirm = writable<DeskConfirm | null>(null);
+
+export function askName(prompt: DeskPrompt) {
+  deskPrompt.set(prompt);
+}
+
+export function askConfirm(question: DeskConfirm) {
+  deskConfirm.set(question);
+}
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -39,7 +72,9 @@ function scheduleToastHide(hasActions: boolean) {
   toastTimer = setTimeout(() => toast.set(null), hasActions ? 8000 : 4000);
 }
 
-export function openHelp() {
+/** Open Help, at `topic` when given (a window's kind, "files" or "storage"). */
+export function openHelp(topic: string | null = null) {
+  helpTopic.set(typeof topic === "string" ? topic : null);
   helpOpen.set(true);
 }
 

@@ -63,7 +63,7 @@
       <div class="dl-platform-copy"><b>Web app</b><span>{isStandalone() ? "Installed on this device" : "Runs in this browser"}</span></div>
       <div class="dl-platform-actions">
         {#if onOpenFiles}
-          <button type="button" class="btn-outline" onclick={onOpenFiles}>Open files</button>
+          <button type="button" class="btn-outline" onclick={onOpenFiles}>Go to Files</button>
         {:else}
           <a class="btn-outline" href="/desk">Open the web app</a>
         {/if}

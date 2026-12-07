@@ -1,4 +1,6 @@
-import { addGeneratedDoc } from "../../desk/state";
+import { get } from "svelte/store";
+import { addGeneratedDoc, docs } from "../../desk/state";
+import { readDocBlob } from "../../desk/storage";
 import { showToast } from "../../desk/ui";
 import { IMAGE_EXTENSIONS, MEDIA_EXTENSIONS } from "../../desk/fileTypes";
 import { inspectImage, transformImage } from "../../desk/imageCore";
@@ -143,7 +145,7 @@ export function createWebBatchHost(): BatchHost {
       await writable.close();
       return;
     }
-    await addGeneratedDoc(name, new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime }), kind, ext);
+    await addGeneratedDoc(name, new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime }), kind, ext, "batch");
   }
 
   async function prepareImage(file: File): Promise<{ bytes: Uint8Array; ext: string }> {
@@ -281,8 +283,17 @@ export function createWebBatchHost(): BatchHost {
   }
 
   return {
-    async resolveRefs() {
-      return [];
+    // "doc:<id>" refs are files already in EditFiles, sent from Files.
+    async resolveRefs(refs) {
+      const all = get(docs);
+      const files: File[] = [];
+      for (const ref of refs) {
+        const doc = ref.startsWith("doc:") ? all.find((item) => item.id === ref.slice(4)) : undefined;
+        if (!doc) continue;
+        const blob = await readDocBlob(doc);
+        if (blob) files.push(new File([blob], doc.name, { type: blob.type }));
+      }
+      return addFiles(files);
     },
 
     async pickFiles(kind) {

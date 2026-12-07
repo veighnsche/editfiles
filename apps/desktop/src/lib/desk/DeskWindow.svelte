@@ -2,13 +2,16 @@
   import type { Bounds, DeskWin } from "./types";
   import { docs, minimizeWindow, closeWindow, toggleMaximize, updateWindowBounds, focusWindow } from "./state";
   import { openMenu } from "./menu";
-  import { openHelp, showToast } from "./ui";
+  import { openHelp } from "./ui";
   import { downloadOriginal } from "./files";
+  import { editMenuItems } from "./editMenu";
   import { editedDocs } from "./edited";
   import { runDocCommand as runCommand, type DocCommand } from "./commands";
-  import { ACTIONS } from "../vocabulary";
+  import { ACTIONS, workspaceName } from "../vocabulary";
+  import { capabilitiesFor, TOOL_IDS, TOOL_LABELS } from "../workspaces/capabilities";
+  import { fileMenuItems, renameFile, showInfo } from "./fileActions";
   import PageView from "./PageView.svelte";
-  import { docIcon, docKindLabel, pageIcon } from "./labels";
+  import { docIcon, pageIcon } from "./labels";
   import PdfView from "./PdfWorkspace.svelte";
   import TextView from "./TextView.svelte";
   import TableView from "./TableView.svelte";
@@ -39,7 +42,10 @@
   $: w = win.bounds.w;
   $: h = win.bounds.h;
   $: doc = $docs.find((item) => item.id === win.docId);
-  $: workspaceLabel = win.kind === "page" ? win.title : docKindLabel(doc?.kind);
+  $: workspaceLabel = win.kind === "page" ? win.title : workspaceName(doc?.kind);
+  $: caps = doc ? capabilitiesFor(doc.kind, doc.ext) : null;
+  $: tools = doc ? TOOL_IDS[doc.kind] ?? [] : [];
+  $: helpTopic = win.kind === "page" ? win.page ?? null : doc?.kind ?? null;
   $: iconName = win.kind === "page" ? pageIcon(win.page) : docIcon(doc?.kind, doc?.ext);
 
   function bounds(): Bounds {
@@ -153,26 +159,49 @@
     updateWindowBounds(win.id, next);
   }
 
-  function fileMenu(event: MouseEvent) {
+  function below(event: MouseEvent): [number, number] {
     event.stopPropagation();
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    return [rect.left, rect.bottom + 4];
+  }
+
+  /** File: Save · Download · Download original · Export… · Print… · Rename… · Revert · Get info · Close. */
+  function fileMenu(event: MouseEvent) {
+    const [left, top] = below(event);
     const edited = Boolean(doc && $editedDocs.has(doc.id));
     const command = (name: DocCommand) => () => runDocCommand(name);
-    openMenu(rect.left, rect.bottom + 4, [
+    openMenu(left, top, [
       ...(doc
         ? [
             { label: ACTIONS.save, icon: "save", shortcut: "⌘S", action: command("save") },
-            { label: ACTIONS.saveCopy, icon: "save", shortcut: "⇧⌘S", action: command("saveCopy") },
-            { label: ACTIONS.export, icon: "export", action: command("export") },
-            { separator: true },
             { label: ACTIONS.download, icon: "download", action: command("download") },
             ...(edited ? [{ label: ACTIONS.downloadOriginal, icon: "download", action: () => doc && downloadOriginal(doc) }] : []),
-            ...(edited ? [{ label: ACTIONS.revert, icon: "undo", action: command("revert") }] : []),
+            ...(caps?.export ? [{ label: ACTIONS.export, icon: "export", action: command("export") }] : []),
+            ...(doc.kind === "pdf" ? [{ label: ACTIONS.print, icon: "print", shortcut: "⌘P", action: command("print") }] : []),
             { separator: true },
-            { label: ACTIONS.getInfo, icon: "info", action: () => showToast(doc ? `${doc.name} · ${docKindLabel(doc.kind)} · kept in this browser` : "No file info") },
+            { label: ACTIONS.rename, icon: "tag", disabled: doc.source === "sample", action: () => doc && renameFile(doc) },
+            ...(edited ? [{ label: "Revert to original", icon: "undo", action: command("revert") }] : []),
+            { label: ACTIONS.getInfo, icon: "info", action: () => doc && showInfo(doc) },
+            { separator: true },
           ]
         : []),
       { label: ACTIONS.closeWindow, icon: "close", shortcut: "Alt W", action: () => closeWindow(win.id) },
+    ]);
+  }
+
+  /** Edit: the browser's own editing commands on whatever has focus in this window. */
+  function editMenu(event: MouseEvent) {
+    const [left, top] = below(event);
+    const body = document.querySelector(`[data-win-id="${win.id}"] .desk-window-body`);
+    const focused = document.activeElement instanceof HTMLElement && body?.contains(document.activeElement) ? document.activeElement : null;
+    openMenu(left, top, [
+      ...(focused ? editMenuItems(focused) : [
+        { label: ACTIONS.undo, icon: "undo", disabled: true, action: () => {} },
+        { label: ACTIONS.redo, icon: "redo", disabled: true, action: () => {} },
+      ]),
+      ...(doc?.kind === "pdf"
+        ? [{ separator: true }, { label: ACTIONS.find, icon: "search", shortcut: "⌘F", action: () => runDocCommand("find") }]
+        : []),
     ]);
   }
 
@@ -181,24 +210,37 @@
   }
 
   function viewAction(action: "fit" | "actual" | "in" | "out") {
-    window.dispatchEvent(new CustomEvent("desk:view", { detail: { winId: win.id, action } }));
+    window.dispatchEvent(new CustomEvent("desk:view", { detail: { winId: win.id, docId: doc?.id, action } }));
   }
 
+  /** View: zoom where the window supports it, greyed elsewhere. */
   function viewMenu(event: MouseEvent) {
-    event.stopPropagation();
-    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    if (doc?.kind === "image") {
-      openMenu(rect.left, rect.bottom + 4, [
-        { label: "Fit to window", icon: "fit", action: () => viewAction("fit") },
-        { label: "Actual size", icon: "zoom", action: () => viewAction("actual") },
-      ]);
-      return;
-    }
-    openMenu(rect.left, rect.bottom + 4, [
-      { label: "Fit page", icon: "fit", action: () => viewAction("fit") },
-      { label: "Zoom in", icon: "zoom", action: () => viewAction("in") },
-      { label: "Zoom out", icon: "zoom", action: () => viewAction("out") },
+    const [left, top] = below(event);
+    const image = doc?.kind === "image";
+    const pdf = doc?.kind === "pdf";
+    openMenu(left, top, [
+      { label: "Actual size", icon: "zoom", disabled: !image, action: () => viewAction("actual") },
+      { label: "Zoom in", icon: "zoom", disabled: !pdf, action: () => viewAction("in") },
+      { label: "Zoom out", icon: "zoom-out", disabled: !pdf, action: () => viewAction("out") },
+      { label: "Zoom to fit", icon: "fit", disabled: !image && !pdf, action: () => viewAction("fit") },
+      { separator: true },
+      { label: win.maximized ? "Restore window" : "Maximize window", icon: "full", action: () => toggleMaximize(win.id, deskW, deskH) },
     ]);
+  }
+
+  function toolsMenu(event: MouseEvent) {
+    const [left, top] = below(event);
+    openMenu(left, top, tools.map((id) => ({
+      label: TOOL_LABELS[id] ?? id,
+      icon: id.startsWith("rotate") ? "rotate" : id === "crop" ? "crop" : id === "resize" ? "resize" : id === "convert" ? "convert" : id === "compress" ? "compress" : id === "split" ? "split" : "file",
+      action: () => runDocCommand(`tool:${id}`),
+    })));
+  }
+
+  /** The document name opens the same file menu as its icon and its row in Files. */
+  function nameMenu(event: MouseEvent) {
+    const [left, top] = below(event);
+    if (doc) openMenu(left, top, fileMenuItems(doc).filter((item) => item.label !== ACTIONS.openFile));
   }
 </script>
 
@@ -229,33 +271,34 @@
     onpointercancel={onHeaderPointerUp}
     ondblclick={() => toggleMaximize(win.id, deskW, deskH)}
   >
-    <nav class="desk-tabs" aria-label="Sections">
+    <nav class="desk-tabs" aria-label="Menus">
       {#if win.kind === "page"}
         <span class="desk-tab active" aria-current="true">{win.title}</span>
-        <button type="button" class="desk-tab desk-tab-optional" onclick={openHelp}>Help</button>
       {:else}
-        <button type="button" class="desk-tab" aria-haspopup="menu" onclick={fileMenu}>File</button>
         <span class="desk-tab active" aria-current="true">{workspaceLabel}</span>
-        {#if doc?.kind === "pdf" || doc?.kind === "image"}
-          <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={viewMenu}>View</button>
+        <button type="button" class="desk-tab" aria-haspopup="menu" onclick={fileMenu}>File</button>
+        <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={editMenu}>Edit</button>
+        <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={viewMenu}>View</button>
+        {#if tools.length}
+          <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={toolsMenu}>Tools</button>
         {/if}
-        <button type="button" class="desk-tab desk-tab-optional" onclick={openHelp}>Help</button>
       {/if}
     </nav>
 
     {#if win.kind === "doc"}
-      <div class="desk-docname">
+      <button type="button" class="desk-docname" aria-haspopup="menu" title="File options" onclick={nameMenu}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${iconName}`}></use></svg>
         <span>{win.title}</span>
         {#if doc && $editedDocs.has(doc.id)}<span class="desk-edited">Edited</span>{/if}
-      </div>
+        <svg aria-hidden="true" class="ico desk-docname-chevron" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg>
+      </button>
     {/if}
 
     <div class="desk-shell-actions">
       {#if win.kind === "doc"}
         {#if doc?.source === "sample"}<span class="desk-saved">Example</span>{/if}
       {/if}
-      <button type="button" class="desk-iconbtn" title="Help" aria-label="Help" onclick={openHelp}>
+      <button type="button" class="desk-iconbtn" title="Help" aria-label="Help" onclick={() => openHelp(helpTopic)}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
       </button>
     </div>

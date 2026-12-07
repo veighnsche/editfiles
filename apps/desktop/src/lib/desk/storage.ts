@@ -285,6 +285,10 @@ export async function saveWorking(copy: WorkingCopy): Promise<void> {
   await writeStores(WORKING, (tx) => tx.objectStore(WORKING).put(copy));
 }
 
+export async function removeWorking(docId: string): Promise<void> {
+  await writeStores(WORKING, (tx) => tx.objectStore(WORKING).delete(docId));
+}
+
 export async function listWorking(): Promise<WorkingCopy[]> {
   const working = await readStore<WorkingCopy[]>(WORKING, (store) => store.getAll());
   return working ?? [];

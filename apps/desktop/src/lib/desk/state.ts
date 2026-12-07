@@ -3,11 +3,11 @@ import { browser } from "$app/environment";
 import type { Bounds, DeskWin, Doc, DocKind, PageKind, Point, Prefs } from "./types";
 import { WALLPAPERS, DEFAULT_WALLPAPER } from "./sponsors";
 import {
-  listDocs, listWorking, saveDoc, saveDocBlob, loadWorkspace, saveWorkspace, removeDoc,
+  listDocs, listWorking, saveDoc, saveDocBlob, loadWorkspace, saveWorkspace, removeDoc, removeWorking,
   setStorageWritable, isStorageWritable, NOT_WRITER_MESSAGE,
 } from "./storage";
 import { kindForExtension } from "./fileTypes";
-import { initEdited } from "./edited";
+import { initEdited, setEdited } from "./edited";
 
 const PREFS_KEY = "ef-desk-prefs";
 const SAMPLE_DOCS: Doc[] = [
@@ -90,26 +90,38 @@ export const deskMetrics = writable({ w: 1024, h: 768 });
 let cascade = 0;
 let saveTimer: number | undefined;
 
+function systemTheme(): "light" | "dark" {
+  return browser && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function resolveTheme(appearance: Prefs["appearance"]): "light" | "dark" {
+  return appearance === "system" ? systemTheme() : appearance;
+}
+
 function defaultPrefs(): Prefs {
-  if (!browser) return { wallpaper: DEFAULT_WALLPAPER, theme: "light", welcomeSeen: false };
+  if (!browser) return { wallpaper: DEFAULT_WALLPAPER, theme: "light", appearance: "system", welcomeSeen: false };
   const stored = localStorage.getItem(PREFS_KEY);
   if (stored) {
     try {
       const parsed = JSON.parse(stored) as Partial<Prefs>;
+      // Older prefs kept only a theme, which was an explicit choice.
+      const appearance: Prefs["appearance"] =
+        parsed.appearance === "system" || parsed.appearance === "light" || parsed.appearance === "dark"
+          ? parsed.appearance
+          : parsed.theme === "dark" || parsed.theme === "light"
+            ? parsed.theme
+            : "system";
       return {
         wallpaper: WALLPAPERS.some((w) => w.id === parsed.wallpaper) ? parsed.wallpaper! : DEFAULT_WALLPAPER,
-        theme: parsed.theme === "dark" ? "dark" : "light",
+        theme: resolveTheme(appearance),
+        appearance,
         welcomeSeen: parsed.welcomeSeen === true,
       };
     } catch {
       /* fall through */
     }
   }
-  return {
-    wallpaper: DEFAULT_WALLPAPER,
-    theme: window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
-    welcomeSeen: false,
-  };
+  return { wallpaper: DEFAULT_WALLPAPER, theme: systemTheme(), appearance: "system", welcomeSeen: false };
 }
 
 export function applyTheme(theme: "light" | "dark") {
@@ -119,17 +131,31 @@ export function applyTheme(theme: "light" | "dark") {
 }
 
 export function setPrefs(next: Partial<Prefs>) {
-  const value = { ...get(prefs), ...next };
+  const merged = { ...get(prefs), ...next };
+  const value = { ...merged, theme: resolveTheme(merged.appearance) };
   prefs.set(value);
   applyTheme(value.theme);
   if (browser) {
     localStorage.setItem(PREFS_KEY, JSON.stringify(value));
-    localStorage.setItem("ef-theme", value.theme);
+    if (value.appearance === "system") localStorage.removeItem("ef-theme");
+    else localStorage.setItem("ef-theme", value.appearance);
   }
 }
 
-export function toggleTheme() {
-  setPrefs({ theme: get(prefs).theme === "dark" ? "light" : "dark" });
+/** Settings > Appearance: Match system, Light or Dark. */
+export function setAppearance(appearance: Prefs["appearance"]) {
+  setPrefs({ appearance });
+}
+
+/** Follow the system theme while Appearance is Match system. */
+export function followSystemTheme(): () => void {
+  if (!browser) return () => undefined;
+  const query = window.matchMedia("(prefers-color-scheme: dark)");
+  const onChange = () => {
+    if (get(prefs).appearance === "system") setPrefs({});
+  };
+  query.addEventListener("change", onChange);
+  return () => query.removeEventListener("change", onChange);
 }
 
 export function setWallpaper(wallpaper: string) {
@@ -200,6 +226,7 @@ export function focusWindow(id: string) {
 export function openDoc(docId: string, deskW: number, deskH: number): DeskWin | null {
   const doc = get(docs).find((item) => item.id === docId);
   if (!doc) return null;
+  updateDocMeta(docId, { openedAt: Date.now() });
   const existing = get(windows).find((win) => win.kind === "doc" && win.docId === docId);
   if (existing) {
     focusWindow(existing.id);
@@ -227,7 +254,15 @@ export function openDoc(docId: string, deskW: number, deskH: number): DeskWin | 
  * Open (or focus) a page window. Templates opened on a `mode` always get a window of their
  * own, so an invoice and a résumé can be made side by side.
  */
-export function openPage(page: PageKind, deskW: number, deskH: number, options: { mode?: string } = {}): DeskWin {
+/** Fired on window to add files ("doc:<id>" refs) to an open Batch window. */
+export const BATCH_ADD_EVENT = "desk:batch-add";
+
+export function openPage(
+  page: PageKind,
+  deskW: number,
+  deskH: number,
+  options: { mode?: string; seed?: string[] } = {},
+): DeskWin {
   const own = page === "generator" && !!options.mode;
   const docId = own ? `page:generator:${createId("t")}` : `page:${page}`;
   const existing = own
@@ -235,12 +270,15 @@ export function openPage(page: PageKind, deskW: number, deskH: number, options: 
     : get(windows).find((win) => (page === "generator" ? win.page === "generator" : win.docId === docId));
   if (existing) {
     focusWindow(existing.id);
+    if (page === "batch" && options.seed?.length) {
+      window.dispatchEvent(new CustomEvent(BATCH_ADD_EVENT, { detail: options.seed }));
+    }
     return existing;
   }
   const titles: Record<PageKind, string> = {
     welcome: "Welcome",
     files: "Files",
-    download: "Download EditFiles",
+    download: "Get the Mac app",
     generator: "Templates",
     batch: "Batch",
   };
@@ -257,6 +295,7 @@ export function openPage(page: PageKind, deskW: number, deskH: number, options: 
     kind: "page",
     page,
     templateMode: options.mode,
+    batchSeed: options.seed?.length ? options.seed : undefined,
     title: titles[page],
     bounds,
     minimized: false,
@@ -459,13 +498,61 @@ export function showDesktop() {
   saveSoon();
 }
 
-export function resetDesk(deskW: number, deskH: number) {
+/** Clear desktop…: close every window and remove every icon. Files stay in Files. */
+export function clearDesktop() {
   if (!isStorageWritable()) throw new Error(NOT_WRITER_MESSAGE);
   windows.set([]);
   icons.set({});
   activeId.set(null);
-  setPrefs({ welcomeSeen: false });
-  openPage("welcome", deskW, deskH);
+  saveSoon();
+}
+
+/** Desktop icons in a grid, in the order given: Clean up keeps their current order. */
+export function arrangeIcons(order: "cleanup" | "name" | "kind" | "date", deskW: number, deskH: number) {
+  const current = get(icons);
+  const all = get(docs);
+  const entries = Object.keys(current)
+    .map((id) => ({ id, doc: all.find((doc) => doc.id === id), point: current[id] }))
+    .filter((entry) => entry.doc);
+  const compare: Record<typeof order, (a: (typeof entries)[number], b: (typeof entries)[number]) => number> = {
+    cleanup: (a, b) => a.point.x - b.point.x || a.point.y - b.point.y,
+    name: (a, b) => a.doc!.name.localeCompare(b.doc!.name),
+    kind: (a, b) => a.doc!.kind.localeCompare(b.doc!.kind) || a.doc!.name.localeCompare(b.doc!.name),
+    date: (a, b) => (b.doc!.openedAt ?? b.doc!.updatedAt) - (a.doc!.openedAt ?? a.doc!.updatedAt),
+  };
+  entries.sort(compare[order]);
+  const next: Record<string, Point> = {};
+  for (const entry of entries) next[entry.id] = iconSpot(null, deskW, deskH, undefined, next);
+  icons.set(next);
+  saveSoon();
+}
+
+/** Rename a file in EditFiles. Names stay unique; returns the name it got. */
+export function renameDoc(id: string, name: string): string {
+  const doc = get(docs).find((item) => item.id === id);
+  const trimmed = name.trim();
+  if (!doc || !trimmed) return doc?.name ?? name;
+  if (!isStorageWritable()) throw new Error(NOT_WRITER_MESSAGE);
+  const taken = new Set(get(docs).filter((item) => item.id !== id).map((item) => item.name));
+  if (taken.has(trimmed)) throw new Error(`A file named “${trimmed}” is already in Files.`);
+  updateDocMeta(id, { name: trimmed, updatedAt: Date.now() });
+  windows.update((list) => list.map((win) => (win.kind === "doc" && win.docId === id ? { ...win, title: trimmed } : win)));
+  saveSoon();
+  return trimmed;
+}
+
+/** Delete a file from EditFiles: its windows close, its icon goes, its bytes are removed. */
+export async function deleteDoc(id: string): Promise<void> {
+  const doc = get(docs).find((item) => item.id === id);
+  if (!doc || doc.source === "sample") return;
+  if (!isStorageWritable()) throw new Error(NOT_WRITER_MESSAGE);
+  for (const win of get(windows).filter((item) => item.kind === "doc" && item.docId === id)) closeWindow(win.id);
+  removeIcon(id);
+  await removeDoc(id);
+  await removeWorking(id).catch(() => undefined);
+  setEdited(id, false);
+  docs.update((list) => list.filter((item) => item.id !== id));
+  saveSoon();
 }
 
 export function clampIcons(deskW: number, deskH: number) {
@@ -535,6 +622,7 @@ export async function importFiles(
         ext,
         size: file.size,
         source: "imported",
+        origin: "imported",
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
@@ -578,7 +666,14 @@ export function importSummary(result: ImportResult, mode: "open" | "desktop"): s
   return parts.join(" ") || "Nothing was added.";
 }
 
-export async function addGeneratedDoc(name: string, blob: Blob, kind: DocKind, ext: string): Promise<Doc> {
+/** Add a file EditFiles made: a new document, a template, an export or batch output. */
+export async function addGeneratedDoc(
+  name: string,
+  blob: Blob,
+  kind: DocKind,
+  ext: string,
+  origin: "created" | "batch" = "created",
+): Promise<Doc> {
   const names = new Set(get(docs).map((item) => item.name));
   const base = name.replace(/\.[^.]+$/, "");
   let finalName = name;
@@ -594,6 +689,7 @@ export async function addGeneratedDoc(name: string, blob: Blob, kind: DocKind, e
     ext,
     size: blob.size,
     source: "imported",
+    origin,
     createdAt: Date.now(),
     updatedAt: Date.now(),
   };
@@ -638,16 +734,13 @@ export async function persistWorkspace() {
 
 let writerLock: Promise<unknown> | null = null;
 
-export function claimDeskWriter(): Promise<boolean> {
-  if (!browser || !("locks" in navigator)) {
-    // Without Web Locks there is no way to coordinate tabs; behave as before.
-    if (browser) setStorageWritable(true);
-    return Promise.resolve(true);
-  }
-  if (writerLock) return Promise.resolve(isStorageWritable());
+/** Fired on window when another tab took the desk over with "Use EditFiles here". */
+export const LOST_WRITER_EVENT = "desk:lost-writer";
+
+function holdWriterLock(steal: boolean): Promise<boolean> {
   return new Promise<boolean>((resolve) => {
     writerLock = navigator.locks
-      .request("editfiles-desk-writer", { mode: "exclusive", ifAvailable: true }, async (lock) => {
+      .request("editfiles-desk-writer", steal ? { mode: "exclusive", steal: true } : { mode: "exclusive", ifAvailable: true }, async (lock) => {
         if (!lock) {
           resolve(false);
           return;
@@ -656,11 +749,35 @@ export function claimDeskWriter(): Promise<boolean> {
         resolve(true);
         await new Promise<void>(() => {});
       })
-      .catch(() => {
+      .catch((error: unknown) => {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          // Another tab took over: stop writing and say so.
+          writerLock = null;
+          setStorageWritable(false);
+          window.dispatchEvent(new CustomEvent(LOST_WRITER_EVENT));
+          resolve(false);
+          return;
+        }
         setStorageWritable(true);
         resolve(true);
       });
   });
+}
+
+/** "Use EditFiles here": take the desk from the tab that has it. That tab stops writing. */
+export function takeOverDeskWriter(): Promise<boolean> {
+  if (!browser || !("locks" in navigator)) return Promise.resolve(true);
+  return holdWriterLock(true);
+}
+
+export function claimDeskWriter(): Promise<boolean> {
+  if (!browser || !("locks" in navigator)) {
+    // Without Web Locks there is no way to coordinate tabs; behave as before.
+    if (browser) setStorageWritable(true);
+    return Promise.resolve(true);
+  }
+  if (writerLock) return Promise.resolve(isStorageWritable());
+  return holdWriterLock(false);
 }
 
 export async function initDesk(deskW: number, deskH: number) {
