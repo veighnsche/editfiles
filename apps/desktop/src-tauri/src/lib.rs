@@ -2,6 +2,7 @@ mod archives;
 mod batch_data;
 mod batch_files;
 mod documents;
+mod duckdb;
 mod files;
 mod fonts;
 mod generator;
@@ -960,6 +961,19 @@ fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
         .map_err(|_| "The system print dialog could not open.".to_string())
 }
 
+/// Debug-only save-panel override for automated acceptance runs. Compiled out of release.
+#[tauri::command]
+fn debug_destination() -> Option<String> {
+    #[cfg(debug_assertions)]
+    {
+        return std::env::var("EF_TEST_DESTINATION").ok().filter(|path| !path.is_empty());
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
 /// Debug only: if the main thread stops answering for over 100 ms, say so in the log.
 /// The acceptance checks use this instead of guessing from a spinning beach ball.
 #[cfg(debug_assertions)]
@@ -1095,11 +1109,15 @@ pub fn run() {
             text_view::text_open,
             text_view::text_lines,
             text_view::text_search,
+            text_view::text_close,
             tables::table_open,
             tables::table_rows,
             tables::table_save_patch,
+            tables::table_close,
+            crate::duckdb::duckdb_transform,
             archives::archive_list_page,
             jobs::cancel_job,
+            debug_destination,
             write_base64_file,
             print_window,
             set_window_unsaved,

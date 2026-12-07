@@ -23,6 +23,7 @@ const entries = (await walk(root))
   .filter((file) => !file.startsWith("og/"))
   .filter((file) => !file.startsWith("desk-assets/media-core/"))
   .filter((file) => !file.startsWith("desk-assets/typst-core/"))
+  .filter((file) => !file.startsWith("desk-assets/duckdb/"))
   .sort();
 
 const precache = entries.map((file) => `/${file}`);
