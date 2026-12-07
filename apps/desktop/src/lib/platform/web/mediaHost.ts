@@ -5,6 +5,7 @@ import { addGeneratedDoc, deskMetrics, openDoc } from "../../desk/state";
 import { showToast } from "../../desk/ui";
 import { openMenu } from "../../desk/menu";
 import { setEdited } from "../../desk/edited";
+import { operationLimit, tooLargeAtOpen, tooLargeForOperation } from "../../limits";
 import {
   cancelMediaOperation,
   convertMedia,
@@ -67,6 +68,21 @@ const MIME: Record<string, string> = {
   png: "image/png",
 };
 
+/** Enough of a WAV to find its `fmt ` chunk; never the whole file. */
+const WAV_HEADER_BYTES = 64 * 1024;
+
+/** Audio this small can be decoded straight; bigger audio goes through ffmpeg. */
+const WAVEFORM_DIRECT_BYTES = 64 * 1024 * 1024;
+
+/** The desktop app is the honest next step when the browser cannot process a file. */
+const DESKTOP_NEXT_STEP = "Open it in the desktop app.";
+
+const PROCESS_CAP = operationLimit("media.process", "web");
+const OUTPUT_CAP = operationLimit("media.output", "web");
+const GIF_CAP = operationLimit("media.gif", "web");
+
+const ZERO_PCM = { channels: 0, rate: 0 };
+
 function mimeFor(ext: string): string {
   return MIME[ext] ?? "application/octet-stream";
 }
@@ -112,9 +128,12 @@ async function abortable<T>(
 }
 
 type Entry = {
-  bytes: Uint8Array;
+  blob: Blob;
   ext: string;
   url: string;
+  bytes: number;
+  /** Duration from the element probe, when it is known. */
+  duration: number;
 };
 
 type Probe = {
@@ -162,7 +181,7 @@ function probeMedia(url: string, audioOnly: boolean): Promise<Probe> {
 /** Channels and sample rate from a WAV header, so size estimates match the file. */
 function wavFormat(data: Uint8Array): { channels: number; rate: number } {
   const text = (at: number) => String.fromCharCode(...data.subarray(at, at + 4));
-  if (data.length < 44 || text(0) !== "RIFF" || text(8) !== "WAVE") return { channels: 0, rate: 0 };
+  if (data.length < 44 || text(0) !== "RIFF" || text(8) !== "WAVE") return ZERO_PCM;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   let at = 12;
   while (at + 8 <= data.length) {
@@ -172,17 +191,28 @@ function wavFormat(data: Uint8Array): { channels: number; rate: number } {
     }
     at += 8 + size + (size % 2);
   }
-  return { channels: 0, rate: 0 };
+  return ZERO_PCM;
+}
+
+/** Read only the WAV header, never the whole file. */
+async function readWavFormat(blob: Blob): Promise<{ channels: number; rate: number }> {
+  if (blob.size < 44) return ZERO_PCM;
+  try {
+    const end = Math.min(WAV_HEADER_BYTES, blob.size);
+    const head = new Uint8Array(await blob.slice(0, end).arrayBuffer());
+    return wavFormat(head);
+  } catch {
+    return ZERO_PCM;
+  }
 }
 
 function buildInfo(
   ext: string,
-  data: Uint8Array,
+  bytes: number,
   probe: Probe,
+  pcm: { channels: number; rate: number } = ZERO_PCM,
   media: { video?: boolean; audio?: boolean } = {},
 ): MediaInfo {
-  const bytes = data.length;
-  const pcm = ext === "wav" ? wavFormat(data) : { channels: 0, rate: 0 };
   const audioOnly = AUDIO_EXTENSIONS.has(ext);
   const video = media.video ?? !audioOnly;
   const audio = media.audio ?? true;
@@ -207,9 +237,18 @@ function buildInfo(
   };
 }
 
-function downloadBytes(bytes: Uint8Array, name: string, mime: string) {
-  const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime });
-  const url = URL.createObjectURL(blob);
+function blobFor(bytes: Uint8Array, ext: string): Blob {
+  // The engine hands back a fresh buffer, so skip a second copy when it owns
+  // the whole of it. Only a sliced view needs one.
+  const buffer =
+    bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? (bytes.buffer as ArrayBuffer)
+      : (bytes.slice().buffer as ArrayBuffer);
+  return new Blob([buffer], { type: mimeFor(ext) });
+}
+
+function downloadBlob(blob: Blob, name: string, mime: string) {
+  const url = URL.createObjectURL(blob.type === mime ? blob : blob.slice(0, blob.size, mime));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -217,6 +256,53 @@ function downloadBytes(bytes: Uint8Array, name: string, mime: string) {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
+
+/**
+ * Refuse an operation the browser cannot do before the engine loads
+ * (docs/LARGE_FILES_PLAN.md 4.1, 4.2). A file that is too big to process still
+ * opens and plays through its object URL.
+ */
+function assertProcessable(entry: Entry): void {
+  if (PROCESS_CAP !== null && entry.bytes > PROCESS_CAP) {
+    throw new Error(
+      tooLargeAtOpen({
+        kind: AUDIO_EXTENSIONS.has(entry.ext) ? "audio" : "video",
+        size: entry.bytes,
+        host: "web",
+        cap: PROCESS_CAP,
+        nextStep: DESKTOP_NEXT_STEP,
+      }),
+    );
+  }
+}
+
+/** Refuse an output that cannot be stored before it becomes a document. */
+function assertOutputSize(bytes: number): void {
+  if (OUTPUT_CAP !== null && bytes > OUTPUT_CAP) {
+    throw new Error(
+      tooLargeForOperation({
+        operation: "media.output",
+        host: "web",
+        nextStep: "Trim a smaller range, or use the desktop app.",
+      }),
+    );
+  }
+}
+
+/** A GIF export has to fit the seconds cap before any frame is encoded. */
+function assertGifRange(entry: Entry, range?: { start: number; end: number }): void {
+  if (GIF_CAP === null) return;
+  const seconds = range ? Math.max(0, range.end - range.start) : entry.duration;
+  if (seconds > GIF_CAP) {
+    throw new Error(
+      tooLargeForOperation({
+        operation: "media.gif",
+        host: "web",
+        nextStep: "Shorten the range before exporting.",
+      }),
+    );
+  }
 }
 
 function resizeTarget(
@@ -290,13 +376,12 @@ export function createWebMediaHost(doc: Doc): MediaHost {
   const urls = new Set<string>();
   let originalRef = "";
 
-  function track(bytes: Uint8Array, ext: string): { ref: string; entry: Entry } {
-    const url = URL.createObjectURL(
-      new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeFor(ext) }),
-    );
+  function trackBlob(blob: Blob, ext: string): { ref: string; entry: Entry } {
+    // The object URL wraps the stored blob; nothing is copied.
+    const url = URL.createObjectURL(blob);
     urls.add(url);
     const ref = createRef();
-    const entry = { bytes, ext, url };
+    const entry: Entry = { blob, ext, url, bytes: blob.size, duration: 0 };
     entries.set(ref, entry);
     return { ref, entry };
   }
@@ -309,13 +394,10 @@ export function createWebMediaHost(doc: Doc): MediaHost {
 
   async function persist(
     name: string,
-    bytes: Uint8Array,
+    blob: Blob,
     kind: "image" | "media",
     ext: string,
   ): Promise<string> {
-    const blob = new Blob([bytes.slice().buffer as ArrayBuffer], {
-      type: mimeFor(ext),
-    });
     const next = await addGeneratedDoc(name, blob, kind, ext);
     const { w, h } = get(deskMetrics);
     openDoc(next.id, w, h);
@@ -323,18 +405,20 @@ export function createWebMediaHost(doc: Doc): MediaHost {
   }
 
   async function snapshotFrom(
-    bytes: Uint8Array,
+    blob: Blob,
     ext: string,
     media: { video?: boolean; audio?: boolean } = {},
+    pcm: { channels: number; rate: number } = ZERO_PCM,
   ): Promise<MediaSnapshot> {
-    const { ref, entry } = track(bytes, ext);
+    const { ref, entry } = trackBlob(blob, ext);
     const probe = await probeMedia(entry.url, AUDIO_EXTENSIONS.has(ext));
+    entry.duration = probe.duration;
     return {
       ref,
       ext,
       previewUrl: entry.url,
-      info: buildInfo(ext, bytes, probe, media),
-      bytes: bytes.length,
+      info: buildInfo(ext, blob.size, probe, pcm, media),
+      bytes: blob.size,
       previewKind: "direct",
     };
   }
@@ -348,29 +432,34 @@ export function createWebMediaHost(doc: Doc): MediaHost {
             existing.url,
             AUDIO_EXTENSIONS.has(existing.ext),
           );
+          existing.duration = probe.duration;
+          const pcm = existing.ext === "wav" ? await readWavFormat(existing.blob) : ZERO_PCM;
           return {
             ref: originalRef,
             ext: existing.ext,
             previewUrl: existing.url,
-            info: buildInfo(existing.ext, existing.bytes, probe),
-            bytes: existing.bytes.length,
+            info: buildInfo(existing.ext, existing.bytes, probe, pcm),
+            bytes: existing.bytes,
             previewKind: "direct",
           };
         }
       }
+      // Keep the stored Blob/File: a 3 GB video opens through its object URL
+      // without ever entering the JS heap whole (docs/LARGE_FILES_PLAN.md 3.3).
       const blob = await readDocBlob(doc);
       if (!blob) throw new Error("This media file could not be read.");
-      const bytes = new Uint8Array(await blob.arrayBuffer());
       const ext = doc.ext.toLowerCase();
-      const { ref, entry } = track(bytes, ext);
+      const { ref, entry } = trackBlob(blob, ext);
       const probe = await probeMedia(entry.url, AUDIO_EXTENSIONS.has(ext));
+      entry.duration = probe.duration;
+      const pcm = ext === "wav" ? await readWavFormat(blob) : ZERO_PCM;
       originalRef = ref;
       return {
         ref,
         ext,
         previewUrl: entry.url,
-        info: buildInfo(ext, bytes, probe),
-        bytes: bytes.length,
+        info: buildInfo(ext, blob.size, probe, pcm),
+        bytes: blob.size,
         previewKind: "direct",
       };
     },
@@ -381,11 +470,13 @@ export function createWebMediaHost(doc: Doc): MediaHost {
 
     async proxy(ref, options) {
       const entry = entryFor(ref);
+      assertProcessable(entry);
       const output = await abortable(options, () =>
-        makeProxy(entry.bytes, entry.ext, percentProgress(options?.onProgress)),
+        makeProxy(entry.blob, entry.ext, percentProgress(options?.onProgress)),
       );
-      const tracked = track(output, "mp4");
+      const tracked = trackBlob(blobFor(output, "mp4"), "mp4");
       const probe = await probeMedia(tracked.entry.url, false);
+      tracked.entry.duration = probe.duration;
       return {
         ref: tracked.ref,
         url: tracked.entry.url,
@@ -401,20 +492,29 @@ export function createWebMediaHost(doc: Doc): MediaHost {
     async waveform(ref, options): Promise<MediaWaveform> {
       const entry = entryFor(ref);
       throwIfAborted(options?.signal);
-      const audio = AUDIO_EXTENSIONS.has(entry.ext)
-        ? entry.bytes
-        : await abortable(options, () =>
-            extractWaveformAudio(
-              entry.bytes,
-              entry.ext,
-              percentProgress(options?.onProgress),
+      assertProcessable(entry);
+      throwIfAborted(options?.signal);
+      // Small audio decodes directly. Anything larger is reduced to a small
+      // 8 kHz mono track by ffmpeg, so the whole file never becomes an
+      // ArrayBuffer (docs/LARGE_FILES_PLAN.md 3.4).
+      const direct = AUDIO_EXTENSIONS.has(entry.ext) && entry.bytes <= WAVEFORM_DIRECT_BYTES;
+      const audio: Blob = direct
+        ? entry.blob
+        : blobFor(
+            await abortable(options, () =>
+              extractWaveformAudio(
+                entry.blob,
+                entry.ext,
+                percentProgress(options?.onProgress),
+              ),
             ),
+            "wav",
           );
       throwIfAborted(options?.signal);
       const context = new AudioContext();
       try {
         const buffer = await context.decodeAudioData(
-          audio.slice().buffer as ArrayBuffer,
+          (await audio.arrayBuffer()) as ArrayBuffer,
         );
         const data = buffer.getChannelData(0);
         const buckets = 220;
@@ -441,17 +541,18 @@ export function createWebMediaHost(doc: Doc): MediaHost {
 
     async filmstrip(ref, options) {
       const entry = entryFor(ref);
+      assertProcessable(entry);
       const probe = await probeMedia(entry.url, false);
       const fps = probe.duration > 0 && probe.duration < 5 ? 5 : 1;
       const output = await abortable(options, () =>
         makeFilmstrip(
-          entry.bytes,
+          entry.blob,
           entry.ext,
           fps,
           percentProgress(options?.onProgress),
         ),
       );
-      const tracked = track(output, "png");
+      const tracked = trackBlob(blobFor(output, "png"), "png");
       return {
         ref: tracked.ref,
         url: tracked.entry.url,
@@ -467,6 +568,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
     async applyEdit(ref, edit, options) {
       setEdited(doc.id, true);
       const entry = entryFor(ref);
+      assertProcessable(entry);
       const info = buildInfo(entry.ext, entry.bytes, {
         duration: 0,
         width: 0,
@@ -476,13 +578,15 @@ export function createWebMediaHost(doc: Doc): MediaHost {
       const base = buildInfo(entry.ext, entry.bytes, baseProbe);
       const output = await abortable(options, () =>
         editMedia(
-          entry.bytes,
+          entry.blob,
           entry.ext,
           toCoreEdit(edit, base.width ? base : info),
           percentProgress(options?.onProgress),
         ),
       );
       const outputExt = mediaOutputExtension(entry.ext);
+      assertOutputSize(output.length);
+      const blob = blobFor(output, outputExt);
       const suffix =
         edit.kind === "resize"
           ? (() => {
@@ -499,19 +603,22 @@ export function createWebMediaHost(doc: Doc): MediaHost {
                   ? "no-audio"
                   : "compressed";
       const name = `${fileStem(doc.name)}-${suffix}.${outputExt}`;
-      await persist(name, output, "media", outputExt);
-      return snapshotFrom(output, outputExt, {
-        video: base.video,
-        audio: edit.kind === "removeAudio" ? false : base.audio,
-      });
+      await persist(name, blob, "media", outputExt);
+      return snapshotFrom(
+        blob,
+        outputExt,
+        { video: base.video, audio: edit.kind === "removeAudio" ? false : base.audio },
+        outputExt === "wav" ? wavFormat(output.subarray(0, WAV_HEADER_BYTES)) : ZERO_PCM,
+      );
     },
 
     async trim(request: MediaTrimRequest, options): Promise<MediaTrimOutcome | null> {
       const entry = entryFor(request.source);
       throwIfAborted(options?.signal);
+      assertProcessable(entry);
       const result = await abortable(options, () =>
         trimMedia(
-          entry.bytes,
+          entry.blob,
           entry.ext,
           request.start,
           request.end,
@@ -521,19 +628,17 @@ export function createWebMediaHost(doc: Doc): MediaHost {
         ),
       );
       const extension = result.extension;
+      assertOutputSize(result.bytes.length);
+      const blob = blobFor(result.bytes, extension);
       const suggested = request.suggestedName || `${fileStem(doc.name)}.${extension}`;
       // The engine may pick another container; keep the name's extension honest.
       const name = await persist(
         suggested.replace(/\.[^.]+$/, `.${extension}`),
-        result.bytes,
+        blob,
         "media",
         extension,
       );
-      const probeUrl = URL.createObjectURL(
-        new Blob([result.bytes.slice().buffer as ArrayBuffer], {
-          type: mimeFor(extension),
-        }),
-      );
+      const probeUrl = URL.createObjectURL(blob);
       try {
         const probe = await probeMedia(
           probeUrl,
@@ -541,7 +646,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
         );
         return {
           name,
-          bytes: result.bytes.length,
+          bytes: blob.size,
           duration: probe.duration,
           width: probe.width,
           height: probe.height,
@@ -553,57 +658,68 @@ export function createWebMediaHost(doc: Doc): MediaHost {
 
     async extractFrame(ref, time, suggestedName): Promise<MediaActionResult | null> {
       const entry = entryFor(ref);
+      assertProcessable(entry);
       const format = /\.jpe?g$/i.test(suggestedName) ? "jpg" : "png";
-      const output = await extractFrame(entry.bytes, entry.ext, time, format);
+      const output = await extractFrame(entry.blob, entry.ext, time, format);
+      assertOutputSize(output.length);
+      const blob = blobFor(output, format);
       const name = await persist(
         suggestedName || `${fileStem(doc.name)}-frame.${format}`,
-        output,
+        blob,
         "image",
         format,
       );
-      return { name, bytes: output.length };
+      return { name, bytes: blob.size };
     },
 
     async extractAudio(ref, format, suggestedName, options): Promise<MediaActionResult | null> {
       const entry = entryFor(ref);
+      assertProcessable(entry);
       const output = await extractAudio(
-        entry.bytes,
+        entry.blob,
         entry.ext,
         format as "m4a" | "mp3" | "wav",
         options?.range,
       );
+      assertOutputSize(output.length);
+      const blob = blobFor(output, format);
       const name = await persist(
         suggestedName || `${fileStem(doc.name)}-audio.${format}`,
-        output,
+        blob,
         "media",
         format,
       );
-      return { name, bytes: output.length };
+      return { name, bytes: blob.size };
     },
 
     async convert(ref, format, suggestedName, options): Promise<MediaActionResult | null> {
       const entry = entryFor(ref);
+      assertProcessable(entry);
+      if (format === "gif") assertGifRange(entry, options?.range);
       const output = await convertMedia(
-        entry.bytes,
+        entry.blob,
         entry.ext,
         format as "mp4" | "webm" | "mp3" | "wav" | "gif",
         options?.range,
+        percentProgress(options?.onProgress),
       );
       const extension = format === "gif" ? "gif" : format;
+      assertOutputSize(output.length);
+      const blob = blobFor(output, extension);
       const name = await persist(
         suggestedName || `${fileStem(doc.name)}-converted.${extension}`,
-        output,
+        blob,
         "media",
         extension,
       );
-      return { name, bytes: output.length };
+      return { name, bytes: blob.size };
     },
 
     async saveCopy(ref, suggestedName) {
       const entry = entryFor(ref);
-      downloadBytes(entry.bytes, suggestedName, mimeFor(entry.ext));
+      downloadBlob(entry.blob, suggestedName, mimeFor(entry.ext));
       showToast("Saved a copy. The original stays untouched.");
-      return { name: suggestedName, bytes: entry.bytes.length };
+      return { name: suggestedName, bytes: entry.bytes };
     },
 
     notify(message) {
