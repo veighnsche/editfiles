@@ -1,4 +1,4 @@
-use crate::{TransformSpec, inspect, parse_format, strip_metadata, transform};
+use crate::{TransformSpec, inspect, parse_format, strip_metadata, strip_metadata_report, transform};
 use wasm_bindgen::prelude::*;
 
 fn error(message: String) -> JsValue {
@@ -39,6 +39,14 @@ pub fn transform_image_js(
 #[wasm_bindgen(js_name = stripImageMetadata)]
 pub fn strip_image_metadata_js(bytes: &[u8], extension: &str) -> Result<Vec<u8>, JsValue> {
     strip_metadata(bytes, extension).map_err(error)
+}
+
+/// What `stripImageMetadata` would remove, comma separated ("exif,xmp"); empty when nothing.
+#[wasm_bindgen(js_name = imageMetadataKinds)]
+pub fn image_metadata_kinds_js(bytes: &[u8], extension: &str) -> Result<String, JsValue> {
+    strip_metadata_report(bytes, extension)
+        .map(|(_, removed)| removed.join(","))
+        .map_err(error)
 }
 
 #[wasm_bindgen(js_name = compressPng)]

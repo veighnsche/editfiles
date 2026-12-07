@@ -964,6 +964,7 @@ pub fn run() {
                         allow_upscale: false,
                         format: "webp".into(),
                         quality: Some(75),
+                        ..Default::default()
                     };
                     let result = tauri::async_runtime::block_on(images::batch_images(
                         handle,

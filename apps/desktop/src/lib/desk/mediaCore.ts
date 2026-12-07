@@ -69,6 +69,13 @@ async function executeRun(
   }
 }
 
+export interface TrimOutputOptions {
+  quality?: "better" | "balanced" | "smaller";
+  /** Largest output height (1080, 720 or 480), or null to keep the source size. */
+  height?: number | null;
+  audio?: "keep" | "aac" | "remove";
+}
+
 export async function trimMedia(
   input: Uint8Array,
   inputExt: string,
@@ -76,7 +83,14 @@ export async function trimMedia(
   end: number,
   format: string,
   onProgress?: MediaProgress,
+  output: TrimOutputOptions = {},
 ): Promise<{ bytes: Uint8Array; extension: string }> {
+  // The same steps as the Mac engine (media.rs trim): CRF, MP3 VBR level, audio bitrate.
+  const quality = output.quality ?? "balanced";
+  const pick = (better: string, balanced: string, smaller: string) =>
+    quality === "better" ? better : quality === "smaller" ? smaller : balanced;
+  const audioRate = pick("192k", "160k", "128k");
+  const keepAudio = output.audio !== "remove";
   const outputExt = format === "source" ? inputExt : format;
   const inputName = `input.${inputExt}`;
   const outputName = `output.${outputExt}`;
@@ -89,15 +103,24 @@ export async function trimMedia(
     args.push("-map", "0:v:0?", "-map", "0:a:0?", "-c", "copy", "-avoid_negative_ts", "make_zero");
   } else if (["m4a", "mp3", "wav"].includes(format)) {
     args.push("-map", "0:a:0", "-vn");
-    if (format === "m4a") args.push("-c:a", "aac", "-b:a", "192k");
-    if (format === "mp3") args.push("-c:a", "libmp3lame", "-q:a", "2");
+    if (format === "m4a") args.push("-c:a", "aac", "-b:a", audioRate);
+    if (format === "mp3") args.push("-c:a", "libmp3lame", "-q:a", pick("0", "2", "4"));
     if (format === "wav") args.push("-c:a", "pcm_s16le");
   } else {
     args.push("-map", "0:v:0", "-map", "0:a:0?");
+    const height = output.height;
+    if (height) {
+      const width = height === 1080 ? 1920 : height === 720 ? 1280 : 854;
+      args.push("-vf", `scale=w=min(${width}\\,iw):h=min(${height}\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2`);
+    } else if (format !== "webm") {
+      args.push("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2");
+    }
     if (format === "webm") {
-      args.push("-c:v", "libvpx-vp9", "-crf", "30", "-b:v", "0", "-c:a", "libopus", "-b:a", "128k");
+      args.push("-c:v", "libvpx-vp9", "-crf", pick("24", "30", "36"), "-b:v", "0");
+      args.push(...(keepAudio ? ["-c:a", "libopus", "-b:a", audioRate] : ["-an"]));
     } else {
-      args.push("-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart");
+      args.push("-c:v", "libx264", "-preset", "medium", "-crf", pick("18", "23", "28"), "-pix_fmt", "yuv420p");
+      args.push(...(keepAudio ? ["-c:a", "aac", "-b:a", audioRate] : ["-an"]), "-movflags", "+faststart");
     }
   }
   args.push(outputName);

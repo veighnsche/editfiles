@@ -13,7 +13,7 @@ export interface BatchDestination {
   ref: string;
 }
 
-export type BatchImageOperation = "resize" | "convert";
+export type BatchImageOperation = "resize" | "convert" | "rotate" | "strip";
 export type BatchMediaOperation = "compress" | "resize" | "rotate" | "speed" | "convert";
 export type BatchMediaQuality = "smaller" | "balanced" | "better";
 
@@ -27,6 +27,10 @@ export interface ImageBatchSettings {
   allowUpscale: boolean;
   format: string;
   quality: number;
+  /** Rotate: clockwise quarter turns (0 to 3), then the flips. */
+  quarterTurns: number;
+  flipH: boolean;
+  flipV: boolean;
 }
 
 export interface MediaBatchSettings {

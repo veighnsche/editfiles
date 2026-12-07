@@ -158,12 +158,30 @@ function probeMedia(url: string, audioOnly: boolean): Promise<Probe> {
   });
 }
 
+/** Channels and sample rate from a WAV header, so size estimates match the file. */
+function wavFormat(data: Uint8Array): { channels: number; rate: number } {
+  const text = (at: number) => String.fromCharCode(...data.subarray(at, at + 4));
+  if (data.length < 44 || text(0) !== "RIFF" || text(8) !== "WAVE") return { channels: 0, rate: 0 };
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  let at = 12;
+  while (at + 8 <= data.length) {
+    const size = view.getUint32(at + 4, true);
+    if (text(at) === "fmt " && at + 16 <= data.length) {
+      return { channels: view.getUint16(at + 10, true), rate: view.getUint32(at + 12, true) };
+    }
+    at += 8 + size + (size % 2);
+  }
+  return { channels: 0, rate: 0 };
+}
+
 function buildInfo(
   ext: string,
-  bytes: number,
+  data: Uint8Array,
   probe: Probe,
   media: { video?: boolean; audio?: boolean } = {},
 ): MediaInfo {
+  const bytes = data.length;
+  const pcm = ext === "wav" ? wavFormat(data) : { channels: 0, rate: 0 };
   const audioOnly = AUDIO_EXTENSIONS.has(ext);
   const video = media.video ?? !audioOnly;
   const audio = media.audio ?? true;
@@ -183,8 +201,8 @@ function buildInfo(
     frames: 0,
     videoCodec: "",
     audioCodec: "",
-    audioChannels: 0,
-    audioRate: 0,
+    audioChannels: pcm.channels,
+    audioRate: pcm.rate,
   };
 }
 
@@ -314,7 +332,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
       ref,
       ext,
       previewUrl: entry.url,
-      info: buildInfo(ext, bytes.length, probe, media),
+      info: buildInfo(ext, bytes, probe, media),
       bytes: bytes.length,
       previewKind: "direct",
     };
@@ -333,7 +351,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
             ref: originalRef,
             ext: existing.ext,
             previewUrl: existing.url,
-            info: buildInfo(existing.ext, existing.bytes.length, probe),
+            info: buildInfo(existing.ext, existing.bytes, probe),
             bytes: existing.bytes.length,
             previewKind: "direct",
           };
@@ -350,7 +368,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
         ref,
         ext,
         previewUrl: entry.url,
-        info: buildInfo(ext, bytes.length, probe),
+        info: buildInfo(ext, bytes, probe),
         bytes: bytes.length,
         previewKind: "direct",
       };
@@ -448,13 +466,13 @@ export function createWebMediaHost(doc: Doc): MediaHost {
     async applyEdit(ref, edit, options) {
       setEdited(doc.id, true);
       const entry = entryFor(ref);
-      const info = buildInfo(entry.ext, entry.bytes.length, {
+      const info = buildInfo(entry.ext, entry.bytes, {
         duration: 0,
         width: 0,
         height: 0,
       });
       const baseProbe = await probeMedia(entry.url, AUDIO_EXTENSIONS.has(entry.ext));
-      const base = buildInfo(entry.ext, entry.bytes.length, baseProbe);
+      const base = buildInfo(entry.ext, entry.bytes, baseProbe);
       const output = await abortable(options, () =>
         editMedia(
           entry.bytes,
@@ -498,6 +516,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
           request.end,
           request.format,
           percentProgress(options?.onProgress),
+          { quality: request.quality, height: request.height, audio: request.audio },
         ),
       );
       const extension = result.extension;

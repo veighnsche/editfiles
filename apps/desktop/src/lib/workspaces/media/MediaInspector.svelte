@@ -2,6 +2,7 @@
   import { ACTIONS } from "../../vocabulary.ts";
   import {
     clamp,
+    estimateOutputBytes,
     formatBytes,
     formatTimecode,
     parseTimecode,
@@ -105,6 +106,17 @@
   }
   $: selectionDuration = Math.max(0, outPoint - inPoint);
   $: fastCopy = settings.mode === "copy";
+  $: exportEstimate = info
+    ? estimateOutputBytes({
+        info,
+        seconds: selectionDuration,
+        mode: settings.mode,
+        format: settings.format,
+        quality: settings.quality,
+        height: settings.height === "source" ? null : Number(settings.height),
+        keepAudio: settings.audio !== "remove",
+      })
+    : null;
   $: title =
     activeTool === "trim"
       ? "Trim"
@@ -416,14 +428,29 @@
               {/if}
             </select>
           </label>
+        {:else if !info.video && !fastCopy && settings.format !== "wav"}
+          <label class="field">
+            <span>Quality</span>
+            <select
+              value={settings.quality}
+              onchange={(event) => onSettings({ quality: event.currentTarget.value as TrimSettings["quality"] })}
+            >
+              <option value="better">Best quality</option>
+              <option value="balanced">Balanced</option>
+              <option value="smaller">Smaller file</option>
+            </select>
+          </label>
         {:else if fastCopy}
           <p class="hint">Fast copy keeps the original resolution and audio. Switch to Accurate to change them.</p>
         {/if}
 
         <div class="summary">
-          <span>{lastExport ? "Last copy size" : "Estimated size"}</span>
-          <b>{lastExport ? formatBytes(lastExport.bytes) : "—"}</b>
+          <span>Estimated size</span>
+          <b>{exportEstimate === null ? "—" : `About ${formatBytes(exportEstimate)}`}</b>
         </div>
+        {#if !fastCopy && info.video}
+          <p class="hint">Video size depends on the picture, so the copy can come out larger or smaller.</p>
+        {/if}
         {#if lastExport}
           <p class="hint">Last copy: {formatTimecode(lastExport.duration)} · {formatBytes(lastExport.bytes)}</p>
           {#if fastCopy && Math.abs(lastExport.duration - selectionDuration) > 0.08}

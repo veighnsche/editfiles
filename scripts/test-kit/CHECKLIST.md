@@ -52,7 +52,7 @@ Notes:
 - [ ] Crop, rotate, flip
 - [ ] Convert to PNG/JPG/WebP/AVIF
 - [ ] Compress with quality and see real bytes
-- [ ] Strip metadata (JPEG/PNG/WebP) writes a clean copy and reports removed blocks + real bytes
+- [ ] Strip metadata (JPEG/PNG/WebP/GIF) keeps the orientation and says what it removed
 - [ ] From Home → Batch images, add multiple images (including AVIF) without opening one first
 - [ ] Batch resize to a folder; verify actual dimensions, bytes and collision-safe names
 - [ ] Batch convert/compress with “Keep original” and an explicit format

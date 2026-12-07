@@ -1,6 +1,7 @@
 <script lang="ts">
   import { convertFileSrc } from "@tauri-apps/api/core";
   import { formatBytes } from "./format";
+  import { canStripMetadata, describeRemovedMetadata, STRIP_UNSUPPORTED } from "./workspaces/image/metadata";
   import { openMenu } from "./menu";
   import TableWorkspace from "./workspaces/table/TableWorkspace.svelte";
   import TextWorkspace from "./workspaces/text/TextWorkspace.svelte";
@@ -258,16 +259,14 @@
     },
     async stripMetadata(base) {
       setUnsaved("image", true);
-      if (!["jpg", "jpeg", "png", "webp"].includes(base.ext)) {
-        throw new Error("Metadata stripping supports JPEG, PNG and WebP files.");
-      }
+      if (!canStripMetadata(base.ext)) throw new Error(STRIP_UNSUPPORTED);
       const extension = base.ext === "jpeg" ? "jpg" : base.ext;
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<{
         path: string;
         beforeBytes: number;
         afterBytes: number;
-        removedChunks: number;
+        removed: string[];
       }>("strip_image_metadata", { source: base.saveRef, destination: null });
       return {
         ref: convertFileSrc(result.path),
@@ -277,10 +276,7 @@
         format: base.format,
         ext: extension,
         bytes: result.afterBytes,
-        note:
-          result.removedChunks > 0
-            ? `Removed ${result.removedChunks} metadata ${result.removedChunks === 1 ? "block" : "blocks"}.`
-            : "No EXIF or text metadata was found.",
+        note: describeRemovedMetadata(result.removed),
       };
     },
     async saveCopy(base, suggestedName) {

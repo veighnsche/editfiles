@@ -62,9 +62,12 @@ export function inspectImage(bytes: Uint8Array, extension: string): Promise<Imag
   return request<ImageInfo>({ op: "inspect", bytes: copy, extension }, [copy.buffer as ArrayBuffer]);
 }
 
-export function stripImageMetadata(bytes: Uint8Array, extension: string): Promise<Uint8Array> {
+export function stripImageMetadata(
+  bytes: Uint8Array,
+  extension: string,
+): Promise<{ bytes: Uint8Array; removed: string[] }> {
   const copy = new Uint8Array(bytes);
-  return request<Uint8Array>({ op: "strip", bytes: copy, extension }, [copy.buffer as ArrayBuffer]);
+  return request<{ bytes: Uint8Array; removed: string[] }>({ op: "strip", bytes: copy, extension }, [copy.buffer as ArrayBuffer]);
 }
 
 export function transformImage(

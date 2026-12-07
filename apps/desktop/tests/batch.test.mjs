@@ -19,6 +19,7 @@ test("uses the path basename in the queue", () => {
 });
 
 import { batchJobLabel, batchNameExample, batchOutputName } from "../src/lib/workspaces/batch/naming.ts";
+import { canStripMetadata, describeRemovedMetadata } from "../src/lib/workspaces/image/metadata.ts";
 
 function batchSettings(kind, images = {}, media = {}) {
   return {
@@ -34,6 +35,9 @@ test("batch outputs are named the same way on both surfaces", () => {
   assert.equal(batchOutputName(batchSettings("images", { operation: "convert", format: "webp" }), "photo.png"), "photo-converted.webp");
   assert.equal(batchOutputName(batchSettings("images", { operation: "convert", format: "source" }), "photo.png"), "photo-compressed.png");
   assert.equal(batchOutputName(batchSettings("media", {}, { operation: "convert", format: "mp3" }), "talk.wav"), "talk-converted.mp3");
+  assert.equal(batchOutputName(batchSettings("images", { operation: "rotate", format: "webp" }), "photo.jpeg"), "photo-rotated.jpg");
+  assert.equal(batchOutputName(batchSettings("images", { operation: "strip" }), "scan.gif"), "scan-clean.gif");
+  assert.equal(batchJobLabel(batchSettings("images", { operation: "strip" }), [{ ref: "a", name: "a.jpg", bytes: 1, kind: "image" }]), "Remove metadata from 1 image");
   assert.equal(batchNameExample(batchSettings("media", {}, { operation: "speed" }), "clip.mp4"), "clip.mp4 → clip-speed.mp4");
 });
 
@@ -43,4 +47,13 @@ test("the start button names the job", () => {
   assert.equal(batchJobLabel(batchSettings("media", {}, { operation: "convert" }), items(["a.wav", "b.mp3"])), "Convert 2 audio files");
   assert.equal(batchJobLabel(batchSettings("media"), items(["a.mp4", "b.wav"])), "Compress 2 files");
   assert.equal(batchJobLabel(batchSettings("media", {}, { operation: "speed" }), items(["a.mp4"])), "Change speed of 1 video");
+});
+
+test("strip metadata says what it removed", () => {
+  assert.ok(canStripMetadata("GIF") && !canStripMetadata("bmp"));
+  assert.equal(
+    describeRemovedMetadata(["exif", "comment"]),
+    "Removed camera details, dates and location (EXIF) and comments. The picture, its orientation and the color profile are unchanged.",
+  );
+  assert.match(describeRemovedMetadata([]), /^No metadata was found/);
 });

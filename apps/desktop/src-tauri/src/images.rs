@@ -34,7 +34,8 @@ pub struct StripMetadataResult {
     pub path: String,
     pub before_bytes: u64,
     pub after_bytes: u64,
-    pub removed_chunks: usize,
+    /// What was removed, such as "exif" or "comment" (core-image strip_metadata_report).
+    pub removed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -47,7 +48,7 @@ pub struct BatchResult {
     pub height: u32,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageBatchRequest {
     pub sources: Vec<String>,
@@ -59,6 +60,16 @@ pub struct ImageBatchRequest {
     pub allow_upscale: bool,
     pub format: String,
     pub quality: Option<u8>,
+    /// Clockwise quarter turns (0 to 3), then the flips: Batch's Rotate operation.
+    #[serde(default)]
+    pub quarter_turns: u8,
+    #[serde(default)]
+    pub flip_horizontal: bool,
+    #[serde(default)]
+    pub flip_vertical: bool,
+    /// Remove metadata without re-encoding instead of resizing or converting.
+    #[serde(default)]
+    pub strip_metadata: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -779,9 +790,25 @@ fn process_image_batch_item(
         return Err("Canceled.".into());
     }
     let source_path = canonical_file(Path::new(source))?;
+    if request.strip_metadata {
+        return strip_batch_item(source, &source_path, directory);
+    }
     let mut image = load(app, &source_path)?;
     if is_cancelled() {
         return Err("Canceled.".into());
+    }
+    let rotating = request.quarter_turns % 4 != 0 || request.flip_horizontal || request.flip_vertical;
+    image = match request.quarter_turns % 4 {
+        1 => image.rotate90(),
+        2 => image.rotate180(),
+        3 => image.rotate270(),
+        _ => image,
+    };
+    if request.flip_horizontal {
+        image = image.fliph();
+    }
+    if request.flip_vertical {
+        image = image.flipv();
     }
     let (original_width, original_height) = image.dimensions();
     let (target_width, target_height) = batch_target_dimensions(
@@ -813,7 +840,9 @@ fn process_image_batch_item(
             .ok_or_else(|| "That output format is not supported.".to_string())?
     };
     let extension = format_extension(requested_format);
-    let suffix = if request.percent.is_some()
+    let suffix = if rotating {
+        "rotated"
+    } else if request.percent.is_some()
         || request.width.is_some()
         || request.height.is_some()
     {
@@ -841,6 +870,31 @@ fn process_image_batch_item(
         bytes,
         width: target_width,
         height: target_height,
+    })
+}
+
+/// Batch's Strip metadata: the same lossless removal as the image window, saved as
+/// "<name>-clean.<ext>" in the output folder.
+fn strip_batch_item(source: &str, source_path: &Path, directory: &Path) -> Result<BatchResult, String> {
+    let stem = source_path
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .unwrap_or("image");
+    let ext = crate::files::extension(source_path);
+    let extension = if ext == "jpeg" { "jpg" } else { ext.as_str() };
+    if !editfiles_core_image::METADATA_FORMATS.contains(&extension) {
+        return Err("Metadata can be removed from JPEG, PNG, WebP and GIF files.".into());
+    }
+    let target = unique_batch_destination(directory, stem, "clean", extension);
+    let result = strip_image_metadata_core(source_path, &target)?;
+    let (width, height) = image::image_dimensions(&target).unwrap_or((0, 0));
+    Ok(BatchResult {
+        source: source.to_string(),
+        path: Some(result.path),
+        error: None,
+        bytes: result.after_bytes,
+        width,
+        height,
     })
 }
 
@@ -955,8 +1009,8 @@ pub fn strip_image_metadata_core(
         .map_err(|_| "The image could not be read.".to_string())?;
     let before_bytes = bytes.len() as u64;
     let ext = crate::files::extension(&source_path);
-    if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
-        return Err("Lossless metadata stripping supports JPEG, PNG, and WebP files.".into());
+    if !editfiles_core_image::METADATA_FORMATS.contains(&ext.as_str()) {
+        return Err("Metadata can be removed from JPEG, PNG, WebP and GIF files.".into());
     }
     let dest_ext = crate::files::extension(destination);
     let expected_ext = if ext == "jpeg" { "jpg" } else { ext.as_str() };
@@ -966,69 +1020,11 @@ pub fn strip_image_metadata_core(
     };
     if !dest_ext.is_empty() && !same_family {
         return Err(format!(
-            "Lossless metadata stripping keeps the same image format; save as .{expected_ext}."
+            "Removing metadata keeps the same image format; save as .{expected_ext}."
         ));
     }
 
-    let (output_bytes, removed_chunks): (Vec<u8>, usize) = match ext.as_str() {
-        "jpg" | "jpeg" => {
-            let mut jpeg = img_parts::jpeg::Jpeg::from_bytes(bytes.into())
-                .map_err(|_| "The JPEG could not be parsed.".to_string())?;
-            let segments = jpeg.segments_mut();
-            let before = segments.len();
-            // Remove EXIF/XMP (APP1 = 0xE1), IPTC (APP13 = 0xED), and JPEG comments (COM = 0xFE),
-            // while preserving ICC color profiles (APP2) and image data.
-            segments.retain(|seg| !matches!(seg.marker(), 0xE1 | 0xED | 0xFE));
-            let removed = before.saturating_sub(segments.len());
-            let mut out = Vec::new();
-            jpeg.encoder()
-                .write_to(&mut out)
-                .map_err(|_| "The JPEG could not be written.".to_string())?;
-            (out, removed)
-        }
-        "png" => {
-            let mut png = img_parts::png::Png::from_bytes(bytes.into())
-                .map_err(|_| "The PNG could not be parsed.".to_string())?;
-            let chunks = png.chunks_mut();
-            let before = chunks.len();
-            // Remove eXIf and text metadata chunks while preserving color profile & pixel chunks.
-            chunks.retain(|chunk| {
-                !matches!(
-                    chunk.kind(),
-                    [b'e', b'X', b'I', b'f']
-                        | [b't', b'E', b'X', b't']
-                        | [b'i', b'T', b'X', b't']
-                        | [b'z', b'T', b'X', b't']
-                )
-            });
-            let removed = before.saturating_sub(chunks.len());
-            let mut out = Vec::new();
-            png.encoder()
-                .write_to(&mut out)
-                .map_err(|_| "The PNG could not be written.".to_string())?;
-            (out, removed)
-        }
-        "webp" => {
-            use img_parts::ImageEXIF;
-            let mut webp = img_parts::webp::WebP::from_bytes(bytes.into())
-                .map_err(|_| "The WebP could not be parsed.".to_string())?;
-            let removed = webp.chunks_by_id(*b"EXIF").count() + webp.chunks_by_id(*b"XMP ").count();
-            if removed > 0 {
-                webp.remove_chunks_by_id(*b"XMP ");
-                webp.set_exif(None);
-            }
-            let mut out = Vec::new();
-            webp.encoder()
-                .write_to(&mut out)
-                .map_err(|_| "The WebP could not be written.".to_string())?;
-            (out, removed)
-        }
-        _ => {
-            return Err(
-                "Lossless metadata stripping supports JPEG, PNG, and WebP files.".into(),
-            );
-        }
-    };
+    let (output_bytes, removed) = editfiles_core_image::strip_metadata_report(&bytes, &ext)?;
 
     let temp = temp_sibling_with_ext(destination, &ext)?;
     if fs::write(&temp, &output_bytes).is_err() {
@@ -1041,7 +1037,7 @@ pub fn strip_image_metadata_core(
         path: destination.to_string_lossy().to_string(),
         before_bytes,
         after_bytes,
-        removed_chunks,
+        removed: removed.into_iter().map(String::from).collect(),
     })
 }
 
@@ -1263,6 +1259,7 @@ mod tests {
             allow_upscale: false,
             format: "webp".into(),
             quality: Some(75),
+            ..Default::default()
         };
         let result = process_image_batch_item(
             None,
@@ -1278,6 +1275,40 @@ mod tests {
         let output = PathBuf::from(result.path.expect("path"));
         assert!(output.is_file());
         assert!(fs::metadata(&output).expect("meta").len() > 0);
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn batch_rotates_and_strips_images() {
+        let directory = std::env::temp_dir().join(format!(
+            "editfiles-image-batch-rotate-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&directory).expect("dir");
+        let source = fixture().to_string_lossy().to_string();
+        let rotate = ImageBatchRequest {
+            sources: vec![source.clone()],
+            destination_directory: directory.to_string_lossy().to_string(),
+            preserve_aspect: true,
+            format: "source".into(),
+            quarter_turns: 1,
+            flip_horizontal: true,
+            ..Default::default()
+        };
+        let rotated = process_image_batch_item(None, &source, &rotate, &directory, true, &|| false)
+            .expect("rotate");
+        assert_eq!((rotated.width, rotated.height), (800, 1200));
+        assert!(rotated.path.as_deref().unwrap().ends_with("-rotated.png"));
+
+        let strip = ImageBatchRequest { strip_metadata: true, ..rotate.clone() };
+        let cleaned = process_image_batch_item(None, &source, &strip, &directory, true, &|| false)
+            .expect("strip");
+        assert_eq!((cleaned.width, cleaned.height), (1200, 800));
+        assert!(cleaned.path.as_deref().unwrap().ends_with("-clean.png"));
         let _ = fs::remove_dir_all(directory);
     }
 
@@ -1314,6 +1345,7 @@ mod tests {
             allow_upscale: false,
             format: "png".into(),
             quality: Some(85),
+            ..Default::default()
         };
         let batch_item = process_image_batch_item(
             None,
@@ -1353,6 +1385,7 @@ mod tests {
             allow_upscale: false,
             format: "png".into(),
             quality: Some(85),
+            ..Default::default()
         };
         // Trigger cancel right before the final atomic rename (after decode + resize + encode).
         let checks = AtomicUsize::new(0);
@@ -1431,7 +1464,7 @@ mod tests {
         fs::write(&jpg_with_exif, &tagged).expect("save tagged");
 
         let result = strip_image_metadata_core(&jpg_with_exif, &cleaned).expect("strip exif");
-        assert_eq!(result.removed_chunks, 2);
+        assert_eq!(result.removed, vec!["exif", "comment"]);
         assert!(result.after_bytes < result.before_bytes);
 
         let cleaned_bytes = fs::read(&cleaned).expect("read cleaned");
@@ -1480,7 +1513,7 @@ mod tests {
         fs::write(&png_with_meta, &tagged).expect("save tagged png");
 
         let result = strip_image_metadata_core(&png_with_meta, &cleaned).expect("strip png");
-        assert!(result.removed_chunks >= 3);
+        assert_eq!(result.removed, vec!["date", "text", "exif"]);
         assert!(result.after_bytes < result.before_bytes);
 
         let cleaned_bytes = fs::read(&cleaned).expect("read cleaned png");
@@ -1531,7 +1564,7 @@ mod tests {
         fs::write(&webp_with_meta, &tagged).expect("save tagged webp");
 
         let result = strip_image_metadata_core(&webp_with_meta, &cleaned).expect("strip webp");
-        assert_eq!(result.removed_chunks, 2);
+        assert_eq!(result.removed, vec!["exif", "xmp"]);
         assert!(result.after_bytes < result.before_bytes);
 
         let cleaned_bytes = fs::read(&cleaned).expect("read cleaned webp");

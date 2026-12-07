@@ -13,7 +13,7 @@ Source: <https://github.com/veighnsche/editfiles> · Releases: <https://github.c
 - **Spreadsheet** — editable CSV/TSV and XLSX/XLS/ODS sheets with keyboard navigation, undo, add rows and columns, sort, header toggle and find; CSV/TSV save in place, Export… writes CSV.
 - **Text** — text and code editing with Find and Replace, line numbers, encoding detection and line endings kept on save.
 - **Video & audio** — preview, waveform and filmstrip; trim, crop, resize, rotate, speed, compress and remove audio with undo/redo; In/Out-aware audio, GIF and frame extracts; Export… defaults to the source format.
-- **Batch** — many images, or many video and audio files, with one setting. Outputs go next to the originals (browser: into Files) with a shared naming rule, and results show before → after sizes with Open and Show actions.
+- **Batch** — many images (resize, convert, rotate or flip, strip metadata), or many video and audio files, with one setting. Outputs go next to the originals (browser: into Files) with a shared naming rule, and results show before → after sizes with Open and Show actions.
 - **Archive** — ZIP/7Z/TAR/TGZ/GZ and read-only RAR: open entries, extract the selection into a folder named after the archive, Extract to…. Compress files… makes ZIPs.
 - **Templates** — invoices, receipts, quotes, résumés, PDF documents, QR codes and contact cards (.vcf) with a live preview.
 - **Document** — read-only text preview of DOCX/PPTX/ODT/ODP/EPUB/RTF with Copy All Text, Export as Text… and Open in Default App.

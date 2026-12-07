@@ -39,6 +39,23 @@ function imageRequest(items: BatchItem[], settings: BatchSettings, destination: 
   const quality = ["source", "jpg", "jpeg", "webp", "avif"].includes(image.format)
     ? image.quality
     : null;
+  if (image.operation === "strip" || image.operation === "rotate") {
+    return {
+      sources: items.map((item) => item.ref),
+      destinationDirectory: destination,
+      width: null,
+      height: null,
+      percent: null,
+      preserveAspect: true,
+      allowUpscale: false,
+      format: "source",
+      quality: image.quality,
+      stripMetadata: image.operation === "strip",
+      quarterTurns: image.operation === "rotate" ? image.quarterTurns : 0,
+      flipHorizontal: image.operation === "rotate" && image.flipH,
+      flipVertical: image.operation === "rotate" && image.flipV,
+    };
+  }
   if (image.operation === "convert") {
     return {
       sources: items.map((item) => item.ref),

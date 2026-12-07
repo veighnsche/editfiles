@@ -5,7 +5,8 @@ import { downloadOriginal } from "../../desk/files";
 import { batchOutputName } from "../../workspaces/batch/naming";
 import { showToast } from "../../desk/ui";
 import { IMAGE_EXTENSIONS, MEDIA_EXTENSIONS } from "../../desk/fileTypes";
-import { inspectImage, transformImage } from "../../desk/imageCore";
+import { inspectImage, stripImageMetadata, transformImage } from "../../desk/imageCore";
+import { canStripMetadata, STRIP_UNSUPPORTED } from "../../workspaces/image/metadata";
 import {
   cancelMediaOperation,
   convertMedia,
@@ -209,14 +210,30 @@ export function createWebBatchHost(): BatchHost {
   }
 
   async function processImage(item: BatchItem, file: File, settings: BatchSettings): Promise<{ bytes: number; destination: string; output: string | null }> {
-    const source = await prepareImage(file);
     const image = settings.images;
+    if (image.operation === "strip") {
+      // Lossless, like the image window: the file's own bytes, never a re-encoded copy.
+      const ext = extOf(item.name);
+      if (!canStripMetadata(ext)) throw new Error(STRIP_UNSUPPORTED);
+      const { bytes } = await stripImageMetadata(new Uint8Array(await file.arrayBuffer()), ext);
+      const nameExt = ext === "jpeg" ? "jpg" : ext;
+      const written = await writeOutput(settings, batchOutputName(settings, item.name, nameExt), bytes, mimeFor(ext), "image", nameExt);
+      return { bytes: bytes.length, destination: written.name, output: written.output };
+    }
+    const source = await prepareImage(file);
     let outputExt = image.operation === "convert" && image.format !== "source" ? image.format : source.ext;
     let spec;
     if (image.operation === "resize") {
       const info = await inspectImage(source.bytes, source.ext);
       const target = imageTarget(info.width, info.height, settings);
       spec = { kind: "resize" as const, width: target.width, height: target.height, preserve: false };
+    } else if (image.operation === "rotate") {
+      spec = {
+        kind: "rotate" as const,
+        quarter_turns: ((image.quarterTurns % 4) + 4) % 4,
+        flip_horizontal: image.flipH,
+        flip_vertical: image.flipV,
+      };
     } else {
       spec = { kind: "none" as const };
     }

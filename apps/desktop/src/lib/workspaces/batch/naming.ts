@@ -24,6 +24,8 @@ export function batchSuffix(settings: BatchSettings, sourceName: string): string
   if (settings.kind === "images") {
     const image = settings.images;
     if (image.operation === "resize") return "resized";
+    if (image.operation === "rotate") return "rotated";
+    if (image.operation === "strip") return "clean";
     return image.format === "source" || sameFormat(image.format, extensionOf(sourceName)) ? "compressed" : "converted";
   }
   switch (settings.media.operation) {
@@ -44,8 +46,9 @@ export function batchSuffix(settings: BatchSettings, sourceName: string): string
 export function batchOutputExtension(settings: BatchSettings, sourceName: string): string {
   const source = extensionOf(sourceName);
   if (settings.kind === "images") {
+    const keep = settings.images.operation === "strip" || settings.images.operation === "rotate";
     const format = settings.images.format;
-    const picked = format === "source" ? source : format;
+    const picked = keep || format === "source" ? source : format;
     return picked === "jpeg" ? "jpg" : picked === "tif" ? "tiff" : picked;
   }
   if (settings.media.operation === "convert") return settings.media.format;
@@ -83,6 +86,8 @@ export function batchJobLabel(settings: BatchSettings, items: BatchItem[]): stri
   const noun = batchNoun(settings.kind, items);
   if (settings.kind === "images") {
     if (settings.images.operation === "resize") return `Resize ${noun}`;
+    if (settings.images.operation === "rotate") return `Rotate ${noun}`;
+    if (settings.images.operation === "strip") return `Remove metadata from ${noun}`;
     return settings.images.format === "source" ? `Compress ${noun}` : `Convert ${noun}`;
   }
   switch (settings.media.operation) {

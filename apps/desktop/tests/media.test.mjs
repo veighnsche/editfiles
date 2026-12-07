@@ -5,6 +5,7 @@ import {
   applyHistoryUndo,
   canPlayDirect,
   canStartBatch,
+  estimateOutputBytes,
   formatBatchSummary,
   formatBytes,
   formatTimecode,
@@ -140,4 +141,24 @@ test("batch start guard and summary formatting", () => {
     formatBatchSummary(mixed, true),
     "Batch canceled after 1 of 2 files.",
   );
+});
+
+test("estimateOutputBytes follows the source for a fast copy and the settings otherwise", () => {
+  const video = { duration: 10, bytes: 10_000_000, width: 1920, height: 1080, video: true, audio: true, audioChannels: 2, audioRate: 48000 };
+  const base = { info: video, seconds: 5, mode: "accurate", format: "mp4", quality: "balanced", height: null, keepAudio: true };
+  assert.equal(estimateOutputBytes({ ...base, mode: "copy", format: "source" }), 5_000_000);
+  const balanced = estimateOutputBytes(base);
+  const smaller = estimateOutputBytes({ ...base, quality: "smaller" });
+  const lower = estimateOutputBytes({ ...base, height: 480 });
+  assert.ok(smaller < balanced && lower < balanced);
+  // Never more than the source carries per second at Balanced.
+  assert.ok(balanced <= 5_000_000);
+  const audio = { duration: 60, bytes: 0, width: 0, height: 0, video: false, audio: true, audioChannels: 2, audioRate: 44100 };
+  const wav = estimateOutputBytes({ ...base, info: audio, seconds: 60, format: "wav" });
+  assert.equal(wav, Math.round((44100 * 2 * 16 * 60) / 8));
+  assert.equal(estimateOutputBytes({ ...base, info: { ...audio, audioRate: 44100 }, seconds: 60, format: "mp3", quality: "smaller" }), (165_000 * 60) / 8);
+  // A small mono source never gets a bigger lossy estimate than itself.
+  const tone = { ...audio, duration: 2, bytes: 32_000, audioChannels: 1, audioRate: 8000 };
+  assert.ok(estimateOutputBytes({ ...base, info: tone, seconds: 2, format: "mp3", quality: "smaller" }) < 8_000);
+  assert.equal(estimateOutputBytes({ ...base, seconds: 0 }), null);
 });

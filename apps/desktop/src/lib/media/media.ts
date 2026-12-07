@@ -403,3 +403,73 @@ export function applyHistoryRedo(state: HistoryState): HistoryState | null {
     redoStack: state.redoStack.slice(0, -1),
   };
 }
+
+export type EstimateFormat = TrimFormat | "gif";
+
+export type SizeEstimateRequest = {
+  info: Pick<MediaInfo, "duration" | "bytes" | "width" | "height" | "video" | "audio" | "audioChannels" | "audioRate">;
+  /** Seconds that will be written. */
+  seconds: number;
+  /** "copy" keeps the streams, so the size follows the source. */
+  mode: TrimMode;
+  format: EstimateFormat;
+  quality: TrimQuality;
+  /** Output height, or null to keep the source size. */
+  height: number | null;
+  /** False when the audio track is dropped. */
+  keepAudio: boolean;
+};
+
+/** Audio bitrate in kbit/s for each format and quality, matching the engine settings. */
+export function audioKbps(format: EstimateFormat, quality: TrimQuality, channels = 2, rate = 48_000): number {
+  if (format === "wav") return ((rate || 48_000) * Math.max(1, channels || 2) * 16) / 1000;
+  const stereo = quality === "better" ? 192 : quality === "smaller" ? 128 : 160;
+  const vbr = quality === "better" ? 245 : quality === "smaller" ? 165 : 190;
+  // MP3 is variable: mono and low sample rates need far fewer bits.
+  if (format === "mp3") return vbr * (channels === 1 ? 0.5 : 1) * Math.min(1, (rate || 44_100) / 44_100);
+  return stereo;
+}
+
+const VIDEO_KBPS_1080: Record<TrimQuality, number> = { better: 8000, balanced: 4500, smaller: 2200 };
+const SOURCE_SHARE: Record<TrimQuality, number> = { better: 1.1, balanced: 0.8, smaller: 0.5 };
+
+/**
+ * A rough size for an export or conversion, in bytes, before it runs. Re-encoded video
+ * depends on the picture, so this is a guide: it follows typical bitrates and never
+ * assumes more than the source carries per second. Returns null when it can't guess.
+ */
+export function estimateOutputBytes(request: SizeEstimateRequest): number | null {
+  const { info, mode, format, quality, keepAudio } = request;
+  const seconds = Math.max(0, request.seconds);
+  if (!seconds || !info.duration) return null;
+  const sourceKbps = info.bytes > 0 ? (info.bytes * 8) / info.duration / 1000 : 0;
+  if (mode === "copy" || format === "source") {
+    return sourceKbps ? Math.round((sourceKbps * 1000 * seconds) / 8) : null;
+  }
+  const videoOut = info.video && ["mp4", "mov", "webm", "gif"].includes(format);
+  const audioOut = info.audio && keepAudio && format !== "gif";
+  let kbps = 0;
+  if (videoOut) {
+    const sourceHeight = info.height || 1080;
+    const outHeight = request.height ? Math.min(request.height, sourceHeight) : sourceHeight;
+    const aspect = info.width && info.height ? info.width / info.height : 16 / 9;
+    const pixels = outHeight * outHeight * aspect;
+    if (format === "gif") {
+      // 640 wide at 12 fps; palette GIFs run roughly 0.1 bytes per pixel per frame.
+      const gifPixels = 640 * (640 / aspect);
+      return Math.round(gifPixels * 12 * seconds * 0.1);
+    }
+    let video = VIDEO_KBPS_1080[quality] * Math.pow(pixels / (1920 * 1080), 0.75);
+    if (format === "webm") video *= 0.7;
+    if (sourceKbps) video = Math.min(video, sourceKbps * SOURCE_SHARE[quality]);
+    kbps += video;
+  }
+  if (audioOut) {
+    let audio = audioKbps(format, quality, info.audioChannels, info.audioRate);
+    // An audio-only lossy copy rarely needs more than the source carries.
+    if (!videoOut && format !== "wav" && sourceKbps) audio = Math.min(audio, sourceKbps * SOURCE_SHARE[quality]);
+    kbps += audio;
+  }
+  if (!kbps) return null;
+  return Math.round((kbps * 1000 * seconds) / 8);
+}

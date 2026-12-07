@@ -59,6 +59,9 @@
   let imageAllowUpscale = false;
   let imageFormat = "source";
   let imageQuality = 82;
+  let imageQuarterTurns = 1;
+  let imageFlipH = false;
+  let imageFlipV = false;
 
   let mediaOperation: BatchMediaOperation = "compress";
   let compressQuality: BatchMediaQuality = "balanced";
@@ -89,7 +92,9 @@
       ? imageResizeMode === "percent"
         ? imagePercent > 0
         : imageWidth > 0 || imageHeight > 0
-      : imageFormat.length > 0;
+      : imageOperation === "rotate"
+        ? imageQuarterTurns % 4 !== 0 || imageFlipH || imageFlipV
+        : imageOperation === "strip" || imageFormat.length > 0;
   $: mediaValid =
     mediaOperation === "resize"
       ? mediaResizeMode === "percent"
@@ -103,7 +108,7 @@
   // An all-audio queue converts to an audio format by default.
   $: if (allAudio && (convertFormat === "mp4" || convertFormat === "webm")) convertFormat = "mp3";
   // The listed values make this recompute when the operation or format changes.
-  $: currentSettings = activeKind ? settingsFor(activeKind, imageOperation, imageFormat, mediaOperation, convertFormat) : null;
+  $: currentSettings = activeKind ? settingsFor(activeKind, imageOperation, imageFormat, mediaOperation, convertFormat, imageQuarterTurns) : null;
   $: jobLabel = currentSettings && visibleFiles.length ? batchJobLabel(currentSettings, visibleFiles) : "Start batch";
   $: nameExample = currentSettings ? batchNameExample(currentSettings, visibleFiles[0]?.name ?? (activeKind === "images" ? "photo.jpg" : "clip.mp4")) : "";
   $: isDefaultDestination = destinationRef === host.defaultDestination().ref;
@@ -367,6 +372,9 @@
         allowUpscale: imageAllowUpscale,
         format: imageFormat,
         quality: imageQuality,
+        quarterTurns: imageQuarterTurns,
+        flipH: imageFlipH,
+        flipV: imageFlipV,
       },
       media: {
         operation: mediaOperation,
@@ -522,7 +530,7 @@
           <span class="batchchoice-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg></span>
           <span class="batchchoice-main">
             <b>Images</b>
-            <span>Resize, compress or convert photos and graphics. {imageCount ? `${imageCount} in the queue.` : "Nothing added yet."}</span>
+            <span>Resize, compress, convert, rotate or strip metadata from photos and graphics. {imageCount ? `${imageCount} in the queue.` : "Nothing added yet."}</span>
           </span>
           <svg class="ico" viewBox="0 0 24 24"><use href="#i-arrow-right" /></svg>
         </button>
@@ -706,18 +714,19 @@
           <h2>Operation</h2>
           {#if activeKind === "images"}
             <div class="batchops" role="group" aria-label="Image operation">
-              <button
-                type="button"
-                class:active={imageOperation === "resize"}
-                disabled={busy}
-                onclick={() => (imageOperation = "resize")}
-              >Resize</button>
-              <button
-                type="button"
-                class:active={imageOperation === "convert"}
-                disabled={busy}
-                onclick={() => (imageOperation = "convert")}
-              >Convert</button>
+              {#each [
+                ["resize", "Resize"],
+                ["convert", "Convert"],
+                ["rotate", "Rotate"],
+                ["strip", "Strip metadata"],
+              ] as [value, label]}
+                <button
+                  type="button"
+                  class:active={imageOperation === value}
+                  disabled={busy}
+                  onclick={() => (imageOperation = value as BatchImageOperation)}
+                >{label}</button>
+              {/each}
             </div>
 
             {#if imageOperation === "resize"}
@@ -736,6 +745,20 @@
               <label class="bcheck"><input type="checkbox" bind:checked={imagePreserve} disabled={busy} />Keep proportions</label>
               <label class="bcheck"><input type="checkbox" bind:checked={imageAllowUpscale} disabled={busy} />Allow upscaling</label>
               <p class="batchhint">{imagePreserve ? "Images fit inside the width and height you set." : "Images are resized to the exact width and height."}</p>
+            {:else if imageOperation === "rotate"}
+              <label class="bfield"><span>Rotation</span>
+                <select bind:value={imageQuarterTurns} disabled={busy}>
+                  <option value={1}>90° right</option>
+                  <option value={3}>90° left</option>
+                  <option value={2}>180°</option>
+                  <option value={0}>No quarter turn</option>
+                </select>
+              </label>
+              <label class="bcheck"><input type="checkbox" bind:checked={imageFlipH} disabled={busy} />Flip horizontally</label>
+              <label class="bcheck"><input type="checkbox" bind:checked={imageFlipV} disabled={busy} />Flip vertically</label>
+              <p class="batchhint">Each image keeps its format. JPEG, WebP and AVIF are saved again at {imageQuality}% quality.</p>
+            {:else if imageOperation === "strip"}
+              <p class="batchhint">Removes camera details, dates and location (EXIF), editing history (XMP), captions and comments. The picture, its orientation and the color profile aren't changed. Works on JPEG, PNG, WebP and GIF; other images are listed as skipped.</p>
             {:else}
               <label class="bfield"><span>Format</span>
                 <select bind:value={imageFormat} disabled={busy}>

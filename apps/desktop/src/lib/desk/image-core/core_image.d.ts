@@ -3,6 +3,11 @@
 
 export function compressPng(bytes: Uint8Array, extension: string, quality: number): Uint8Array;
 
+/**
+ * What `stripImageMetadata` would remove, comma separated ("exif,xmp"); empty when nothing.
+ */
+export function imageMetadataKinds(bytes: Uint8Array, extension: string): string;
+
 export function inspectImage(bytes: Uint8Array, extension: string): string;
 
 export function start(): void;
@@ -16,6 +21,7 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly compressPng: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly imageMetadataKinds: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly inspectImage: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly start: () => void;
     readonly stripImageMetadata: (a: number, b: number, c: number, d: number) => [number, number, number, number];

@@ -8,6 +8,7 @@ import {
 } from "../../desk/imageCore";
 import type { TransformSpec } from "../../desk/imageCoreWasm";
 import { showToast } from "../../desk/ui";
+import { canStripMetadata, describeRemovedMetadata, STRIP_UNSUPPORTED } from "../../workspaces/image/metadata";
 import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
 import type {
@@ -402,11 +403,9 @@ export function createWebImageHost(doc: Doc): ImageHost {
     async stripMetadata(base) {
       setEdited(doc.id, true);
       const source = await sourceFor(base);
-      if (!["jpg", "jpeg", "png", "webp"].includes(source.ext)) {
-        throw new Error("Metadata stripping supports JPEG, PNG and WebP files.");
-      }
-      const bytes = await stripImageMetadata(source.bytes, source.ext);
-      return snapshot(bytes, source.ext);
+      if (!canStripMetadata(source.ext)) throw new Error(STRIP_UNSUPPORTED);
+      const { bytes, removed } = await stripImageMetadata(source.bytes, source.ext);
+      return { ...(await snapshot(bytes, source.ext)), note: describeRemovedMetadata(removed) };
     },
 
     async exportCopy(base, edit, suggestedName) {

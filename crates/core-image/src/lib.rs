@@ -289,21 +289,54 @@ fn encode(image: DynamicImage, format: ImageFormat, quality: u8) -> Result<Vec<u
     Ok(output.into_inner())
 }
 
+/// Formats whose metadata can be removed without touching the pixels.
+pub const METADATA_FORMATS: [&str; 5] = ["jpg", "jpeg", "png", "webp", "gif"];
+
 pub fn strip_metadata(bytes: &[u8], extension: &str) -> Result<Vec<u8>, String> {
+    strip_metadata_report(bytes, extension).map(|(output, _)| output)
+}
+
+/// Removes metadata without re-encoding and says what was removed. The kinds are, in order of
+/// first appearance: "exif" (camera, date and location), "xmp", "iptc", "comment", "text",
+/// "date" and "application" (other app data blocks). Colour profiles and pixels are kept.
+pub fn strip_metadata_report(
+    bytes: &[u8],
+    extension: &str,
+) -> Result<(Vec<u8>, Vec<&'static str>), String> {
     let ext = extension
         .trim()
         .trim_start_matches('.')
         .to_ascii_lowercase();
-    if !matches!(ext.as_str(), "jpg" | "jpeg" | "png" | "webp") {
-        return Err("Lossless metadata stripping supports JPEG, PNG and WebP files.".into());
+    if !METADATA_FORMATS.contains(&ext.as_str()) {
+        return Err("Metadata can be removed from JPEG, PNG, WebP and GIF files.".into());
     }
+    let mut removed: Vec<&'static str> = Vec::new();
+    let mut note = |kind: &'static str| {
+        if !removed.contains(&kind) {
+            removed.push(kind);
+        }
+    };
     let source = bytes.to_vec();
     let output = match ext.as_str() {
         "jpg" | "jpeg" => {
+            use img_parts::ImageEXIF;
             let mut jpeg = img_parts::jpeg::Jpeg::from_bytes(source.into())
                 .map_err(|_| "The JPEG could not be parsed.".to_string())?;
-            jpeg.segments_mut()
-                .retain(|segment| !matches!(segment.marker(), 0xE1 | 0xED | 0xFE));
+            let orientation = jpeg.exif().and_then(|exif| exif_orientation(&exif));
+            jpeg.segments_mut().retain(|segment| {
+                let contents = segment.contents();
+                let kind = match segment.marker() {
+                    0xE1 if contents.starts_with(b"Exif\0") => "exif",
+                    0xE1 if contents.starts_with(b"http://ns.adobe.com/") => "xmp",
+                    0xE1 => "application",
+                    0xED => "iptc",
+                    0xFE => "comment",
+                    _ => return true,
+                };
+                note(kind);
+                false
+            });
+            jpeg.set_exif(orientation.map(orientation_exif));
             let mut out = Vec::new();
             jpeg.encoder()
                 .write_to(&mut out)
@@ -311,17 +344,22 @@ pub fn strip_metadata(bytes: &[u8], extension: &str) -> Result<Vec<u8>, String> 
             out
         }
         "png" => {
+            use img_parts::ImageEXIF;
             let mut png = img_parts::png::Png::from_bytes(source.into())
                 .map_err(|_| "The PNG could not be parsed.".to_string())?;
+            let orientation = png.exif().and_then(|exif| exif_orientation(&exif));
             png.chunks_mut().retain(|chunk| {
-                !matches!(
-                    chunk.kind(),
-                    [b'e', b'X', b'I', b'f']
-                        | [b't', b'E', b'X', b't']
-                        | [b'i', b'T', b'X', b't']
-                        | [b'z', b'T', b'X', b't']
-                )
+                let kind = match &chunk.kind() {
+                    b"eXIf" => "exif",
+                    b"iTXt" if chunk.contents().starts_with(b"XML:com.adobe.xmp\0") => "xmp",
+                    b"tEXt" | b"iTXt" | b"zTXt" => "text",
+                    b"tIME" => "date",
+                    _ => return true,
+                };
+                note(kind);
+                false
             });
+            png.set_exif(orientation.map(orientation_exif));
             let mut out = Vec::new();
             png.encoder()
                 .write_to(&mut out)
@@ -332,17 +370,143 @@ pub fn strip_metadata(bytes: &[u8], extension: &str) -> Result<Vec<u8>, String> 
             use img_parts::ImageEXIF;
             let mut webp = img_parts::webp::WebP::from_bytes(source.into())
                 .map_err(|_| "The WebP could not be parsed.".to_string())?;
+            let orientation = webp.exif().and_then(|exif| exif_orientation(&exif));
+            if webp.chunks_by_id(*b"EXIF").next().is_some() {
+                note("exif");
+            }
+            if webp.chunks_by_id(*b"XMP ").next().is_some() {
+                note("xmp");
+            }
             webp.remove_chunks_by_id(*b"XMP ");
-            webp.set_exif(None);
+            webp.set_exif(orientation.map(orientation_exif));
             let mut out = Vec::new();
             webp.encoder()
                 .write_to(&mut out)
                 .map_err(|_| "The WebP could not be written.".to_string())?;
             out
         }
+        "gif" => strip_gif(bytes, &mut note)?,
         _ => unreachable!(),
     };
-    Ok(output)
+    Ok((output, removed))
+}
+
+/// The EXIF Orientation tag (2 to 8) from a TIFF-structured EXIF block; None when upright.
+fn exif_orientation(tiff: &[u8]) -> Option<u16> {
+    let little = match tiff.get(0..2)? {
+        b"II" => true,
+        b"MM" => false,
+        _ => return None,
+    };
+    let u16_at = |at: usize| {
+        tiff.get(at..at + 2)
+            .map(|b| if little { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) })
+    };
+    let u32_at = |at: usize| {
+        tiff.get(at..at + 4).map(|b| {
+            let b = [b[0], b[1], b[2], b[3]];
+            if little { u32::from_le_bytes(b) } else { u32::from_be_bytes(b) }
+        })
+    };
+    let ifd = u32_at(4)? as usize;
+    let count = u16_at(ifd)? as usize;
+    (0..count)
+        .map(|n| ifd + 2 + n * 12)
+        .find(|&entry| u16_at(entry) == Some(0x0112))
+        .and_then(|entry| u16_at(entry + 8))
+        .filter(|value| (2..=8).contains(value))
+}
+
+/// A minimal EXIF block that holds only the Orientation tag, so a stripped photo stays upright.
+fn orientation_exif(orientation: u16) -> img_parts::Bytes {
+    let mut tiff = b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01".to_vec();
+    tiff.extend_from_slice(&orientation.to_be_bytes());
+    tiff.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+    tiff.into()
+}
+
+/// Walks the GIF blocks and drops comments, XMP and unknown application blocks. Frames, the
+/// loop setting and colour profiles are copied byte for byte.
+fn strip_gif(data: &[u8], note: &mut dyn FnMut(&'static str)) -> Result<Vec<u8>, String> {
+    let bad = || "The GIF could not be parsed.".to_string();
+    if data.len() < 13 || !(data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a")) {
+        return Err(bad());
+    }
+    fn table_len(flags: u8) -> usize {
+        if flags & 0x80 != 0 {
+            3 * (1usize << ((flags & 7) + 1))
+        } else {
+            0
+        }
+    }
+    fn sub_blocks_end(data: &[u8], mut at: usize) -> Option<usize> {
+        loop {
+            let len = *data.get(at)? as usize;
+            at += 1;
+            if len == 0 {
+                return Some(at);
+            }
+            at += len;
+            if at > data.len() {
+                return None;
+            }
+        }
+    }
+    let mut at = 13 + table_len(data[10]);
+    if at > data.len() {
+        return Err(bad());
+    }
+    let mut out = Vec::with_capacity(data.len());
+    out.extend_from_slice(&data[..at]);
+    loop {
+        match data.get(at).copied() {
+            Some(0x3B) | None => {
+                out.push(0x3B);
+                break;
+            }
+            Some(0x21) => {
+                let label = *data.get(at + 1).ok_or_else(bad)?;
+                let end = sub_blocks_end(data, at + 2).ok_or_else(bad)?;
+                let keep = match label {
+                    0xFE => {
+                        note("comment");
+                        false
+                    }
+                    0xFF => {
+                        let id = data.get(at + 3..at + 14).unwrap_or(&[]);
+                        if id.starts_with(b"NETSCAPE") || id.starts_with(b"ANIMEXTS") || id.starts_with(b"ICCRGBG1") {
+                            true
+                        } else if id.starts_with(b"XMP Data") {
+                            note("xmp");
+                            false
+                        } else {
+                            note("application");
+                            false
+                        }
+                    }
+                    _ => true,
+                };
+                if keep {
+                    out.extend_from_slice(&data[at..end]);
+                }
+                at = end;
+            }
+            Some(0x2C) => {
+                if at + 10 > data.len() {
+                    return Err(bad());
+                }
+                let start = at + 10 + table_len(data[at + 9]) + 1;
+                if start > data.len() {
+                    return Err(bad());
+                }
+                let end = sub_blocks_end(data, start).ok_or_else(bad)?;
+                out.extend_from_slice(&data[at..end]);
+                at = end;
+            }
+            Some(_) => return Err(bad()),
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -441,7 +605,55 @@ mod tests {
         let cleaned = strip_metadata(&bytes, "png").expect("strip png");
         let info = inspect(&cleaned, "png").expect("inspect cleaned");
         assert_eq!((info.width, info.height), (40, 20));
-        assert!(strip_metadata(&bytes, "gif").is_err());
+        assert!(strip_metadata(&bytes, "bmp").is_err());
+    }
+
+    #[test]
+    fn keeps_only_the_orientation_when_stripping_exif() {
+        let mut jpeg_bytes = Cursor::new(Vec::new());
+        DynamicImage::new_rgb8(8, 4).write_to(&mut jpeg_bytes, ImageFormat::Jpeg).unwrap();
+        let mut jpeg = img_parts::jpeg::Jpeg::from_bytes(jpeg_bytes.into_inner().into()).unwrap();
+        use img_parts::ImageEXIF;
+        // Little-endian EXIF: Orientation 6 plus a Make tag that must go.
+        let mut tiff = b"II*\0\x08\0\0\0\x02\0".to_vec();
+        tiff.extend_from_slice(&[0x12, 0x01, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0]);
+        tiff.extend_from_slice(&[0x0F, 0x01, 2, 0, 4, 0, 0, 0, b'C', b'a', b'm', 0]);
+        tiff.extend_from_slice(&[0, 0, 0, 0]);
+        jpeg.set_exif(Some(tiff.into()));
+        let mut tagged = Vec::new();
+        jpeg.encoder().write_to(&mut tagged).unwrap();
+
+        let (cleaned, removed) = strip_metadata_report(&tagged, "jpg").unwrap();
+        assert_eq!(removed, vec!["exif"]);
+        let kept = img_parts::jpeg::Jpeg::from_bytes(cleaned.into()).unwrap().exif().expect("orientation kept");
+        assert_eq!(exif_orientation(&kept), Some(6));
+        assert!(!kept.windows(3).any(|w| w == b"Cam"));
+        assert_eq!(exif_orientation(&orientation_exif(3)), Some(3));
+    }
+
+    #[test]
+    fn reports_and_removes_png_text_and_gif_comments() {
+        let mut png = img_parts::png::Png::from_bytes(png().into()).unwrap();
+        let text = img_parts::png::PngChunk::new(*b"tEXt", img_parts::Bytes::from_static(b"Author\0Someone"));
+        let at = png.chunks().len() - 1;
+        png.chunks_mut().insert(at, text);
+        let mut tagged = Vec::new();
+        png.encoder().write_to(&mut tagged).unwrap();
+        let (cleaned, removed) = strip_metadata_report(&tagged, "png").unwrap();
+        assert_eq!(removed, vec!["text"]);
+        assert!(cleaned.len() < tagged.len());
+
+        let mut gif = Cursor::new(Vec::new());
+        DynamicImage::new_rgba8(4, 4).write_to(&mut gif, ImageFormat::Gif).unwrap();
+        let mut gif = gif.into_inner();
+        // A comment block just before the trailer.
+        gif.pop();
+        gif.extend_from_slice(&[0x21, 0xFE, 5, b'h', b'e', b'l', b'l', b'o', 0, 0x3B]);
+        let (cleaned, removed) = strip_metadata_report(&gif, "gif").unwrap();
+        assert_eq!(removed, vec!["comment"]);
+        assert_eq!(cleaned.len(), gif.len() - 9);
+        let info = inspect(&cleaned, "gif").unwrap();
+        assert_eq!((info.width, info.height), (4, 4));
     }
 
     #[test]

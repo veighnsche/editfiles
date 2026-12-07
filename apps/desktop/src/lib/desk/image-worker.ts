@@ -37,7 +37,7 @@ type WorkerRequest = InspectRequest | StripRequest | TransformRequest | Compress
 interface WorkerResponse {
   id: number;
   ok: boolean;
-  result?: ImageInfo | Uint8Array;
+  result?: ImageInfo | Uint8Array | { bytes: Uint8Array; removed: string[] };
   error?: string;
 }
 
@@ -61,7 +61,7 @@ scope.onmessage = (event) => {
       }
       if (request.op === "strip") {
         const result = await stripImageMetadata(request.bytes, request.extension);
-        scope.postMessage({ id: request.id, ok: true, result }, [result.buffer as ArrayBuffer]);
+        scope.postMessage({ id: request.id, ok: true, result }, [result.bytes.buffer as ArrayBuffer]);
         return;
       }
       if (request.op === "compress-png") {

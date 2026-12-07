@@ -8,6 +8,7 @@
     WorkspaceMenuItem,
   } from "../contracts";
   import { ACTIONS, copyName, undoLabel } from "../../vocabulary.ts";
+  import { canStripMetadata } from "./metadata";
 
   export let doc: ImageDoc;
   export let host: ImageHost;
@@ -549,7 +550,7 @@
       title={compressible ? "" : "Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file."}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress
     </button>
-    {#if ["jpg", "jpeg", "png", "webp"].includes(state?.ext ?? doc.ext)}
+    {#if canStripMetadata(state?.ext ?? doc.ext)}
       <button type="button" class="desk-rail-tool" onclick={() => void strip()} disabled={working}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-shield"></use></svg>Strip metadata
       </button>

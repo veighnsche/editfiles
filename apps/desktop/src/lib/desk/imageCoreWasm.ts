@@ -1,5 +1,6 @@
 import init, {
   compressPng as wasmCompressPng,
+  imageMetadataKinds as wasmImageMetadataKinds,
   inspectImage as wasmInspectImage,
   stripImageMetadata as wasmStripImageMetadata,
   transformImage as wasmTransformImage,
@@ -56,7 +57,11 @@ export const CORE_INPUT_FORMATS = new Set([
   "png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "ico",
 ]);
 
-export async function stripImageMetadata(bytes: Uint8Array, extension: string): Promise<Uint8Array> {
+export async function stripImageMetadata(
+  bytes: Uint8Array,
+  extension: string,
+): Promise<{ bytes: Uint8Array; removed: string[] }> {
   await load();
-  return wasmStripImageMetadata(bytes, extension);
+  const kinds = wasmImageMetadataKinds(bytes, extension);
+  return { bytes: wasmStripImageMetadata(bytes, extension), removed: kinds ? kinds.split(",") : [] };
 }
