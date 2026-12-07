@@ -124,7 +124,7 @@
             {:else}
               <span class="desk-command-spacer"></span>
             {/if}
-            <span>{item.label}</span>
+            <span class="desk-command-label">{item.label}</span>
             {#if item.hint}<kbd>{item.hint}</kbd>{/if}
           </button>
         {:else}
@@ -199,7 +199,7 @@
   .desk-command-item.active { background: var(--selection-bg); }
   .desk-command-item .ico { width: 17px; height: 17px; color: var(--text-secondary); }
   .desk-command-spacer { width: 17px; flex: none; }
-  .desk-command-item span { flex: 1; }
+  .desk-command-label { flex: 1; min-width: 0; }
   .desk-command-item kbd {
     color: var(--text-secondary);
     font: inherit;

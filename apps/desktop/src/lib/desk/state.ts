@@ -200,10 +200,14 @@ function freeAreaLeft(): number {
  */
 function placeBounds(size: { w: number; h: number }, offset: number, deskW: number, deskH: number): Bounds {
   const desk = referenceDesk(deskW, deskH);
-  const w = Math.min(size.w, Math.max(288, desk.w - 32));
+  const left = freeAreaLeft();
+  // Shrink a little rather than slide over the icons, as long as the free area is roomy.
+  const free = desk.w - left - 16;
+  const fitted = free >= Math.min(size.w, 640) ? Math.min(size.w, free) : size.w;
+  const w = Math.min(fitted, Math.max(288, desk.w - 32));
   const h = Math.min(size.h, Math.max(300, desk.h - 32));
   return {
-    x: clamp(freeAreaLeft() + offset, 16, Math.max(16, desk.w - w - 16)),
+    x: clamp(left + offset, 16, Math.max(16, desk.w - w - 16)),
     y: clamp(24 + offset, 16, Math.max(16, desk.h - h - 16)),
     w,
     h,
@@ -292,7 +296,7 @@ export function openPage(
   const titles: Record<PageKind, string> = {
     welcome: "Welcome",
     files: "Files",
-    download: "Get the Mac app",
+    download: "Get the Mac App",
     generator: "Templates",
     batch: "Batch",
   };

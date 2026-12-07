@@ -499,6 +499,9 @@
 </script>
 
 <section class="batchworkspace">
+  <!-- In a desk window the title bar already names Batch, and the landing screen
+       has its own heading, so the band only appears once there are tabs to show. -->
+  {#if !embedded || activeKind}
   <header class="batchhead">
     <div class="batchhead-main">
       {#if !embedded}
@@ -537,6 +540,7 @@
       </div>
     {/if}
   </header>
+  {/if}
 
   {#if !activeKind}
     <div class="batchchooser">

@@ -525,6 +525,10 @@
   }
 
   // Labels ("Crop") reach the Mac menu bar; "" means a step with no name, null none.
+  // The host's decode note without its "original is untouched" sentence: the footer says that.
+  $: barNote = state?.note?.replace(/\s*The original[^.]*untouched\.\s*$/, "") ?? "";
+  // Edits since the opened image; a revert counts as back to untouched.
+  $: editCount = state && initial && state !== initial ? history.length : 0;
   $: onHistory({ undo: history.length ? history.at(-1)?.label ?? "" : null, redo: future.length ? future[0]?.label ?? "" : null, edited: Boolean(state && initial && state !== initial) });
 
   /** Runs a Tools menu command; TOOL_IDS.image in capabilities.ts lists them. */
@@ -609,12 +613,13 @@
     <button type="button" class="side-rail-row" onclick={() => void revertImage()} disabled={state === initial}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-recent"></use></svg>{ACTIONS.revert}
     </button>
-    {#if state?.note}<p class="rail-note">{state.note}</p>{/if}
   </aside>
 
   <section class="desk-image-stage">
     <div class="desk-image-bar">
-      <span class="bar-note">{comparing ? "Showing the original" : "Rendered from the local file. Nothing is uploaded."}</span>
+      <!-- A file-specific note (an SVG is rasterized) replaces the general one: the rail holds
+           tools only (2.5). -->
+      <span class="bar-note" title={comparing ? undefined : state?.note}>{comparing ? "Showing the original" : barNote ? barNote : "Rendered from the local file. Nothing is uploaded."}</span>
       <span class="desk-image-bar-tools">
       <button
         type="button"
@@ -763,7 +768,8 @@
     <span class="statusbar-cell">{width || "—"} × {height || "—"}</span>
     <span class="statusbar-cell ws-foot-opt">{formatBytes(workingBytes)}</span>
     <span class="statusbar-cell ws-foot-opt">{formatLabel}</span>
-    <span class="statusbar-end">{mode === "actual" ? "100%" : "Fit"}</span>
+    <!-- Live state on the right, worded as in media (2.6); the zoom is shown by Fit | 100%. -->
+    <span class="statusbar-end">{editCount ? `${editCount} edit${editCount === 1 ? "" : "s"}, original untouched` : "Original untouched"}</span>
   </footer>
 {/if}
 
@@ -775,13 +781,6 @@
     display: flex;
   }
   /* Box from .side-rail (app.css); narrow strip from .ws-rail (workspaces/layout.css). */
-  .rail-note {
-    margin: 12px 0 0;
-    padding: 0 8px;
-    color: var(--text-secondary);
-    font-size: var(--text-2xs);
-    line-height: 1.45;
-  }
   .desk-image-stage {
     position: relative;
     flex: 1;

@@ -114,10 +114,11 @@
     max-width: 200px;
     height: var(--control-sm);
     padding: 0 12px;
-    border: 1px solid var(--border-subtle);
+    /* Only the selected tab is drawn as a tab; the others are quiet labels (2.12, 2.16). */
+    border: 1px solid transparent;
     border-top: 0;
     border-radius: 0 0 var(--radius-control) var(--radius-control);
-    background: var(--bg-surface);
+    background: transparent;
     color: var(--text-secondary);
     font: inherit;
     font-size: var(--text-xs);
@@ -129,6 +130,7 @@
   }
   .sheet-tab:hover { color: var(--text-primary); background: var(--bg-subtle); }
   .sheet-tab[aria-selected="true"] {
+    border-color: var(--border-subtle);
     background: var(--selection-bg);
     color: var(--selection-text);
     font-weight: 500;

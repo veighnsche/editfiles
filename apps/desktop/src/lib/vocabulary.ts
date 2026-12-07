@@ -74,8 +74,8 @@ export const ACTIONS = {
   redo: "Redo",
   find: "Find…",
   findReplace: "Find and Replace…",
-  backUp: "Back up workspace…",
-  restore: "Restore from backup…",
+  backUp: "Back Up Workspace…",
+  restore: "Restore from Backup…",
 } as const;
 
 export const APPEARANCE = {

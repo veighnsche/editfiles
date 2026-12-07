@@ -73,6 +73,7 @@
     }
   }
 
+  $: hasFacts = !!(info?.family || info?.style || info?.version || info?.glyphs);
   $: sizeProgress = `${Math.round(((sampleSize - 24) / (140 - 24)) * 100)}%`;
 
   function setSampleSize(next: number) {
@@ -118,13 +119,16 @@
 
 <div class="desk-font">
   <aside class="font-rail side-rail ws-rail" data-narrow="stack" aria-label="Font">
-    <p class="side-rail-heading">Font</p>
-    <dl class="desk-facts">
-      {#if info?.family}<div><dt>Family</dt><dd>{info.family}</dd></div>{/if}
-      {#if info?.style}<div><dt>Style</dt><dd>{info.style}</dd></div>{/if}
-      {#if info?.version}<div><dt>Version</dt><dd>{info.version}</dd></div>{/if}
-      {#if info?.glyphs}<div><dt>Glyphs</dt><dd>{info.glyphs.toLocaleString()}</dd></div>{/if}
-    </dl>
+    <!-- No empty "Font" heading when the file has no readable names (WOFF2) and nothing to install (web). -->
+    {#if hasFacts || host.install}<p class="side-rail-heading">Font</p>{/if}
+    {#if hasFacts}
+      <dl class="desk-facts">
+        {#if info?.family}<div><dt>Family</dt><dd>{info.family}</dd></div>{/if}
+        {#if info?.style}<div><dt>Style</dt><dd>{info.style}</dd></div>{/if}
+        {#if info?.version}<div><dt>Version</dt><dd>{info.version}</dd></div>{/if}
+        {#if info?.glyphs}<div><dt>Glyphs</dt><dd>{info.glyphs.toLocaleString()}</dd></div>{/if}
+      </dl>
+    {/if}
     {#if host.install}
       <div class="font-actions">
         <button type="button" class="btn-tool primary" onclick={() => void install()} disabled={installing || !loaded || !!installed}>

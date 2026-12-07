@@ -39,7 +39,7 @@
     <p class="desk-intro-status" role="status">Opening your desk…</p>
     <noscript><p>EditFiles needs JavaScript and WebAssembly to run in the browser.</p></noscript>
     <nav aria-label="EditFiles">
-      <a href="/download">Get the Mac app</a>
+      <a href="/download">Get the Mac App</a>
       <a href="https://github.com/veighnsche/editfiles">Source code (GPL-3.0)</a>
     </nav>
   </main>

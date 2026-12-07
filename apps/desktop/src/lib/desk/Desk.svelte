@@ -157,7 +157,7 @@
         ]
       : []),
     { label: "Wallpaper…", icon: "image", run: openWallpaperPicker },
-    { label: `${APPEARANCE.label}: ${APPEARANCE.system}`, run: () => setAppearance("system") },
+    { label: `${APPEARANCE.label}: ${APPEARANCE_MENU.system}`, run: () => setAppearance("system") },
     { label: `${APPEARANCE.label}: ${APPEARANCE.light}`, icon: "sun", run: () => setAppearance("light") },
     { label: `${APPEARANCE.label}: ${APPEARANCE.dark}`, icon: "moon", run: () => setAppearance("dark") },
     { label: PLACES.settings, icon: "sliders", run: () => settingsOpen.set(true) },
@@ -1110,7 +1110,7 @@
   {/if}
 
   <svelte:fragment slot="actions">
-    <button type="button" class="btn-outline" onclick={() => { const { w, h } = metrics(); closeHelp(); openPage("download", w, h); }}>Get the Mac app</button>
+    <button type="button" class="btn-outline" onclick={() => { const { w, h } = metrics(); closeHelp(); openPage("download", w, h); }}>Get the Mac App</button>
     <button type="button" class="btn-primary" onclick={closeHelp}>Done</button>
   </svelte:fragment>
 </DeskDialog>
@@ -1141,7 +1141,7 @@
   </section>
   <section class="settings-section settings-danger">
     <div class="settings-row">
-      <button type="button" class="btn2 danger" onclick={confirmClearDesktop}>Clear desktop…</button>
+      <button type="button" class="btn2 danger" onclick={confirmClearDesktop}>Clear Desktop…</button>
     </div>
     <p class="settings-section-note">Clear desktop closes every window and removes every icon. Your files stay in Files.</p>
   </section>

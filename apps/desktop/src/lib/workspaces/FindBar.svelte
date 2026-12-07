@@ -45,7 +45,12 @@
   }
 
   $: hasOptions = caseOption || regexOption || replaceOption;
-  $: countText = error ? "" : query ? (total ? `${current < 0 ? 0 : current + 1} of ${total.toLocaleString("en-US")}` : "No matches") : "";
+  // Before the first step there is no current match, so show the total rather than "0 of N".
+  $: countText = error ? "" : query
+    ? !total ? "No matches"
+    : current < 0 ? (total === 1 ? "1 match" : `${total.toLocaleString("en-US")} matches`)
+    : `${current + 1} of ${total.toLocaleString("en-US")}`
+    : "";
 
   function queryKeydown(event: KeyboardEvent) {
     const mod = event.metaKey || event.ctrlKey;

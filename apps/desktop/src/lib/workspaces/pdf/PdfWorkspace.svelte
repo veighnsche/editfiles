@@ -1034,7 +1034,7 @@
   <aside class="desk-pdf-rail side-rail ws-rail" class:open={pagesOpen} data-narrow="drawer" aria-label="Pages" bind:this={railEl}>
     <div class="pdf-drawer-head ws-narrow-only">
       <span class="side-rail-heading">Pages</span>
-      <button type="button" class="btn-tool icon-only" aria-label="Close" title="Close" onclick={closePages}>
+      <button type="button" class="btn-tool icon-only pdf-drawer-close" aria-label="Close" title="Close" onclick={closePages}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
       </button>
     </div>
@@ -1187,6 +1187,9 @@
   }
   .pdf-drawer-head { width: 100%; align-items: center; justify-content: space-between; margin: 0 0 8px; }
   .pdf-drawer-head .side-rail-heading { margin: 0; }
+  /* Borderless, like the × on the Transform and Inspect panels. */
+  .pdf-drawer-close { border-color: transparent; background: transparent; }
+  .pdf-drawer-close:hover { background: var(--bg-hover); }
   .desk-rail-note { margin: 0 8px 8px; color: var(--text-secondary); font-size: var(--text-xs); }
   .desk-pdf-thumbs {
     display: grid;
@@ -1229,6 +1232,8 @@
   }
   .desk-pdf-zoom { gap: 2px; overflow: visible; }
   .desk-pdf-zoom-value { min-width: 38px; text-align: center; }
+  /* Same height as the footer's zoom buttons (app.css .statusbar .btn-tool): 2px of border plus this. */
+  .desk-pdf-footer .seg-group > button { height: calc(var(--footer-height) - 10px); }
   .desk-thumb.selected::before {
     content: "✓";
     position: absolute;

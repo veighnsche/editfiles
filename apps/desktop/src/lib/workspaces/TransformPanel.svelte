@@ -298,7 +298,7 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-    padding: 12px 14px;
+    padding: 12px;
     color: var(--text-primary);
     font-size: var(--text-xs);
   }
@@ -316,7 +316,8 @@
   }
   .close:hover { background: var(--bg-hover); }
   .settings { display: flex; flex-direction: column; gap: 8px; }
-  fieldset { margin: 0; padding: 0; border: 0; display: flex; gap: 12px; flex-wrap: wrap; }
+  /* Wrapped options sit a row apart, not 12px plus the 24px row (Filter Rows' Is: … Empty). */
+  fieldset { margin: 0; padding: 0; border: 0; display: flex; gap: 0 12px; flex-wrap: wrap; }
   legend { padding: 0 0 4px; color: var(--text-secondary); }
   /* 24 px rows keep each checkbox and radio clear of the next (WCAG 2.5.8 spacing). */
   .check { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; line-height: 1.35; }
@@ -326,9 +327,10 @@
   input[type="text"] {
     height: var(--control-sm);
     padding: 0 6px;
-    border: 1px solid var(--border-subtle);
+    /* The same field as the find bar and the rails: control border on the surface. */
+    border: 1px solid var(--control-border);
     border-radius: var(--radius-control);
-    background: var(--bg-canvas);
+    background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
     min-width: 0;
@@ -402,8 +404,8 @@
   footer {
     position: sticky;
     bottom: -12px;
-    margin: auto -14px -12px;
-    padding: 10px 14px 12px;
+    margin: auto -12px -12px;
+    padding: 10px 12px 12px;
     display: flex;
     flex-direction: column;
     gap: 8px;

@@ -962,12 +962,13 @@
   }
 
   function closeInspector() {
+    // The rail shows a tool as selected only while its panel is open.
     const overlaid = overlaysInspector();
     inspectorOpen = false;
     // Focus goes back to the tool that opened the panel.
     if (overlaid) {
       void tick().then(() =>
-        (railEl?.querySelector<HTMLElement>(".ws-rail-tool.active") ?? playButton)?.focus(),
+        (railEl?.querySelector<HTMLElement>(`.ws-rail-tool[data-tool="${activeTool}"]`) ?? playButton)?.focus(),
       );
     }
   }
@@ -1280,24 +1281,24 @@
        becomes a strip of icon buttons (2.3). -->
   <aside class="media-rail side-rail ws-rail" data-narrow="strip" aria-label="Media tools" bind:this={railEl}>
     <h2 class="side-rail-heading">Edit</h2>
-    <button class="side-rail-row ws-rail-tool" class:active={activeTool === "trim"} type="button" title="Trim" onclick={() => selectTool("trim")}>
+    <button class="side-rail-row ws-rail-tool" data-tool="trim" class:active={inspectorOpen && activeTool === "trim"} type="button" title="Trim" onclick={() => selectTool("trim")}>
       <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-scissors" /></svg><span class="ws-label">Trim</span>
     </button>
     {#if !info || info.video}
-      <button class="side-rail-row ws-rail-tool" class:active={activeTool === "crop"} type="button" title="Crop" onclick={() => selectTool("crop")} disabled={!info}>
+      <button class="side-rail-row ws-rail-tool" data-tool="crop" class:active={inspectorOpen && activeTool === "crop"} type="button" title="Crop" onclick={() => selectTool("crop")} disabled={!info}>
         <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-crop" /></svg><span class="ws-label">Crop</span>
       </button>
-      <button class="side-rail-row ws-rail-tool" class:active={activeTool === "resize"} type="button" title="Resize" onclick={() => selectTool("resize")} disabled={!info}>
+      <button class="side-rail-row ws-rail-tool" data-tool="resize" class:active={inspectorOpen && activeTool === "resize"} type="button" title="Resize" onclick={() => selectTool("resize")} disabled={!info}>
         <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-resize" /></svg><span class="ws-label">Resize</span>
       </button>
-      <button class="side-rail-row ws-rail-tool" class:active={activeTool === "rotate"} type="button" title="Rotate" onclick={() => selectTool("rotate")} disabled={!info}>
+      <button class="side-rail-row ws-rail-tool" data-tool="rotate" class:active={inspectorOpen && activeTool === "rotate"} type="button" title="Rotate" onclick={() => selectTool("rotate")} disabled={!info}>
         <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-rotate" /></svg><span class="ws-label">Rotate</span>
       </button>
     {/if}
-    <button class="side-rail-row ws-rail-tool" class:active={activeTool === "speed"} type="button" title="Speed" onclick={() => selectTool("speed")}>
+    <button class="side-rail-row ws-rail-tool" data-tool="speed" class:active={inspectorOpen && activeTool === "speed"} type="button" title="Speed" onclick={() => selectTool("speed")}>
       <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-speed" /></svg><span class="ws-label">Speed</span>
     </button>
-    <button class="side-rail-row ws-rail-tool" class:active={activeTool === "compress"} type="button" title="Compress" onclick={() => selectTool("compress")}>
+    <button class="side-rail-row ws-rail-tool" data-tool="compress" class:active={inspectorOpen && activeTool === "compress"} type="button" title="Compress" onclick={() => selectTool("compress")}>
       <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-compress" /></svg><span class="ws-label">Compress</span>
     </button>
     {#if !info || (info.video && info.audio)}
@@ -1312,15 +1313,15 @@
       <div class="ws-rail-sep" role="separator"></div>
       <h2 class="side-rail-heading">Extract</h2>
       {#if !info || info.audio}
-        <button class="side-rail-row ws-rail-tool" class:active={activeTool === "audio"} type="button" title="Extract audio" onclick={() => selectTool("audio")} disabled={!info}>
+        <button class="side-rail-row ws-rail-tool" data-tool="audio" class:active={inspectorOpen && activeTool === "audio"} type="button" title="Extract audio" onclick={() => selectTool("audio")} disabled={!info}>
           <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-audio" /></svg><span class="ws-label">Audio</span>
         </button>
       {/if}
       {#if !info || info.video}
-        <button class="side-rail-row ws-rail-tool" class:active={activeTool === "frame"} type="button" title="Extract a frame" onclick={() => selectTool("frame")} disabled={!info}>
+        <button class="side-rail-row ws-rail-tool" data-tool="frame" class:active={inspectorOpen && activeTool === "frame"} type="button" title="Extract a frame" onclick={() => selectTool("frame")} disabled={!info}>
           <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-frame" /></svg><span class="ws-label">Frame</span>
         </button>
-        <button class="side-rail-row ws-rail-tool" class:active={activeTool === "gif"} type="button" title="Make a GIF" onclick={() => selectTool("gif")} disabled={!info}>
+        <button class="side-rail-row ws-rail-tool" data-tool="gif" class:active={inspectorOpen && activeTool === "gif"} type="button" title="Make a GIF" onclick={() => selectTool("gif")} disabled={!info}>
           <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-gif" /></svg><span class="ws-label">GIF</span>
         </button>
       {/if}
@@ -1426,14 +1427,12 @@
                   <div class="audio-wait">No waveform yet</div>
                 {/if}
               </div>
-              <div class="audio-facts">
-                <b>{info?.format ?? "Audio"}</b>
-                {#if audioFacts.length}
-                  <span class="audio-meta">
-                    {#each audioFacts as fact (fact)}<span>{fact}</span>{/each}
-                  </span>
-                {/if}
-              </div>
+              <!-- The format is in the footer (2.6); the card only adds the stream facts. -->
+              {#if audioFacts.length}
+                <div class="audio-meta">
+                  {#each audioFacts as fact (fact)}<span>{fact}</span>{/each}
+                </div>
+              {/if}
             </div>
             <audio
               bind:this={mediaEl}
@@ -1448,13 +1447,8 @@
             ></audio>
           {/if}
 
-          <!-- Video only: on audio the overlay sat on the waveform next to the transport's
-               own Play (2.15). -->
-          {#if isVideo && previewUrl && !playing && !loading && !infoError && activeTool !== "crop"}
-            <button class="play-overlay" type="button" aria-label="Play preview" onclick={togglePlay}>
-              <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-play" /></svg>
-            </button>
-          {/if}
+          <!-- No play overlay on the preview: it covered the picture next to the transport's
+               own Play, so audio and video both use the transport only (2.15). -->
 
           {#if editBusy}
             <div class="edit-overlay" role="status" aria-live="polite">
@@ -1702,9 +1696,7 @@
   }
   .audio-wave { height: 112px; }
   .audio-wait { display: grid; place-items: center; height: 100%; color: var(--media-preview-muted); font-size: var(--text-xs); }
-  .audio-facts { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; }
-  .audio-facts b { font-size: var(--text-sm); font-weight: 500; }
-  .audio-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--text-xs); color: var(--media-preview-muted); }
+  .audio-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 12px; font-size: var(--text-xs); color: var(--media-preview-muted); }
   .preview-state {
     display: flex;
     flex-direction: column;
@@ -1744,26 +1736,6 @@
   }
   .state-cancel:hover,
   .state-retry:hover { background: var(--media-preview-panel); }
-  .play-overlay {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
-    z-index: 2;
-    width: 58px;
-    height: 58px;
-    display: grid;
-    place-items: center;
-    border: 1px solid color-mix(in srgb, var(--media-preview-text) 24%, transparent);
-    border-radius: 50%;
-    background: color-mix(in srgb, var(--media-preview-bg) 68%, transparent);
-    color: var(--media-preview-text);
-    backdrop-filter: blur(10px);
-    cursor: pointer;
-    box-shadow: var(--media-stage-shadow);
-  }
-  .play-overlay:hover { background: color-mix(in srgb, var(--action-primary) 85%, transparent); border-color: var(--action-primary); }
-  .play-overlay .ico { width: 22px; height: 22px; margin-left: 2px; }
   .edit-overlay {
     position: absolute;
     inset: 0;

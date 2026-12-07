@@ -114,7 +114,7 @@ One Help control per window, opening Help at that window's kind (WEB-SHELL-E27).
 
 **Keyboard (web):** ⌘/Ctrl+O Open…, ⌘/Ctrl+S Save, ⌘/Ctrl+P Print (PDF), Alt+N New (⌘N where the installed app can claim it), ⌘/Ctrl+K Search, ⌘/Ctrl+F Find, ? Help (outside text fields). Help shows Ctrl or ⌘ according to the platform (WEB-SHELL-E17). Shortcuts go to the focused window only (fixes CROSS-F1).
 
-**Other desk fixes:** the second-tab lock screen gets **Use EditFiles here** (WEB-SHELL-E20); "Reset desk" becomes **Clear desktop…** with a confirmation saying files are kept (E21); backup is **Back up workspace…** and **Restore from backup…** everywhere (E22); the sponsors panel gets one honest caption (E29).
+**Other desk fixes:** the second-tab lock screen gets **Use EditFiles here** (WEB-SHELL-E20); "Reset desk" becomes **Clear Desktop…** with a confirmation saying files are kept (E21); backup is **Back Up Workspace…** and **Restore from Backup…** everywhere (E22); the sponsors panel gets one honest caption (E29).
 
 ### 1.3 How workspaces are reached
 
@@ -290,7 +290,7 @@ One module, `apps/desktop/src/lib/vocabulary.ts`, imported by the native shell, 
 | Combine PDFs…, Compress files…, Extract, Extract to… | |
 | Close window | One label (replaces Close file, Close this window, Close current window). |
 | Appearance: Match system / Light / Dark | Replaces Switch appearance and its variants. |
-| Back up workspace…, Restore from backup… | Replaces Export/Import workspace backup. |
+| Back Up Workspace…, Restore from Backup… | Replaces Export/Import workspace backup. |
 
 **Copy rules** (theme T7): commands are verbs and places are nouns; an ellipsis means a dialog follows; the danger style means data is really deleted; a control whose only result is a refusal is removed; plain language instead of engine names (no lopdf, Typst, libarchive, H.264/AAC in UI copy; "1080p (Full HD)" instead of "1080p box").
 

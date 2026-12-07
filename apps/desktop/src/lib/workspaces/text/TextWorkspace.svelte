@@ -652,13 +652,12 @@
     {/if}
     <span class="tools-end">
       {#if markdown && host.markdownHtml}
-        <label class="toggle"><span class="preview-word">Preview</span>
-          <select bind:value={previewMode} aria-label="Markdown preview">
-            <option value="off">Off</option>
-            <option value="side">Side by side</option>
-            <option value="only">Preview only</option>
-          </select>
-        </label>
+        <!-- Each option names the preview itself, so the select reads on its own at every width. -->
+        <select bind:value={previewMode} aria-label="Markdown preview">
+          <option value="off">No preview</option>
+          <option value="side">Preview side by side</option>
+          <option value="only">Preview only</option>
+        </select>
       {/if}
       <button type="button" class="btn-tool" title="⌘F" onclick={() => void find()}>Find…</button>
     </span>
@@ -888,8 +887,10 @@
   .desk-empty { padding: 16px; color: var(--text-secondary); font-size: var(--text-sm); }
   @container workspace (max-width: 600px) {
     .desk-text { padding: 8px 12px 0; }
-    /* The select keeps its accessible name; the row scrolls rather than wraps if it still can't fit. */
-    .preview-word { display: none; }
+    /* Side by side has no room for two columns at this width: the preview goes under the text. */
+    .editor-row { flex-direction: column; gap: 0; }
+    .md-preview { min-height: 0; }
+    /* The tool row scrolls rather than wraps if it still can't fit. */
     .desk-workspace-tools { overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px -2px 6px; }
     .editor-frame, .md-preview { margin-bottom: 12px; }
   }

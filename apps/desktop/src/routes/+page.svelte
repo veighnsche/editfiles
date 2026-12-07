@@ -1711,7 +1711,7 @@
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>{ACTIONS.combinePdfs}
               </button>
               <button class="home-tool" onclick={() => openBatch(null)}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg>{ACTIONS.batch}
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-stack" /></svg>{ACTIONS.batch}
               </button>
               <button class="home-tool" onclick={compressFiles}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>{ACTIONS.compressFiles}

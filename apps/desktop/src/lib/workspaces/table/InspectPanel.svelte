@@ -81,7 +81,7 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
-    padding: 12px 14px;
+    padding: 12px;
     color: var(--text-primary);
     font-size: var(--text-xs);
   }
@@ -119,8 +119,8 @@
   footer {
     position: sticky;
     bottom: -12px;
-    margin: auto -14px -12px;
-    padding: 10px 14px 12px;
+    margin: auto -12px -12px;
+    padding: 10px 12px 12px;
     display: flex;
     align-items: center;
     justify-content: space-between;

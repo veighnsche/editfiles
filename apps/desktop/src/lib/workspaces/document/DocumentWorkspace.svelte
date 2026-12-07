@@ -110,9 +110,12 @@
 
 {#if showFooter}
   <footer class="statusbar desk-doc-footer">
-    <span class="statusbar-cell">{lineCount} {lineCount === 1 ? "line" : "lines"}</span>
-    <span class="statusbar-cell">{text.length} characters</span>
+    <!-- Format on the left, counts on the right, as in the Text and Spreadsheet footers (2.6). -->
     <span class="statusbar-cell ws-foot-opt">{doc.ext.toUpperCase()}</span>
+    <span class="statusbar-end">
+      <span class="statusbar-cell">{lineCount} {lineCount === 1 ? "line" : "lines"}</span>
+      <span class="statusbar-cell">{text.length} {text.length === 1 ? "character" : "characters"}</span>
+    </span>
   </footer>
 {/if}
 
@@ -173,7 +176,9 @@
 
   @container workspace (max-width: 600px) {
     .preview-label { display: none; }
-    .doc-stage { padding: 4px 8px 16px; }
+    /* 12px sides, the same as the Text and Spreadsheet workspaces at this width. */
+    .desk-workspace-tools { padding: 8px 12px; }
+    .doc-stage { padding: 0 12px 12px; scrollbar-gutter: auto; }
     .doc-paper { padding: 24px 20px; min-height: 0; }
   }
 </style>

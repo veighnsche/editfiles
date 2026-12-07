@@ -1060,7 +1060,7 @@
     .gen-export .rail-title { display: none; }
     .gen-export .file-detail { margin: 0 auto 0 0; }
     .gen-export .btn-block { width: auto; margin: 0; }
-    .gen-export .gen-primary { margin-left: auto; }
+    .gen-export .gen-primary { margin-left: auto; height: var(--control-md); }
     .gen-qr-options { display: flex; gap: 8px; }
     .gen-qr-options .gfield { display: flex; align-items: center; gap: 6px; margin: 0; }
     .gen-qr-options .gfield select { width: auto; height: var(--control-sm); margin: 0; }
