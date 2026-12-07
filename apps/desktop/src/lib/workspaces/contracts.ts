@@ -412,7 +412,10 @@ export interface PdfHost {
   showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
   isActive?(): boolean;
   limits?: {
+    /** Largest file the viewer opens (range-loaded on the web). */
     maxBytes?: number;
+    /** Largest file an edit may load whole; defaults to maxBytes. */
+    maxEditBytes?: number;
     maxPages?: number;
     printPages?: number;
   };

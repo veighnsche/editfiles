@@ -1,16 +1,22 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
-  import type { PdfDoc, PdfHost, PdfSource } from "../contracts";
+  import type { PdfDoc, PdfHost, PdfPageOp, PdfSource } from "../contracts";
   import { ACTIONS, copyName } from "../../vocabulary.ts";
-  import { tooLargeAtOpen } from "../../limits.ts";
+  import { cancelledMessage, tooLargeAtOpen } from "../../limits.ts";
+  import { formatCount } from "../../format.ts";
+  import { checkJob, isJobCancelled, type JobProgress } from "../jobs";
+  import JobStatus from "../JobStatus.svelte";
+  import Thumbnails from "./Thumbnails.svelte";
   import { compressPdf, extractPdfPages, mergePdfs, rotatePdfPages, splitPdf } from "../../pdf/pdfCore";
   import {
     createPdfTextLayer,
+    extractPdfText,
     highlightPdfTextLayer,
     loadPdfJs,
+    loadPdfSource,
     renderPdfPageCanvas,
     renderPdfPageDataUrl,
-    renderPdfThumbnail,
+    renderPdfPageImage,
     searchPdfText,
     type PdfJs,
     type PdfTextHit,
@@ -39,37 +45,52 @@
   let loading = true;
   let working = false;
   let error = "";
-  let thumbs: Record<number, string> = {};
   let canvasArea: HTMLElement | undefined;
   let pageEl: HTMLElement | undefined;
   let renderEl: HTMLDivElement | undefined;
   let textLayerEl: HTMLDivElement | undefined;
   let token = 0;
+  /** The page's width on screen, for Export at the size the user sees. */
+  let pageCssWidth = 0;
   let findOpen = false;
   let findQuery = "";
   let findInput: HTMLInputElement | undefined;
   let findHits: PdfTextHit[] = [];
   let findIndex = 0;
   let findBusy = false;
+  let findProgress = "";
+  let findNote = "";
   let findSeq = 0;
+  let findController: AbortController | null = null;
   let findTimer: ReturnType<typeof setTimeout> | undefined;
   let activeTextLayer: { cancel: () => void } | null = null;
 
+  // ---- Jobs (Copy All Text, Print): label, bar and Cancel, shared with the rest of the app ----
+  let jobActive = false;
+  let jobKind: "text" | "print" | "pages" | null = null;
+  let jobController: AbortController | null = null;
+  let jobCancellable = false;
+  let jobLabel = "";
+  let jobDone = 0;
+  let jobTotal: number | undefined = undefined;
+
   // ---- Page edits: they change the open document, with Undo, until Save writes them ----
-  /** The document as it stands now, edits included. */
+  /** The document as it stands now, edits included. Null when the host range-loads it. */
   let current: Uint8Array | null = null;
-  type Version = { bytes: Uint8Array; label: string; id: number };
+  type Version = { bytes: Uint8Array | null; label: string; id: number };
   let undoStack: Version[] = [];
   let redoStack: Version[] = [];
   let versionId = 0;
   let currentId = 0;
   let savedId = 0;
+  /** The open document is a host version file: Save writes it with saveCurrent. */
+  let versioned = false;
   /** What the busy line says while an operation runs, such as "Rotating…". */
   let busyLabel = "";
   /** Narrow windows: the Pages rail is a drawer, open or shut. */
   let pagesOpen = false;
   let railEl: HTMLElement | undefined;
-  let thumbsEl: HTMLElement | undefined;
+  let thumbnails: { focusCurrent: () => void } | undefined;
   let pagesOpener: HTMLElement | null = null;
   /** Pages selected in the thumbnail rail (1-based). */
   let selection = new Set<number>();
@@ -84,7 +105,7 @@
 
   $: printLimit = host.limits?.printPages ?? host.limits?.maxPages;
   // The busy line lives in the footer; a host without this footer shows it in its own.
-  $: host.onStatus?.(busyLabel);
+  $: host.onStatus?.(busyLabel || (jobActive ? jobLabel : ""));
 
   function formatBytes(value: number | string): string {
     if (typeof value === "string") return value;
@@ -97,8 +118,9 @@
     return doc.name.replace(/\.pdf$/i, "") || "document";
   }
 
+  /** An edit loads the document into JS on the web; the view limit is larger than that. */
   function tooLarge(): boolean {
-    const limit = host.limits?.maxBytes;
+    const limit = host.limits?.maxEditBytes ?? host.limits?.maxBytes;
     if (!limit || typeof doc.size !== "number" || doc.size <= limit) return false;
     host.notify(tooLargeAtOpen({ kind: "pdf", size: doc.size as number, host: "web", cap: limit }));
     return true;
@@ -115,16 +137,22 @@
       const pdfjs = await loadPdfJs();
       pdfjsModule = pdfjs;
       const kept = (await host.loadWorking?.().catch(() => null)) ?? null;
-      const bytes = kept ?? (await host.readBytes());
-      current = bytes;
       if (kept) {
-        // Edits kept from an earlier visit: the document differs from the saved file.
+        // Edits kept from an earlier visit: they win over the range-loaded source.
+        current = kept;
         currentId = ++versionId;
+        await openDocumentBytes(kept);
+      } else if (host.openSource) {
+        // Range loading: a URL through the asset protocol, or a stored Blob sliced on demand.
+        const source = await host.openSource();
+        await openDocumentSource(source);
+      } else {
+        const bytes = await host.readBytes();
+        current = bytes;
+        await openDocumentBytes(bytes);
       }
-      await openDocument(bytes);
       loading = false;
       await renderPage(page);
-      void renderThumbs();
       emitHistory();
     } catch (err) {
       loading = false;
@@ -132,11 +160,21 @@
     }
   }
 
-  async function openDocument(bytes: Uint8Array) {
+  async function openDocumentBytes(bytes: Uint8Array) {
     if (!pdfjsModule) pdfjsModule = await loadPdfJs();
-    const previous = pdfDoc;
     // pdf.js may take over the buffer it is given, so it gets its own copy.
     const loaded = await pdfjsModule.getDocument({ data: bytes.slice() }).promise;
+    adoptDocument(loaded);
+  }
+
+  async function openDocumentSource(source: { url: string } | { blob: Blob }) {
+    if (!pdfjsModule) pdfjsModule = await loadPdfJs();
+    const loaded = await loadPdfSource(pdfjsModule, source).promise;
+    adoptDocument(loaded);
+  }
+
+  function adoptDocument(loaded: import("pdfjs-dist").PDFDocumentProxy) {
+    const previous = pdfDoc;
     pdfDoc = loaded;
     void previous?.cleanup().catch(() => {});
     page = Math.min(Math.max(1, page), loaded.numPages);
@@ -147,11 +185,27 @@
   /** Show `bytes` as the open document after an edit, Undo or Redo. */
   async function showDocument(bytes: Uint8Array, nextPage = page) {
     current = bytes;
+    versioned = false;
     page = nextPage;
-    thumbs = {};
-    await openDocument(bytes);
+    await openDocumentBytes(bytes);
     await renderPage(page);
-    void renderThumbs();
+  }
+
+  /** Reload after a host page edit, from openSource when the host has it (no bytes sent). */
+  async function reloadDocument(nextPage?: (pages: number) => number) {
+    const source = host.openSource ? await host.openSource() : null;
+    if (source) {
+      // The host's version is the document now; any bytes held here are stale.
+      current = null;
+      await openDocumentSource(source);
+    } else {
+      const bytes = await host.readBytes();
+      current = bytes;
+      await openDocumentBytes(bytes);
+    }
+    const pages = pdfDoc?.numPages ?? doc.pages ?? 1;
+    if (nextPage) page = Math.min(Math.max(1, nextPage(pages)), pages);
+    await renderPage(page);
   }
 
   function emitHistory() {
@@ -195,11 +249,89 @@
     }
   }
 
+  /**
+   * Run page edits inside the host (native version files, docs/LARGE_FILES_PLAN.md 3.2) and
+   * reload through openSource, so no document bytes cross the boundary.
+   */
+  async function applyHostOps(label: string, busy: string, ops: PdfPageOp[], nextPage?: (pages: number) => number): Promise<boolean> {
+    if (!host.applyOp || working || tooLarge()) return false;
+    const controller = startJob("pages", busy);
+    working = true;
+    busyLabel = busy;
+    let applied = 0;
+    try {
+      // Every host op is one version file, so it is one Undo step.
+      for (const op of ops) {
+        await host.applyOp(op, { signal: controller.signal, onProgress: updateJob });
+        applied += 1;
+        undoStack = [...undoStack, { bytes: null, label, id: currentId }];
+        redoStack = [];
+        currentId = ++versionId;
+      }
+      versioned = true;
+      await reloadDocument(nextPage);
+      keepWorking();
+      emitHistory();
+      return true;
+    } catch (err) {
+      if (isJobCancelled(err)) {
+        host.notify(cancelledMessage("No version was written."));
+        return false;
+      }
+      if (applied) {
+        // Some versions are already written: show them rather than a stale page.
+        versioned = true;
+        try {
+          await reloadDocument(nextPage);
+        } catch {
+          // The message below says what still went wrong.
+        }
+        emitHistory();
+      }
+      host.notify(err instanceof Error ? err.message : "The pages could not be changed.");
+      return false;
+    } finally {
+      working = false;
+      busyLabel = "";
+      finishJob();
+    }
+  }
+
   async function stepHistory(from: "undo" | "redo") {
     if (working) return;
     const stack = from === "undo" ? undoStack : redoStack;
     const entry = stack.at(-1);
-    if (!entry || !current) return;
+    if (!entry) return;
+    if (host.applyOp) {
+      const controller = startJob("pages", from === "undo" ? "Undoing…" : "Redoing…");
+      working = true;
+      busyLabel = from === "undo" ? "Undoing…" : "Redoing…";
+      try {
+        await host.applyOp({ kind: from }, { signal: controller.signal, onProgress: updateJob });
+        const here: Version = { bytes: null, label: entry.label, id: currentId };
+        if (from === "undo") {
+          undoStack = undoStack.slice(0, -1);
+          redoStack = [...redoStack, here];
+        } else {
+          redoStack = redoStack.slice(0, -1);
+          undoStack = [...undoStack, here];
+        }
+        currentId = entry.id;
+        versioned = true;
+        await reloadDocument();
+        keepWorking();
+        emitHistory();
+      } catch (err) {
+        if (isJobCancelled(err)) host.notify(cancelledMessage("No version was written."));
+        else host.notify(err instanceof Error ? err.message : "That step could not be undone.");
+      } finally {
+        working = false;
+        busyLabel = "";
+        finishJob();
+      }
+      return;
+    }
+    if (!current || !entry.bytes) return;
     working = true;
     busyLabel = from === "undo" ? "Undoing…" : "Redoing…";
     try {
@@ -234,6 +366,10 @@
   }
 
   function rotatePages(pages: number[], degrees: number) {
+    if (host.applyOp) {
+      void applyHostOps("Rotate", "Rotating…", [{ kind: "rotate", pages, degrees }]);
+      return;
+    }
     void applyEdit("Rotate", "Rotating…", (bytes) => rotatePdfPages(bytes, pages, degrees));
   }
 
@@ -248,6 +384,11 @@
     const keep = Array.from({ length: total }, (_, index) => index + 1).filter((number) => !remove.has(number));
     const first = Math.min(...pages);
     selection = new Set();
+    if (host.applyOp) {
+      // The contract's `pages` are the pages the edit applies to: the ones to delete.
+      void applyHostOps("Delete Pages", "Deleting…", [{ kind: "delete", pages }], (count) => Math.min(first, count));
+      return;
+    }
     void applyEdit("Delete Pages", "Deleting…", (bytes) => extractPdfPages(bytes, keep), (count) => Math.min(first, count));
   }
 
@@ -263,6 +404,21 @@
     if (order.every((number, index) => number === index + 1)) return;
     const landing = at + 1;
     selection = new Set(pages.map((_, index) => landing + index));
+    if (host.applyOp) {
+      // Walk the target order and move each page into place; earlier moves settle the rest.
+      const list = Array.from({ length: total }, (_, index) => index + 1);
+      const moves: PdfPageOp[] = [];
+      for (let index = 0; index < total; index += 1) {
+        const number = order[index];
+        const from = list.indexOf(number);
+        if (from === index) continue;
+        moves.push({ kind: "move", from: from + 1, to: index + 1 });
+        list.splice(from, 1);
+        list.splice(index, 0, number);
+      }
+      void applyHostOps("Move Pages", "Moving pages…", moves, () => landing);
+      return;
+    }
     void applyEdit("Move Pages", "Moving pages…", (bytes) => extractPdfPages(bytes, order), () => landing);
   }
 
@@ -273,6 +429,16 @@
     const total = pdfDoc?.numPages ?? 0;
     const after = Math.max(...selectedPages());
     const added = sources.length;
+    if (host.applyOp) {
+      // Insert last source first at the same spot, so the sources keep their order.
+      const ops: PdfPageOp[] = sources
+        .slice()
+        .reverse()
+        .map((source) => ({ kind: "insert", source, to: after + 1 }));
+      const inserted = await applyHostOps("Insert Pages", "Inserting pages…", ops, () => after + 1);
+      if (inserted) host.notify(`Inserted ${added === 1 ? sources[0].name : `${added} PDFs`} after page ${after}. Save keeps the change.`);
+      return;
+    }
     const inserted = await applyEdit("Insert Pages", "Inserting pages…", async (bytes) => {
       const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
       const parts: Uint8Array[] = [];
@@ -393,11 +559,16 @@
       if (seq !== token) return;
       page = number;
       zoom = display / trueWidth;
+      pageCssWidth = display;
       if (renderEl && textLayerEl) {
         renderEl.style.width = `${display}px`;
         renderEl.style.height = `${Math.round(display * (rendered.base.height / rendered.base.width))}px`;
-        renderEl.querySelector("canvas")?.remove();
-        renderEl.insertBefore(rendered.canvas, textLayerEl);
+        const tiles = renderEl.querySelector<HTMLElement>(".desk-pdf-tiles");
+        if (tiles) {
+          tiles.replaceChildren(...rendered.canvases);
+          tiles.classList.toggle("vertical", rendered.layout === "vertical");
+          tiles.classList.toggle("horizontal", rendered.layout === "horizontal");
+        }
         activeTextLayer?.cancel();
         activeTextLayer = null;
         try {
@@ -421,23 +592,6 @@
     }
   }
 
-  async function renderThumbs() {
-    if (!pdfDoc) return;
-    const source = pdfDoc;
-    const total = Math.min(source.numPages, 80);
-    for (let number = 1; number <= total; number += 1) {
-      try {
-        const pdfPage = await source.getPage(number);
-        const image = await renderPdfThumbnail(pdfPage, 120, 0.8);
-        // A newer edit replaced the document while this one rendered.
-        if (source !== pdfDoc) return;
-        thumbs = { ...thumbs, [number]: image };
-      } catch {
-        return;
-      }
-    }
-  }
-
   function setPage(number: number) {
     page = Math.min(Math.max(1, number), pdfDoc?.numPages ?? 1);
     void renderPage(page);
@@ -458,10 +612,6 @@
     setZoomMode("custom", next);
   }
 
-  function pageCanvas(): HTMLCanvasElement | null {
-    return pageEl?.querySelector("canvas") ?? null;
-  }
-
   function downloadBytes(bytes: Uint8Array, name: string, mime: string) {
     const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime });
     const url = URL.createObjectURL(blob);
@@ -474,46 +624,91 @@
     setTimeout(() => URL.revokeObjectURL(url), 3000);
   }
 
+  // ---- Jobs: one at a time, with an honest Cancel (docs/LARGE_FILES_PLAN.md 3.7, 4.2) ----
+
+  function startJob(kind: "text" | "print" | "pages", label: string, cancellable = true): AbortController {
+    const controller = new AbortController();
+    jobController = controller;
+    jobKind = kind;
+    jobActive = true;
+    jobCancellable = cancellable;
+    jobLabel = label;
+    jobDone = 0;
+    jobTotal = undefined;
+    return controller;
+  }
+
+  function updateJob(progress: JobProgress) {
+    jobDone = progress.done;
+    jobTotal = progress.total;
+    jobLabel = progress.label;
+  }
+
+  function finishJob() {
+    jobActive = false;
+    jobKind = null;
+    jobController = null;
+    jobCancellable = false;
+    jobLabel = "";
+    jobDone = 0;
+    jobTotal = undefined;
+  }
+
+  function cancelJob() {
+    jobController?.abort();
+  }
+
+  /** Ask where the file goes before the expensive work (PDF-M2); cancelling is silent. */
+  async function pickDestination(suggestedName: string): Promise<boolean> {
+    if (!host.chooseDestination) return true;
+    const destination = await host.chooseDestination(suggestedName);
+    return destination !== null;
+  }
+
   async function exportPage(format: "png" | "jpeg" = "png") {
-    const canvas = pageCanvas();
-    if (!canvas) {
+    if (!pdfDoc) {
       host.notify("The page is still being prepared.");
       return;
     }
     const ext = format === "png" ? "png" : "jpg";
-    canvas.toBlob(async (blob) => {
+    const name = `${fileStem()} page ${page}.${ext}`;
+    if (!(await pickDestination(name))) return;
+    try {
+      const pdfPage = await pdfDoc.getPage(page);
+      const canvas = await renderPdfPageImage(pdfPage, pageCssWidth || 1100, 2);
+      const blob = await new Promise<Blob | null>((resolve) =>
+        canvas.toBlob(resolve, format === "png" ? "image/png" : "image/jpeg", 0.92),
+      );
       if (!blob) {
         host.notify("This page could not be exported.");
         return;
       }
-      const name = `${fileStem()} page ${page}.${ext}`;
-      try {
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        if (format === "png" && host.savePageImage) {
-          const saved = await host.savePageImage(name, bytes);
-          if (saved === false) return;
-          host.notify(`Saved page ${page} as an image.`);
-        } else if (format === "jpeg") {
-          const saved = await host.saveFile(name, bytes);
-          if (!saved) return;
-          host.notify(`Saved ${saved}.`);
-        } else {
-          downloadBytes(bytes, name, "image/png");
-          host.notify(`Saved page ${page} as an image.`);
-        }
-      } catch (err) {
-        host.notify(err instanceof Error ? err.message : "This page could not be exported.");
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if (format === "png" && host.savePageImage) {
+        const saved = await host.savePageImage(name, bytes);
+        if (saved === false) return;
+        host.notify(`Saved page ${page} as an image.`);
+      } else if (format === "jpeg") {
+        const saved = await host.saveFile(name, bytes);
+        if (!saved) return;
+        host.notify(`Saved ${saved}.`);
+      } else {
+        downloadBytes(bytes, name, "image/png");
+        host.notify(`Saved page ${page} as an image.`);
       }
-    }, format === "png" ? "image/png" : "image/jpeg", 0.92);
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : "This page could not be exported.");
+    }
   }
 
   async function copyPageImage() {
-    const canvas = pageCanvas();
-    if (!canvas) {
+    if (!pdfDoc) {
       host.notify("The page is still being prepared.");
       return;
     }
     try {
+      const pdfPage = await pdfDoc.getPage(page);
+      const canvas = await renderPdfPageImage(pdfPage, pageCssWidth || 1100, 2);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("no image");
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
@@ -523,43 +718,46 @@
     }
   }
 
-  async function allText(): Promise<string> {
-    if (!pdfDoc) return "";
-    const pages: string[] = [];
-    for (let number = 1; number <= pdfDoc.numPages; number += 1) {
-      const pdfPage = await pdfDoc.getPage(number);
-      const content = await pdfPage.getTextContent();
-      pages.push(content.items.map((item) => ("str" in item ? item.str : "")).join(" "));
-    }
-    return pages.join("\n\n");
-  }
-
   async function copyAllText() {
+    if (!pdfDoc || jobActive) return;
+    const controller = startJob("text", "Reading text…");
     try {
-      const text = await allText();
+      const text = await extractPdfText(pdfDoc, { signal: controller.signal, onProgress: updateJob });
       if (!text.trim()) {
         host.notify("This PDF has no selectable text.");
         return;
       }
       await navigator.clipboard.writeText(text);
       host.notify("Copied the text of this PDF.");
-    } catch {
-      host.notify("The text could not be copied.");
+    } catch (err) {
+      if (isJobCancelled(err)) host.notify(cancelledMessage());
+      else host.notify("The text could not be copied.");
+    } finally {
+      finishJob();
     }
   }
 
   async function saveTextCopy() {
+    if (!pdfDoc || jobActive) return;
+    const suggested = `${fileStem()}.txt`;
+    if (!(await pickDestination(suggested))) return;
+    const controller = startJob("text", "Reading text…");
     try {
-      const text = await allText();
+      const text = await extractPdfText(pdfDoc, { signal: controller.signal, onProgress: updateJob });
+      // The walk is done; the save panel should not still offer Cancel.
+      finishJob();
       if (!text.trim()) {
         host.notify("This PDF has no selectable text.");
         return;
       }
-      const name = await host.saveFile(`${fileStem()}.txt`, new TextEncoder().encode(text));
+      const name = await host.saveFile(suggested, new TextEncoder().encode(text));
       if (!name) return;
       host.notify(`Saved ${name}. The original is unchanged.`);
     } catch (err) {
-      host.notify(err instanceof Error ? err.message : "The text copy could not be saved.");
+      if (isJobCancelled(err)) host.notify(cancelledMessage());
+      else host.notify(err instanceof Error ? err.message : "The text copy could not be saved.");
+    } finally {
+      finishJob();
     }
   }
 
@@ -570,12 +768,15 @@
   /** Extract Pages…: the selected pages as a new PDF. The open document is unchanged. */
   async function extractPages(pages = selectedPages()) {
     if (working || tooLarge()) return;
+    const label = pages.length === 1 ? `page ${pages[0]}` : `pages ${pages[0]}-${pages[pages.length - 1]}`;
+    const suffix = pages.length > 1 && pages.some((value, index) => index && value !== pages[index - 1] + 1) ? `${pages.length} pages` : label;
+    // Ask where it goes before extracting a large document (PDF-M2).
+    if (!(await pickDestination(`${fileStem()} ${suffix}.pdf`))) return;
     working = true;
     busyLabel = "Extracting pages…";
     try {
       const output = await extractPdfPages(await documentBytes(), pages);
-      const label = pages.length === 1 ? `page ${pages[0]}` : `pages ${pages[0]}-${pages[pages.length - 1]}`;
-      const name = await savePdfCopy(output, pages.length > 1 && pages.some((value, index) => index && value !== pages[index - 1] + 1) ? `${pages.length} pages` : label);
+      const name = await savePdfCopy(output, suffix);
       if (!name) return;
       host.notify(`Saved ${name} with ${pageList(pages)}.`);
     } catch (err) {
@@ -593,6 +794,9 @@
       host.notify("This PDF is larger than the browser split limit.");
       return;
     }
+    // Ask where the pages go before splitting (PDF-M2). A name with no dot means a folder.
+    const folderName = `${fileStem().replace(/\./g, " ").trim()} pages`;
+    if (!(await pickDestination(folderName))) return;
     working = true;
     busyLabel = "Splitting into pages…";
     try {
@@ -644,30 +848,57 @@
   }
 
   async function printPdf() {
-    if (!pdfDoc || working) return;
-    if (printLimit && pdfDoc.numPages > printLimit) {
+    if (!pdfDoc || working || jobActive) return;
+    const total = pdfDoc.numPages;
+    // Native prints the real file with the system panel: vector output, no page cap.
+    if (host.printFile) {
+      // The system panel prints the real file; there is nothing here to stop mid-way.
+      startJob("print", "Preparing to print…", false);
+      try {
+        await host.printFile(doc.name, { onProgress: updateJob });
+      } catch (err) {
+        host.notify(err instanceof Error ? err.message : "The print view could not be prepared.");
+      } finally {
+        finishJob();
+      }
+      return;
+    }
+    if (printLimit && total > printLimit) {
       host.notify(`Printing is limited to ${printLimit} pages per copy.`);
       return;
     }
-    working = true;
-    host.notify(`Preparing ${pdfDoc.numPages} page${pdfDoc.numPages === 1 ? "" : "s"} for printing…`);
+    const controller = startJob("print", `Preparing ${total} page${total === 1 ? "" : "s"}…`);
+    host.notify(`Preparing ${total} page${total === 1 ? "" : "s"} for printing…`);
     try {
       const images: string[] = [];
-      for (let number = 1; number <= pdfDoc.numPages; number += 1) {
+      for (let number = 1; number <= total; number += 1) {
+        checkJob(controller.signal);
         const pdfPage = await pdfDoc.getPage(number);
         images.push(await renderPdfPageDataUrl(pdfPage, 1100, "image/png", undefined, 1));
+        if (number % 5 === 0 || number === total) {
+          updateJob({
+            done: number,
+            total,
+            label: `Preparing page ${formatCount(number)} of ${formatCount(total)}`,
+          });
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
       }
+      checkJob(controller.signal);
       if (host.print) await host.print(images, doc.name);
       else await printImages(images, doc.name);
     } catch (err) {
-      host.notify(err instanceof Error ? err.message : "The print view could not be prepared.");
+      if (isJobCancelled(err)) host.notify(cancelledMessage("Nothing was printed."));
+      else host.notify(err instanceof Error ? err.message : "The print view could not be prepared.");
     } finally {
-      working = false;
+      finishJob();
     }
   }
 
   async function compress() {
     if (working || tooLarge()) return;
+    // Ask where the compressed copy goes before compressing (PDF-M2).
+    if (!(await pickDestination(`${fileStem()} compressed.pdf`))) return;
     working = true;
     busyLabel = "Compressing…";
     try {
@@ -693,7 +924,7 @@
     host.showMenu(event.clientX, event.clientY, [
       { label: "Copy", icon: "copy", shortcut: "⌘C", disabled: !selected, action: () => void navigator.clipboard.writeText(selected).then(() => host.notify("Copied.")).catch(() => host.notify("The clipboard is not available.")) },
       { label: "Select All Text", disabled: !textLayerEl, action: () => { const range = document.createRange(); if (!textLayerEl) return; range.selectNodeContents(textLayerEl); const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); } },
-      { label: "Copy All Text", disabled: !pdfDoc, action: () => void copyAllText() },
+      { label: "Copy All Text", disabled: !pdfDoc || jobActive, action: () => void copyAllText() },
       { separator: true },
       { label: "Rotate Page Left", icon: "arrow-counter-clockwise", disabled: working, action: () => rotatePages([page], 270) },
       { label: "Rotate Page Right", icon: "rotate", disabled: working, action: () => rotatePages([page], 90) },
@@ -728,9 +959,27 @@
   function closeFind() {
     findSeq += 1;
     clearTimeout(findTimer);
+    findController?.abort();
+    findController = null;
     findOpen = false;
     findBusy = false;
+    findProgress = "";
+    findNote = "";
     findQuery = "";
+    findHits = [];
+    findIndex = 0;
+    highlightPdfTextLayer(textLayerEl, "", -1);
+  }
+
+  /** Esc while a search runs: stop it and keep the bar, so the query can be changed. */
+  function cancelFind() {
+    findSeq += 1;
+    clearTimeout(findTimer);
+    findController?.abort();
+    findController = null;
+    findBusy = false;
+    findProgress = "";
+    findNote = "Search cancelled";
     findHits = [];
     findIndex = 0;
     highlightPdfTextLayer(textLayerEl, "", -1);
@@ -738,7 +987,10 @@
 
   function queueFind() {
     findSeq += 1;
+    findController?.abort();
+    findController = null;
     findBusy = Boolean(findQuery.trim());
+    findNote = "";
     clearTimeout(findTimer);
     findTimer = setTimeout(() => void runFind(), 220);
   }
@@ -746,28 +998,46 @@
   async function runFind() {
     const sequence = ++findSeq;
     const query = findQuery.trim();
+    findController?.abort();
+    findController = null;
     if (!pdfDoc || !query) {
       findHits = [];
       findIndex = 0;
       findBusy = false;
+      findProgress = "";
+      findNote = "";
       highlightPdfTextLayer(textLayerEl, "", -1);
       return;
     }
+    // Find every occurrence as a job: page progress in the bar, Esc stops it.
+    const controller = new AbortController();
+    findController = controller;
     findBusy = true;
+    findProgress = "";
+    findNote = "";
     let hits: PdfTextHit[] = [];
     try {
-      hits = await searchPdfText(pdfDoc, query, { shouldContinue: () => sequence === findSeq });
-    } catch {
-      if (sequence === findSeq) {
-        findBusy = false;
-        findHits = [];
-        host.notify("This PDF could not be searched.");
-      }
+      hits = await searchPdfText(pdfDoc, query, {
+        shouldContinue: () => sequence === findSeq,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (sequence === findSeq) findProgress = progress.label;
+        },
+      });
+    } catch (err) {
+      if (sequence !== findSeq) return;
+      findBusy = false;
+      findProgress = "";
+      findHits = [];
+      if (isJobCancelled(err)) findNote = "Search cancelled";
+      else host.notify("This PDF could not be searched.");
       return;
     }
     if (sequence !== findSeq) return;
+    findController = null;
     findHits = hits;
     findBusy = false;
+    findProgress = "";
     findIndex = 0;
     if (hits.length) await goToHit(0);
     else highlightPdfTextLayer(textLayerEl, query, -1);
@@ -794,7 +1064,9 @@
   function onFindKeydown(event: KeyboardEvent) {
     if (event.key === "Escape") {
       event.preventDefault();
-      closeFind();
+      event.stopPropagation();
+      if (findBusy) cancelFind();
+      else closeFind();
       return;
     }
     if (event.key === "Enter") {
@@ -805,15 +1077,28 @@
   }
 
   function onWindowKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape" && findOpen) {
-      event.preventDefault();
-      closeFind();
-      return;
-    }
-    if (event.key === "Escape" && pagesOpen && railEl?.contains(document.activeElement)) {
-      event.preventDefault();
-      closePages();
-      return;
+    if (event.key === "Escape") {
+      // Esc cancels a running job; with nothing running it keeps its old meaning.
+      if (findBusy) {
+        event.preventDefault();
+        cancelFind();
+        return;
+      }
+      if (jobActive) {
+        event.preventDefault();
+        if (jobCancellable) cancelJob();
+        return;
+      }
+      if (findOpen) {
+        event.preventDefault();
+        closeFind();
+        return;
+      }
+      if (pagesOpen && railEl?.contains(document.activeElement)) {
+        event.preventDefault();
+        closePages();
+        return;
+      }
     }
     if (!host.isActive || !host.isActive()) return;
     const mod = event.metaKey || event.ctrlKey;
@@ -835,11 +1120,13 @@
   /** Save a Copy…: the document as it stands, edits included, as a new file. */
   async function download() {
     try {
+      const suggested = copyName(doc.name, "pdf");
+      if (!(await pickDestination(suggested))) return;
       if (!edited || !current) {
         await host.saveCopy();
         return;
       }
-      const name = await host.saveFile(copyName(doc.name, "pdf"), current.slice());
+      const name = await host.saveFile(suggested, current.slice());
       if (name) host.notify(`Saved ${name}. This window keeps editing ${doc.name}.`);
     } catch {
       host.notify("The copy could not be saved.");
@@ -871,7 +1158,8 @@
     pagesOpener = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     pagesOpen = true;
     await tick();
-    (thumbsEl?.querySelector<HTMLElement>("[aria-current='page']") ?? thumbsEl ?? railEl)?.focus();
+    if (thumbnails) thumbnails.focusCurrent();
+    else railEl?.focus();
   }
 
   function closePages() {
@@ -910,27 +1198,36 @@
   }
   /** Save: write the page edits into the file (native) or into this browser (web). */
   export async function save(): Promise<boolean> {
-    if (!edited || !current) {
+    if (!edited) {
       host.notify(`${doc.name} has no unsaved changes.`);
       return true;
     }
-    if (!host.save) {
+    if (!host.save && !host.saveCurrent) {
       await download();
       return false;
     }
     const saving = currentId;
-    let saved = false;
     try {
-      saved = await host.save(current.slice());
+      let saved = false;
+      // Host page edits are version files: save the current one without sending bytes.
+      if (versioned && host.saveCurrent) {
+        saved = await host.saveCurrent();
+      } else if (current && host.save) {
+        saved = await host.save(current.slice());
+      } else if (host.saveCurrent) {
+        saved = await host.saveCurrent();
+      } else if (host.save) {
+        saved = await host.save(await documentBytes());
+      }
+      if (!saved) return false;
+      savedId = saving;
+      keepWorking();
+      emitHistory();
+      return true;
     } catch (err) {
       host.notify(err instanceof Error ? err.message : "The PDF could not be saved.");
       return false;
     }
-    if (!saved) return false;
-    savedId = saving;
-    keepWorking();
-    emitHistory();
-    return true;
   }
   /** Revert to Original: back to the file as it was opened. Undo brings the edits back. */
   export async function revert() {
@@ -942,13 +1239,24 @@
     working = true;
     busyLabel = "Reverting…";
     try {
+      const before = current;
       await host.revert?.();
-      const original = await host.readBytes();
-      if (current) undoStack = [...undoStack, { bytes: current, label: "Revert", id: currentId }];
-      redoStack = [];
+      if (host.applyOp) {
+        // Host versions: reload the original without sending bytes, and drop the history
+        // the host just cleared.
+        await reloadDocument();
+        undoStack = [];
+        redoStack = [];
+      } else {
+        // Bytes are the document here, so Undo can bring the edits back.
+        const original = await host.readBytes();
+        await showDocument(original);
+        undoStack = [...undoStack, { bytes: before, label: "Revert", id: currentId }];
+        redoStack = [];
+      }
       currentId = ++versionId;
       savedId = currentId;
-      await showDocument(original);
+      versioned = false;
       keepWorking();
       emitHistory();
       host.notify(`Reverted ${doc.name} to the version you opened.`);
@@ -986,10 +1294,10 @@
       { label: "PDF…", action: () => void download() },
       { label: `Page ${page} as PNG…`, disabled: !pdfDoc, action: () => void exportPage("png") },
       { label: `Page ${page} as JPEG…`, disabled: !pdfDoc, action: () => void exportPage("jpeg") },
-      { label: "All Text as TXT…", disabled: !pdfDoc, action: () => void saveTextCopy() },
+      { label: "All Text as TXT…", disabled: !pdfDoc || jobActive, action: () => void saveTextCopy() },
       { separator: true },
       { label: "Copy Page Image", disabled: !pdfDoc, action: () => void copyPageImage() },
-      { label: "Copy All Text", disabled: !pdfDoc, action: () => void copyAllText() },
+      { label: "Copy All Text", disabled: !pdfDoc || jobActive, action: () => void copyAllText() },
     ]);
   }
   /** Runs a Tools menu command; TOOL_IDS.pdf in capabilities.ts lists them. */
@@ -1020,6 +1328,9 @@
     host.onHistory?.({ edited: false, undo: null, redo: null });
     host.onStatus?.("");
     observer?.disconnect();
+    findController?.abort();
+    jobController?.abort();
+    clearTimeout(findTimer);
     activeTextLayer?.cancel();
     void pdfDoc?.cleanup().catch(() => {});
   });
@@ -1042,34 +1353,21 @@
     {#if loading}
       <p class="desk-rail-note">Reading…</p>
     {:else if pdfDoc}
-      <!-- svelte-ignore a11y_interactive_supports_focus -->
-      <div class="desk-pdf-thumbs" role="listbox" aria-multiselectable="true" aria-label="Pages" tabindex="-1" onkeydown={onRailKeydown} bind:this={thumbsEl}>
-        {#each Array.from({ length: pdfDoc.numPages }, (_, index) => index + 1) as number (number)}
-          <button
-            type="button"
-            class="desk-thumb"
-            class:current={page === number}
-            class:selected={selection.has(number)}
-            class:drop-before={dropBefore === number}
-            class:drop-after={dropBefore === -1 && number === pdfDoc.numPages}
-            role="option"
-            aria-selected={selection.has(number)}
-            draggable="true"
-            title="Click to select, Shift- or ⌘-click to select more, drag to reorder"
-            onclick={(event) => onThumbClick(event, number)}
-            oncontextmenu={(event) => thumbMenu(event, number)}
-            ondragstart={(event) => onThumbDragStart(event, number)}
-            ondragover={(event) => onThumbDragOver(event, number)}
-            ondrop={onThumbDrop}
-            ondragend={onThumbDragEnd}
-            aria-label={`Page ${number}`}
-            aria-current={page === number ? "page" : undefined}
-          >
-            {#if thumbs[number]}<img src={thumbs[number]} alt="" draggable="false" />{/if}
-            <span class="desk-thumb-number">{number}</span>
-          </button>
-        {/each}
-      </div>
+      <Thumbnails
+        bind:this={thumbnails}
+        {pdfDoc}
+        totalPages={pdfDoc.numPages}
+        currentPage={page}
+        {selection}
+        {dropBefore}
+        onSelect={onThumbClick}
+        onMenu={thumbMenu}
+        onDragStart={onThumbDragStart}
+        onDragOver={onThumbDragOver}
+        onDrop={onThumbDrop}
+        onDragEnd={onThumbDragEnd}
+        onKeydown={onRailKeydown}
+      />
     {/if}
 
     <p class="side-rail-heading">Selected pages</p>
@@ -1113,7 +1411,7 @@
           onkeydown={onFindKeydown}
         />
         <span class="desk-pdf-find-count" aria-live="polite">
-          {findBusy ? "Searching…" : findHits.length ? `${findIndex + 1} of ${findHits.length}` : findQuery.trim() ? "No matches" : ""}
+          {findBusy ? findProgress || "Searching…" : findNote || (findHits.length ? `${findIndex + 1} of ${findHits.length}` : findQuery.trim() ? "No matches" : "")}
         </span>
         <button type="button" aria-label="Previous match" disabled={!findHits.length} onclick={() => stepFind(-1)}><svg aria-hidden="true" class="ico up" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
         <button type="button" aria-label="Next match" disabled={!findHits.length} onclick={() => stepFind(1)}><svg aria-hidden="true" class="ico down" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
@@ -1132,11 +1430,18 @@
           </div>
         {/if}
         <div class="desk-pdf-render" bind:this={renderEl}>
+          <div class="desk-pdf-tiles"></div>
           <div class="desk-pdf-textLayer" bind:this={textLayerEl}></div>
         </div>
       </div>
     </div>
   </section>
+
+  {#if !showFooter && jobActive}
+    <div class="desk-pdf-job">
+      <JobStatus label={jobLabel} done={jobDone} total={jobTotal} active onCancel={jobCancellable ? cancelJob : undefined} />
+    </div>
+  {/if}
 </div>
 
 {#if showFooter}
@@ -1162,7 +1467,11 @@
     {#if error && pdfDoc}
       <span class="statusbar-cell danger" role="alert">{error}</span>
     {/if}
-    <span class="statusbar-cell" aria-live="polite">{busyLabel}</span>
+    {#if jobActive}
+      <JobStatus label={jobLabel} done={jobDone} total={jobTotal} active onCancel={jobCancellable ? cancelJob : undefined} />
+    {:else}
+      <span class="statusbar-cell" aria-live="polite">{busyLabel}</span>
+    {/if}
     <span class="statusbar-cell desk-pdf-zoom">
       <button type="button" class="btn-tool icon-only ws-foot-opt" onclick={() => stepZoom(-1)} aria-label="Zoom Out" title="Zoom Out"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-magnifying-glass-minus"></use></svg></button>
       <span class="desk-pdf-zoom-value">{Math.round(zoom * 100)}%</span>
@@ -1192,32 +1501,6 @@
   .pdf-drawer-close { border-color: transparent; background: transparent; }
   .pdf-drawer-close:hover { background: var(--bg-hover); }
   .desk-rail-note { margin: 0 8px 8px; color: var(--text-secondary); font-size: var(--text-xs); }
-  .desk-pdf-thumbs {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    margin-bottom: 8px;
-  }
-  .desk-thumb {
-    position: relative;
-    display: block;
-    width: 100%;
-    min-height: 70px;
-    margin: 0;
-    padding: 4px;
-    overflow: hidden;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-control);
-    background: var(--paper);
-    cursor: pointer;
-    font-size: var(--text-2xs);
-    color: var(--paper-muted);
-  }
-  .desk-thumb:hover { border-color: var(--text-secondary); }
-  .desk-thumb.current { border-color: var(--action-primary); }
-  .desk-thumb.selected { border-color: var(--action-primary); box-shadow: 0 0 0 1px var(--action-primary); }
-  .desk-thumb.drop-before { box-shadow: -3px 0 0 var(--action-primary); }
-  .desk-thumb.drop-after { box-shadow: 3px 0 0 var(--action-primary); }
   .desk-pdf-footer { padding-right: 24px; }
   .desk-page-field { gap: 4px; overflow: visible; }
   .desk-page-field input {
@@ -1235,33 +1518,6 @@
   .desk-pdf-zoom-value { min-width: 38px; text-align: center; }
   /* Same height as the footer's zoom buttons (app.css .statusbar .btn-tool): 2px of border plus this. */
   .desk-pdf-footer .seg-group > button { height: calc(var(--footer-height) - 10px); }
-  .desk-thumb.selected::before {
-    content: "✓";
-    position: absolute;
-    top: 3px;
-    left: 3px;
-    z-index: 1;
-    width: 15px;
-    height: 15px;
-    display: grid;
-    place-items: center;
-    border-radius: var(--radius-control);
-    background: var(--action-primary);
-    color: var(--text-on-action);
-    font-size: var(--text-2xs);
-    line-height: 1;
-  }
-  .desk-thumb img { width: 100%; height: auto; object-fit: contain; display: block; }
-  .desk-thumb-number {
-    position: absolute;
-    right: 5px;
-    bottom: 3px;
-    padding: 0 3px;
-    border-radius: var(--radius-inline);
-    background: var(--paper);
-    color: var(--paper-muted);
-    font-size: var(--text-2xs);
-  }
   .desk-pdf-stage {
     flex: 1;
     min-width: 0;
@@ -1309,6 +1565,22 @@
     position: relative;
     max-width: none;
   }
+  /* A page past 32,767 px on a side is drawn as tiles (pdf/pdfjs.ts): down a tall page,
+     across a wide one. Each canvas keeps its own share of the width. */
+  .desk-pdf-tiles { display: block; line-height: 0; }
+  .desk-pdf-tiles:global(.horizontal) { display: flex; align-items: flex-start; }
+  .desk-pdf-tiles :global(canvas) { display: block; height: auto; }
+  .desk-pdf-job {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 12px;
+    z-index: 3;
+    display: flex;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .desk-pdf-job :global(.job-status) { pointer-events: auto; }
   .desk-pdf-textLayer {
     position: absolute;
     inset: 0;
