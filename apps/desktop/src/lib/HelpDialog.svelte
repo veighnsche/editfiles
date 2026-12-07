@@ -216,7 +216,6 @@
     align-items: flex-start;
     gap: 12px;
     padding: 16px 16px 14px 20px;
-    border-bottom: 1px solid var(--border-subtle);
   }
   .help-head h2 {
     margin: 0 0 2px;
@@ -235,7 +234,7 @@
     flex: none;
     display: flex;
     gap: 4px;
-    padding: 0 16px;
+    padding: 0 8px;
     background: var(--bg-subtle);
     border-bottom: 1px solid var(--border-subtle);
   }
@@ -260,8 +259,8 @@
   .help-tabs button.active::after {
     content: "";
     position: absolute;
-    left: 10px;
-    right: 10px;
+    left: 12px;
+    right: 12px;
     bottom: 0;
     height: 2px;
     background: var(--action-primary);
@@ -291,7 +290,7 @@
     color: var(--text-secondary);
   }
   .shortcut-list {
-    margin: 0;
+    margin: 0 -8px;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -330,8 +329,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 10px 20px;
-    border-top: 1px solid var(--border-subtle);
+    padding: 12px 20px 16px;
     background: var(--bg-surface);
   }
   @media (max-width: 560px) {

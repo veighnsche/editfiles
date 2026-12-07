@@ -45,7 +45,7 @@
     <div class="dl-platform">
       <div class="dl-platform-copy">
         <b>macOS</b>
-        <span>Apple Silicon · macOS 14.4+ · {RELEASE.version} · unsigned, not notarized</span>
+        <span>Apple Silicon · macOS 14.4+ · {RELEASE.version.replace(/-unsigned$/, "")} · unsigned, not notarized</span>
       </div>
       <div class="dl-platform-actions">
         <a class="btn-primary" href={RELEASE.dmg} target="_blank" rel="noopener noreferrer">Download DMG</a>
@@ -59,7 +59,7 @@
     </div>
 
     <div class="dl-platform muted">
-      <div class="dl-platform-copy"><b>Linux</b><span>Not supported yet</span></div>
+      <div class="dl-platform-copy"><b>Linux</b><span>No build yet</span></div>
       <span class="dl-status">Not supported</span>
     </div>
 
@@ -100,12 +100,11 @@
     font-family: var(--font-ui);
   }
   .dl-head {
-    padding-bottom: 18px;
-    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 28px;
   }
   h1 {
     margin: 0 0 8px;
-    font-size: 30px;
+    font-size: var(--text-2xl);
     font-weight: 500;
     letter-spacing: -0.4px;
     line-height: 1.15;
@@ -114,34 +113,25 @@
     max-width: 64ch;
     margin: 0;
     color: var(--text-secondary);
-    font-size: 14px;
+    font-size: var(--text-sm);
     line-height: 1.55;
   }
   .dl-compare {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: 28px;
-    padding: 18px 0;
-    border-bottom: 1px solid var(--border-subtle);
+    margin-bottom: 28px;
   }
   .dl-compare h2 {
     margin: 0 0 8px;
-    font-size: 16px;
+    font-size: var(--text-base);
     font-weight: 500;
-  }
-  .dl-compare h2::before {
-    content: "";
-    display: block;
-    width: 22px;
-    height: 2px;
-    margin-bottom: 8px;
-    background: var(--action-primary);
   }
   .dl-compare ul {
     margin: 0;
     padding-left: 17px;
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: var(--text-xs);
     line-height: 1.6;
   }
   .dl-compare li { margin-bottom: 4px; }
@@ -149,31 +139,29 @@
     max-width: 68ch;
     margin: 16px 0 0;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-xs);
     line-height: 1.6;
   }
   .dl-platforms {
-    margin-top: 16px;
-    border-top: 1px solid var(--border-subtle);
+    margin-top: 24px;
   }
   .dl-platform {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 18px;
-    padding: 13px 0;
-    border-bottom: 1px solid var(--border-subtle);
+    padding: 12px 0;
   }
   .dl-platform b {
     display: block;
-    font-size: 14px;
+    font-size: var(--text-sm);
     font-weight: 500;
   }
   .dl-platform-copy span {
     display: block;
     margin-top: 2px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
   .dl-platform.muted b { color: var(--text-secondary); }
   .dl-platform-actions {
@@ -184,13 +172,13 @@
   }
   .dl-platform-actions .btn-primary,
   .dl-platform-actions .btn-outline {
-    height: 30px;
-    font-size: 12px;
+    height: 32px;
+    font-size: var(--text-sm);
     text-decoration: none;
   }
   .dl-status {
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
   .dl-links {
@@ -198,7 +186,7 @@
     flex-wrap: wrap;
     gap: 14px;
     margin-top: 18px;
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
   .dl-links a {
     color: var(--desk-link, var(--action-primary));
@@ -206,7 +194,7 @@
     text-underline-offset: 2px;
   }
   @media (max-width: 760px) {
-    h1 { font-size: 26px; }
+    h1 { font-size: var(--text-xl); }
     .dl-compare { grid-template-columns: 1fr; gap: 14px; }
     .dl-platform { align-items: flex-start; flex-direction: column; gap: 8px; }
     .dl-platform-actions { justify-content: flex-start; }

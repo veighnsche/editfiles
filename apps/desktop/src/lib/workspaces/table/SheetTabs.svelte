@@ -36,19 +36,20 @@
     align-items: center;
     height: 28px;
     padding: 0 10px;
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
     background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 400;
+    white-space: nowrap;
     cursor: pointer;
   }
   .sheet-tab.active {
     border-color: var(--action-primary);
     background: var(--bg-hover);
-    font-weight: 600;
+    font-weight: 500;
   }
   .sheet-tab:focus-visible {
     outline: 2px solid var(--focus-ring);

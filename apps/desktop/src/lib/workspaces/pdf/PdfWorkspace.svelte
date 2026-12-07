@@ -333,12 +333,12 @@
     }
     const pages = selectedPages();
     host.showMenu(event.clientX, event.clientY, [
-      { label: "Rotate Left", icon: "rotate", disabled: working, action: () => rotatePages(pages, 270) },
-      { label: "Rotate Right", icon: "rotate", disabled: working, action: () => rotatePages(pages, 90) },
+      { label: "Rotate left", icon: "rotate", disabled: working, action: () => rotatePages(pages, 270) },
+      { label: "Rotate right", icon: "rotate", disabled: working, action: () => rotatePages(pages, 90) },
       { label: pages.length === 1 ? "Delete Page" : `Delete ${pages.length} Pages`, icon: "trash", disabled: working || pages.length >= totalPages, action: () => deletePages(pages) },
       { separator: true },
-      { label: "Extract Pages…", icon: "split", disabled: working, action: () => void extractPages(pages) },
-      { label: "Insert Pages from File…", icon: "plus", disabled: working, action: () => void insertPages() },
+      { label: "Extract pages…", icon: "export", disabled: working, action: () => void extractPages(pages) },
+      { label: "Insert pages from file…", icon: "plus", disabled: working, action: () => void insertPages() },
     ]);
   }
 
@@ -648,12 +648,12 @@
     event.stopPropagation();
     const selected = window.getSelection()?.toString() ?? "";
     host.showMenu(event.clientX, event.clientY, [
-      { label: "Copy selected text", icon: "file", disabled: !selected, action: () => void navigator.clipboard.writeText(selected).then(() => host.notify("Copied.")).catch(() => host.notify("The clipboard is not available.")) },
-      { label: "Select all text", icon: "check", disabled: !textLayerEl, action: () => { const range = document.createRange(); if (!textLayerEl) return; range.selectNodeContents(textLayerEl); const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); } },
-      { label: "Copy all text", icon: "file", disabled: !pdfDoc, action: () => void copyAllText() },
+      { label: "Copy selected text", icon: "copy", disabled: !selected, action: () => void navigator.clipboard.writeText(selected).then(() => host.notify("Copied.")).catch(() => host.notify("The clipboard is not available.")) },
+      { label: "Select all text", disabled: !textLayerEl, action: () => { const range = document.createRange(); if (!textLayerEl) return; range.selectNodeContents(textLayerEl); const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); } },
+      { label: "Copy all text", icon: "copy", disabled: !pdfDoc, action: () => void copyAllText() },
       { separator: true },
-      { label: "Rotate Left", icon: "rotate", disabled: working, action: () => rotatePages([page], 270) },
-      { label: "Rotate Right", icon: "rotate", disabled: working, action: () => rotatePages([page], 90) },
+      { label: "Rotate left", icon: "rotate", disabled: working, action: () => rotatePages([page], 270) },
+      { label: "Rotate right", icon: "rotate", disabled: working, action: () => rotatePages([page], 90) },
       { label: ACTIONS.print, icon: "print", action: () => void printPdf() },
       { separator: true },
       { label: "Fit page", icon: "fit", action: () => setZoom(1) },
@@ -953,7 +953,6 @@
 
 <div class="desk-pdf">
   <aside class="desk-pdf-rail">
-    <p class="desk-rail-title">Pages</p>
     {#if loading}
       <p class="desk-rail-note">Reading…</p>
     {:else if pdfDoc}
@@ -989,23 +988,23 @@
 
     <p class="desk-rail-title tools">Pages</p>
     <button type="button" class="desk-rail-tool" onclick={() => rotatePages(selectedPages(), 270)} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate Left
+      <svg aria-hidden="true" class="ico mirror" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate left
     </button>
     <button type="button" class="desk-rail-tool" onclick={() => rotatePages(selectedPages(), 90)} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate Right
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate right
     </button>
     <button type="button" class="desk-rail-tool" onclick={() => deletePages(selectedPages())} disabled={working || totalPages < 2}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-trash"></use></svg>Delete Pages
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-trash"></use></svg>Delete pages
     </button>
     <button type="button" class="desk-rail-tool" onclick={insertPages} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>Insert from File…
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>Insert from file…
     </button>
     <p class="desk-rail-title tools">New file</p>
     <button type="button" class="desk-rail-tool" onclick={() => void extractPages()} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Extract Pages…
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Extract pages…
     </button>
     <button type="button" class="desk-rail-tool" onclick={splitEveryPage} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Split into Pages…
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Split into pages…
     </button>
     <button type="button" class="desk-rail-tool" onclick={compress} disabled={working}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress…
@@ -1037,9 +1036,9 @@
         <span class="desk-pdf-find-count" aria-live="polite">
           {findBusy ? "Searching…" : findHits.length ? `${findIndex + 1} of ${findHits.length}` : findQuery.trim() ? "No matches" : ""}
         </span>
-        <button type="button" aria-label="Previous match" disabled={!findHits.length} onclick={() => stepFind(-1)}>↑</button>
-        <button type="button" aria-label="Next match" disabled={!findHits.length} onclick={() => stepFind(1)}>↓</button>
-        <button type="button" class="close" aria-label="Close find" onclick={closeFind}>×</button>
+        <button type="button" aria-label="Previous match" disabled={!findHits.length} onclick={() => stepFind(-1)}><svg aria-hidden="true" class="ico up" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
+        <button type="button" aria-label="Next match" disabled={!findHits.length} onclick={() => stepFind(1)}><svg aria-hidden="true" class="ico down" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
+        <button type="button" class="close" aria-label="Close find" onclick={closeFind}><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg></button>
       </div>
     {/if}
     <div class="desk-docbar">
@@ -1083,9 +1082,9 @@
   </span>
   <span>{formatBytes(current?.byteLength ?? doc.size)}</span>
   <span class="desk-footer-right">
-    <button type="button" onclick={() => setZoom(zoom - 0.25)} aria-label="Zoom out">−</button>
+    <button type="button" onclick={() => setZoom(zoom - 0.25)} aria-label="Zoom out"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-zoom-out"></use></svg></button>
     <span>{Math.round(zoom * 100)}%</span>
-    <button type="button" onclick={() => setZoom(zoom + 0.25)} aria-label="Zoom in">+</button>
+    <button type="button" onclick={() => setZoom(zoom + 0.25)} aria-label="Zoom in"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-zoom"></use></svg></button>
     <button type="button" onclick={() => setZoom(1)} aria-label="Fit page">Fit</button>
   </span>
 </footer>
@@ -1104,7 +1103,7 @@
     width: 180px;
     flex: none;
     overflow: auto;
-    padding: 10px 9px;
+    padding: 12px;
     background: var(--bg-surface);
     border-right: 1px solid var(--border-subtle);
   }
@@ -1114,12 +1113,12 @@
     font-size: 12px;
     font-weight: 500;
   }
-  .desk-rail-title.tools { margin-top: 12px; }
+  .desk-rail-title.tools { margin-top: 16px; }
   .desk-rail-note { color: var(--text-secondary); font-size: 12px; }
   .desk-pdf-thumbs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 5px;
+    gap: 8px;
     margin-bottom: 8px;
   }
   .desk-thumb {
@@ -1135,10 +1134,10 @@
     background: var(--paper);
     cursor: pointer;
     font-size: 11px;
-    color: var(--text-secondary);
+    color: var(--paper-muted);
   }
   .desk-thumb:hover { border-color: var(--text-secondary); }
-  .desk-thumb.current { border-color: var(--text-secondary); }
+  .desk-thumb.current { border-color: var(--action-primary); }
   .desk-thumb.selected { border-color: var(--action-primary); box-shadow: 0 0 0 1px var(--action-primary); }
   .desk-thumb.drop-before { box-shadow: -3px 0 0 var(--action-primary); }
   .desk-thumb.drop-after { box-shadow: 3px 0 0 var(--action-primary); }
@@ -1191,15 +1190,16 @@
     bottom: 3px;
     padding: 0 3px;
     border-radius: 2px;
-    background: var(--bg-surface);
+    background: var(--paper);
+    color: var(--paper-muted);
     font-size: 11px;
   }
   .desk-rail-tool {
     display: flex;
     align-items: center;
     gap: 8px;
-    width: 100%;
-    margin: 0 0 1px;
+    width: calc(100% + 16px);
+    margin: 0 -8px 1px;
     padding: 4px 8px;
     border: 0;
     border-radius: 4px;
@@ -1227,8 +1227,6 @@
     align-items: center;
     gap: 12px;
     margin: 0 0 12px;
-    padding: 0 0 9px;
-    border-bottom: 1px solid var(--border-subtle);
     color: var(--text-secondary);
     font-size: 12px;
   }
@@ -1356,7 +1354,11 @@
   }
   .desk-pdf-find button:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
   .desk-pdf-find button:disabled { opacity: 0.4; pointer-events: none; }
-  .desk-pdf-find button.close { font-size: 17px; }
+  .desk-pdf-find button { display: inline-grid; place-items: center; }
+  .desk-pdf-find button .ico { width: 14px; height: 14px; }
+  .desk-pdf-find .ico.up { transform: rotate(-90deg); }
+  .desk-pdf-find .ico.down { transform: rotate(90deg); }
+  .desk-window-footer button .ico { width: 14px; height: 14px; display: block; }
   :global(.pdf-find-hit) {
     background: color-mix(in srgb, #f1b33d 34%, transparent);
     border-radius: 2px;
@@ -1365,4 +1367,5 @@
     background: color-mix(in srgb, #f1b33d 70%, transparent);
     outline: 1px solid #f1b33d;
   }
+  .desk-rail-tool .ico.mirror { transform: scaleX(-1); }
 </style>

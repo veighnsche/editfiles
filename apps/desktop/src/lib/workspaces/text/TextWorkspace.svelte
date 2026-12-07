@@ -530,10 +530,10 @@
       { label: "Undo", icon: "undo", action: () => history("undo") },
       { label: "Redo", icon: "redo", action: () => history("redo") },
       { separator: true },
-      { label: "Cut", icon: "copy", disabled: !hasSelection, action: () => void copySelection(true) },
+      { label: "Cut", icon: "scissors", disabled: !hasSelection, action: () => void copySelection(true) },
       { label: "Copy", icon: "copy", disabled: !hasSelection, action: () => void copySelection(false) },
       { label: "Paste", icon: "file", action: () => void paste() },
-      { label: "Select All", icon: "check", action: () => { editor?.focus(); editor?.select(); } },
+      { label: "Select All", action: () => { editor?.focus(); editor?.select(); } },
       { separator: true },
       { label: "Find…", icon: "search", action: () => void find() },
       { label: "Find and Replace…", icon: "search", action: () => void find(true) },
@@ -638,22 +638,22 @@
 <div class="desk-text-shell">
 <div class="desk-text">
   <div class="desk-workspace-tools">
-    <span class="ext">{doc.ext.toUpperCase()}</span>
     <label class="toggle"><input type="checkbox" bind:checked={wrap} /> Wrap lines</label>
     <label class="toggle" title={wrap ? "Line numbers show when lines don't wrap" : ""}>
       <input type="checkbox" bind:checked={lineNumbers} disabled={wrap} /> Line numbers
     </label>
-    <span class="spacer"></span>
-    {#if markdown && host.markdownHtml}
-      <label class="toggle">Preview
-        <select bind:value={previewMode} aria-label="Markdown preview">
-          <option value="off">Off</option>
-          <option value="side">Side by side</option>
-          <option value="only">Preview only</option>
-        </select>
-      </label>
-    {/if}
-    <button type="button" class="tool" onclick={() => void find()}>Find…</button>
+    <span class="tools-end">
+      {#if markdown && host.markdownHtml}
+        <label class="toggle">Preview
+          <select bind:value={previewMode} aria-label="Markdown preview">
+            <option value="off">Off</option>
+            <option value="side">Side by side</option>
+            <option value="only">Preview only</option>
+          </select>
+        </label>
+      {/if}
+      <button type="button" class="tool" onclick={() => void find()}>Find…</button>
+    </span>
   </div>
 
   {#if findOpen}
@@ -764,6 +764,7 @@
   <span>{format(lineCount)} {lineCount === 1 ? "line" : "lines"}</span>
   <span>{format(counts.words)} {counts.words === 1 ? "word" : "words"} · {format(counts.characters)} {counts.characters === 1 ? "character" : "characters"}</span>
   {#if selectedCounts}<span>Selected: {format(selectedCounts.words)} {selectedCounts.words === 1 ? "word" : "words"} · {format(selectedCounts.characters)} {selectedCounts.characters === 1 ? "character" : "characters"}</span>{/if}
+  <span>{doc.ext.toUpperCase()}</span>
   {#if shownDescription}<span title={Object.keys(saveFormat).length ? "Save changes the file to this encoding and these line endings" : "Save keeps this encoding and these line endings"}>{shownDescription.encoding} · {shownDescription.lineEnding}{Object.keys(saveFormat).length ? " (on Save)" : ""}</span>{/if}
 </footer>
 {/if}
@@ -789,20 +790,37 @@
     font-size: 12px;
   }
   .desk-workspace-tools { margin-bottom: 8px; }
-  .ext { font-weight: 600; }
-  .spacer { flex: 1; }
-  .toggle { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .tools-end { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+  .toggle { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
   .toggle:has(input:disabled) { opacity: 0.55; cursor: default; }
   .tool {
-    padding: 3px 9px;
-    border: 1px solid var(--control-border);
-    border-radius: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
     background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
     cursor: pointer;
   }
-  .tool:disabled { opacity: 0.5; cursor: default; }
+  .tool:disabled {
+    border-color: var(--border-subtle);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: default;
+  }
+  .desk-workspace-tools select {
+    height: 28px;
+    padding: 0 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12px;
+  }
   .find-bar {
     display: flex;
     flex-direction: column;
@@ -832,9 +850,9 @@
   .md-preview {
     flex: 1;
     min-width: 0;
-    margin-bottom: 14px;
-    padding: 18px 24px;
-    border: 1px solid var(--control-border);
+    margin-bottom: 16px;
+    padding: 16px 24px;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
     background: var(--bg-surface);
     color: var(--text-primary);
@@ -844,7 +862,7 @@
   .md-preview :global(h1), .md-preview :global(h2), .md-preview :global(h3) { line-height: 1.25; margin: 1.2em 0 0.5em; }
   .md-preview :global(:first-child) { margin-top: 0; }
   .md-preview :global(pre) { padding: 10px 12px; border-radius: 6px; background: var(--bg-subtle); overflow: auto; }
-  .md-preview :global(code) { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .md-preview :global(code) { font: 12.5px/1.5 var(--font-mono); }
   .md-preview :global(blockquote) { margin: 0; padding-left: 12px; border-left: 3px solid var(--border-subtle); color: var(--text-secondary); }
   .md-preview :global(table) { border-collapse: collapse; }
   .md-preview :global(th), .md-preview :global(td) { padding: 4px 10px; border: 1px solid var(--border-subtle); }
@@ -854,19 +872,19 @@
     flex: 1;
     min-height: 0;
     display: flex;
-    margin-bottom: 14px;
-    border: 1px solid var(--control-border);
+    margin-bottom: 16px;
+    border: 1px solid var(--border-subtle);
     border-radius: 8px;
     background: var(--bg-surface);
     overflow: hidden;
     --editor-font: 400 14px/1.65 var(--font-ui);
   }
-  .editor-frame.mono { --editor-font: 400 13px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-  .editor-frame:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+  .editor-frame.mono { --editor-font: 400 13px/1.6 var(--font-mono); }
+  .editor-frame:focus-within { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
   .gutter {
     flex: none;
     min-width: 44px;
-    padding: 18px 10px 18px 8px;
+    padding: 16px 8px;
     overflow: hidden;
     border-right: 1px solid var(--border-subtle);
     background: var(--bg-subtle);
@@ -880,7 +898,7 @@
   .desk-textarea,
   .mirror {
     margin: 0;
-    padding: 18px 20px;
+    padding: 16px 20px;
     border: 0;
     font: var(--editor-font);
     tab-size: 4;
@@ -907,8 +925,8 @@
     color: transparent;
     pointer-events: none;
   }
-  .mirror mark { color: transparent; border-radius: 2px; background: color-mix(in srgb, #f1b33d 30%, transparent); }
-  .mirror mark.active { background: color-mix(in srgb, #f1b33d 70%, transparent); }
+  .mirror mark { color: transparent; border-radius: 2px; background: var(--highlight-match); }
+  .mirror mark.active { background: var(--highlight-match-active); }
   .desk-empty { padding: 18px; color: var(--text-secondary); font-size: 13px; }
   @media (max-width: 720px) {
     .desk-workspace-tools,

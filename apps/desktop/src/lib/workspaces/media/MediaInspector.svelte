@@ -662,10 +662,12 @@
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export" /></svg>
         {ACTIONS.export}
       </button>
-      <button class="secondary" type="button" onclick={() => onFrame(frameFormat)} disabled={busy || !info?.video}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-frame" /></svg>
-        Save a frame instead
-      </button>
+      {#if info?.video}
+        <button class="secondary" type="button" onclick={() => onFrame(frameFormat)} disabled={busy}>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-frame" /></svg>
+          Save a frame instead
+        </button>
+      {/if}
     {:else if activeTool === "crop"}
       <button class="primary" type="button" onclick={applyCrop} disabled={busy || !info?.video || cropIsFull}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-crop" /></svg>
@@ -777,7 +779,7 @@
     cursor: pointer;
   }
   .segwide button:last-child { border-right: 0; }
-  .segwide button.active { background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; box-shadow: inset 0 -2px 0 var(--action-primary); }
+  .segwide button.active { background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; }
   .hint { margin: 0 0 10px; font-size: var(--text-2xs); line-height: 1.5; color: var(--text-secondary); }
   .hint.warning { color: var(--media-proxy); }
   .field { display: block; margin: 0 0 10px; }
@@ -876,7 +878,7 @@
   .secondary:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
   .secondary:disabled { opacity: 0.45; cursor: default; }
   .secondary .ico { width: 15px; height: 15px; }
-  .note { margin: 12px 0 0; font-size: 9px; line-height: 1.55; color: var(--text-secondary); }
+  .note { margin: 12px 0 0; font-size: var(--text-2xs); line-height: 1.55; color: var(--text-secondary); }
   .error { margin: 8px 0 10px; padding: 8px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); color: var(--file-pdf); font-size: var(--text-2xs); line-height: 1.45; }
   .job { margin: 8px 0 10px; padding: 8px 9px; border-radius: var(--radius-control); background: var(--bg-subtle); }
   .job-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--text-2xs); color: var(--text-secondary); }
@@ -884,7 +886,7 @@
   .cancel-job { margin-left: 4px; padding: 0; border: 0; background: none; color: var(--action-primary); font: inherit; font-size: var(--text-2xs); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
   .bar { height: 4px; margin-top: 6px; overflow: hidden; border-radius: 2px; background: var(--border-subtle); }
   .bar i { display: block; height: 100%; background: var(--action-primary); transition: width 120ms linear; }
-  .history { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--border-subtle); }
+  .history { margin-top: 24px; }
   .history-head { display: flex; align-items: center; gap: 8px; }
   .history-head h3 {
     flex: 1;
@@ -895,7 +897,7 @@
     text-transform: uppercase;
     color: var(--text-secondary);
   }
-  .history-actions { display: flex; gap: 2px; margin-bottom: 4px; }
+  .history-actions { display: flex; gap: 2px; margin-bottom: 6px; }
   .history-actions button {
     width: 26px;
     height: 24px;

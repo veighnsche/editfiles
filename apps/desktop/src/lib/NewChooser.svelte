@@ -81,7 +81,7 @@
   h2 {
     margin: 0 0 12px;
     font-size: var(--text-lg, 17px);
-    font-weight: 600;
+    font-weight: 500;
   }
   fieldset {
     margin: 0 0 14px;

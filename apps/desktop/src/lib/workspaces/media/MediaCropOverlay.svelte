@@ -204,8 +204,8 @@
     padding: 2px 5px;
     border-radius: 2px;
     background: rgb(8 11 13 / 65%);
-    color: #f5f2ec;
-    font-size: 9px;
+    color: var(--media-preview-text);
+    font-size: var(--text-2xs);
     font-variant-numeric: tabular-nums;
     pointer-events: none;
   }
@@ -217,7 +217,7 @@
     padding: 0;
     border: 1px solid rgb(9 13 16 / 55%);
     border-radius: 2px;
-    background: #f5f2ec;
+    background: var(--media-preview-text);
     transform: translate(-50%, -50%);
     cursor: nwse-resize;
     touch-action: none;

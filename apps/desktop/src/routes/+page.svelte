@@ -11,6 +11,7 @@
   import { createTauriBatchHost } from "../lib/platform/tauri/batchHost";
   import FormatsDialog from "../lib/FormatsDialog.svelte";
   import HelpDialog from "../lib/HelpDialog.svelte";
+  import { RELEASE } from "../lib/release";
   import MediaWorkspace from "../lib/workspaces/media/MediaWorkspace.svelte";
   import { createTauriMediaHost } from "../lib/platform/tauri/mediaHost";
   import { addCloseGuard, confirmDiscard, setSaveHandler, setUnsaved, unsavedState } from "../lib/platform/tauri/closeGuard";
@@ -1717,7 +1718,7 @@
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg>{ACTIONS.batch}
               </button>
               <button class="home-tool" onclick={compressFiles}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-file-zip" /></svg>{ACTIONS.compressFiles}
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>{ACTIONS.compressFiles}
               </button>
               <button class="home-tool" onclick={openFormats}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-list" /></svg>Supported file types
@@ -1783,7 +1784,7 @@
           <button class="fnav" class:active={fileTab === "open"} onclick={() => (fileTab = "open")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open</button>
           <button class="fnav" class:active={fileTab === "recent"} onclick={() => (fileTab = "recent")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-recent" /></svg>Recent</button>
           <button class="fnav" onclick={() => { filePanelOpen = false; saveNow(); }}><svg class="ico" viewBox="0 0 24 24"><use href="#i-save" /></svg>{ACTIONS.save}</button>
-          <button class="fnav" onclick={() => { filePanelOpen = false; saveCopyNow(); }}><svg class="ico" viewBox="0 0 24 24"><use href="#i-save" /></svg>{ACTIONS.saveCopy}</button>
+          <button class="fnav" onclick={() => { filePanelOpen = false; saveCopyNow(); }}><svg class="ico" viewBox="0 0 24 24"><use href="#i-copy" /></svg>{ACTIONS.saveCopy}</button>
           <button class="fnav" onclick={() => { filePanelOpen = false; exportNow(); }}><svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>{ACTIONS.export}</button>
           <button class="fnav" onclick={() => { filePanelOpen = false; revertNow(); }}><svg class="ico" viewBox="0 0 24 24"><use href="#i-undo" /></svg>{ACTIONS.revert}</button>
           <button class="fnav" onclick={printCurrent}><svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>{ACTIONS.print}</button>
@@ -1879,7 +1880,7 @@
                 {/if}
                 {#if doc.path && !doc.untitled}<dt>Location</dt><dd>{doc.path}</dd>{/if}
               {/if}
-              <dt>Version</dt><dd>EditFiles 1.0.0</dd>
+              <dt>Version</dt><dd>EditFiles {RELEASE.version.replace(/-.*$/, "")}</dd>
               <dt>Network</dt><dd>Local only — no account, upload or telemetry</dd>
               <dt>Bundled engines</dt><dd>Typst (documents), FFmpeg (media), and libarchive (RAR)</dd>
               <dt>Write safety</dt><dd>Originals are never overwritten</dd>

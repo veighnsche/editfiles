@@ -216,7 +216,6 @@
     </div>
 
     <footer class="sheet-foot">
-      <span>Local only — no uploads</span>
       <button type="button" class="btn2" onclick={onClose}>Close</button>
     </footer>
   </div>
@@ -250,7 +249,6 @@
     align-items: flex-start;
     gap: 12px;
     padding: 16px 16px 14px 20px;
-    border-bottom: 1px solid var(--border-subtle);
   }
   .sheet-head h2 {
     margin: 0 0 2px;
@@ -277,12 +275,12 @@
   .sheet-search {
     flex: 1;
     max-width: 420px;
-    height: 36px;
+    height: 38px;
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 0 10px;
-    border: 1px solid var(--border-strong);
+    border: 1px solid var(--control-border);
     border-radius: var(--radius-control);
     background: var(--bg-surface);
     color: var(--text-secondary);
@@ -329,7 +327,7 @@
   }
   .sheet-group ul {
     list-style: none;
-    margin: 0;
+    margin: 0 -8px;
     padding: 0;
     display: flex;
     flex-direction: column;
@@ -385,9 +383,7 @@
     color: var(--text-secondary);
   }
   .sheet-extra {
-    margin: 20px 0 0;
-    padding-top: 14px;
-    border-top: 1px solid var(--border-subtle);
+    margin: 24px 0 0;
     font-size: var(--text-xs);
     line-height: 1.55;
     color: var(--text-secondary);
@@ -396,10 +392,9 @@
     flex: none;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 12px;
-    padding: 10px 20px;
-    border-top: 1px solid var(--border-subtle);
+    padding: 12px 20px 16px;
     background: var(--bg-surface);
     font-size: var(--text-xs);
     color: var(--text-secondary);

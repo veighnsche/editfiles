@@ -75,8 +75,9 @@
     letter-spacing: -0.1px;
   }
   .mark {
-    width: 18px;
-    height: 22px;
+    width: 16px;
+    height: 20px;
+    margin-top: -2px;
     border: 1.5px solid currentColor;
     border-radius: 2px;
     position: relative;

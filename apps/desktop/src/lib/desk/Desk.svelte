@@ -365,7 +365,7 @@
     const current = $prefs.appearance;
     return (["system", "light", "dark"] as const).map((value) => ({
       label: APPEARANCE[value],
-      icon: current === value ? "check" : value === "dark" ? "moon" : value === "light" ? "sun" : "window",
+      icon: current === value ? "check" : undefined,
       action: () => setAppearance(value),
     }));
   }
@@ -879,7 +879,6 @@
 <ContextMenu />
 
 <DeskDialog open={$helpOpen} title={PLACES.help} extraClass="desk-help-dialog" onClose={closeHelp}>
-  <p class="desk-kicker">{PLACES.help}</p>
   <h2>Edit and convert files in this browser.</h2>
   <nav class="desk-help-topics" aria-label="Help topics">
     {#each HELP_TOPICS as topic (topic.id)}
@@ -891,9 +890,9 @@
     <h3>Getting started</h3>
     <ul>
       <li><b>{PLACES.files}</b> lists every file in EditFiles. Double-click one to open it in a window.</li>
-      <li><b>{ACTIONS.open}</b> (<kbd>⌘O</kbd>) brings files from your computer into EditFiles and opens them.</li>
-      <li><b>{ACTIONS.new}</b> (<kbd>Alt N</kbd>) makes a blank file or starts from a template.</li>
-      <li><b>{PLACES.search}</b> (<kbd>⌘K</kbd>) finds any command or file.</li>
+      <li><b>{ACTIONS.open}</b> <kbd>⌘O</kbd> brings files from your computer into EditFiles and opens them.</li>
+      <li><b>{ACTIONS.new}</b> <kbd>Alt N</kbd> makes a blank file or starts from a template.</li>
+      <li><b>{PLACES.search}</b> <kbd>⌘K</kbd> finds any command or file.</li>
     </ul>
   {:else if helpSection === "desktop"}
     <h3>The desktop</h3>
@@ -925,7 +924,7 @@
     <h3>Working in a window</h3>
     <ul>
       <li><b>File</b> holds {ACTIONS.save}, {ACTIONS.download}, {ACTIONS.export}, {ACTIONS.print}, {ACTIONS.rename} and {ACTIONS.revert}. <b>Tools</b> lists what this kind of file can do.</li>
-      <li><b>Save</b> (<kbd>⌘S</kbd>) keeps your edits in this browser. A file with unsaved or kept edits shows “Edited”.</li>
+      <li><b>Save</b> <kbd>⌘S</kbd> keeps your edits in this browser. A file with unsaved or kept edits shows “Edited”.</li>
       <li><b>{PLACES.transform}</b> (spreadsheets and text) cleans up and converts the whole file: trim spaces, remove duplicates, sort, split columns, change case, validate or pretty-print JSON, and more. Items with settings show a preview first. <b>Convert to…</b> adds a new file to Files and leaves this one as it was.</li>
       <li><kbd>⌘F</kbd> finds text in a PDF, spreadsheet or text file. <kbd>⌘Z</kbd> undoes the last edit; the Undo button in the window names it, such as “Undo Crop”.</li>
       <li>Archives: double-click a file inside to open it, or select files and choose <b>{ACTIONS.extract}</b> to add them to Files.</li>
@@ -947,7 +946,6 @@
 </DeskDialog>
 
 <DeskDialog open={$settingsOpen} title={PLACES.settings} onClose={() => settingsOpen.set(false)}>
-  <p class="desk-kicker">{PLACES.settings}</p>
   <h2>How the desk looks, and your backups.</h2>
   <fieldset class="desk-settings-group">
     <legend>{APPEARANCE.label}</legend>
@@ -997,7 +995,6 @@
 {/if}
 
 <DeskDialog open={pendingBackup !== null} title="Restore workspace" onClose={cancelImport}>
-  <p class="desk-kicker">Backup</p>
   <h2>Replace this workspace?</h2>
   <p class="desk-lede">This restores {pendingBackup?.docs.length ?? 0} file{(pendingBackup?.docs.length ?? 0) === 1 ? "" : "s"} and {pendingBackup?.workspace.windows.length ?? 0} open window{(pendingBackup?.workspace.windows.length ?? 0) === 1 ? "" : "s"} from the backup. Files already in this browser will be replaced.</p>
   <p class="desk-note">The backup is kept where you chose it. Nothing is uploaded.</p>
@@ -1009,7 +1006,6 @@
 </DeskDialog>
 
 <DeskDialog open={$wallpaperOpen} title="Wallpaper" extraClass="desk-wallpaper-dialog" onClose={closeWallpaperPicker}>
-  <p class="desk-kicker">Background</p>
   <h2>Choose a desk background.</h2>
   <div class="desk-wallpaper-grid">
     {#each WALLPAPERS as wallpaper}
@@ -1064,19 +1060,19 @@
     margin: 4px 0 12px;
   }
   .desk-help-topics button {
-    height: 28px;
+    height: 26px;
     padding: 0 10px;
-    border: 1px solid var(--line, rgba(0, 0, 0, 0.12));
+    border: 1px solid var(--border-subtle);
     border-radius: 999px;
     background: transparent;
-    color: inherit;
+    color: var(--text-secondary);
     font: inherit;
     font-size: 12px;
     cursor: pointer;
   }
   .desk-help-topics button.current {
-    background: var(--ink, #111);
-    color: var(--paper, #fff);
+    background: var(--text-primary);
+    color: var(--bg-surface);
     border-color: transparent;
   }
   .desk-settings-group {
@@ -1086,6 +1082,7 @@
     padding: 0;
     margin: 8px 0 12px;
   }
-  .desk-settings-group legend { font-weight: 600; margin-bottom: 6px; }
+  .desk-settings-group legend { padding: 0; font-size: 14px; font-weight: 500; margin-bottom: 6px; }
+  .desk-settings-group input { margin: 0; }
   .desk-settings-group label { display: inline-flex; gap: 6px; align-items: center; }
 </style>

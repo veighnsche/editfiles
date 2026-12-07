@@ -285,15 +285,15 @@
       { separator: true },
       ...(dataRow
         ? [
-            { label: "Insert row above", icon: "plus", action: () => addRow(rowIndex) },
-            { label: "Insert row below", icon: "plus", action: () => addRow(rowIndex + 1) },
+            { label: "Insert Row Above", icon: "plus", action: () => addRow(rowIndex) },
+            { label: "Insert Row Below", icon: "plus", action: () => addRow(rowIndex + 1) },
           ]
         : []),
-      { label: "Insert column left", icon: "plus", action: () => addColumn(column) },
-      { label: "Insert column right", icon: "plus", action: () => addColumn(column + 1) },
+      { label: "Insert Column Left", icon: "plus", action: () => addColumn(column) },
+      { label: "Insert Column Right", icon: "plus", action: () => addColumn(column + 1) },
       { separator: true },
-      ...(dataRow ? [{ label: "Delete row", icon: "trash", danger: true, action: () => removeRow(rowIndex) }] : []),
-      { label: "Delete column", icon: "trash", danger: true, action: () => removeColumn(column) },
+      ...(dataRow ? [{ label: "Delete Row", icon: "trash", danger: true, action: () => removeRow(rowIndex) }] : []),
+      { label: "Delete Column", icon: "trash", danger: true, action: () => removeColumn(column) },
     ];
     host.showMenu(x, y, items);
   }
@@ -731,11 +731,11 @@
 <div class="desk-table">
   <div class="desk-workspace-tools">
     <SheetTabs {sheets} active={activeSheet} onSelect={switchSheet} compact />
+    <label class="desk-table-header"><input type="checkbox" bind:checked={header} onchange={() => (version += 1)} /> First row is a header</label>
     {#if sheets[activeSheet]?.truncated}
       <span class="desk-table-truncated">Showing the first 200 rows and 30 columns. Saving keeps every row and column.</span>
     {/if}
     <span class="desk-table-actions">
-      <label class="desk-table-header"><input type="checkbox" bind:checked={header} onchange={() => (version += 1)} /> First row is a header</label>
       <button type="button" disabled={!undoStack.length} onclick={() => step("undo")} title="⌘Z">{undoLabel("undo", undoStack.at(-1)?.label)}</button>
       <button type="button" disabled={!redoStack.length} onclick={() => step("redo")} title="⇧⌘Z">{undoLabel("redo", redoStack.at(-1)?.label)}</button>
       <button type="button" onclick={() => void find()} title="⌘F">Find…</button>
@@ -849,26 +849,39 @@
     font-size: 12px;
   }
   .desk-table-truncated { color: var(--text-secondary); font-size: 11px; }
-  .desk-table-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .desk-table-actions {
+    margin-left: auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+  }
   .desk-table-actions button,
   .desk-table-find button {
-    height: 26px;
-    padding: 0 8px;
-    border: 1px solid var(--border-subtle);
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
-    background: transparent;
+    background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
     font-size: 12px;
+    white-space: nowrap;
     cursor: pointer;
   }
   .desk-table-actions button:disabled,
-  .desk-table-find button:disabled { opacity: 0.45; cursor: default; }
+  .desk-table-find button:disabled {
+    border-color: var(--border-subtle);
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: default;
+  }
   .desk-table-header { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .desk-table-find {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 8px;
     margin-bottom: 8px;
     font-size: 12px;
     color: var(--text-secondary);
@@ -884,6 +897,6 @@
     font: inherit;
     font-size: 12px;
   }
-  .desk-table-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .desk-table-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-bottom: 16px; }
   .desk-empty { color: var(--text-secondary); font-size: 13px; }
 </style>

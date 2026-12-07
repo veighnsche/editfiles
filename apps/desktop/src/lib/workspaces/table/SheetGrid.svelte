@@ -235,6 +235,7 @@
                 onkeydown={(event) => keydown(event, rowIndex, column)}
               >{cell}</td>
             {/each}
+            {#if onAddColumn}<td class="add-spacer" aria-hidden="true"></td>{/if}
           </tr>
         {/each}
       </tbody>
@@ -263,7 +264,7 @@
   th,
   td {
     min-width: 120px;
-    padding: 7px 9px;
+    padding: 8px;
     border-right: 1px solid var(--border-subtle);
     border-bottom: 1px solid var(--border-subtle);
     text-align: left;
@@ -276,7 +277,8 @@
     z-index: 1;
     background: var(--bg-subtle);
     color: var(--text-primary);
-    font-weight: 600;
+    font-weight: 500;
+    vertical-align: middle;
   }
   th.letter {
     color: var(--text-secondary);
@@ -284,10 +286,13 @@
     text-align: center;
   }
   th.add,
+  td.add-spacer,
   .rowno {
     width: 44px;
     min-width: 44px;
   }
+  th.add,
+  td.add-spacer { border-right: 0; }
   th.add button,
   .add-row {
     border: 0;
@@ -296,13 +301,21 @@
     font: inherit;
     cursor: pointer;
   }
-  th.add button { width: 100%; font-size: 16px; }
+  th.add button {
+    display: block;
+    width: 100%;
+    height: 18px;
+    padding: 0;
+    font-size: 16px;
+    line-height: 18px;
+  }
   th.add button:hover,
   .add-row:hover { color: var(--text-primary); }
   .add-row {
     display: block;
     width: 100%;
-    padding: 7px 12px;
+    /* Past the 44px row-number column and its 1px border, so the text starts with the first column's. */
+    padding: 8px 8px 8px calc(44px + 1px + 8px);
     text-align: left;
     font-size: 12px;
   }
@@ -314,10 +327,14 @@
     font-variant-numeric: tabular-nums;
   }
   th .grip {
-    float: left;
+    /* Out of the flow, so the label starts at the same padding as the cells below it. */
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
     width: 8px;
     height: 1.2em;
-    margin: 0 6px 0 -4px;
+    margin: 0;
     cursor: grab;
     opacity: 0;
     background-image: radial-gradient(circle, var(--text-secondary) 1px, transparent 1.5px);
@@ -327,8 +344,8 @@
   th:hover .grip,
   th:focus .grip { opacity: 0.8; }
   th.drop-target { box-shadow: inset 3px 0 0 var(--action-primary); }
-  .match { background: color-mix(in srgb, #f1b33d 26%, transparent) !important; }
-  .active-match { background: color-mix(in srgb, #f1b33d 60%, transparent) !important; }
+  .match { background: var(--highlight-match) !important; }
+  .active-match { background: var(--highlight-match-active) !important; }
   th:focus-visible,
   td:focus-visible,
   th:focus,

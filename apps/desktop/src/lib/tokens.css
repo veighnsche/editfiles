@@ -91,6 +91,17 @@
 
   /* floating layers */
   --shadow-float:0 12px 32px rgb(20 30 40 / 16%);
+  --shadow-window:0 18px 44px rgb(20 30 40 / 17%), 0 2px 8px rgb(20 30 40 / 7%);
+  --shadow-window-inactive:0 8px 24px rgb(20 30 40 / 9%);
+
+  /* danger: destructive text and actions */
+  --text-danger:var(--color-red-600);
+  --action-danger:var(--color-red-600);
+
+  /* find highlights */
+  --find-highlight:#f1b33d;
+  --highlight-match:color-mix(in srgb, var(--find-highlight) 26%, transparent);
+  --highlight-match-active:color-mix(in srgb, var(--find-highlight) 60%, transparent);
 
   /* radii: controls, panels, dialogs */
   --radius-control:4px;
@@ -176,6 +187,12 @@
     --focus-ring:#8cc4f5;
 
     --shadow-float:0 12px 32px rgb(0 0 0 / 55%);
+    --shadow-window:0 18px 44px rgb(0 0 0 / 55%);
+    --shadow-window-inactive:0 8px 24px rgb(0 0 0 / 35%);
+    --text-danger:#e08a80;
+    --action-danger:#d2584c;
+    --highlight-match:color-mix(in srgb, var(--find-highlight) 22%, transparent);
+    --highlight-match-active:color-mix(in srgb, var(--find-highlight) 45%, transparent);
 
     --toast-bg:#e7ebee;
     --toast-text:#171b1e;
@@ -244,6 +261,12 @@
   --focus-ring:#8cc4f5;
 
   --shadow-float:0 12px 32px rgb(0 0 0 / 55%);
+  --shadow-window:0 18px 44px rgb(0 0 0 / 55%);
+  --shadow-window-inactive:0 8px 24px rgb(0 0 0 / 35%);
+  --text-danger:#e08a80;
+  --action-danger:#d2584c;
+  --highlight-match:color-mix(in srgb, var(--find-highlight) 22%, transparent);
+  --highlight-match-active:color-mix(in srgb, var(--find-highlight) 45%, transparent);
 
   --toast-bg:#e7ebee;
   --toast-text:#171b1e;

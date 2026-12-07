@@ -535,7 +535,7 @@
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg>Crop
     </button>
     <button type="button" class="desk-rail-tool" onclick={() => rotate(3)} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate left
+      <svg aria-hidden="true" class="ico mirror" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate left
     </button>
     <button type="button" class="desk-rail-tool" onclick={() => rotate(1)} disabled={working}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate right
@@ -544,7 +544,7 @@
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Flip horizontal
     </button>
     <button type="button" class="desk-rail-tool" onclick={() => flip("y")} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Flip vertical
+      <svg aria-hidden="true" class="ico turn" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Flip vertical
     </button>
     <button type="button" class="desk-rail-tool" class:selected={tool === "compress"} onclick={() => openTool("compress")} disabled={!compressible}
       title={compressible ? "" : "Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file."}>
@@ -556,9 +556,15 @@
       </button>
     {/if}
     <div class="desk-rail-gap"></div>
-    <button type="button" class="desk-rail-tool" onclick={undo} disabled={!history.length} title="⌘Z">{undoLabel("undo", history.at(-1)?.label)}</button>
-    <button type="button" class="desk-rail-tool" onclick={redo} disabled={!future.length} title="⇧⌘Z">{undoLabel("redo", future[0]?.label)}</button>
-    <button type="button" class="desk-rail-tool" onclick={() => void revertImage()} disabled={state === initial}>{ACTIONS.revert}</button>
+    <button type="button" class="desk-rail-tool" onclick={undo} disabled={!history.length} title="⌘Z">
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-undo"></use></svg>{undoLabel("undo", history.at(-1)?.label)}
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={redo} disabled={!future.length} title="⇧⌘Z">
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-redo"></use></svg>{undoLabel("redo", future[0]?.label)}
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={() => void revertImage()} disabled={state === initial}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-recent"></use></svg>{ACTIONS.revert}
+    </button>
   </aside>
 
   <section class="desk-image-stage">
@@ -589,7 +595,9 @@
       <div class="desk-image-tool" role="dialog" aria-label={toolTitle}>
         <div class="desk-image-tool-head">
           <b>{toolTitle}</b>
-          <button type="button" aria-label="Close" onclick={() => (tool = null)}>×</button>
+          <button type="button" aria-label="Close" onclick={() => (tool = null)}>
+            <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
+          </button>
         </div>
         {#if tool === "resize"}
           <div class="desk-seg desk-image-modes">
@@ -702,6 +710,7 @@
   }
   .desk-rail-title {
     margin: 0 0 8px;
+    padding: 0 8px;
     color: var(--text-secondary);
     font-size: 12px;
     font-weight: 500;
@@ -711,6 +720,7 @@
     display: grid;
     gap: 8px;
     margin: 0 0 16px;
+    padding: 0 8px;
   }
   .desk-facts div {
     display: flex;
@@ -736,7 +746,9 @@
     cursor: pointer;
   }
   .desk-rail-tool:hover { background: var(--bg-subtle); }
-  .desk-rail-tool .ico { width: 16px; height: 16px; color: var(--text-secondary); }
+  .desk-rail-tool .ico { flex: none; width: 16px; height: 16px; color: var(--text-secondary); }
+  .desk-rail-tool .ico.mirror { transform: scaleX(-1); }
+  .desk-rail-tool .ico.turn { transform: rotate(90deg); }
   .desk-rail-tool:disabled { opacity: 0.45; cursor: default; }
   .desk-image-stage {
     flex: 1;
@@ -756,6 +768,12 @@
     background: var(--bg-surface);
     color: var(--text-secondary);
     font-size: 12px;
+  }
+  .desk-image-bar > span:first-child {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .desk-image-bar-tools { display: flex; align-items: center; gap: 8px; }
   .desk-compare {
@@ -827,14 +845,14 @@
   }
   .desk-rail-note {
     margin: 0 0 10px;
+    padding: 0 8px;
     color: var(--text-secondary);
     font-size: 11px;
     line-height: 1.45;
   }
   .desk-rail-gap {
-    height: 1px;
-    margin: 6px 0;
-    background: var(--border-subtle);
+    height: 0;
+    margin: 12px 0 0;
   }
   .desk-image-stage { position: relative; }
   .desk-image-canvas { position: relative; }
@@ -847,8 +865,7 @@
     box-shadow: 0 0 0 9999px rgb(0 0 0 / 45%);
     pointer-events: none;
   }
-  .desk-image-hint.invalid { color: #b42318; }
-  :global([data-theme="dark"]) .desk-image-hint.invalid { color: #ffb4ab; }
+  .desk-image-hint.invalid { color: color-mix(in srgb, var(--color-red-600) 60%, var(--text-primary)); }
   .desk-image-tool {
     position: absolute;
     top: 50px;
@@ -870,15 +887,18 @@
     font-size: 13px;
   }
   .desk-image-tool-head button {
-    width: 24px;
-    height: 24px;
+    display: grid;
+    place-items: center;
+    width: 30px;
+    height: 30px;
+    padding: 0;
     border: 0;
-    border-radius: 3px;
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 16px;
     cursor: pointer;
   }
+  .desk-image-tool-head .ico { width: 16px; height: 16px; }
   .desk-image-tool-head button:hover { background: var(--bg-subtle); color: var(--text-primary); }
   .desk-image-field-row { display: flex; gap: 8px; }
   .desk-image-field-row label,
@@ -920,5 +940,7 @@
       border-right: 0;
       border-bottom: 1px solid var(--border-subtle);
     }
+    .desk-image-bar > span:first-child { display: none; }
+    .desk-image-bar { justify-content: flex-end; padding: 0 8px; }
   }
 </style>

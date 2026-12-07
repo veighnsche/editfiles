@@ -184,6 +184,11 @@
   $: workingCacheBytes = versions.slice(1).reduce((total, item) => total + item.bytes, 0);
   $: isVideo = info?.video ?? false;
   $: isAudio = info?.audio ?? false;
+  $: audioFacts = [
+    info?.audioCodec?.toUpperCase() ?? "",
+    info?.audioRate ? `${(info.audioRate / 1000).toFixed(1)} kHz` : "",
+    channelsLabel(info?.audioChannels),
+  ].filter(Boolean);
   $: minimumRange = Math.max(frameDuration(info?.fps ?? 0), 0.01);
   $: editProgressDisplay = editProgress;
   $: if (mediaEl) mediaEl.muted = muted;
@@ -241,6 +246,11 @@
 
   async function start() {
     await loadInfo();
+  }
+
+  function channelsLabel(channels: number | null | undefined): string {
+    if (!channels) return "";
+    return channels === 1 ? "Mono" : channels === 2 ? "Stereo" : `${channels} channels`;
   }
 
   function snapshotVersion(snapshot: MediaSnapshot, label: string): Version {
@@ -1205,7 +1215,7 @@
           {/if}
         {:else}
           <span>
-            {info.format}{info.audioRate ? ` · ${(info.audioRate / 1000).toFixed(1)} kHz` : ""}{info.audioChannels ? ` · ${info.audioChannels === 1 ? "Mono" : info.audioChannels === 2 ? "Stereo" : `${info.audioChannels} channels`}` : ""}
+            {info.format}{info.audioRate ? ` · ${(info.audioRate / 1000).toFixed(1)} kHz` : ""}{info.audioChannels ? ` · ${channelsLabel(info.audioChannels)}` : ""}
           </span>
         {/if}
         <div class="chips">
@@ -1296,10 +1306,12 @@
           {:else}
             <span class="badge" title="Playing the original file directly">Original preview</span>
           {/if}
-          <div class="seg" role="group" aria-label="Preview scale">
-            <button class:active={previewScale === "fit"} type="button" onclick={() => (previewScale = "fit")}>Fit</button>
-            <button class:active={previewScale === "actual"} type="button" onclick={() => (previewScale = "actual")}>100%</button>
-          </div>
+          {#if isVideo}
+            <div class="seg" role="group" aria-label="Preview scale">
+              <button class:active={previewScale === "fit"} type="button" onclick={() => (previewScale = "fit")}>Fit</button>
+              <button class:active={previewScale === "actual"} type="button" onclick={() => (previewScale = "actual")}>100%</button>
+            </div>
+          {/if}
         </div>
       </div>
 
@@ -1380,7 +1392,11 @@
               </div>
               <div class="audio-facts">
                 <b>{info?.format ?? "Audio"}</b>
-                <span>{info?.audioCodec?.toUpperCase() ?? ""}{info?.audioRate ? ` · ${info.audioRate} Hz` : ""}{info?.audioChannels ? ` · ${info.audioChannels === 1 ? "mono" : info.audioChannels === 2 ? "stereo" : `${info.audioChannels} channels`}` : ""}</span>
+                {#if audioFacts.length}
+                  <span class="audio-meta">
+                    {#each audioFacts as fact (fact)}<span>{fact}</span>{/each}
+                  </span>
+                {/if}
               </div>
             </div>
             <audio
@@ -1416,29 +1432,35 @@
       </div>
 
       <div class="transport">
-        <button class="iconbtn" type="button" title="Previous frame" aria-label="Previous frame" onclick={() => stepFrame(-1)}>
-          <svg class="ico" viewBox="0 0 24 24"><use href="#i-back" /></svg>
-        </button>
+        {#if isVideo}
+          <button class="iconbtn" type="button" title="Previous frame" aria-label="Previous frame" onclick={() => stepFrame(-1)}>
+            <svg class="ico mirror" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-forward" /></svg>
+          </button>
+        {/if}
         <button class="iconbtn playbtn" type="button" title={playing ? "Pause" : "Play"} aria-label={playing ? "Pause" : "Play"} onclick={togglePlay} disabled={!previewUrl}>
           <svg class="ico" viewBox="0 0 24 24"><use href={playing ? "#i-pause" : "#i-play"} /></svg>
         </button>
-        <button class="iconbtn" type="button" title="Next frame" aria-label="Next frame" onclick={() => stepFrame(1)}>
-          <svg class="ico" viewBox="0 0 24 24"><use href="#i-forward" /></svg>
-        </button>
+        {#if isVideo}
+          <button class="iconbtn" type="button" title="Next frame" aria-label="Next frame" onclick={() => stepFrame(1)}>
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-forward" /></svg>
+          </button>
+        {/if}
         <span class="timecode">
           {formatTimecode(playhead)} <span>/ {formatTimecode(duration)}</span>
         </span>
         <span class="spacer"></span>
-        <button class="tbtn" class:on={!muted} type="button" title={muted ? "Unmute" : "Mute"} aria-label={muted ? "Unmute" : "Mute"} onclick={toggleMute}>
+        <button class="tbtn" type="button" title={muted ? "Unmute" : "Mute"} aria-label="Mute" aria-pressed={muted} onclick={toggleMute}>
           <svg class="ico" viewBox="0 0 24 24"><use href={muted ? "#i-mute" : "#i-volume"} /></svg>
         </button>
         <button class="tbtn" class:on={loop} type="button" title="Loop the selected range" aria-pressed={loop} onclick={toggleLoop}>
           <svg class="ico" viewBox="0 0 24 24"><use href="#i-loop" /></svg>
           Loop
         </button>
-        <button class="tbtn" type="button" title="Preview fullscreen" aria-label="Preview fullscreen" onclick={toggleFullscreen}>
-          <svg class="ico" viewBox="0 0 24 24"><use href="#i-full" /></svg>
-        </button>
+        {#if isVideo}
+          <button class="tbtn" type="button" title="Preview fullscreen" aria-label="Preview fullscreen" onclick={toggleFullscreen}>
+            <svg class="ico" viewBox="0 0 24 24"><use href="#i-full" /></svg>
+          </button>
+        {/if}
       </div>
     </div>
 
@@ -1555,7 +1577,6 @@
   .filemeta {
     padding: 0 6px 10px;
     margin-bottom: 8px;
-    border-bottom: 1px solid var(--border-subtle);
   }
   .filemeta b {
     display: block;
@@ -1579,7 +1600,7 @@
     border-radius: 3px;
     background: var(--bg-subtle);
     color: var(--text-secondary);
-    font-size: 9px;
+    font-size: var(--text-2xs);
   }
   .chip.proxy { border-color: var(--border-strong); color: var(--media-proxy); }
   .rail-loading { padding: 0 6px; font-size: var(--text-2xs); line-height: 1.5; color: var(--text-secondary); }
@@ -1587,7 +1608,7 @@
   .toolgroup h2 {
     margin: 0 0 3px;
     padding: 0 6px;
-    font-size: 9px;
+    font-size: var(--text-2xs);
     font-weight: 500;
     letter-spacing: 0.08em;
     text-transform: uppercase;
@@ -1650,10 +1671,8 @@
   }
   .rail-reset:hover { background: var(--bg-subtle); color: var(--text-primary); }
   .rail-foot {
-    margin: 16px 6px 0;
-    padding-top: 10px;
-    border-top: 1px solid var(--border-subtle);
-    font-size: 9px;
+    margin: 24px 6px 0;
+    font-size: var(--text-2xs);
     line-height: 1.55;
     color: var(--text-secondary);
   }
@@ -1686,17 +1705,16 @@
     gap: 12px;
     padding: 8px 12px;
   }
-  .preview-label { font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--media-preview-muted); }
+  .preview-label { font-size: var(--text-2xs); letter-spacing: 0.1em; text-transform: uppercase; color: var(--media-preview-muted); }
   .preview-controls { display: flex; align-items: center; gap: 8px; }
   .badge {
-    padding: 2px 6px;
-    border: 1px solid var(--media-preview-border);
-    border-radius: 3px;
+    padding: 0;
+    border: 0;
     color: var(--media-preview-muted);
-    font-size: 9px;
+    font-size: var(--text-2xs);
     white-space: nowrap;
   }
-  .badge.proxy { color: var(--media-proxy); border-color: color-mix(in srgb, var(--media-proxy) 45%, transparent); }
+  .badge.proxy { color: var(--media-proxy); }
   .seg {
     display: flex;
     overflow: hidden;
@@ -1705,14 +1723,14 @@
     background: var(--media-preview-panel);
   }
   .seg button {
-    height: 24px;
+    height: 28px;
     padding: 0 8px;
     border: 0;
     border-right: 1px solid var(--media-preview-border);
     background: transparent;
     color: var(--media-preview-muted);
     font: inherit;
-    font-size: 9px;
+    font-size: var(--text-2xs);
     cursor: pointer;
   }
   .seg button:last-child { border-right: 0; }
@@ -1754,7 +1772,6 @@
     height: 100%;
     border: 1px solid var(--media-preview-border);
     background: #050708;
-    box-shadow: var(--media-stage-shadow);
   }
   .stage audio { display: none; }
   .audio-stage {
@@ -1763,13 +1780,12 @@
     border: 1px solid var(--media-preview-border);
     border-radius: var(--radius-panel);
     background: var(--media-preview-panel);
-    box-shadow: var(--media-stage-shadow);
   }
   .audio-wave { height: 112px; }
   .audio-wait { display: grid; place-items: center; height: 100%; color: var(--media-preview-muted); font-size: var(--text-2xs); }
   .audio-facts { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; }
   .audio-facts b { font-size: var(--text-sm); font-weight: 500; }
-  .audio-facts span { font-size: var(--text-2xs); color: var(--media-preview-muted); }
+  .audio-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--text-2xs); color: var(--media-preview-muted); }
   .preview-state {
     display: flex;
     flex-direction: column;
@@ -1784,7 +1800,7 @@
     line-height: 1.5;
   }
   .preview-state b { font-size: var(--text-sm); font-weight: 500; color: var(--media-preview-text); }
-  .preview-state.error b { color: #f0b4ac; }
+  .preview-state.error b { color: color-mix(in srgb, var(--color-red-600) 45%, var(--media-preview-text)); }
   .preview-state .muted { opacity: 0.8; }
   .pulse {
     width: 22px;
@@ -1820,15 +1836,15 @@
     height: 58px;
     display: grid;
     place-items: center;
-    border: 1px solid rgb(255 255 255 / 24%);
+    border: 1px solid color-mix(in srgb, var(--media-preview-text) 24%, transparent);
     border-radius: 50%;
-    background: rgb(12 16 19 / 68%);
-    color: #f5f2ec;
+    background: color-mix(in srgb, var(--media-preview-bg) 68%, transparent);
+    color: var(--media-preview-text);
     backdrop-filter: blur(10px);
     cursor: pointer;
     box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
   }
-  .play-overlay:hover { background: rgb(47 116 189 / 85%); border-color: var(--action-primary); }
+  .play-overlay:hover { background: color-mix(in srgb, var(--action-primary) 85%, transparent); border-color: var(--action-primary); }
   .play-overlay .ico { width: 22px; height: 22px; margin-left: 2px; }
   .edit-overlay {
     position: absolute;
@@ -1836,13 +1852,12 @@
     z-index: 6;
     display: grid;
     place-items: center;
-    background: rgb(8 11 13 / 58%);
+    background: color-mix(in srgb, var(--media-preview-bg) 58%, transparent);
     backdrop-filter: blur(2px);
   }
   .edit-card {
     width: min(300px, 84%);
     padding: 14px 16px;
-    border: 1px solid var(--media-preview-border);
     border-radius: var(--radius-panel);
     background: var(--media-preview-panel);
     color: var(--media-preview-text);
@@ -1883,13 +1898,13 @@
     height: 34px;
     margin: 0 3px;
     border-radius: 50%;
-    background: #f5f2ec;
-    color: #101417;
-    border-color: #f5f2ec;
+    background: var(--media-preview-text);
+    color: var(--media-preview-bg);
+    border-color: var(--media-preview-text);
   }
-  .transport .playbtn:hover:not(:disabled) { background: #ffffff; color: #101417; }
+  .transport .playbtn:hover:not(:disabled) { background: var(--media-preview-text); color: var(--media-preview-bg); filter: brightness(1.08); }
   .transport .playbtn .ico { width: 16px; height: 16px; }
-  .timecode { margin-left: 6px; color: #c9d1d6; font-size: 10px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .timecode { margin-left: 6px; color: var(--media-preview-text); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .timecode span { color: var(--media-preview-muted); }
   .spacer { flex: 1; }
   .transport .tbtn {
@@ -1903,12 +1918,13 @@
     background: transparent;
     color: var(--media-preview-muted);
     font: inherit;
-    font-size: 9px;
+    font-size: var(--text-2xs);
     cursor: pointer;
   }
   .transport .tbtn:hover { background: var(--media-preview-border); color: var(--media-preview-text); }
   .transport .tbtn.on { color: var(--action-primary); }
   .transport .tbtn .ico { width: 16px; height: 16px; }
+  .transport .ico.mirror { transform: scaleX(-1); }
   @media (max-width: 1100px) {
     .mediaworkspace { grid-template-columns: 200px minmax(0, 1fr) 280px; }
     .mediaworkspace.inspector-hidden { grid-template-columns: 200px minmax(0, 1fr); }

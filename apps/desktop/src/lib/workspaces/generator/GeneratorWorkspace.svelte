@@ -576,9 +576,9 @@
         <span>{generating ? "Generating…" : engine || "Typst"}</span>
         <span class="gen-bar-meta">
           {#if previewPages > 1}
-            <button type="button" class="gen-page-btn" onclick={() => stepPreviewPage(-1)} disabled={previewPage <= 1} aria-label="Previous page">‹</button>
+            <button type="button" class="gen-page-btn" onclick={() => stepPreviewPage(-1)} disabled={previewPage <= 1} aria-label="Previous page"><svg aria-hidden="true" class="ico flip" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
             <span>Page {previewPage} of {previewPages}</span>
-            <button type="button" class="gen-page-btn" onclick={() => stepPreviewPage(1)} disabled={previewPage >= previewPages} aria-label="Next page">›</button>
+            <button type="button" class="gen-page-btn" onclick={() => stepPreviewPage(1)} disabled={previewPage >= previewPages} aria-label="Next page"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
             <span>·</span>
           {:else}
             <span>{previewPages} {previewPages === 1 ? "page" : "pages"} ·</span>
@@ -641,7 +641,7 @@
   <aside class="gen-export" aria-label="Save">
     <p class="rail-title">{templateTitle(mode)}</p>
     {#if isDocument}
-      <p class="file-detail">{formatBytes(previewBytes)} · {previewPages} {previewPages === 1 ? "page" : "pages"}</p>
+      <p class="file-detail">{previewPages} {previewPages === 1 ? "page" : "pages"} · {formatBytes(previewBytes)}</p>
       <button class="btn-primary btn-block" onclick={() => void savePdf()} disabled={!previewData || generating}>
         {web ? "Create PDF" : "Save PDF…"}
       </button>
@@ -668,8 +668,8 @@
         {web ? "Download contact card (.vcf)" : "Save contact card…"}
       </button>
     {/if}
-    <button class="gen-secondary" onclick={() => void saveFormData()}>Save form data…</button>
-    <button class="gen-secondary" onclick={() => formDataInput?.click()}>Open form data…</button>
+    <button type="button" class="btn-outline btn-block" onclick={() => void saveFormData()}>Save form data…</button>
+    <button type="button" class="btn-outline btn-block" onclick={() => formDataInput?.click()}>Open form data…</button>
     <input bind:this={formDataInput} type="file" accept=".json,application/json" hidden onchange={openFormData} />
     <p class="gen-note">
       Made on this computer; nothing is uploaded. Your draft is kept {web ? "in this browser" : "on this computer"} and comes back next time.
@@ -704,10 +704,12 @@
     border-radius: var(--radius-control);
     background: transparent;
     font: inherit;
-    font-size: 10px;
+    font-size: var(--text-xs);
     color: var(--text-secondary);
     cursor: pointer;
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .gen-mode:hover {
     background: var(--bg-subtle);
@@ -721,11 +723,12 @@
   }
   .gen-tools {
     display: flex;
-    gap: 6px;
-    margin: -6px 0 14px;
+    gap: 12px;
+    margin: 0 0 16px;
   }
   .mini:disabled {
-    opacity: 0.45;
+    color: var(--text-secondary);
+    text-decoration: none;
     cursor: default;
   }
   .form-block {
@@ -744,15 +747,16 @@
   .gfield {
     display: block;
     margin: 0 0 9px;
-    font-size: 10px;
+    font-size: var(--text-2xs);
     color: var(--text-secondary);
   }
   .gfield input,
   .gfield textarea,
   .gfield select {
     width: 100%;
+    height: 32px;
     margin-top: 3px;
-    padding: 6px 8px;
+    padding: 0 8px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
     background: var(--bg-surface);
@@ -760,6 +764,8 @@
     color: var(--text-primary);
   }
   .gfield textarea {
+    height: auto;
+    padding: 6px 8px;
     min-height: 54px;
     resize: vertical;
   }
@@ -775,18 +781,14 @@
     gap: 8px;
   }
   .repeat {
-    margin: 0 0 8px;
-    padding: 8px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-control);
-    background: var(--bg-canvas);
+    margin: 0 0 16px;
   }
   .repeat-head {
     display: flex;
     align-items: baseline;
     justify-content: space-between;
     margin: 0 0 6px;
-    font-size: 10px;
+    font-size: var(--text-2xs);
     color: var(--text-secondary);
   }
   .repeat .gfield:last-child {
@@ -798,7 +800,7 @@
     background: none;
     color: var(--action-primary);
     font: inherit;
-    font-size: 10px;
+    font-size: var(--text-xs);
     cursor: pointer;
   }
   .mini:hover {
@@ -807,7 +809,7 @@
   }
   .hint {
     margin: 4px 0 0;
-    font-size: 10px;
+    font-size: var(--text-2xs);
     line-height: 1.5;
     color: var(--text-secondary);
   }
@@ -842,7 +844,7 @@
     display: block;
     max-width: 100%;
     height: auto;
-    background: #fff;
+    background: var(--paper);
     box-shadow:
       0 1px 2px rgba(0, 0, 0, 0.08),
       0 14px 36px rgba(0, 0, 0, 0.14);
@@ -887,8 +889,8 @@
     max-width: 100%;
     height: auto;
     padding: 16px;
-    border-radius: 12px;
-    background: #fff;
+    border-radius: var(--radius-dialog);
+    background: var(--paper);
     box-shadow:
       0 1px 2px rgba(0, 0, 0, 0.08),
       0 14px 36px rgba(0, 0, 0, 0.14);
@@ -922,7 +924,7 @@
   }
   .card-kicker {
     margin: 0 0 8px;
-    font-size: 9px;
+    font-size: var(--text-2xs);
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: var(--text-secondary);
@@ -963,7 +965,7 @@
     border-radius: 8px;
     background: var(--bg-surface);
     border: 1px solid var(--border-subtle);
-    font: 400 10px/1.6 var(--font-mono);
+    font: 400 var(--text-2xs)/1.6 var(--font-mono);
     color: var(--text-secondary);
     white-space: pre-wrap;
     overflow-wrap: anywhere;
@@ -978,11 +980,19 @@
     border-radius: var(--radius-control);
     background: var(--bg-surface);
     color: var(--text-primary);
-    width: 22px;
-    height: 20px;
-    line-height: 1;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
     padding: 0;
     cursor: pointer;
+  }
+  .gen-page-btn .ico {
+    width: 14px;
+    height: 14px;
+  }
+  .gen-page-btn .flip {
+    transform: scaleX(-1);
   }
   .gen-page-btn:disabled {
     opacity: 0.4;
@@ -996,29 +1006,13 @@
   }
   .gen-export .file-detail {
     margin: 0 0 4px;
-  }
-  .gen-secondary {
-    width: 100%;
-    margin-top: 4px;
-    padding: 8px 6px;
-    border: 0;
-    border-radius: var(--radius-control);
-    background: transparent;
-    font: 400 var(--text-xs)/1.4 var(--font-ui);
-    color: var(--text-primary);
-    text-align: left;
-    cursor: pointer;
-  }
-  .gen-secondary:hover {
-    background: var(--bg-subtle);
-  }
-  .gen-secondary:disabled {
+    font-size: var(--text-xs);
     color: var(--text-secondary);
-    cursor: default;
+    font-variant-numeric: tabular-nums;
   }
   .gen-note {
     margin: 12px 0 0;
-    font-size: 10px;
+    font-size: var(--text-2xs);
     line-height: 1.55;
     color: var(--text-secondary);
   }

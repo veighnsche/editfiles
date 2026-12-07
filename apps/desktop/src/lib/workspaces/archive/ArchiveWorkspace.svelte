@@ -27,6 +27,26 @@
     return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   }
 
+  const ICONS: Record<string, string> = {
+    png: "i-file-image", jpg: "i-file-image", jpeg: "i-file-image", gif: "i-file-image", webp: "i-file-image", svg: "i-file-image",
+    csv: "i-file-csv", tsv: "i-file-csv",
+    xls: "i-file-xls", xlsx: "i-file-xls",
+    pdf: "i-file-pdf",
+    md: "i-file-text", txt: "i-file-text",
+    mp3: "i-file-audio", wav: "i-file-audio", m4a: "i-file-audio", flac: "i-file-audio", ogg: "i-file-audio",
+    mp4: "i-file-video", mov: "i-file-video", webm: "i-file-video", mkv: "i-file-video",
+    zip: "i-file-zip", "7z": "i-file-zip", rar: "i-file-zip", gz: "i-file-zip", tar: "i-file-zip",
+  };
+
+  /** Sprite icon for an entry: a folder, or the file's kind from its extension. */
+  function iconFor(entry: ArchiveEntry): string {
+    if (entry.is_dir) return "#i-folder";
+    const base = entry.name.split("/").pop() ?? "";
+    const dot = base.lastIndexOf(".");
+    const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : "";
+    return `#${ICONS[ext] ?? "i-file"}`;
+  }
+
   onMount(async () => {
     try {
       const data = await host.list();
@@ -177,7 +197,7 @@
               ondblclick={() => void openEntry(entry)}
             >
               <svg aria-hidden="true" class="ico" viewBox="0 0 256 256">
-                <use href={entry.is_dir ? "#i-folder" : "#i-file-archive"}></use>
+                <use href={iconFor(entry)}></use>
               </svg>
               <span class="entry-name">{entry.name}</span>
               {#if !entry.is_dir}<span class="entry-size">{formatBytes(entry.size)}</span>{/if}
@@ -227,18 +247,24 @@
     font-size: 12px;
   }
   .archive-tools { flex-wrap: wrap; }
-  .archive-actions { display: flex; gap: 6px; margin-left: auto; }
+  .archive-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
   .archive-actions .btn-outline,
   .archive-actions .btn-primary {
-    height: 30px;
-    font-size: 12px;
+    height: 32px;
+    gap: 6px;
+    padding: 0 12px;
+    font-size: var(--text-xs);
+  }
+  .archive-actions .ico { width: 16px; height: 16px; }
+  @media (max-width: 520px) {
+    .archive-actions { margin-left: 0; width: 100%; }
   }
   .archive-scroll {
     flex: 1;
     min-height: 0;
     overflow: auto;
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
+    border-radius: var(--radius-panel);
     background: var(--bg-surface);
   }
   .archive-list:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
@@ -246,14 +272,15 @@
   .archive-list li {
     display: flex;
     align-items: center;
-    gap: 9px;
-    padding: 6px 8px;
-    border-radius: 4px;
-    font-size: 12px;
+    gap: 8px;
+    padding: 8px;
+    border-radius: var(--radius-control);
+    font-size: var(--text-xs);
   }
   .archive-list li { cursor: default; user-select: none; }
   .archive-list li:hover { background: var(--bg-subtle); }
-  .archive-list li.selected { background: var(--accent-subtle, color-mix(in srgb, var(--focus-ring) 18%, transparent)); }
+  .archive-list li.selected,
+  .archive-list li.selected:hover { background: var(--bg-hover); }
   .archive-list .ico { width: 16px; height: 16px; color: var(--text-secondary); }
   .entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .entry-size { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }

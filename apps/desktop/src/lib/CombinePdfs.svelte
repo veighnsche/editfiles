@@ -110,7 +110,7 @@
   h2 {
     margin: 0 0 4px;
     font-size: var(--text-lg, 17px);
-    font-weight: 600;
+    font-weight: 500;
   }
   .note,
   .empty {

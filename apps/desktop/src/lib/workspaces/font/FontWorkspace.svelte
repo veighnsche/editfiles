@@ -86,7 +86,7 @@
       {#if info?.version}<div><dt>Version</dt><dd>{info.version}</dd></div>{/if}
       {#if info?.glyphs}<div><dt>Glyphs</dt><dd>{info.glyphs.toLocaleString()}</dd></div>{/if}
       <div><dt>Format</dt><dd>{info?.format ?? doc.ext.toUpperCase()}</dd></div>
-      <div><dt>Size</dt><dd>{formatBytes(doc.size)}</dd></div>
+      <div><dt>File size</dt><dd>{formatBytes(doc.size)}</dd></div>
     </dl>
     <div class="font-actions">
       {#if host.install}
@@ -110,14 +110,15 @@
     <label class="font-field">Sample text
       <input bind:value={sample} maxlength="120" />
     </label>
-    <label class="font-field">Size
+    <label class="font-field">
+      <span class="font-field-head">Text size<span>{sampleSize}px</span></span>
       <input type="range" min="24" max="140" step="2" bind:value={sampleSize} />
-      <span>{sampleSize}px</span>
     </label>
-    <p class="rail-note">{installed || "Rendered locally from the font file. Nothing is uploaded."}</p>
+    {#if installed}<p class="rail-note">{installed}</p>{/if}
   </aside>
 
-  <section class="font-stage">
+  <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+  <section class="font-stage" tabindex="0" aria-label="Font preview">
     {#if error}
       <p class="desk-empty">{error}</p>
     {:else}
@@ -125,7 +126,7 @@
         class="font-sample"
         class:loading={!loaded}
         style:font-family={loaded ? family : "inherit"}
-        style:font-size={`${sampleSize}px`}
+        style:font-size={`min(${sampleSize}px, 14cqi)`}
       >{sample || "Handgloves 0123"}</p>
       {#if info?.fullName}<p class="font-status">{info.fullName}</p>{/if}
       {#if loaded}
@@ -154,7 +155,7 @@
     width: 220px;
     flex: none;
     overflow: auto;
-    padding: 12px 10px;
+    padding: 12px;
     border-right: 1px solid var(--border-subtle);
     background: var(--bg-surface);
   }
@@ -170,6 +171,8 @@
     font-size: 12px;
   }
   .font-field input[type="range"] { width: 100%; }
+  .font-field-head { display: flex; justify-content: space-between; }
+  .font-field-head span { color: var(--text-primary); font-variant-numeric: tabular-nums; }
   .font-stage {
     flex: 1;
     min-width: 0;
@@ -182,18 +185,24 @@
     overflow: auto;
     text-align: center;
     background: var(--bg-canvas);
+    container-type: inline-size;
+  }
+  .font-stage:focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -2px;
   }
   .font-sample {
     margin: 0;
     max-width: 100%;
     color: var(--text-primary);
     line-height: 1.2;
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
+    text-wrap: balance;
   }
   .font-sample.loading { opacity: 0.45; }
   .font-status { margin: 0; color: var(--text-secondary); font-size: 12px; }
   .font-actions { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
-  .font-actions button { height: 30px; font-size: 12px; justify-content: flex-start; }
+  .font-actions button { height: 30px; font-size: 12px; justify-content: center; }
   .glyph-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
@@ -213,7 +222,7 @@
     font-size: 24px;
   }
   .rail-note { margin-top: 16px; color: var(--text-secondary); font-size: 11px; line-height: 1.5; }
-  .desk-rail-title { margin: 0 0 6px; color: var(--text-secondary); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
+  .desk-rail-title { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; font-weight: 500; }
   .desk-rail-title.tools { margin-top: 16px; }
   .desk-facts { display: grid; gap: 8px; margin: 0 0 14px; }
   .desk-facts > div { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }

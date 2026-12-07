@@ -198,7 +198,6 @@
   <BatchView {win} />
 {:else if win.page === "welcome"}
   <div class="desk-page desk-welcome">
-    <p class="desk-kicker">{COPY.landing.kicker}</p>
     <h1>{COPY.landing.headline}</h1>
     <p class="desk-lede">{COPY.landing.body}</p>
 

@@ -308,7 +308,7 @@
     overflow: auto;
   }
   header { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 0; font-size: 13px; font-weight: 600; }
+  h2 { margin: 0; font-size: 13px; font-weight: 500; }
   .close {
     width: 24px;
     height: 24px;
@@ -375,6 +375,7 @@
     text-overflow: ellipsis;
     height: 16px;
   }
+  tr:last-child td { border-bottom: 0; }
   td.changed { background: color-mix(in srgb, var(--action-primary) 16%, transparent); }
   .note { margin: 0; color: var(--text-secondary); font-size: 11px; }
   .result-scroll { overflow-x: auto; border: 1px solid var(--border-subtle); }
@@ -386,13 +387,15 @@
   .picked .remove:hover { color: var(--text-primary); }
   .pick {
     align-self: flex-start;
-    height: 26px;
+    height: 28px;
     padding: 0 10px;
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
-    background: transparent;
+    background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
+    font-size: 12px;
+    white-space: nowrap;
     cursor: pointer;
   }
   .pick:hover { background: var(--bg-hover); }
@@ -400,6 +403,7 @@
   .outputs { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-subtle); background: var(--bg-canvas); max-height: 240px; overflow: auto; }
   .outputs li { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 3px 6px; border-bottom: 1px solid var(--border-subtle); font-size: 11px; }
   .outputs li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .outputs li:last-child { border-bottom: 0; }
   .outputs .count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .sample {
     margin: 0;
@@ -429,11 +433,11 @@
   .run {
     height: 30px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 4px;
     background: var(--action-primary);
     color: var(--text-on-action);
     font: inherit;
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
   }
   .run:disabled { opacity: 0.5; cursor: default; }

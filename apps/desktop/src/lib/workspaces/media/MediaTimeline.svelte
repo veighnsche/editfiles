@@ -276,6 +276,7 @@
     >
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-zoom-out" /></svg>
     </button>
+    <span class="zoom-label">{Math.round(zoom * 100)}%</span>
     <button
       class="tl-tool"
       type="button"
@@ -289,9 +290,8 @@
     <button class="tl-tool" type="button" title="Fit timeline" aria-label="Fit timeline" onclick={() => onZoom(1)}>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-fit" /></svg>
     </button>
-    <span class="zoom-label">{Math.round(zoom * 100)}%</span>
     <button
-      class="tl-tool"
+      class="tl-tool snap"
       class:on={snap}
       type="button"
       title={snap ? "Snap is on" : "Snap is off"}
@@ -454,6 +454,7 @@
 
 <style>
   .timeline {
+    container-type: inline-size;
     flex: 0 0 clamp(236px, 31vh, 290px);
     min-height: 236px;
     display: flex;
@@ -493,11 +494,12 @@
   .tl-tool.on { color: var(--action-primary); }
   .tl-tool:disabled { opacity: 0.35; cursor: default; }
   .tl-tool .ico { width: 14px; height: 14px; }
+  .tl-tool.snap { margin-left: 8px; }
   .zoom-label {
-    min-width: 32px;
-    margin-right: 2px;
-    text-align: right;
-    font-size: 9px;
+    min-width: 36px;
+    margin: 0 2px;
+    text-align: center;
+    font-size: var(--text-2xs);
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
   }
@@ -517,15 +519,16 @@
   .gutter-ruler { height: 24px; }
   .track-label {
     height: 68px;
+    margin-top: 8px;
     display: flex;
     align-items: center;
     gap: 4px;
     color: var(--text-secondary);
-    font-size: 9px;
+    font-size: var(--text-2xs);
     font-variant-numeric: tabular-nums;
   }
-  .track-label + .track-label { height: 62px; margin-top: 8px; }
-  .track-label.only { height: 96px; margin-top: 8px; }
+  .track-label + .track-label { height: 62px; }
+  .track-label.only { height: 96px; }
   .track-label b { font-weight: 500; color: var(--text-primary); }
   .track-label .ico { width: 12px; height: 12px; opacity: 0.7; }
   .tl-scroll {
@@ -579,14 +582,14 @@
     transform: translateX(-50%);
     padding: 0 2px;
     background: var(--media-timeline);
-    font-size: 9px;
-    line-height: 12px;
+    font-size: var(--text-2xs);
+    line-height: 14px;
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
-  .tick-label.first { transform: none; }
-  .tick-label.last { transform: translateX(-100%); }
+  .tick-label.first { transform: none; margin-left: 6px; }
+  .tick-label.last { transform: translateX(-100%); margin-left: -4px; }
   .track {
     position: relative;
     margin-top: 8px;
@@ -604,13 +607,6 @@
     background-size: 100% 100%;
     background-repeat: no-repeat;
     opacity: 0.94;
-  }
-  .filmstrip::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    background: repeating-linear-gradient(90deg, transparent 0, transparent calc(16.667% - 1px), rgb(0 0 0 / 30%) calc(16.667% - 1px), rgb(0 0 0 / 30%) 16.667%);
-    pointer-events: none;
   }
   .track.audio :global(.waveform) { padding: 5px 0; }
   .track-state {
@@ -646,8 +642,8 @@
     padding: 1px 4px;
     border-radius: 2px;
     background: rgb(8 11 13 / 58%);
-    color: #d7dde1;
-    font-size: 8px;
+    color: var(--media-preview-text);
+    font-size: var(--text-2xs);
     letter-spacing: 0.05em;
     text-transform: uppercase;
     pointer-events: none;
@@ -726,7 +722,7 @@
     gap: 12px;
     padding: 0 12px;
     border-top: 1px solid var(--border-subtle);
-    font-size: 9px;
+    font-size: var(--text-2xs);
     color: var(--text-secondary);
     white-space: nowrap;
   }
@@ -748,7 +744,7 @@
     color: var(--text-secondary);
     font-size: var(--text-sm);
   }
-  @media (max-width: 1100px) {
+  @container (max-width: 640px) {
     .hint { display: none; }
   }
 </style>

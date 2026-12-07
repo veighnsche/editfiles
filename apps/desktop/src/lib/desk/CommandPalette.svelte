@@ -171,9 +171,10 @@
     font: 400 15px var(--font-ui);
     outline: none;
   }
+  /* The input has no outline; mark keyboard focus with the field's bottom rule instead. */
   .desk-command-input:focus-visible {
-    outline: 2px solid var(--focus-ring);
-    outline-offset: -2px;
+    border-bottom-color: var(--focus-ring);
+    box-shadow: inset 0 -1px 0 var(--focus-ring);
   }
   .desk-command-list {
     max-height: min(360px, 50vh);
@@ -221,6 +222,9 @@
     border-radius: 3px;
     background: var(--bg-subtle);
     font: inherit;
-    font-size: 10px;
+    font-size: 11px;
+  }
+  @media (max-width: 560px), (pointer: coarse) {
+    .desk-command-foot { display: none; }
   }
 </style>

@@ -47,7 +47,7 @@
 <div class="desk-document">
   <div class="desk-workspace-tools">
     <span class="preview-label" title="EditFiles shows this document's text. It can't edit this format.">Read-only preview</span>
-    <span class="desk-footer-right">
+    <span class="doc-actions">
       {#if host.openExternally}
         <button type="button" class="btn-outline" onclick={() => void run(() => host.openExternally!(), "The file could not be opened.")}>
           <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-open"></use></svg>Open in Default App
@@ -59,10 +59,10 @@
         </button>
       {/if}
       <button type="button" class="btn-outline" onclick={copyText} disabled={!text}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-copy"></use></svg>Copy All Text
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-copy"></use></svg>Copy all text
       </button>
       <button type="button" class="btn-outline" onclick={() => void exportText()} disabled={!text}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export as Text…
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Export as text…
       </button>
       {#if host.download}
         <button type="button" class="btn-outline" onclick={() => void run(() => host.download!(), "The file could not be downloaded.")}>
@@ -86,7 +86,6 @@
     <span>{text ? text.split(/\r\n|\r|\n/).length : 0} lines</span>
     <span>{text.length} characters</span>
     <span>{doc.ext.toUpperCase()}</span>
-    <span class="desk-footer-right">Read-only</span>
   </footer>
 {/if}
 
@@ -109,14 +108,9 @@
     font-size: 12px;
   }
   .desk-workspace-tools { flex-wrap: wrap; }
-  .desk-footer-right { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-  .desk-footer-right .btn-outline { height: 30px; font-size: 12px; }
-  .preview-label {
-    padding: 2px 8px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 999px;
-    font-weight: 600;
-  }
+  .doc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+  .doc-actions .btn-outline { height: 30px; font-size: 12px; }
+  .preview-label { color: var(--text-secondary); font-weight: 400; }
   .desk-document-text {
     flex: 1;
     min-height: 0;

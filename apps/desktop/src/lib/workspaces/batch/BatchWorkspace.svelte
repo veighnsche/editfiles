@@ -1057,7 +1057,7 @@
   .batchchoices { display: grid; grid-template-columns: 1fr; gap: 10px; width: min(640px, 100%); }
   .batchchoice {
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 14px;
     min-height: 92px;
     padding: 16px;
@@ -1070,20 +1070,19 @@
   }
   .batchchoice:hover { border-color: var(--border-strong); background: var(--bg-subtle); }
   .batchchoice-icon {
-    width: 38px;
-    height: 38px;
+    width: 24px;
+    height: 24px;
+    margin-top: 1px;
     display: grid;
     place-items: center;
     flex: none;
-    border-radius: var(--radius-control);
-    background: var(--bg-subtle);
     color: var(--action-primary);
   }
   .batchchoice-icon .ico { width: 21px; height: 21px; }
   .batchchoice-main { flex: 1; min-width: 0; }
   .batchchoice-main b { display: block; font-size: var(--text-base); font-weight: 500; }
-  .batchchoice-main span { display: block; margin-top: 3px; color: var(--text-secondary); font-size: var(--text-xs); line-height: 1.45; }
-  .batchchoice > .ico { color: var(--text-secondary); }
+  .batchchoice-main span { display: block; max-width: 60ch; margin-top: 3px; color: var(--text-secondary); font-size: var(--text-xs); line-height: 1.45; text-wrap: pretty; }
+  .batchchoice > .ico { align-self: center; color: var(--text-secondary); }
   .batchchooser-foot { display: flex; gap: 16px; }
   .batchbody {
     flex: 1;
@@ -1110,13 +1109,11 @@
     background: var(--bg-surface);
   }
   .batchdrop-icon {
-    width: 30px;
-    height: 30px;
+    width: 24px;
+    height: 24px;
     display: grid;
     place-items: center;
     flex: none;
-    border-radius: var(--radius-control);
-    background: var(--bg-subtle);
     color: var(--text-secondary);
   }
   .batchdrop-copy { flex: 1; min-width: 0; }
@@ -1140,7 +1137,7 @@
     border-radius: var(--radius-panel);
     background: var(--bg-surface);
   }
-  .batchlist li { display: flex; align-items: center; gap: 9px; padding: 8px 8px; border-radius: var(--radius-control); }
+  .batchlist li { display: flex; align-items: center; gap: 8px; padding: 8px 8px; border-radius: var(--radius-control); }
   .batchlist li:hover { background: var(--bg-subtle); }
   .batchfile-icon { display: inline-flex; flex: none; color: var(--text-secondary); }
   .batchfile-icon .ico { width: 16px; height: 16px; }
@@ -1178,6 +1175,7 @@
   }
   .batchops button:hover:not(:disabled), .batchseg button:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
   .batchops button.active, .batchseg button.active { border-color: var(--action-primary); background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; }
+  .batchseg button.active { background: var(--bg-hover); box-shadow: inset 0 0 0 1px var(--action-primary); }
   .batchops button:disabled, .batchseg button:disabled { opacity: 0.5; cursor: default; }
   .batchseg { display: flex; overflow: hidden; margin-bottom: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); }
   .batchseg button { flex: 1; border: 0; border-right: 1px solid var(--border-subtle); border-radius: 0; }
@@ -1199,8 +1197,8 @@
   }
   .bfield input[type="range"] { height: 20px; padding: 0; border: 0; background: transparent; }
   .bfield input:disabled, .bfield select:disabled { background: var(--bg-subtle); color: var(--text-secondary); }
-  .bcheck { display: flex; align-items: center; gap: 7px; margin: 6px 0; color: var(--text-xs); }
-  .batchhint { margin: 8px 0 0; color: var(--text-secondary); font-size: 9px; line-height: 1.5; }
+  .bcheck { display: flex; align-items: center; gap: 8px; margin: 8px 0; font-size: var(--text-xs); color: var(--text-primary); }
+  .batchhint { margin: 8px 0 0; color: var(--text-secondary); font-size: var(--text-2xs); line-height: 1.5; }
   .batchfolder {
     display: flex;
     align-items: center;
@@ -1211,7 +1209,7 @@
     border-radius: var(--radius-control);
     background: var(--bg-subtle);
   }
-  .batchfolder span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: var(--text-2xs); }
+  .batchfolder span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: var(--text-xs); }
   .batchprogress { flex: none; padding: 9px 24px 10px; border-top: 1px solid var(--border-subtle); background: var(--bg-surface); }
   .batchprogressline { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: var(--text-xs); }
   .batchprogressline span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1255,7 +1253,7 @@
     /* Underlined text links use the text colour: the action blue is under 4.5:1 on dark surfaces. */
     color: var(--text-primary);
     font: inherit;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     text-decoration: underline;
     text-underline-offset: 2px;
     cursor: pointer;
@@ -1279,12 +1277,13 @@
     text-align: left;
     white-space: nowrap;
   }
-  .batchtable td { padding: 9px 12px; border-top: 1px solid var(--border-subtle); vertical-align: top; }
+  .batchtable td { padding: 9px 12px; vertical-align: top; }
+  .batchtable tbody tr:hover:not(.failed) td { background: var(--bg-subtle); }
   .batchtable tr.failed td { background: color-mix(in srgb, var(--file-pdf) 4%, transparent); }
   .batchfilecell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .batchoutput { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
   .batchdetail { color: var(--text-secondary); }
-  .batchstatus { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: 4px; font-size: 10px; font-weight: 500; white-space: nowrap; }
+  .batchstatus { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--radius-control); font-size: var(--text-2xs); font-weight: 500; white-space: nowrap; }
   .batchstatus.ok { background: color-mix(in srgb, var(--action-primary) 12%, transparent); color: var(--action-primary); }
   .batchstatus.bad { background: color-mix(in srgb, var(--file-pdf) 12%, transparent); color: var(--file-pdf); }
   @media (max-width: 980px) {
@@ -1304,5 +1303,8 @@
     .batchaction-buttons { width: 100%; justify-content: flex-end; }
     .batchresults-head { flex-direction: column; }
     .batchresults-actions { justify-content: flex-start; }
+    .batchdrop { flex-wrap: wrap; }
+    .batchdrop-copy { flex: 1 1 200px; }
+    .batchdrop-actions { width: 100%; flex-wrap: wrap; }
   }
 </style>

@@ -91,7 +91,7 @@
     overflow: auto;
   }
   header { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 0; font-size: 13px; font-weight: 600; }
+  h2 { margin: 0; font-size: 13px; font-weight: 500; }
   .close {
     width: 24px;
     height: 24px;
@@ -103,9 +103,9 @@
     cursor: pointer;
   }
   .close:hover { background: var(--bg-hover); }
-  .columns { display: flex; flex-direction: column; gap: 10px; }
-  section { padding: 8px 10px; border: 1px solid var(--border-subtle); border-radius: 6px; background: var(--bg-canvas); }
-  h3 { margin: 0; font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .columns { display: flex; flex-direction: column; gap: 16px; }
+  section { padding: 0; border: 0; background: none; }
+  h3 { margin: 0; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .kind { margin: 2px 0 6px; color: var(--text-secondary); font-size: 11px; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
   dt { color: var(--text-secondary); }
@@ -134,15 +134,16 @@
     background: var(--bg-surface);
   }
   .refresh {
-    height: 26px;
+    height: 28px;
     padding: 0 10px;
-    border: 1px solid var(--border-subtle);
+    border: 1px solid var(--border-strong);
     border-radius: 4px;
-    background: transparent;
+    background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
+    font-size: 12px;
     cursor: pointer;
     white-space: nowrap;
   }
-  .refresh:disabled { opacity: 0.5; cursor: default; }
+  .refresh:disabled { border-color: var(--border-subtle); background: transparent; color: var(--text-secondary); cursor: default; }
 </style>
