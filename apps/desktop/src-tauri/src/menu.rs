@@ -33,7 +33,9 @@ pub struct MenuState {
 pub const TOOL_ITEMS: &[(&str, &str, Option<&str>)] = &[
     ("rotate-left", "Rotate Left", Some("CmdOrCtrl+L")),
     ("rotate-right", "Rotate Right", Some("CmdOrCtrl+R")),
-    ("extract-page", "Extract Page…", None),
+    ("delete-pages", "Delete Pages", None),
+    ("insert-pages", "Insert Pages from File…", None),
+    ("extract-page", "Extract Pages…", None),
     ("split", "Split into Pages…", None),
     ("compress", "Compress…", None),
     ("resize", "Adjust Size…", None),

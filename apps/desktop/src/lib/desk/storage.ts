@@ -265,8 +265,10 @@ export async function clearWorkspace(): Promise<void> {
 
 export interface WorkingCopy {
   docId: string;
-  kind: "text" | "table";
+  kind: "text" | "table" | "pdf";
   text?: string;
+  /** A PDF with page edits, as base64 (kept as text so backups stay plain JSON). */
+  data?: string;
   rows?: string[][];
   delimiter?: string;
   sheets?: { name: string; rows: string[][]; truncated: boolean }[];

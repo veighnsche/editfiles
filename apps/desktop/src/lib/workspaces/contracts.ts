@@ -219,4 +219,17 @@ export interface PdfHost {
   initialZoom?: number;
   onView?(page: number, zoom: number): void;
   onPages?(pages: number): void;
+  /**
+   * Page edits (rotate, delete, reorder, insert) change the open document. Save writes the
+   * edited bytes back: in place on native, into this browser on the web. Resolves true when saved.
+   */
+  save?(bytes: Uint8Array): Promise<boolean>;
+  /** Drop every page edit: restore the opened version (on disk, or in this browser). */
+  revert?(): Promise<void>;
+  /** Edits kept from an earlier session (web), or null. */
+  loadWorking?(): Promise<Uint8Array | null>;
+  /** Keep the edited document between sessions (web). Called after each edit. */
+  saveWorking?(bytes: Uint8Array | null): Promise<void>;
+  /** Whether the open document differs from the saved file, and what Undo and Redo would do. */
+  onHistory?(state: { edited: boolean; undo: string | null; redo: string | null }): void;
 }

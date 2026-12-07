@@ -166,6 +166,28 @@ pub fn save_text_in_place(app: tauri::AppHandle, path: String, text: String) -> 
     Ok(SaveResult { bytes: written, converted_to_utf8: converted })
 }
 
+// ---------- PDF ----------
+
+/// Save the page edits of an open PDF (rotate, delete, reorder, insert) back into it.
+#[tauri::command]
+pub fn save_pdf_in_place(app: tauri::AppHandle, path: String, data: String) -> Result<u64, String> {
+    use base64::Engine;
+    let path = canonical_file(Path::new(&path))?;
+    if crate::files::extension(&path) != "pdf" {
+        return Err("Only a PDF can be saved this way.".into());
+    }
+    if data.len() > 400 * 1024 * 1024 {
+        return Err("This PDF is too large to save safely.".into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| "The edited PDF was invalid, so nothing was saved.".to_string())?;
+    if !bytes.starts_with(b"%PDF") {
+        return Err("The edited PDF was invalid, so nothing was saved.".into());
+    }
+    write_replacing(&kept_root(&app)?, &path, &bytes)
+}
+
 // ---------- tables ----------
 
 #[tauri::command]

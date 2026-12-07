@@ -30,6 +30,7 @@ export interface TauriPdfHostOptions {
   initialZoom?: number;
   onView?(page: number, zoom: number): void;
   onPages?(pages: number): void;
+  onHistory?(state: { edited: boolean; undo: string | null; redo: string | null }): void;
 }
 
 export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
@@ -182,6 +183,30 @@ export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
       } finally {
         window.setTimeout(() => container.remove(), 60_000);
       }
+    },
+
+    async save(bytes) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      try {
+        await invoke<number>("save_pdf_in_place", { path, data: toBase64(bytes) });
+      } catch (error) {
+        throw new Error(typeof error === "string" ? error : "The PDF could not be saved.");
+      }
+      options.notify(`Saved ${name}.`);
+      return true;
+    },
+
+    async revert() {
+      const { invoke } = await import("@tauri-apps/api/core");
+      try {
+        await invoke<boolean>("revert_to_original", { path });
+      } catch (error) {
+        throw new Error(typeof error === "string" ? error : "The original could not be restored.");
+      }
+    },
+
+    onHistory(state) {
+      options.onHistory?.(state);
     },
 
     showMenu(x, y, items) {

@@ -832,6 +832,7 @@ pub fn run() {
             reveal::reveal_in_finder,
             reveal::open_with_default_app,
             save_in_place::save_text_in_place,
+            save_in_place::save_pdf_in_place,
             save_in_place::save_table_in_place,
             save_in_place::replace_with_working,
             save_in_place::revert_to_original

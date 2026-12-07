@@ -4,7 +4,8 @@
 
 import { get } from "svelte/store";
 import type { Doc } from "./types";
-import { editedDocs } from "./edited";
+import { editedDocs, setEdited } from "./edited";
+import { loadWorking, removeWorking } from "./storage";
 import { downloadOriginal } from "./files";
 import { showToast } from "./ui";
 import { ACTIONS } from "../vocabulary.ts";
@@ -53,12 +54,35 @@ export async function runDocCommand(doc: Doc, command: DocCommand): Promise<void
     return;
   }
   if (sendDocCommand(doc.id, command)) return;
+  if (command === "download" && doc.kind === "pdf") {
+    // A PDF's page edits are kept as a working copy; Download gives that version.
+    const working = await loadWorking(doc.id);
+    if (working?.kind === "pdf" && working.data) {
+      const binary = atob(working.data);
+      const bytes = new Uint8Array(binary.length);
+      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = doc.name;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      return;
+    }
+  }
   if (command === "save") {
     showToast(`${doc.name} is kept in this browser.`, [
       { label: ACTIONS.download, run: () => void downloadOriginal(doc) },
     ]);
   } else if (command === "revert") {
-    showToast(`${doc.name} has no edits to revert.`);
+    if (!edited) {
+      showToast(`${doc.name} has no edits to revert.`);
+      return;
+    }
+    // No window shows the file: drop the kept edits directly.
+    await removeWorking(doc.id);
+    setEdited(doc.id, false);
+    showToast(`Reverted ${doc.name} to the file you added.`);
   } else if (command === "print" || command === "find" || command.startsWith("tool:")) {
     showToast(`Open ${doc.name} in a window first.`);
   } else {

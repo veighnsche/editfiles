@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
   import type { PdfDoc, PdfHost, PdfSource } from "../contracts";
-  import { ACTIONS } from "../../vocabulary.ts";
+  import { ACTIONS, copyName, undoLabel } from "../../vocabulary.ts";
   import { compressPdf, extractPdfPages, mergePdfs, rotatePdfPages, splitPdf } from "../../pdf/pdfCore";
   import {
     createPdfTextLayer,
@@ -42,6 +42,28 @@
   let findTimer: ReturnType<typeof setTimeout> | undefined;
   let activeTextLayer: { cancel: () => void } | null = null;
 
+  // ---- Page edits: they change the open document, with Undo, until Save writes them ----
+  /** The document as it stands now, edits included. */
+  let current: Uint8Array | null = null;
+  type Version = { bytes: Uint8Array; label: string; id: number };
+  let undoStack: Version[] = [];
+  let redoStack: Version[] = [];
+  let versionId = 0;
+  let currentId = 0;
+  let savedId = 0;
+  /** What the busy line says while an operation runs, such as "Rotating…". */
+  let busyLabel = "";
+  /** Pages selected in the thumbnail rail (1-based). */
+  let selection = new Set<number>();
+  let anchorPage = 1;
+  let dragPages: number[] = [];
+  let dropBefore: number | null = null;
+  let pageInput = "";
+
+  $: edited = currentId !== savedId;
+  $: totalPages = pdfDoc?.numPages ?? doc.pages ?? 1;
+  $: pageInput = String(page);
+
   $: printLimit = host.limits?.printPages ?? host.limits?.maxPages;
 
   function formatBytes(value: number | string): string {
@@ -72,18 +94,258 @@
     try {
       const pdfjs = await loadPdfJs();
       pdfjsModule = pdfjs;
-      const bytes = await host.readBytes();
-      const loaded = await pdfjs.getDocument({ data: bytes }).promise;
-      pdfDoc = loaded;
-      page = Math.min(Math.max(1, page), loaded.numPages);
-      host.onPages?.(loaded.numPages);
+      const kept = (await host.loadWorking?.().catch(() => null)) ?? null;
+      const bytes = kept ?? (await host.readBytes());
+      current = bytes;
+      if (kept) {
+        // Edits kept from an earlier visit: the document differs from the saved file.
+        currentId = ++versionId;
+      }
+      await openDocument(bytes);
       loading = false;
       await renderPage(page);
       void renderThumbs();
+      emitHistory();
     } catch (err) {
       loading = false;
       error = err instanceof Error ? err.message : "This PDF could not be rendered.";
     }
+  }
+
+  async function openDocument(bytes: Uint8Array) {
+    if (!pdfjsModule) pdfjsModule = await loadPdfJs();
+    const previous = pdfDoc;
+    // pdf.js may take over the buffer it is given, so it gets its own copy.
+    const loaded = await pdfjsModule.getDocument({ data: bytes.slice() }).promise;
+    pdfDoc = loaded;
+    void previous?.cleanup().catch(() => {});
+    page = Math.min(Math.max(1, page), loaded.numPages);
+    selection = new Set([...selection].filter((number) => number <= loaded.numPages));
+    host.onPages?.(loaded.numPages);
+  }
+
+  /** Show `bytes` as the open document after an edit, Undo or Redo. */
+  async function showDocument(bytes: Uint8Array, nextPage = page) {
+    current = bytes;
+    page = nextPage;
+    thumbs = {};
+    await openDocument(bytes);
+    await renderPage(page);
+    void renderThumbs();
+  }
+
+  function emitHistory() {
+    host.onHistory?.({
+      edited,
+      undo: undoStack.at(-1)?.label ?? null,
+      redo: redoStack.at(-1)?.label ?? null,
+    });
+  }
+
+  function keepWorking() {
+    void host.saveWorking?.(currentId !== savedId && current ? current.slice() : null).catch(() => {});
+  }
+
+  async function documentBytes(): Promise<Uint8Array> {
+    return current ? current.slice() : await host.readBytes();
+  }
+
+  /** Run one page edit: `make` turns the current bytes into the edited document. */
+  async function applyEdit(label: string, busy: string, make: (bytes: Uint8Array) => Promise<Uint8Array>, nextPage?: (pages: number) => number): Promise<boolean> {
+    if (working || tooLarge()) return false;
+    working = true;
+    busyLabel = busy;
+    try {
+      const before = await documentBytes();
+      const output = await make(before.slice());
+      undoStack = [...undoStack, { bytes: before, label, id: currentId }];
+      redoStack = [];
+      currentId = ++versionId;
+      await showDocument(output, page);
+      if (nextPage && pdfDoc) setPage(nextPage(pdfDoc.numPages));
+      keepWorking();
+      emitHistory();
+      return true;
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : "The pages could not be changed.");
+      return false;
+    } finally {
+      working = false;
+      busyLabel = "";
+    }
+  }
+
+  async function stepHistory(from: "undo" | "redo") {
+    if (working) return;
+    const stack = from === "undo" ? undoStack : redoStack;
+    const entry = stack.at(-1);
+    if (!entry || !current) return;
+    working = true;
+    busyLabel = from === "undo" ? "Undoing…" : "Redoing…";
+    try {
+      const here: Version = { bytes: current, label: entry.label, id: currentId };
+      if (from === "undo") {
+        undoStack = undoStack.slice(0, -1);
+        redoStack = [...redoStack, here];
+      } else {
+        redoStack = redoStack.slice(0, -1);
+        undoStack = [...undoStack, here];
+      }
+      currentId = entry.id;
+      await showDocument(entry.bytes);
+      keepWorking();
+      emitHistory();
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : "That step could not be undone.");
+    } finally {
+      working = false;
+      busyLabel = "";
+    }
+  }
+
+  /** The pages a page command acts on: the rail selection, or the page on screen. */
+  function selectedPages(): number[] {
+    return selection.size ? [...selection].sort((a, b) => a - b) : [page];
+  }
+
+  function pageList(pages: number[]): string {
+    if (pages.length === 1) return `page ${pages[0]}`;
+    return `${pages.length} pages`;
+  }
+
+  function rotatePages(pages: number[], degrees: number) {
+    void applyEdit("Rotate", "Rotating…", (bytes) => rotatePdfPages(bytes, pages, degrees));
+  }
+
+  function deletePages(pages: number[]) {
+    const total = pdfDoc?.numPages ?? 0;
+    if (!total) return;
+    if (pages.length >= total) {
+      host.notify("A PDF needs at least one page, so the last one stays.");
+      return;
+    }
+    const remove = new Set(pages);
+    const keep = Array.from({ length: total }, (_, index) => index + 1).filter((number) => !remove.has(number));
+    const first = Math.min(...pages);
+    selection = new Set();
+    void applyEdit("Delete Pages", "Deleting…", (bytes) => extractPdfPages(bytes, keep), (count) => Math.min(first, count));
+  }
+
+  /** Move `pages` so they sit before page `before` (or at the end when null). */
+  function movePages(pages: number[], before: number | null) {
+    const total = pdfDoc?.numPages ?? 0;
+    if (!total || !pages.length) return;
+    const moving = new Set(pages);
+    const rest = Array.from({ length: total }, (_, index) => index + 1).filter((number) => !moving.has(number));
+    let at = before === null ? rest.length : rest.findIndex((number) => number >= before);
+    if (at < 0) at = rest.length;
+    const order = [...rest.slice(0, at), ...pages, ...rest.slice(at)];
+    if (order.every((number, index) => number === index + 1)) return;
+    const landing = at + 1;
+    selection = new Set(pages.map((_, index) => landing + index));
+    void applyEdit("Move Pages", "Moving pages…", (bytes) => extractPdfPages(bytes, order), () => landing);
+  }
+
+  async function insertPages() {
+    if (working) return;
+    const sources = await host.pickSources();
+    if (!sources.length) return;
+    const total = pdfDoc?.numPages ?? 0;
+    const after = Math.max(...selectedPages());
+    const added = sources.length;
+    const inserted = await applyEdit("Insert Pages", "Inserting pages…", async (bytes) => {
+      const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index);
+      const parts: Uint8Array[] = [];
+      if (after >= 1) parts.push(await extractPdfPages(bytes.slice(), range(1, after)));
+      parts.push(...sources.map((source) => source.bytes));
+      if (after < total) parts.push(await extractPdfPages(bytes.slice(), range(after + 1, total)));
+      return mergePdfs(parts);
+    }, () => after + 1);
+    if (inserted) host.notify(`Inserted ${added === 1 ? sources[0].name : `${added} PDFs`} after page ${after}. Save keeps the change.`);
+  }
+
+  // ---- Thumbnail rail: select, delete, drag to reorder, page menu ----
+
+  function onThumbClick(event: MouseEvent, number: number) {
+    if (event.shiftKey) {
+      const [lo, hi] = anchorPage < number ? [anchorPage, number] : [number, anchorPage];
+      selection = new Set(Array.from({ length: hi - lo + 1 }, (_, index) => lo + index));
+    } else if (event.metaKey || event.ctrlKey) {
+      const next = new Set(selection);
+      if (next.has(number)) next.delete(number);
+      else next.add(number);
+      selection = next;
+      anchorPage = number;
+    } else {
+      selection = new Set([number]);
+      anchorPage = number;
+    }
+    setPage(number);
+  }
+
+  function onRailKeydown(event: KeyboardEvent) {
+    if (event.target instanceof HTMLElement && event.target.closest("input, textarea")) return;
+    if ((event.key === "Delete" || event.key === "Backspace") && selection.size) {
+      event.preventDefault();
+      deletePages(selectedPages());
+    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      selection = new Set(Array.from({ length: totalPages }, (_, index) => index + 1));
+    }
+  }
+
+  function onThumbDragStart(event: DragEvent, number: number) {
+    dragPages = selection.has(number) ? selectedPages() : [number];
+    event.dataTransfer?.setData("text/plain", dragPages.join(","));
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  }
+
+  function onThumbDragOver(event: DragEvent, number: number) {
+    if (!dragPages.length) return;
+    event.preventDefault();
+    const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+    const after = event.clientX > rect.left + rect.width / 2;
+    dropBefore = after ? (number < totalPages ? number + 1 : null) : number;
+    if (dropBefore === null) dropBefore = -1;
+  }
+
+  function onThumbDrop(event: DragEvent) {
+    event.preventDefault();
+    const target = dropBefore === -1 ? null : dropBefore;
+    const pages = dragPages;
+    dragPages = [];
+    dropBefore = null;
+    movePages(pages, target);
+  }
+
+  function onThumbDragEnd() {
+    dragPages = [];
+    dropBefore = null;
+  }
+
+  function thumbMenu(event: MouseEvent, number: number) {
+    if (!host.showMenu) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!selection.has(number)) {
+      selection = new Set([number]);
+      anchorPage = number;
+    }
+    const pages = selectedPages();
+    host.showMenu(event.clientX, event.clientY, [
+      { label: "Rotate Left", icon: "rotate", disabled: working, action: () => rotatePages(pages, 270) },
+      { label: "Rotate Right", icon: "rotate", disabled: working, action: () => rotatePages(pages, 90) },
+      { label: pages.length === 1 ? "Delete Page" : `Delete ${pages.length} Pages`, icon: "trash", disabled: working || pages.length >= totalPages, action: () => deletePages(pages) },
+      { separator: true },
+      { label: "Extract Pages…", icon: "split", disabled: working, action: () => void extractPages(pages) },
+      { label: "Insert Pages from File…", icon: "plus", disabled: working, action: () => void insertPages() },
+    ]);
+  }
+
+  function commitPageInput() {
+    const number = Number.parseInt(pageInput, 10);
+    if (Number.isFinite(number)) setPage(number);
+    else pageInput = String(page);
   }
 
   async function renderPage(number: number) {
@@ -128,11 +390,15 @@
 
   async function renderThumbs() {
     if (!pdfDoc) return;
-    const total = Math.min(pdfDoc.numPages, 24);
+    const source = pdfDoc;
+    const total = Math.min(source.numPages, 80);
     for (let number = 1; number <= total; number += 1) {
       try {
-        const pdfPage = await pdfDoc.getPage(number);
-        thumbs = { ...thumbs, [number]: await renderPdfThumbnail(pdfPage, 120, 0.8) };
+        const pdfPage = await source.getPage(number);
+        const image = await renderPdfThumbnail(pdfPage, 120, 0.8);
+        // A newer edit replaced the document while this one rendered.
+        if (source !== pdfDoc) return;
+        thumbs = { ...thumbs, [number]: image };
       } catch {
         return;
       }
@@ -165,31 +431,37 @@
     setTimeout(() => URL.revokeObjectURL(url), 3000);
   }
 
-  async function exportPage() {
+  async function exportPage(format: "png" | "jpeg" = "png") {
     const canvas = pageCanvas();
     if (!canvas) {
       host.notify("The page is still being prepared.");
       return;
     }
+    const ext = format === "png" ? "png" : "jpg";
     canvas.toBlob(async (blob) => {
       if (!blob) {
         host.notify("This page could not be exported.");
         return;
       }
-      const name = `${fileStem()}-page-${page}.png`;
+      const name = `${fileStem()} page ${page}.${ext}`;
       try {
         const bytes = new Uint8Array(await blob.arrayBuffer());
-        if (host.savePageImage) {
+        if (format === "png" && host.savePageImage) {
           const saved = await host.savePageImage(name, bytes);
           if (saved === false) return;
+          host.notify(`Saved page ${page} as an image.`);
+        } else if (format === "jpeg") {
+          const saved = await host.saveFile(name, bytes);
+          if (!saved) return;
+          host.notify(`Saved ${saved}.`);
         } else {
           downloadBytes(bytes, name, "image/png");
+          host.notify(`Saved page ${page} as an image.`);
         }
-        host.notify(`Saved page ${page} as an image.`);
       } catch (err) {
         host.notify(err instanceof Error ? err.message : "This page could not be exported.");
       }
-    }, "image/png");
+    }, format === "png" ? "image/png" : "image/jpeg", 0.92);
   }
 
   async function copyPageImage() {
@@ -204,7 +476,7 @@
       await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
       host.notify("Page image copied.");
     } catch {
-      host.notify("The page image could not be copied. Use Export page instead.");
+      host.notify("The page image could not be copied. Use Export… instead.");
     }
   }
 
@@ -240,7 +512,7 @@
         host.notify("This PDF has no selectable text.");
         return;
       }
-      const name = await host.saveFile(`${fileStem()}-text.txt`, new TextEncoder().encode(text));
+      const name = await host.saveFile(`${fileStem()}.txt`, new TextEncoder().encode(text));
       if (!name) return;
       host.notify(`Saved ${name}. The original is unchanged.`);
     } catch (err) {
@@ -249,23 +521,25 @@
   }
 
   async function savePdfCopy(output: Uint8Array, suffix: string): Promise<string> {
-    return host.saveFile(`${fileStem()}-${suffix}.pdf`, output);
+    return host.saveFile(`${fileStem()} ${suffix}.pdf`, output);
   }
 
-  async function extractPage() {
+  /** Extract Pages…: the selected pages as a new PDF. The open document is unchanged. */
+  async function extractPages(pages = selectedPages()) {
     if (working || tooLarge()) return;
     working = true;
-    host.notify(`Extracting page ${page}…`);
+    busyLabel = "Extracting pages…";
     try {
-      const bytes = await host.readBytes();
-      const output = await extractPdfPages(bytes, [page]);
-      const name = await savePdfCopy(output, `page-${page}`);
+      const output = await extractPdfPages(await documentBytes(), pages);
+      const label = pages.length === 1 ? `page ${pages[0]}` : `pages ${pages[0]}-${pages[pages.length - 1]}`;
+      const name = await savePdfCopy(output, pages.length > 1 && pages.some((value, index) => index && value !== pages[index - 1] + 1) ? `${pages.length} pages` : label);
       if (!name) return;
-      host.notify(`Saved ${name}. The original is unchanged.`);
+      host.notify(`Saved ${name} with ${pageList(pages)}.`);
     } catch (err) {
-      host.notify(err instanceof Error ? err.message : "This page could not be extracted.");
+      host.notify(err instanceof Error ? err.message : "These pages could not be extracted.");
     } finally {
       working = false;
+      busyLabel = "";
     }
   }
 
@@ -277,25 +551,25 @@
       return;
     }
     working = true;
-    host.notify("Splitting a copy…");
+    busyLabel = "Splitting into pages…";
     try {
-      const bytes = await host.readBytes();
-      const pages = await splitPdf(bytes);
+      const pages = await splitPdf(await documentBytes());
       if (host.limits?.maxPages && pages.length > host.limits.maxPages) {
         host.notify("This PDF is larger than the browser split limit.");
         return;
       }
       const files: PdfSource[] = pages.map((pageBytes, index) => ({
-        name: `${fileStem()}-page-${index + 1}.pdf`,
+        name: `${fileStem()} page ${index + 1}.pdf`,
         bytes: pageBytes,
       }));
       const summary = await host.saveFiles(files);
       if (!summary) return;
-      host.notify(`Saved ${pages.length} page copies${summary ? `, starting with ${summary}` : ""}. The original is unchanged.`);
+      host.notify(`Saved ${pages.length} single-page PDFs${summary ? `, starting with ${summary}` : ""}.`);
     } catch (err) {
       host.notify(err instanceof Error ? err.message : "This PDF could not be split.");
     } finally {
       working = false;
+      busyLabel = "";
     }
   }
 
@@ -352,9 +626,9 @@
   async function compress() {
     if (working || tooLarge()) return;
     working = true;
-    host.notify("Compressing a copy…");
+    busyLabel = "Compressing…";
     try {
-      const bytes = await host.readBytes();
+      const bytes = await documentBytes();
       const before = bytes.byteLength;
       const output = await compressPdf(bytes);
       const name = await savePdfCopy(output, "compressed");
@@ -364,63 +638,8 @@
       host.notify(err instanceof Error ? err.message : "This PDF could not be compressed.");
     } finally {
       working = false;
+      busyLabel = "";
     }
-  }
-
-  async function combine() {
-    if (working) return;
-    const sources = await host.pickSources();
-    if (!sources.length) return;
-    if (sources.length < 2) {
-      host.notify("Choose at least two PDFs to combine.");
-      return;
-    }
-    const total = sources.reduce((sum, source) => sum + source.bytes.byteLength, 0);
-    const limit = host.limits?.maxBytes;
-    if (limit && total > limit) {
-      host.notify("These PDFs are larger than the browser combine limit.");
-      return;
-    }
-    working = true;
-    host.notify("Combining PDFs…");
-    try {
-      const output = await mergePdfs(sources.map((source) => source.bytes));
-      const name = await savePdfCopy(output, "combined");
-      if (!name) return;
-      host.notify(`Saved ${name} from ${sources.length} files. The originals are unchanged.`);
-    } catch (err) {
-      host.notify(err instanceof Error ? err.message : "These PDFs could not be combined.");
-    } finally {
-      working = false;
-    }
-  }
-
-  async function rotate(pages: number[], degrees: number) {
-    if (working || tooLarge()) return;
-    working = true;
-    host.notify(pages.length ? "Rotating this page…" : "Rotating all pages…");
-    try {
-      const bytes = await host.readBytes();
-      const output = await rotatePdfPages(bytes, pages, degrees);
-      const name = await savePdfCopy(output, "rotated");
-      if (!name) return;
-      host.notify(`Saved ${name}. The original is unchanged.`);
-    } catch (err) {
-      host.notify(err instanceof Error ? err.message : "This PDF could not be rotated.");
-    } finally {
-      working = false;
-    }
-  }
-
-  function rotateMenu(event: MouseEvent) {
-    if (!host.showMenu) return;
-    event.preventDefault();
-    event.stopPropagation();
-    host.showMenu(event.clientX, event.clientY, [
-      { label: "Rotate this page 90°", icon: "rotate", disabled: working, action: () => void rotate([page], 90) },
-      { label: "Rotate all pages 90°", icon: "rotate", disabled: working, action: () => void rotate([], 90) },
-      { label: "Rotate all pages 180°", icon: "rotate", disabled: working, action: () => void rotate([], 180) },
-    ]);
   }
 
   function pageMenu(event: MouseEvent) {
@@ -432,12 +651,10 @@
       { label: "Copy selected text", icon: "file", disabled: !selected, action: () => void navigator.clipboard.writeText(selected).then(() => host.notify("Copied.")).catch(() => host.notify("The clipboard is not available.")) },
       { label: "Select all text", icon: "check", disabled: !textLayerEl, action: () => { const range = document.createRange(); if (!textLayerEl) return; range.selectNodeContents(textLayerEl); const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); } },
       { label: "Copy all text", icon: "file", disabled: !pdfDoc, action: () => void copyAllText() },
-      { label: "Export as text…", icon: "save", disabled: !pdfDoc, action: () => void saveTextCopy() },
       { separator: true },
-      { label: "Copy page image", icon: "image", action: () => void copyPageImage() },
-      { label: "Export page as image…", icon: "export", action: () => void exportPage() },
-      { label: ACTIONS.saveCopy, icon: "save", action: () => void download() },
-      { label: "Print…", icon: "print", action: () => void printPdf() },
+      { label: "Rotate Left", icon: "rotate", disabled: working, action: () => rotatePages([page], 270) },
+      { label: "Rotate Right", icon: "rotate", disabled: working, action: () => rotatePages([page], 90) },
+      { label: ACTIONS.print, icon: "print", action: () => void printPdf() },
       { separator: true },
       { label: "Fit page", icon: "fit", action: () => setZoom(1) },
       { label: "Zoom in", icon: "zoom", action: () => setZoom(zoom + 0.25) },
@@ -554,7 +771,11 @@
     const mod = event.metaKey || event.ctrlKey;
     if (!mod) return;
     const key = event.key.toLowerCase();
-    if (key === "f") {
+    const typing = event.target instanceof HTMLElement && !!event.target.closest("input, textarea, [contenteditable='true']");
+    if (key === "z" && !typing) {
+      event.preventDefault();
+      void stepHistory(event.shiftKey ? "redo" : "undo");
+    } else if (key === "f") {
       event.preventDefault();
       void openFind();
     } else if (key === "p") {
@@ -563,9 +784,15 @@
     }
   }
 
+  /** Save a Copy…: the document as it stands, edits included, as a new file. */
   async function download() {
     try {
-      await host.saveCopy();
+      if (!edited || !current) {
+        await host.saveCopy();
+        return;
+      }
+      const name = await host.saveFile(copyName(doc.name, "pdf"), current.slice());
+      if (name) host.notify(`Saved ${name}. This window keeps editing ${doc.name}.`);
     } catch {
       host.notify("The copy could not be saved.");
     }
@@ -610,23 +837,93 @@
   export function pageInfo(): { page: number; pages: number } {
     return { page, pages: pdfDoc?.numPages ?? doc.pages ?? 1 };
   }
-  /** Export… : another format, chosen from a short menu at (x, y). */
+  /** Save: write the page edits into the file (native) or into this browser (web). */
+  export async function save(): Promise<boolean> {
+    if (!edited || !current) {
+      host.notify(`${doc.name} has no unsaved changes.`);
+      return true;
+    }
+    if (!host.save) {
+      await download();
+      return false;
+    }
+    const saving = currentId;
+    let saved = false;
+    try {
+      saved = await host.save(current.slice());
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : "The PDF could not be saved.");
+      return false;
+    }
+    if (!saved) return false;
+    savedId = saving;
+    keepWorking();
+    emitHistory();
+    return true;
+  }
+  /** Revert to Original: back to the file as it was opened. Undo brings the edits back. */
+  export async function revert() {
+    if (working) return;
+    if (!edited && !undoStack.length) {
+      host.notify(`${doc.name} has no edits to revert.`);
+      return;
+    }
+    working = true;
+    busyLabel = "Reverting…";
+    try {
+      await host.revert?.();
+      const original = await host.readBytes();
+      if (current) undoStack = [...undoStack, { bytes: current, label: "Revert", id: currentId }];
+      redoStack = [];
+      currentId = ++versionId;
+      savedId = currentId;
+      await showDocument(original);
+      keepWorking();
+      emitHistory();
+      host.notify(`Reverted ${doc.name} to the version you opened.`);
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : "The original could not be restored.");
+    } finally {
+      working = false;
+      busyLabel = "";
+    }
+  }
+  export function undo() {
+    void stepHistory("undo");
+  }
+  export function redo() {
+    void stepHistory("redo");
+  }
+  /** The document with its edits, for Download on the web. */
+  export function currentBytes(): Uint8Array | null {
+    return current ? current.slice() : null;
+  }
+  export function isEdited(): boolean {
+    return edited;
+  }
+  /** Export…: another format, chosen from a short menu at (x, y). */
   export function exportMenu(x: number, y: number) {
     if (!host.showMenu) {
       void exportPage();
       return;
     }
     host.showMenu(x, y, [
-      { label: `Page ${page} as image (PNG)…`, icon: "image", disabled: !pdfDoc, action: () => void exportPage() },
+      { label: "PDF…", icon: "file", action: () => void download() },
+      { label: `Page ${page} as PNG…`, icon: "image", disabled: !pdfDoc, action: () => void exportPage("png") },
+      { label: `Page ${page} as JPEG…`, icon: "image", disabled: !pdfDoc, action: () => void exportPage("jpeg") },
       { label: "All text (TXT)…", icon: "file", disabled: !pdfDoc, action: () => void saveTextCopy() },
-      { label: ACTIONS.saveCopy, icon: "save", action: () => void download() },
+      { separator: true },
+      { label: "Copy page image", icon: "copy", disabled: !pdfDoc, action: () => void copyPageImage() },
+      { label: "Copy all text", icon: "copy", disabled: !pdfDoc, action: () => void copyAllText() },
     ]);
   }
   /** Runs a Tools menu command; TOOL_IDS.pdf in capabilities.ts lists them. */
   export function runTool(id: string) {
-    if (id === "rotate-left") void rotate([page], 270);
-    else if (id === "rotate-right") void rotate([page], 90);
-    else if (id === "extract-page") void extractPage();
+    if (id === "rotate-left") rotatePages(selectedPages(), 270);
+    else if (id === "rotate-right") rotatePages(selectedPages(), 90);
+    else if (id === "delete-pages") deletePages(selectedPages());
+    else if (id === "insert-pages") void insertPages();
+    else if (id === "extract-page") void extractPages();
     else if (id === "split") void splitEveryPage();
     else if (id === "compress") void compress();
   }
@@ -644,6 +941,8 @@
   });
 
   onDestroy(() => {
+    // The window no longer shows this document, so it has nothing unsaved.
+    host.onHistory?.({ edited: false, undo: null, redo: null });
     observer?.disconnect();
     activeTextLayer?.cancel();
     void pdfDoc?.cleanup().catch(() => {});
@@ -658,43 +957,65 @@
     {#if loading}
       <p class="desk-rail-note">Reading…</p>
     {:else if pdfDoc}
-      <div class="desk-pdf-thumbs">
-        {#each Array.from({ length: pdfDoc.numPages }, (_, index) => index + 1) as number}
-          <button type="button" class="desk-thumb" class:selected={page === number} onclick={() => setPage(number)} aria-label={`Page ${number}`} aria-current={page === number ? "page" : undefined}>
-            {#if thumbs[number]}<img src={thumbs[number]} alt="" />{/if}
+      <!-- svelte-ignore a11y_interactive_supports_focus -->
+      <div class="desk-pdf-thumbs" role="listbox" aria-multiselectable="true" aria-label="Pages" tabindex="-1" onkeydown={onRailKeydown}>
+        {#each Array.from({ length: pdfDoc.numPages }, (_, index) => index + 1) as number (number)}
+          <button
+            type="button"
+            class="desk-thumb"
+            class:current={page === number}
+            class:selected={selection.has(number)}
+            class:drop-before={dropBefore === number}
+            class:drop-after={dropBefore === -1 && number === pdfDoc.numPages}
+            role="option"
+            aria-selected={selection.has(number)}
+            draggable="true"
+            title="Click to select, Shift- or ⌘-click to select more, drag to reorder"
+            onclick={(event) => onThumbClick(event, number)}
+            oncontextmenu={(event) => thumbMenu(event, number)}
+            ondragstart={(event) => onThumbDragStart(event, number)}
+            ondragover={(event) => onThumbDragOver(event, number)}
+            ondrop={onThumbDrop}
+            ondragend={onThumbDragEnd}
+            aria-label={`Page ${number}`}
+            aria-current={page === number ? "page" : undefined}
+          >
+            {#if thumbs[number]}<img src={thumbs[number]} alt="" draggable="false" />{/if}
             <span class="desk-thumb-number">{number}</span>
           </button>
         {/each}
       </div>
     {/if}
 
-    <p class="desk-rail-title tools">Tools</p>
-    <button type="button" class="desk-rail-tool" onclick={openFind}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-search"></use></svg>Find in PDF
+    <p class="desk-rail-title tools">Pages</p>
+    <button type="button" class="desk-rail-tool" onclick={() => rotatePages(selectedPages(), 270)} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate Left
     </button>
-    <button type="button" class="desk-rail-tool" onclick={printPdf} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-print"></use></svg>Print
+    <button type="button" class="desk-rail-tool" onclick={() => rotatePages(selectedPages(), 90)} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate Right
     </button>
-    <button type="button" class="desk-rail-tool" onclick={download}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>{ACTIONS.saveCopy}
+    <button type="button" class="desk-rail-tool" onclick={() => deletePages(selectedPages())} disabled={working || totalPages < 2}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-trash"></use></svg>Delete Pages
     </button>
-    <button type="button" class="desk-rail-tool" onclick={rotateMenu} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>{working ? "Rotating…" : "Rotate"}
+    <button type="button" class="desk-rail-tool" onclick={insertPages} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>Insert from File…
     </button>
-    <button type="button" class="desk-rail-tool" onclick={combine} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-combine"></use></svg>Combine
-    </button>
-    <button type="button" class="desk-rail-tool" onclick={extractPage} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Extract this page
+    <p class="desk-rail-title tools">New file</p>
+    <button type="button" class="desk-rail-tool" onclick={() => void extractPages()} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Extract Pages…
     </button>
     <button type="button" class="desk-rail-tool" onclick={splitEveryPage} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Split every page
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Split into Pages…
     </button>
     <button type="button" class="desk-rail-tool" onclick={compress} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress a copy
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress…
     </button>
-    <button type="button" class="desk-rail-tool" onclick={() => host.notify("Cryptographic signing is not part of this release. EditFiles does not fake a signature.")}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-sign"></use></svg>Sign
+    <p class="desk-rail-title tools">Document</p>
+    <button type="button" class="desk-rail-tool" onclick={openFind}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-search"></use></svg>Find…
+    </button>
+    <button type="button" class="desk-rail-tool" onclick={printPdf} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-print"></use></svg>Print…
     </button>
   </aside>
 
@@ -722,9 +1043,13 @@
       </div>
     {/if}
     <div class="desk-docbar">
-      <span><b>Opened</b></span>
+      <span><b>{totalPages} {totalPages === 1 ? "page" : "pages"}</b>{#if selection.size > 1} · {selection.size} selected{/if}</span>
+      {#if busyLabel}<span aria-live="polite">{busyLabel}</span>{/if}
       {#if error}<span class="desk-error">{error}</span>{/if}
-      <span class="desk-docbar-note">Local file · original untouched</span>
+      <span class="desk-docbar-note">
+        {#if undoStack.length}<button type="button" class="desk-docbar-btn" disabled={working} onclick={() => void stepHistory("undo")}>{undoLabel("undo", undoStack.at(-1)?.label)}</button>{/if}
+        {#if redoStack.length}<button type="button" class="desk-docbar-btn" disabled={working} onclick={() => void stepHistory("redo")}>{undoLabel("redo", redoStack.at(-1)?.label)}</button>{/if}
+      </span>
     </div>
     <div class="desk-pdf-page-wrap">
       <div class="desk-pdf-page" bind:this={pageEl} role="region" aria-label={`Page ${page}`} oncontextmenu={pageMenu}>
@@ -744,9 +1069,19 @@
 
 {#if showFooter}
 <footer class="desk-window-footer">
-  <span>Page {page} of {pdfDoc?.numPages ?? doc.pages ?? 1}</span>
-  <span>{formatBytes(doc.size)}</span>
-  <span>Local only</span>
+  <span class="desk-page-field">
+    Page
+    <input
+      type="text"
+      inputmode="numeric"
+      aria-label="Page number"
+      bind:value={pageInput}
+      onchange={commitPageInput}
+      onkeydown={(event) => { if (event.key === "Enter") commitPageInput(); }}
+    />
+    of {totalPages}
+  </span>
+  <span>{formatBytes(current?.byteLength ?? doc.size)}</span>
   <span class="desk-footer-right">
     <button type="button" onclick={() => setZoom(zoom - 0.25)} aria-label="Zoom out">−</button>
     <span>{Math.round(zoom * 100)}%</span>
@@ -803,7 +1138,36 @@
     color: var(--text-secondary);
   }
   .desk-thumb:hover { border-color: var(--text-secondary); }
-  .desk-thumb.selected { border-color: var(--action-primary); }
+  .desk-thumb.current { border-color: var(--text-secondary); }
+  .desk-thumb.selected { border-color: var(--action-primary); box-shadow: 0 0 0 1px var(--action-primary); }
+  .desk-thumb.drop-before { box-shadow: -3px 0 0 var(--action-primary); }
+  .desk-thumb.drop-after { box-shadow: 3px 0 0 var(--action-primary); }
+  .desk-docbar-btn {
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .desk-docbar-btn:disabled { opacity: 0.5; cursor: default; }
+  .desk-docbar-note { display: flex; gap: 6px; }
+  .desk-page-field { display: inline-flex; align-items: center; gap: 4px; }
+  .desk-page-field input {
+    width: 38px;
+    height: 20px;
+    padding: 0 4px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 3px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 12px;
+    text-align: center;
+  }
   .desk-thumb.selected::before {
     content: "✓";
     position: absolute;

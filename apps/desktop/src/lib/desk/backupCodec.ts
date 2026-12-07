@@ -113,7 +113,7 @@ export function parseWorkspaceBackupData(value: unknown): WorkspaceBackup {
     }
   }
   for (const copy of backup.working) {
-    if (!copy || typeof copy.docId !== "string" || (copy.kind !== "text" && copy.kind !== "table")) {
+    if (!copy || typeof copy.docId !== "string" || (copy.kind !== "text" && copy.kind !== "table" && copy.kind !== "pdf")) {
       throw new Error("That backup contains an invalid edit entry.");
     }
   }

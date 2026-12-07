@@ -47,7 +47,7 @@ export interface WorkspaceCapabilities {
  * window's kind.
  */
 export const TOOL_IDS: Record<string, string[]> = {
-  pdf: ["rotate-left", "rotate-right", "extract-page", "split", "compress"],
+  pdf: ["rotate-left", "rotate-right", "delete-pages", "insert-pages", "extract-page", "split", "compress"],
   image: ["rotate-left", "rotate-right", "resize", "crop", "convert", "flip-horizontal", "flip-vertical"],
 };
 
@@ -55,7 +55,9 @@ export const TOOL_IDS: Record<string, string[]> = {
 export const TOOL_LABELS: Record<string, string> = {
   "rotate-left": "Rotate Left",
   "rotate-right": "Rotate Right",
-  "extract-page": "Extract Page…",
+  "delete-pages": "Delete Pages",
+  "insert-pages": "Insert Pages from File…",
+  "extract-page": "Extract Pages…",
   split: "Split into Pages…",
   compress: "Compress…",
   resize: "Adjust Size…",

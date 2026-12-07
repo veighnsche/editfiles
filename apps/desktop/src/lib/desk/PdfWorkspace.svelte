@@ -18,6 +18,10 @@
         saveCopy: () => Promise<void>;
         exportMenu: (x: number, y: number) => void;
         runTool: (id: string) => void;
+        save: () => Promise<boolean>;
+        revert: () => Promise<void>;
+        currentBytes: () => Uint8Array | null;
+        isEdited: () => boolean;
       }
     | undefined;
 
@@ -29,6 +33,17 @@
     pages: doc.pages,
   };
   $: host = createWebPdfHost(win, doc);
+
+  function downloadPdf(bytes: Uint8Array) {
+    const url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: "application/pdf" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = doc.name;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+  }
 
   onMount(() => {
     const onView = (event: Event) => {
@@ -42,7 +57,13 @@
     // File, Edit and Tools menu commands from this window.
     const offCommand = onDocCommand(() => doc.id, (command) => {
       if (!workspace) return false;
-      if (command === "find") void workspace.find();
+      if (command === "save") void workspace.save();
+      else if (command === "revert") void workspace.revert();
+      else if (command === "download") {
+        const bytes = workspace.currentBytes();
+        if (!bytes) return false;
+        downloadPdf(bytes);
+      } else if (command === "find") void workspace.find();
       else if (command === "print") void workspace.print();
       else if (command === "saveCopy") void workspace.saveCopy();
       else if (command === "export") {

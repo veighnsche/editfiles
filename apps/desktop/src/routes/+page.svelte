@@ -13,7 +13,7 @@
   import HelpDialog from "../lib/HelpDialog.svelte";
   import MediaWorkspace from "../lib/workspaces/media/MediaWorkspace.svelte";
   import { createTauriMediaHost } from "../lib/platform/tauri/mediaHost";
-  import { addCloseGuard, confirmDiscard, setSaveHandler, unsavedState } from "../lib/platform/tauri/closeGuard";
+  import { addCloseGuard, confirmDiscard, setSaveHandler, setUnsaved, unsavedState } from "../lib/platform/tauri/closeGuard";
   import { besideSource, describeWrite, folderOf, revealPath, writtenFileActions } from "../lib/platform/tauri/paths";
   import { ACTIONS, APPEARANCE, PLACES, revealLabel, workspaceName } from "../lib/vocabulary";
   import { TOOL_IDS, capabilitiesFor, type ToastAction } from "../lib/workspaces/capabilities";
@@ -247,6 +247,10 @@
         prevPage: () => void;
         findStep: (delta: 1 | -1) => Promise<void>;
         goToPage: (page: number) => void;
+        save: () => Promise<boolean>;
+        revert: () => Promise<void>;
+        undo: () => void;
+        redo: () => void;
         pageInfo: () => { page: number; pages: number };
         exportMenu: (x: number, y: number) => void;
         runTool: (id: string) => void;
@@ -409,8 +413,13 @@
         onPages: (pages) => {
           if (doc && doc.pages !== pages) doc = { ...doc, pages };
         },
+        onHistory: (state) => {
+          pdfHistory = state;
+          setUnsaved("pdf", state.edited);
+        },
       })
     : null;
+  let pdfHistory: { edited: boolean; undo: string | null; redo: string | null } = { edited: false, undo: null, redo: null };
   onMount(() => {
     if (import.meta.env.DEV) {
       (
@@ -462,7 +471,8 @@
     );
     setSaveHandler(async () => {
       if (generatorMode) return generatorRef ? generatorRef.savePrimary() : false;
-      return doc && doc.kind !== "pdf" && fileWorkspace ? fileWorkspace.save() : false;
+      if (doc?.kind === "pdf") return pdfWorkspace ? pdfWorkspace.save() : false;
+      return doc && fileWorkspace ? fileWorkspace.save() : false;
     });
 
     (async () => {
@@ -955,11 +965,13 @@
       case "undo":
         if (isEditableFocus()) document.execCommand("undo");
         else if (mode === "media") mediaWorkspace?.undo();
+        else if (doc?.kind === "pdf") pdfWorkspace?.undo();
         else if (doc?.kind === "image") fileWorkspace?.undo();
         break;
       case "redo":
         if (isEditableFocus()) document.execCommand("redo");
         else if (mode === "media") mediaWorkspace?.redo();
+        else if (doc?.kind === "pdf") pdfWorkspace?.redo();
         else if (doc?.kind === "image") fileWorkspace?.redo();
         break;
       case "help":
@@ -1236,7 +1248,7 @@
   let windowFocused = false;
   let imageHistory = { undo: false, redo: false, edited: false };
 
-  $: menuState = buildMenuState(doc, mode, batchMode, $unsavedState, imageHistory, mediaCanUndo, mediaCanRedo);
+  $: menuState = buildMenuState(doc, mode, batchMode, $unsavedState, doc?.kind === "pdf" ? { undo: !!pdfHistory.undo, redo: !!pdfHistory.redo, edited: pdfHistory.edited } : imageHistory, mediaCanUndo, mediaCanRedo);
   $: if (windowFocused) void sendMenuState(menuState);
 
   function buildMenuState(
@@ -1268,8 +1280,8 @@
       goToPage: pdf,
       zoom: pdf ? ["in", "out", "fit"] : current?.kind === "image" ? ["actual", "fit"] : [],
       // Text fields keep their own Undo, so Undo stays available wherever you can type.
-      undo: textual ? "" : current?.kind === "image" ? history(image.undo) : current?.kind === "media" ? history(mediaUndo) : null,
-      redo: textual ? "" : current?.kind === "image" ? history(image.redo) : current?.kind === "media" ? history(mediaRedo) : null,
+      undo: textual ? "" : current?.kind === "image" || pdf ? history(image.undo) : current?.kind === "media" ? history(mediaUndo) : null,
+      redo: textual ? "" : current?.kind === "image" || pdf ? history(image.redo) : current?.kind === "media" ? history(mediaRedo) : null,
       tools: toolsFor(current?.kind),
     };
   }
@@ -1517,8 +1529,7 @@
       return;
     }
     if (doc?.kind === "pdf" && doc.path) {
-      // PDF tools write their results as new files, so the open PDF never has unsaved edits.
-      showToast(`${doc.name} has no unsaved changes.`);
+      void pdfWorkspace?.save();
       return;
     }
     if (doc) void fileWorkspace?.save();
@@ -1552,7 +1563,7 @@
   function revertNow() {
     if (mode === "media") mediaWorkspace?.revert();
     else if (doc && doc.kind !== "pdf") void fileWorkspace?.revert();
-    else if (doc?.kind === "pdf") showToast(`${doc.name} has no edits to revert.`);
+    else if (doc?.kind === "pdf") void pdfWorkspace?.revert();
     else showToast("Open a file first.");
   }
 
