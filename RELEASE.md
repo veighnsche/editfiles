@@ -5,6 +5,26 @@ Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later*
 Release: <https://github.com/veighnsche/editfiles/releases/tag/v1.2.0-unsigned>  
 Pinned engines: <https://github.com/veighnsche/editfiles/releases/tag/engines-v1>
 
+## What's new in 1.3
+
+- **Larger archives:** the native app opens archives up to 16 GB and extracts up to 100,000
+  files; the browser lists archives by ranged reads, extracts ZIPs up to 4 GB and other
+  archives up to 16 GB. Extraction is atomic, and zipped logs are no longer mistaken for
+  zip bombs.
+- **Larger images:** images can be edited up to 300 MP on the Mac and 100 MP in the browser,
+  with a fast preview first.
+- **Larger documents:** document text is read from the text parts only, up to 256 MB, so a
+  media-heavy DOCX/PPTX opens without decoding its images.
+- **Larger text, logs and CSV:** text opens up to 2 GB (read-only over 64 MB), 1 GB CSV
+  transforms run through DuckDB, and the browser cap is 700 MB.
+- **Batch checks sizes per file:** large files are reported as “too large” instead of
+  failing the whole batch, and web batch reads one file at a time.
+- **Versioned engines:** FFmpeg, Typst and DuckDB are served from content-hashed paths with
+  immutable caching; the Worker's R2 list is generated from the staged files.
+- **Fixes:** a 60 MB XLSX shows a reading message instead of appearing stalled; a 250 MP
+  native image edit completes without the image-library size limit; a 770 MB PDF save-back
+  replaces the original and keeps Revert.
+
 ## Artifacts
 
 | File | Size | SHA-256 |

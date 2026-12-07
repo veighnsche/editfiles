@@ -829,12 +829,15 @@ fixtures in section 6.1 unless a size says otherwise.
 | Batch | 200 files with exactly 3 over the 64 MB spreadsheet cap; the scan/run matrix reports exactly those 3. |
 | Engines | `pnpm build` + staging moved 4 files (131.4 MiB); `check-engines` matched the Worker manifest and served a 30.7 MiB asset with immutable caching; a hash bump rotated the URL. No deploy. |
 | 770 MB PDF save-back | Rotate created a version; File > Save replaced the 807,500,382-byte original and kept the version for Revert. |
-| Native XLSX | Optimized build shows first rows in 6.75 s for 60 MB (was 26 s debug). Still above the 4 s target: calamine must load the shared-string table before the cell stream. |
+| Native XLSX | Optimized build shows first rows in 6.75 s for 60 MB (was 26 s debug), with a “Reading the workbook…” message from the start. The shared-string table is the remaining cost; 6.75 s is accepted for 1.3. |
+| Native 250 MP edit | 300 MP PNG opened, resized to 20,000 × 12,500 (250 MP), and saved as an 18 MB PNG. Peak combined footprint 1,991.5 MB; only the 113 ms launch stall was logged. |
+| Native document Cancel | The native document host now uses the job system, shows progress and Cancel, and the core stops a 256 MB read in 0.11 s. No file is written by a document read. |
+| 2 GB log ZIP | A 1.9 GB log compressed to 516 MB and extracted to the same 2,000,704,658 bytes in 22.9 s; the bomb guard let it through. Source, ZIP and output were deleted after the check. |
 
 **Phase 3 follow-ups closed**
 
 - Native DuckDB release build on the 1.16 GB fixture: sort 11.3 s, filter 1.58 s (851,011 rows), dedupe 9.3 s (12 rows), peak RSS 3.03 GB. Memory limit is 25% RAM clamped to 512 MB–2 GB, with a per-job temp directory and `preserve_insertion_order=false` only for sort.
-- Web whole-table cap measured: 766 MB sort passed (50 s, streaming chunks); 896 MB failed with `Out of Memory Error: Allocation failure`. The cap is set to 700 MB (734,003,200 bytes), and over-cap files get the 4.1 sentence pointing to the desktop app. A true 1 GB web sort is not reached; the 32-bit WASM + JS chunks OOM around 900 MB.
+- Web whole-table cap measured: 766 MB sort passed (50 s, streaming chunks); 896 MB failed with `Out of Memory Error: Allocation failure`. The cap is 700 MB (734,003,200 bytes), accepted for 1.3, and over-cap files get the 4.1 sentence pointing to the desktop app. A true 1 GB web sort is a later improvement (chunked OPFS/Arrow streaming).
 
 **Changed limits for release notes**
 
@@ -846,12 +849,14 @@ fixtures in section 6.1 unless a size says otherwise.
 
 **What is left**
 
-- Safari/Firefox Phase 4 journeys (archives, images, batch, documents) are not run; WebKit storage remains broken in the Playwright build. The manual checklist covers them.
-- A true 1 GB web DuckDB sort; the safe web cap is 700 MB.
-- Native 250 MP image edit and web 3 GB tar.gz full extraction; the preview/100 MP edit and streaming scale were verified.
-- Native document progress/Cancel wiring; the web path has both.
-- A release-build XLSX reading under 4 s; the shared-string load is the remaining cost.
-- R2 deploy/upload and a real `@ffmpeg/core` dependency bump; the local staging/Worker check passes.
+- Safari, Firefox and the full 3 GB tar.gz web extraction are not release checks for 1.3.
+  Exact manual steps and expected results are in `manual-test-kit/CHECKLIST.md`; the status
+  here records them as unverified.
+- A true 1 GB web DuckDB sort. The next attempt should use chunked OPFS part files or Arrow
+  batches; the current 700 MB cap is the safe limit.
+- Native XLSX under 4 s; the shared-string table load is the remaining bottleneck.
+- R2 upload/deploy and a real `@ffmpeg/core` dependency bump; local staging and the Worker
+  harness pass.
 
 ---
 
