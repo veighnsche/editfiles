@@ -1,6 +1,7 @@
 # Large files plan
 
-Status: Phase 1 implemented and verified on `main` (2026-12-07). Phases 2–4 are still plans.
+Status: Phase 1 implemented and verified, Phase 2 implemented (2026-12-07). Phase 3–4 are still plans.
+The Phase 2 status below lists the few acceptance checks that could not be exercised in this environment.
 Checked against `main` after the Phase 1 commits; section 1's audit rows describe the code before
 Phase 1.
 
@@ -560,6 +561,77 @@ Left over from Phase 1 (all in later phases unless noted):
   - A v1 backup still restores.
   - Killing the tab during a restore leaves the old desk whole.
 
+#### Phase 2 status (2026-12-07)
+
+All five Phase 2 lanes and decisions 1, 2 and 5 landed on `main`.
+
+- **2A Native media — implemented.** Two-pass GIF (`palettegen` then `paletteuse`), the
+  shared `media.gif` duration cap, and a progress job with Cancel for Convert. Trim already
+  had progress and Cancel. A padded 4 GB MP4 opened and played (`4.0 GB` in the window) with
+  no watchdog stall during the open; the 4 GB fixture was a valid short film padded to 4 GB,
+  not a two-hour encode. GIF two-pass arguments and cap refusal are unit-tested; a 60 s GIF
+  RSS measurement was not run.
+- **2B Web media — implemented.** WORKERFS mounts the stored Blob so the input stays out of
+  the WASM heap; previews use the object URL; GIF is two-pass; processing and output caps are
+  checked with the 4.1 wording; large audio waveform goes through ffmpeg. The media workspace
+  now passes Cancel/progress to GIF export. No 1.5 GB or Safari processing run was possible
+  here; the code path is type-checked only.
+- **2C PDF viewer — implemented.** Range loading through `openSource` (asset URL or Blob
+  `PDFDataRangeTransport`), virtualized thumbnails with no 80-page cap, Copy All Text/Find as
+  cancellable jobs, tiled rendering past 32,767 px, destination before work, and native edits
+  through `applyOp`. Chromium opened a 5,000-page PDF in about 5 s with a 17 MB peak main-
+  thread heap; the Pages rail reached page 4,000. The 200-inch page rendered (a 648×15,248
+  canvas at fit width; tiles appear at larger zooms). The 2 s open target was not met in this
+  run; Copy All Text on 1,000 pages was not measured.
+- **2D Native PDF — implemented.** Version files under `pdf-versions/<doc>/<n>.pdf`, Undo/
+  Redo pointers, `pdf_apply_op` by path, `write_file` raw body, `saveCurrent`, and PDFKit
+  printing. A 770 MB, 200-page PDF opened, rotated with a progress bar and Cancel, and
+  Cancel left no version file. The PDFKit system panel opened on the 3-page fixture with the
+  vector preview and All Pages selected. Saving the rotated 770 MB version back over the
+  original was not completed in the automated run. The watchdog logged stalls over 150 ms
+  while the 770 MB document was loading/rendering in pdf.js; the Rust edit itself runs in
+  `spawn_blocking`.
+- **2E Web storage and backup — implemented.**
+  - Chromium files opened from disk stay linked through `FileSystemFileHandle` and are not
+    copied; the handle survives a reload and the file opens again. Verified with a real OPFS
+    handle (the same code path, no copy, 0 `editfiles` files). A real `showOpenFilePicker`
+    handle was not exercised by the automation.
+  - Safari/Firefox files over 1 GB are session-only: verified in WebKit and Firefox with a
+    1.15 GB File (no OPFS copy, record removed after reload). The Chromium fallback with no
+    handle also uses session-only.
+  - PDF working copies are OPFS blobs, not base64 in IndexedDB.
+  - Backup v2 is a stored Zip64-capable ZIP with a manifest, `files/<id>` and
+    `working/<id>.pdf`. A 652 MB desk (two 326 MB CSVs) exported and restored in Chromium;
+    the restored files survived a reload and opened. A v1 JSON backup still restores.
+    Restores stage to `restore-…` OPFS keys and swap metadata in one transaction; a failure
+    leaves the old desk. WebKit's Playwright build refused all IndexedDB blob writes and
+    OPFS directory creation, so the WebKit restore/export check could not run; Firefox's
+    Playwright file input did not fire `change`, so its backup check is also unverified
+    (Firefox drop import and table rendering do work).
+- **Decision 5 / COOP/COEP — done.** Headers are in `static/_headers` and the Worker wrapper.
+  A production build served with the headers is cross-origin isolated; the service worker,
+  fonts, table/PDF workers and media preview work with no console or network errors. R2 was
+  not reached; the Worker sets CORP on those responses.
+- **Decision 5 / `.log` — done.** `.log` is accepted as text on the web and gets the agreed
+  size message until the read-only log view lands in Phase 3.
+
+Left over after Phase 2:
+
+- Native big-video Export progress/Cancel was not driven through the native save panel in the
+  automated run; the Rust job and the media workspace Cancel path are in place.
+- The 770 MB PDF save-back was not completed; rotate/version/Cancel and PDFKit print were.
+- WebKit storage (OPFS and IndexedDB blobs) is broken in the Playwright WebKit build used
+  here, so Safari backup/import journeys remain unverified. Firefox's automated file input
+  did not fire `change`; drop import works. Run the perf script in a normal Safari/Firefox
+  before relying on those numbers.
+- `scripts/perf/web.mjs` reports Firefox CSV/text as "window opened, view not ready" because
+  its file chooser path is not delivering files in Firefox; the drop path works.
+- The 5,000-page PDF open was ~5 s, not the 2 s target, and Copy All Text timing was not
+  measured. The 770 MB PDF load logged watchdog stalls; this is pdf.js render work, not the
+  Rust edit job.
+- The 4 GB film was padded, not a two-hour encode; GIF RSS and the 1.5 GB web media journey
+  were not measured.
+
 ### Phase 3: large text, logs and CSV (high impact, high effort)
 
 **3A Index cores**
@@ -737,16 +809,17 @@ Left over from Phase 1 (all in later phases unless noted):
 
 Answered on 2026-12-07; the answers are the plan of record.
 
-1. **Linked files on the web.** **Answered.** On Chromium, files opened from disk stay linked
-   (no copy; permission is asked again after a reload). On Safari and Firefox, files over about
-   1 GB open for the current session only instead of being copied. **Not in Phase 1:** imports
-   still copy safely; linked handles belong with the host rework in Phase 2/3.
+1. **Linked files on the web.** **Answered and implemented in Phase 2.** On Chromium, files
+   opened from disk stay linked (no copy; permission is asked again after a reload). On
+   Safari and Firefox, files over about 1 GB open for the current session only instead of
+   being copied.
 2. **Out-of-core engine for whole-table operations.** **Answered: yes, DuckDB.** It lands in
-   Phase 3, lazy-loaded on the web. It is not part of Phase 1.
+   Phase 3, lazy-loaded on the web. It is not part of Phase 1 or 2.
 3. **Native platforms.** **Answered.** macOS is the only native target for now, so printing
    goes through PDFKit (vector, no cap). Windows keeps the capped rasterized path.
 4. **Editing very large text.** **Answered.** Text over 64 MB opens read-only. The read-only
    view is Phase 3D; `limits.json` already records the 64 MB edit cap and read-only threshold.
+   Phase 2 added `.log` to the web text types, but the read-only log view is still Phase 3.
 5. **Cross-origin isolation on editfiles.app.** **Answered: yes.** Phase 1 adds COOP/COEP and
    checks the site against them. Result: the production build is isolated, the service worker,
    fonts, PDF/table WASM workers and media preview all work with no console or network errors;
