@@ -1,10 +1,7 @@
-import { copyFile, mkdir } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
-import { join } from "node:path";
+import { stageEngine, ENGINES } from "./engines.mjs";
 
-const desktop = fileURLToPath(new URL("..", import.meta.url));
-const source = join(desktop, "node_modules", "@myriaddreamin", "typst-ts-web-compiler", "pkg", "typst_ts_web_compiler_bg.wasm");
-const target = join(desktop, "static", "desk-assets", "typst-core");
-await mkdir(target, { recursive: true });
-await copyFile(source, join(target, "typst_ts_web_compiler_bg.wasm"));
+// The Typst fonts are small and versioned by the repository; only the compiler WASM is an
+// engine asset.
+const engine = ENGINES.find((entry) => entry.name === "typst-core");
+await stageEngine(engine);
 console.log("Copied the Typst compiler WASM.");

@@ -1,0 +1,18 @@
+{
+  "limit": 26214400,
+  "paths": [
+    "/desk-assets/engines/a2bec50ebbb6/media-core/ffmpeg-core.wasm",
+    "/desk-assets/engines/cc12c81d5b6d/duckdb/duckdb-eh.wasm",
+    "/desk-assets/engines/cc12c81d5b6d/duckdb/duckdb-mvp.wasm",
+    "/desk-assets/engines/ecc342ba7933/typst-core/typst_ts_web_compiler_bg.wasm"
+  ],
+  "aliases": {
+    "/desk-assets/duckdb/duckdb-browser-eh.worker.js": "/desk-assets/engines/cc12c81d5b6d/duckdb/duckdb-browser-eh.worker.js",
+    "/desk-assets/duckdb/duckdb-browser-mvp.worker.js": "/desk-assets/engines/cc12c81d5b6d/duckdb/duckdb-browser-mvp.worker.js",
+    "/desk-assets/duckdb/duckdb-eh.wasm": "/desk-assets/engines/cc12c81d5b6d/duckdb/duckdb-eh.wasm",
+    "/desk-assets/duckdb/duckdb-mvp.wasm": "/desk-assets/engines/cc12c81d5b6d/duckdb/duckdb-mvp.wasm",
+    "/desk-assets/media-core/ffmpeg-core.js": "/desk-assets/engines/a2bec50ebbb6/media-core/ffmpeg-core.js",
+    "/desk-assets/media-core/ffmpeg-core.wasm": "/desk-assets/engines/a2bec50ebbb6/media-core/ffmpeg-core.wasm",
+    "/desk-assets/typst-core/typst_ts_web_compiler_bg.wasm": "/desk-assets/engines/ecc342ba7933/typst-core/typst_ts_web_compiler_bg.wasm"
+  }
+}

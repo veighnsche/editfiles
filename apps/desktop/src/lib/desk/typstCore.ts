@@ -6,7 +6,7 @@ import {
 import template from "../../../src-tauri/templates/generator.typ?raw";
 import tableTemplate from "../../../src-tauri/templates/table.typ?raw";
 import markdownTemplate from "../../../src-tauri/templates/markdown.typ?raw";
-import { wasmAssetUrl } from "./wasm";
+import { engineAsset, wasmAssetUrl } from "./wasm";
 
 let compilerPromise: Promise<TypstCompiler> | null = null;
 
@@ -25,7 +25,7 @@ async function getCompiler(): Promise<TypstCompiler> {
     compilerPromise = (async () => {
       const compiler = createTypstCompiler();
       await compiler.init({
-        getModule: () => wasmAssetUrl("desk-assets/typst-core/typst_ts_web_compiler_bg.wasm"),
+        getModule: () => engineAsset("typst-core", "typst_ts_web_compiler_bg.wasm"),
         beforeBuild: [await loadFontsFromAssets()],
       });
       return compiler;

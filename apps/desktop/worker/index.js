@@ -1,8 +1,14 @@
-const ENGINE_PATHS = new Set([
-  "/desk-assets/media-core/ffmpeg-core.wasm",
-  "/desk-assets/typst-core/typst_ts_web_compiler_bg.wasm",
-]);
+// Engine delivery (docs/LARGE_FILES_PLAN.md Phase 4E).
+//
+// `scripts/stage-cloudflare.mjs` writes `engine-paths.json` with the exact build files it
+// moved to R2. Those paths are content-hashed (`/desk-assets/engines/<hash>/<name>/…`) and
+// are served with one-year immutable caching. Everything else stays on the asset handler.
 
+import enginePaths from "./engine-paths.json" with { type: "json" };
+
+const ENGINE_ROOT = "/desk-assets/engines/";
+const R2_PATHS = new Set(enginePaths.paths ?? []);
+const ALIASES = new Map(Object.entries(enginePaths.aliases ?? {}));
 const CANONICAL_HOST = "editfiles.app";
 
 export default {
@@ -20,12 +26,27 @@ export default {
       );
     }
 
-    if (!ENGINE_PATHS.has(url.pathname)) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      if (R2_PATHS.has(url.pathname) || ALIASES.has(url.pathname)) {
+        return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
+      }
       return secure(noindexOffCanonical(url, await env.ASSETS.fetch(request)));
     }
 
-    if (request.method !== "GET" && request.method !== "HEAD") {
-      return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
+    // Old un-versioned URLs from a cached page: send them to the hashed path so both the
+    // browser cache and the service worker key by the engine hash.
+    const alias = ALIASES.get(url.pathname);
+    if (alias) {
+      return secure(
+        new Response(null, {
+          status: 308,
+          headers: { location: `${alias}${url.search}`, "cache-control": "public, max-age=300" },
+        }),
+      );
+    }
+
+    if (!R2_PATHS.has(url.pathname)) {
+      return secure(noindexOffCanonical(url, await env.ASSETS.fetch(request)));
     }
 
     const key = url.pathname.slice(1);
@@ -34,15 +55,27 @@ export default {
 
     const headers = new Headers();
     object.writeHttpMetadata(headers);
-    headers.set("content-type", "application/wasm");
+    headers.set("content-type", contentType(url.pathname));
     headers.set("content-length", String(object.size));
     headers.set("etag", object.httpEtag);
-    headers.set("cache-control", "public, max-age=86400");
+    // Only content-hashed engine paths are safe to pin for a year.
+    headers.set(
+      "cache-control",
+      url.pathname.startsWith(ENGINE_ROOT)
+        ? "public, max-age=31536000, immutable"
+        : "public, max-age=3600",
+    );
     headers.set("x-content-type-options", "nosniff");
     headers.set("cross-origin-resource-policy", "same-origin");
     return secure(new Response(request.method === "HEAD" ? null : object.body, { headers }));
   },
 };
+
+function contentType(pathname) {
+  if (pathname.endsWith(".wasm")) return "application/wasm";
+  if (pathname.endsWith(".js") || pathname.endsWith(".mjs")) return "text/javascript; charset=utf-8";
+  return "application/octet-stream";
+}
 
 /**
  * Cross-origin isolation for the web app (docs/LARGE_FILES_PLAN.md 7, decision 5).

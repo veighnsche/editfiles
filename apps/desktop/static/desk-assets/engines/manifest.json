@@ -1,0 +1,26 @@
+{
+  "engines": {
+    "duckdb": {
+      "hash": "cc12c81d5b6d",
+      "files": [
+        "duckdb-browser-eh.worker.js",
+        "duckdb-browser-mvp.worker.js",
+        "duckdb-eh.wasm",
+        "duckdb-mvp.wasm"
+      ]
+    },
+    "media-core": {
+      "hash": "a2bec50ebbb6",
+      "files": [
+        "ffmpeg-core.js",
+        "ffmpeg-core.wasm"
+      ]
+    },
+    "typst-core": {
+      "hash": "ecc342ba7933",
+      "files": [
+        "typst_ts_web_compiler_bg.wasm"
+      ]
+    }
+  }
+}

@@ -1,5 +1,5 @@
 import type { FFmpeg, FFFSType } from "@ffmpeg/ffmpeg";
-import { wasmAssetUrl } from "./wasm";
+import { engineAsset } from "./wasm";
 
 export type MediaProgress = (progress: number) => void;
 
@@ -37,8 +37,8 @@ async function loadEngine(): Promise<FFmpeg> {
         activeProgress?.(Number.isFinite(progress) ? Math.max(0, Math.min(1, progress)) : 0);
       });
       await ffmpeg.load({
-        coreURL: wasmAssetUrl("desk-assets/media-core/ffmpeg-core.js"),
-        wasmURL: wasmAssetUrl("desk-assets/media-core/ffmpeg-core.wasm"),
+        coreURL: engineAsset("media-core", "ffmpeg-core.js"),
+        wasmURL: engineAsset("media-core", "ffmpeg-core.wasm"),
       });
       return ffmpeg;
     })().catch((error) => {

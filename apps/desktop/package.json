@@ -26,6 +26,7 @@
     "copy:libarchive": "node scripts/copy-libarchive.mjs",
     "build:desktop": "pnpm build && node scripts/prune-web-only.mjs",
     "stage:cloudflare": "node scripts/stage-cloudflare.mjs",
+    "check:engines": "node scripts/check-engines.mjs",
     "fixtures": "node scripts/large-fixtures.mjs",
     "perf:web": "node scripts/perf/web.mjs",
     "perf:native": "bash scripts/perf/native-footprint.sh"
