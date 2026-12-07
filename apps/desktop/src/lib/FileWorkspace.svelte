@@ -14,13 +14,12 @@
     FontHost,
     DocumentHost,
     ArchiveHost,
-    ArchiveCreateFormat,
     ImageHost,
     ImageSnapshot,
     TableData,
   } from "./workspaces/contracts";
   import { setUnsaved } from "./platform/tauri/closeGuard";
-  import { besideSource, describeWrite, folderOf, inDefaultFolder, openInEditFiles, revealPath, writtenFileActions } from "./platform/tauri/paths";
+  import { besideSource, describeWrite, folderOf, inDefaultFolder, openInEditFiles, openWithDefaultApp, revealPath, writtenFileActions } from "./platform/tauri/paths";
   import { withLineEnding, type TextDescription } from "./workspaces/text/textFormat";
   import { copyName, exportName, revealLabel, workspaceName } from "./vocabulary";
   import type { ToastAction } from "./workspaces/capabilities";
@@ -68,6 +67,7 @@
   let tableWorkspace:
     | (Saveable & { exportCsv: (name?: string) => Promise<void>; undo: () => void; redo: () => void; find: () => Promise<void> })
     | undefined;
+  let documentWorkspace: { exportText: () => Promise<void> } | undefined;
   let textWorkspace: (Saveable & { find: (replace?: boolean) => Promise<void> }) | undefined;
   let imageWorkspace:
     | (Saveable & {
@@ -482,12 +482,31 @@
     },
   };
 
+  const revealText = revealLabel(document.documentElement.dataset.os ?? "macos");
+
   const fontHost: FontHost = {
     async fontUrl() {
       return convertFileSrc(doc.path);
     },
-    async saveCopy() {
-      await copyFile();
+    async install() {
+      const { ask } = await import("@tauri-apps/plugin-dialog");
+      const confirmed = await ask(
+        `Install ${doc.name} for your user account? Apps can use it after they restart.`,
+        { title: "Install Font", kind: "info", okLabel: "Install", cancelLabel: "Cancel" },
+      );
+      if (!confirmed) return "";
+      const { invoke } = await import("@tauri-apps/api/core");
+      const installed = await invoke<string>("install_font", { path: doc.path });
+      const message = `Installed ${doc.name} in your Fonts folder.`;
+      onNotify(message, [{ label: revealText, run: () => void revealPath(installed, (text) => onNotify(text)) }]);
+      return message;
+    },
+    async reveal() {
+      await revealPath(doc.path, (message) => onNotify(message));
+    },
+    revealLabel: revealText,
+    notify(message) {
+      onNotify(message);
     },
   };
 
@@ -496,8 +515,23 @@
       const { invoke } = await import("@tauri-apps/api/core");
       return invoke<string>("read_document_text", { path: doc.path });
     },
-    async saveCopy() {
-      await copyFile();
+    async openExternally() {
+      await openWithDefaultApp(doc.path, (message) => onNotify(message));
+    },
+    async reveal() {
+      await revealPath(doc.path, (message) => onNotify(message));
+    },
+    revealLabel: revealText,
+    async exportText(text) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const destination = await save({
+        defaultPath: besideSource(doc.path, exportName(doc.name, "txt")),
+        filters: [{ name: "Plain text", extensions: ["txt"] }],
+      });
+      if (typeof destination !== "string") return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const written = await invoke<number>("write_base64_file", { destination, data: utf8Base64(text), source: doc.path });
+      onNotify(`Exported ${describeWrite(destination)} (${formatBytes(written)}).`, after(destination));
     },
     notify(message) {
       onNotify(message);
@@ -599,6 +633,7 @@
   export async function exportFile() {
     if (doc.kind === "table") await tableWorkspace?.exportCsv();
     else if (doc.kind === "image") imageWorkspace?.openExport();
+    else if (doc.kind === "document") await documentWorkspace?.exportText();
     else await saveCopy();
   }
 
@@ -697,6 +732,7 @@
       />
     {:else if doc.kind === "document"}
       <DocumentWorkspace
+        bind:this={documentWorkspace}
         doc={{ id: doc.path || doc.name, name: doc.name, ext }}
         host={documentHost}
         showFooter={false}

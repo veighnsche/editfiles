@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
   import type { FontDoc, FontHost } from "../contracts";
+  import { readFontInfo, type FontInfo } from "./fontInfo";
 
   export let doc: FontDoc;
   export let host: FontHost;
@@ -13,6 +14,15 @@
   let error = "";
   let sample = "Handgloves 0123";
   let sampleSize = 64;
+  let info: FontInfo | null = null;
+  let installing = false;
+  let installed = "";
+  const GLYPHS = [
+    ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+    ..."abcdefghijklmnopqrstuvwxyz",
+    ..."0123456789",
+    ..."&@#%?!$€£.,:;'\"()[]{}/-+=*",
+  ];
 
   function formatBytes(value: number | string): string {
     if (typeof value === "string") return value;
@@ -29,10 +39,37 @@
       await face.load();
       document.fonts.add(face);
       loaded = true;
+      try {
+        const response = await fetch(fontUrl);
+        info = await readFontInfo(new Uint8Array(await response.arrayBuffer()), doc.ext);
+      } catch {
+        info = { format: doc.ext.toUpperCase() };
+      }
     } catch {
       error = "This font could not be loaded. The file may be damaged or use an unsupported format.";
     }
   });
+
+  async function run(action: () => Promise<unknown>, failure: string) {
+    try {
+      await action();
+    } catch (err) {
+      host.notify(typeof err === "string" ? err : err instanceof Error ? err.message : failure);
+    }
+  }
+
+  async function install() {
+    if (!host.install || installing) return;
+    installing = true;
+    try {
+      const message = await host.install();
+      if (message) installed = message;
+    } catch (err) {
+      host.notify(typeof err === "string" ? err : err instanceof Error ? err.message : "The font could not be installed.");
+    } finally {
+      installing = false;
+    }
+  }
 
   onDestroy(() => {
     if (face) document.fonts.delete(face);
@@ -44,9 +81,31 @@
   <aside class="font-rail">
     <p class="desk-rail-title">Font</p>
     <dl class="desk-facts">
-      <div><dt>Format</dt><dd>{doc.ext.toUpperCase()}</dd></div>
+      {#if info?.family}<div><dt>Family</dt><dd>{info.family}</dd></div>{/if}
+      {#if info?.style}<div><dt>Style</dt><dd>{info.style}</dd></div>{/if}
+      {#if info?.version}<div><dt>Version</dt><dd>{info.version}</dd></div>{/if}
+      {#if info?.glyphs}<div><dt>Glyphs</dt><dd>{info.glyphs.toLocaleString()}</dd></div>{/if}
+      <div><dt>Format</dt><dd>{info?.format ?? doc.ext.toUpperCase()}</dd></div>
       <div><dt>Size</dt><dd>{formatBytes(doc.size)}</dd></div>
     </dl>
+    <div class="font-actions">
+      {#if host.install}
+        <button type="button" class="btn-primary" onclick={() => void install()} disabled={installing || !loaded || !!installed}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-install"></use></svg>
+          {installed ? "Installed" : installing ? "Installing…" : "Install Font"}
+        </button>
+      {/if}
+      {#if host.reveal}
+        <button type="button" class="btn-outline" onclick={() => void run(() => host.reveal!(), "The font file could not be shown.")}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>{host.revealLabel ?? "Show in Finder"}
+        </button>
+      {/if}
+      {#if host.download}
+        <button type="button" class="btn-outline" onclick={() => void run(() => host.download!(), "The font could not be downloaded.")}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>Download
+        </button>
+      {/if}
+    </div>
     <p class="desk-rail-title tools">Preview</p>
     <label class="font-field">Sample text
       <input bind:value={sample} maxlength="120" />
@@ -55,7 +114,7 @@
       <input type="range" min="24" max="140" step="2" bind:value={sampleSize} />
       <span>{sampleSize}px</span>
     </label>
-    <p class="rail-note">Rendered locally from the font file. Nothing is uploaded.</p>
+    <p class="rail-note">{installed || "Rendered locally from the font file. Nothing is uploaded."}</p>
   </aside>
 
   <section class="font-stage">
@@ -68,7 +127,14 @@
         style:font-family={loaded ? family : "inherit"}
         style:font-size={`${sampleSize}px`}
       >{sample || "Handgloves 0123"}</p>
-      <p class="font-status" role="status">{loaded ? "Rendered locally from the font file." : "Loading the font…"}</p>
+      {#if info?.fullName}<p class="font-status">{info.fullName}</p>{/if}
+      {#if loaded}
+        <div class="glyph-grid" style:font-family={family} aria-label="Glyphs">
+          {#each GLYPHS as glyph}<span>{glyph}</span>{/each}
+        </div>
+      {:else}
+        <p class="font-status" role="status">Loading the font…</p>
+      {/if}
     {/if}
   </section>
 </div>
@@ -110,7 +176,7 @@
     display: flex;
     flex-direction: column;
     align-items: center;
-    justify-content: center;
+    justify-content: flex-start;
     gap: 16px;
     padding: 32px;
     overflow: auto;
@@ -126,6 +192,26 @@
   }
   .font-sample.loading { opacity: 0.45; }
   .font-status { margin: 0; color: var(--text-secondary); font-size: 12px; }
+  .font-actions { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
+  .font-actions button { height: 30px; font-size: 12px; justify-content: flex-start; }
+  .glyph-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
+    gap: 1px;
+    width: 100%;
+    max-width: 720px;
+    border: 1px solid var(--border-subtle);
+    background: var(--border-subtle);
+  }
+  .glyph-grid span {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 48px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 24px;
+  }
   .rail-note { margin-top: 16px; color: var(--text-secondary); font-size: 11px; line-height: 1.5; }
   .desk-rail-title { margin: 0 0 6px; color: var(--text-secondary); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.03em; }
   .desk-rail-title.tools { margin-top: 16px; }

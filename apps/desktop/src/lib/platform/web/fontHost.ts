@@ -1,6 +1,7 @@
 import type { Doc } from "../../desk/types";
 import { readDocBytes } from "../../desk/storage";
 import { downloadOriginal } from "../../desk/files";
+import { showToast } from "../../desk/ui";
 import type { FontHost } from "../../workspaces/contracts";
 
 function mimeFor(ext: string): string {
@@ -19,8 +20,11 @@ export function createWebFontHost(doc: Doc): FontHost {
     releaseUrl(url) {
       URL.revokeObjectURL(url);
     },
-    async saveCopy() {
+    async download() {
       await downloadOriginal(doc);
+    },
+    notify(message) {
+      showToast(message);
     },
   };
 }

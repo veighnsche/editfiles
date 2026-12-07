@@ -89,7 +89,14 @@ export interface FontDoc {
 export interface FontHost {
   fontUrl(): Promise<string>;
   releaseUrl?(url: string): void;
-  saveCopy(): Promise<void>;
+  /** Native: copy the font into the user's font folder; resolves to a message. */
+  install?(): Promise<string>;
+  /** Native: show the font file in Finder, under this label. */
+  reveal?(): Promise<void>;
+  revealLabel?: string;
+  /** Web: download the font file. */
+  download?(): Promise<void>;
+  notify(message: string): void;
 }
 
 export interface DocumentDoc {
@@ -100,7 +107,15 @@ export interface DocumentDoc {
 
 export interface DocumentHost {
   readText(): Promise<string>;
-  saveCopy(): Promise<void>;
+  /** Native: open the file with its default app (Pages, Word, Keynote…). */
+  openExternally?(): Promise<void>;
+  /** Native: show the file in Finder, under this label. */
+  reveal?(): Promise<void>;
+  revealLabel?: string;
+  /** Write the text as a plain-text file (native: asks where; web: adds it to Files). */
+  exportText(text: string): Promise<void>;
+  /** Web: download the original file. */
+  download?(): Promise<void>;
   notify(message: string): void;
 }
 
@@ -123,7 +138,6 @@ export interface ArchiveData {
   truncated: boolean;
 }
 
-export type ArchiveCreateFormat = "zip" | "7z" | "tar" | "tgz" | "gz";
 
 export interface ArchiveHost {
   list(): Promise<ArchiveData>;
