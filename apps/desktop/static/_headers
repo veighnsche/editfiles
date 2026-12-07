@@ -3,6 +3,13 @@
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
   X-Frame-Options: DENY
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin
+
+# Link previews are meant to be shown by other sites.
+/og/*
+  Cross-Origin-Resource-Policy: cross-origin
 
 /sw.js
   Cache-Control: no-cache

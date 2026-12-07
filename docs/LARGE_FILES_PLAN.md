@@ -1,6 +1,8 @@
 # Large files plan
 
-Status: plan only. No code has changed. Checked against `main` at 22827b9.
+Status: Phase 1 implemented and verified on `main` (2026-12-07). Phases 2–4 are still plans.
+Checked against `main` after the Phase 1 commits; section 1's audit rows describe the code before
+Phase 1.
 
 Goal: EditFiles opens, views and edits large files on both hosts without freezing a window,
 losing work or failing in silence. When a file really is too big, it says so before any
@@ -403,6 +405,93 @@ each other's files.
 - Accept: see section 6. Every fixture builds into the scratch folder, and the perf script
   prints a report.
 
+#### Phase 1 status (2026-12-07)
+
+All five lanes landed on `main`. What is done and what was verified:
+
+- **1A Native responsiveness — done.**
+  - Every command listed in 1.3 is `async` and runs its body in `spawn_blocking`. The PDF and
+    archive command bodies moved into `documents.rs` and `archives.rs`.
+  - `jobs.rs` adds `JobEvent` over a Tauri `Channel`, a cancel flag, `Job::run` and
+    `cancel_job`. `archive_extract` is the first real job: it reports files written, checks
+    Cancel between 1 MiB chunks and deletes every file it created when cancelled.
+  - `limits.rs` reads `src/lib/limits.json` with `include_str!`. The global 2 GB cap is gone;
+    PDF, text, workbook, document and archive caps come from the shared file.
+  - `inspect_pdf` uses `Document::load_metadata`; `inspect_image` reads the header only for
+    formats the image crate can parse (SVG, HEIC and AVIF still decode because they need it).
+  - Opening from Finder, the Dock or the CLI reports a failure in a native dialog (F5).
+  - The debug watchdog logs main-thread stalls over 100 ms.
+  - Verified: a 4 GB MP4 opens and plays (`4.0 GB` in the media window); an encrypted PDF
+    shows "This PDF is password-protected. Unlock it first." in a native dialog; a 20 MB text
+    file shows the agreed open message in a native dialog; a 3 GB ZIP extracts with an
+    "Extracting…" line and Cancel, and Cancel leaves an empty destination folder; a 60 MB
+    XLSX opens without a watchdog stall; a 40-page PDF opens and shows "Page 1 of 40".
+  - The watchdog logged no stall during ZIP extraction or the XLSX open. It logged one or two
+    101–146 ms stalls during app launch itself; those are before any file work.
+  - Stubs registered: `pdf_apply_op`, `pdf_versions_clear`, `print_pdf_file`, `write_file`,
+    `text_open`, `text_lines`, `text_search`, `table_open`, `table_rows`,
+    `table_save_patch`, `archive_list_page`.
+- **1B Shared limits and words — done.** `limits.json` is the single source of truth (TS and
+  Rust read it). `limits.ts` builds the six 4.1 message patterns, `jobs.ts` holds
+  `JobOptions`/`JobProgress`, `JobStatus.svelte` delays for 400 ms and offers a real Cancel,
+  `vocabulary.ts` has `ACTIONS.cancel`, `ACTIONS.goToLine` and the `SIZE` block, the three old
+  phrasings are retired, and Help has a "File sizes" topic generated from the JSON.
+  `tests/limits.test.mjs` covers every 4.1 row and the retired phrases.
+- **1C Host split and contracts — done.** The native per-kind hosts live in
+  `platform/tauri/{text,table,image,archive,document,font}Host.ts` and share
+  `hostSupport.ts`; `FileWorkspace.svelte` only wires them. Optional contract members for
+  range-loaded PDFs, large-text sessions, paged tables, archive pages and `JobOptions` are in
+  `contracts.ts`. Native archive extraction uses `runTauriJob`.
+- **1D Web intake — done.** Quota is checked before any copy with a 10% margin and a clear
+  refusal; `persist()` runs once before an import over 100 MB; copies stream through
+  `desk/opfs-worker.ts` (sync access handle where available, otherwise `createWritable`) with
+  progress and Cancel, partial files are removed; every Open, drop and Add Files path shares
+  one import job. Text checks the stored blob size before reading; CSV/TSV previews read only
+  4 MB + 1; workbook previews check the size first; `saveFiles` opens only the first split
+  page.
+  - Verified in Chromium against the dev server: 20 × 150 MB shows "Adding 3 of 20…";
+    Cancel reports "Cancelled. 2 of 20 files were added." and leaves exactly 2 records and 2
+    OPFS files. A simulated 3 GB drop with 1 GB free is refused before writing (0 records,
+    0 OPFS files). A 1.0 GB CSV opens with a 16.1 MB peak JS heap and visible rows. A 40-page
+    PDF split opens one new window and toasts "Saved 40 single-page PDFs, starting with…".
+    A 20 MB text file shows "This text file is 20.0 MB. EditFiles opens text files up to
+    8.0 MB in the browser. Open it in the desktop app." and reads no bytes first.
+- **1E Fixtures and measurement — done.** `scripts/large-fixtures.mjs` builds all 23 fixtures
+  plus `desk-3gb/list.json`, deterministically and only outside the repo; `scripts/perf/web.mjs`
+  prints the Chromium/WebKit/Firefox table; `scripts/perf/native-footprint.sh` samples
+  `footprint`; `src/lib/dev/hangMeter.ts` is dev-only and exposes `window.__efPerf()`.
+  A 0.01-scale smoke run built every file and the Chromium perf run reported
+  `ready`/`ok` for every Phase 1 journey. Full-size fixtures were not generated (disk).
+- **COOP/COEP (decision 5) — headers added and checked.** `static/_headers` and the Worker
+  response wrapper set `Cross-Origin-Opener-Policy: same-origin`,
+  `Cross-Origin-Embedder-Policy: require-corp` and `Cross-Origin-Resource-Policy`; OG images
+  opt into `cross-origin`. A production build served with the same headers reported
+  `crossOriginIsolated === true`, the service worker active and controlling, all fonts
+  loaded, no console errors and no failed requests; the table WASM worker, pdf.js, and the
+  media preview all worked. The R2 engine responses could not be reached without deploying;
+  the Worker sets CORP on them.
+
+Left over from Phase 1 (all in later phases unless noted):
+
+- Text over 64 MB still shows the over-limit message; the read-only `LargeTextView` is Phase
+  3D. The 64 MB edit target and read-only threshold are recorded in `limits.json`; the
+  editable preview stays at 8 MB until CodeMirror lands.
+- Linked files on Chromium (decision 1) and the Safari/Firefox copy rules are not implemented
+  yet; imports still copy into OPFS. Phase 1 only made the copy safe and cancellable.
+- The native PDF edit path still uses base64 and the 128 MB export cap (Phase 2D). The native
+  PDF viewer still reads the whole file through the old host (Phase 2C).
+- `core-pdf` compression cannot stop inside the library, so compress has stage progress but
+  no Cancel button yet. Archive extraction, the operation used to prove Cancel, is honest.
+- Cancelling a native extraction leaves the empty destination folder behind; every partial
+  file is removed.
+- `open_document` (the Home window's Open dialog) was not smoke-tested end to end; the
+  Finder/Dock/CLI path it shares with `open_paths` was.
+- Safari's sync-access-handle path and WebKit/Firefox were not run in Phase 1; Chromium was.
+- The fixture generator's full-size outputs (2 GB/10 GB CSV/log, 5 GB Zip64, 4 GB film, etc.)
+  were only built at a small scale here.
+- `.log` files are still refused by the web app because `fileTypes.ts` does not list them;
+  the perf script names that skip.
+
 ### Phase 2: big video, PDFs and safe backups (high impact, medium effort)
 
 **2A Native media**
@@ -646,20 +735,20 @@ each other's files.
 
 ## 7. Open questions for the founder
 
-1. **Linked files on the web.**
-   - On Chromium, should files opened from disk stay linked by default (no copy, permission
-     asked again after a reload) rather than copied into browser storage?
-   - On Safari and Firefox, should files over about 1 GB open for this session only instead of
-     being copied?
-2. **Out-of-core engine for whole-table operations.** Adding DuckDB lifts the sort, dedupe,
-   group and combine caps to the size of the disk. It adds about 20–30 MB to the native app
-   and a lazy download of about 30 MB on the web. Without it, the caps are 1 GB native and
-   256 MB web.
-3. **Native platforms.** Is macOS the only native target for now? If so, print goes through
-   PDFKit (vector, no cap). If Windows and Linux builds are planned, they need their own print
-   path or the capped rasterized one.
-4. **Editing very large text.** Is read-only above 64 MB acceptable? Editing at any size needs
-   a piece table and ranged saves, which is a separate project.
-5. **Cross-origin isolation on editfiles.app.** COOP/COEP headers would allow multithreaded
-   ffmpeg.wasm (about 2–4× faster) and precise memory measurement. They also block embedding
-   cross-origin resources that don't opt in.
+Answered on 2026-12-07; the answers are the plan of record.
+
+1. **Linked files on the web.** **Answered.** On Chromium, files opened from disk stay linked
+   (no copy; permission is asked again after a reload). On Safari and Firefox, files over about
+   1 GB open for the current session only instead of being copied. **Not in Phase 1:** imports
+   still copy safely; linked handles belong with the host rework in Phase 2/3.
+2. **Out-of-core engine for whole-table operations.** **Answered: yes, DuckDB.** It lands in
+   Phase 3, lazy-loaded on the web. It is not part of Phase 1.
+3. **Native platforms.** **Answered.** macOS is the only native target for now, so printing
+   goes through PDFKit (vector, no cap). Windows keeps the capped rasterized path.
+4. **Editing very large text.** **Answered.** Text over 64 MB opens read-only. The read-only
+   view is Phase 3D; `limits.json` already records the 64 MB edit cap and read-only threshold.
+5. **Cross-origin isolation on editfiles.app.** **Answered: yes.** Phase 1 adds COOP/COEP and
+   checks the site against them. Result: the production build is isolated, the service worker,
+   fonts, PDF/table WASM workers and media preview all work with no console or network errors;
+   the R2 engine path sets CORP in the Worker but could not be exercised without deploying.
+

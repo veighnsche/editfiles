@@ -47,7 +47,7 @@ const OPEN_TARGETS = [
 
 const SKIPPED_ON_PURPOSE = [
   "Media, archive, image, XLSX and document previews are not exercised yet (Phase 1 covers import, CSV, text and PDF).",
-  "Cancel during import is not exercised until the desk has a Cancel button.",
+  "Cancel during import is exercised by the Phase 1 acceptance run, not by this script.",
 ];
 
 function parseArgs(argv) {
