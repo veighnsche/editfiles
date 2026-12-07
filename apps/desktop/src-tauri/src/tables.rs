@@ -741,6 +741,9 @@ fn open_table(path: &str, job: Option<&Job>) -> Result<TableOpenInfo, String> {
         }
     } else if extension == "xlsx" {
         limits::check_operation("table.workbook", "native", total)?;
+        if let Some(job) = job {
+            job.progress(0, Some(total), "Reading the workbook…".to_string());
+        }
         let (name, rows, truncated) = read_xlsx_preview(&canonical)?;
         if let Some(job) = job {
             job.progress(total, Some(total), "Reading the workbook…".to_string());
