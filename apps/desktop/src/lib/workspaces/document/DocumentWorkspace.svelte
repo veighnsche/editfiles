@@ -1,33 +1,85 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onDestroy, onMount } from "svelte";
   import { ACTIONS } from "../../vocabulary.ts";
+  import { isJobCancelled, type JobProgress } from "../jobs";
+  import JobStatus from "../JobStatus.svelte";
   import type { DocumentDoc, DocumentHost, WorkspaceMenuItem } from "../contracts";
 
   export let doc: DocumentDoc;
   export let host: DocumentHost;
   export let showFooter = true;
 
+  /** A 256 MB document would otherwise build millions of DOM nodes. */
+  const MAX_PARAGRAPHS = 2000;
+  /** Ordinary documents keep every paragraph; only a huge text is windowed. */
+  const LARGE_TEXT_BYTES = 4 * 1024 * 1024;
 
   let text = "";
   let loading = true;
   let error = "";
+  let progress: JobProgress | null = null;
+  let controller: AbortController | null = null;
+
+  function firstParagraphs(source: string, limit: number): { list: string[]; truncated: boolean } {
+    const list: string[] = [];
+    let index = 0;
+    while (index <= source.length && list.length < limit) {
+      let end = source.indexOf("\n", index);
+      if (end < 0) end = source.length;
+      const line = source.slice(index, end).replace(/\s+$/, "");
+      if (line.trim() !== "") list.push(line);
+      index = end + 1;
+    }
+    return { list, truncated: index < source.length };
+  }
+
+  function countLines(source: string): number {
+    if (!source) return 0;
+    let lines = 1;
+    for (let index = source.indexOf("\n"); index >= 0; index = source.indexOf("\n", index + 1)) {
+      lines += 1;
+    }
+    return lines;
+  }
 
   // One paragraph per line of text, so DOCX and RTF space their paragraphs the same way.
-  $: paragraphs = text
-    .split(/\r\n|\r|\n/)
-    .map((line) => line.replace(/\s+$/, ""))
-    .filter((line) => line.trim() !== "");
-  $: lineCount = text ? text.split(/\r\n|\r|\n/).length : 0;
+  $: visible = firstParagraphs(text, text.length > LARGE_TEXT_BYTES ? MAX_PARAGRAPHS : Number.POSITIVE_INFINITY);
+  $: lineCount = countLines(text);
 
-  onMount(async () => {
+  onMount(() => {
+    void load();
+  });
+
+  onDestroy(() => {
+    controller?.abort();
+  });
+
+  async function load() {
+    const abort = new AbortController();
+    controller = abort;
     try {
-      text = await host.readText();
+      text = await host.readText({
+        signal: abort.signal,
+        onProgress: (next) => {
+          progress = next;
+        },
+      });
     } catch (err) {
-      error = err instanceof Error ? err.message : "This document could not be read.";
+      error = isJobCancelled(err)
+        ? "Cancelled."
+        : err instanceof Error
+          ? err.message
+          : "This document could not be read.";
     } finally {
       loading = false;
+      progress = null;
+      controller = null;
     }
-  });
+  }
+
+  function cancelRead() {
+    controller?.abort();
+  }
 
   async function copyText() {
     try {
@@ -98,11 +150,24 @@
   <section class="doc-stage" aria-label="Document text" tabindex="0" oncontextmenu={canvasMenu}>
     {#if loading}
       <p class="desk-empty">Reading the document…</p>
+      <JobStatus
+        label={progress?.label ?? "Reading the document…"}
+        done={progress?.done ?? 0}
+        total={progress?.total}
+        active={loading}
+        onCancel={cancelRead}
+      />
     {:else if error}
       <p class="desk-empty">{error}</p>
     {:else}
+      {#if visible.truncated}
+        <p class="desk-empty doc-note">
+          Showing the first {MAX_PARAGRAPHS.toLocaleString()} paragraphs of this large document.
+          Copy All Text copies all of it.
+        </p>
+      {/if}
       <article class="doc-paper">
-        {#each paragraphs as paragraph}<p>{paragraph}</p>{/each}
+        {#each visible.list as paragraph}<p>{paragraph}</p>{/each}
       </article>
     {/if}
   </section>
@@ -172,6 +237,7 @@
   }
   .doc-paper p:last-child { margin-bottom: 0; }
   .desk-empty { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); }
+  .doc-note { margin: 0 0 10px; max-width: calc(72ch + 112px); margin-left: auto; margin-right: auto; }
   .desk-doc-footer { padding-right: 24px; }
 
   @container workspace (max-width: 600px) {

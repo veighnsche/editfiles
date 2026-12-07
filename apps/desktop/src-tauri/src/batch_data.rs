@@ -3,6 +3,7 @@
 //! and writes "<name>-<suffix>.<ext>" without replacing anything.
 
 use crate::files::{canonical_file, write_atomic};
+use crate::limits;
 use crate::media_jobs::{JobHandle, emit_batch_progress, validate_job};
 use editfiles_core_table::batch::{TableBatchOp, batch_table};
 use editfiles_core_text::batch::{TextBatchOp, batch_text};
@@ -117,12 +118,33 @@ fn unique_destination(directory: &Path, stem: &str, suffix: &str, extension: &st
     candidate
 }
 
+/// The limits.json entry that holds this file's cap; CSV and TSV count as spreadsheets.
+fn limit_kind(extension: &str) -> &'static str {
+    if TABLE_EXTENSIONS.contains(&extension) {
+        "spreadsheet"
+    } else {
+        "text"
+    }
+}
+
 fn process(source: &str, directory: &Path, op: DataBatchOp) -> DataBatchItem {
     let mut item = DataBatchItem { source: source.to_string(), path: None, error: None, skipped: false, bytes: 0, message: String::new() };
     let result = (|| -> Result<(), String> {
         let path = canonical_file(Path::new(source))?;
-        let bytes = fs::read(&path).map_err(|_| "This file could not be read.".to_string())?;
         let ext = crate::files::extension(&path);
+        // Check the size before reading: a batch item over its kind's cap is refused,
+        // never loaded and then refused.
+        let metadata = fs::metadata(&path).map_err(|_| "This file could not be read.".to_string())?;
+        if let Some(cap) = limits::open_limit(limit_kind(&ext), "native") {
+            if metadata.len() > cap {
+                return Err(limits::too_large_at_open(
+                    limit_kind(&ext),
+                    "native",
+                    metadata.len(),
+                ));
+            }
+        }
+        let bytes = fs::read(&path).map_err(|_| "This file could not be read.".to_string())?;
         let (output, extension, message) = convert(&bytes, &ext, op)?;
         item.message = message;
         let Some(output) = output else {
@@ -159,6 +181,7 @@ fn run(app: &AppHandle, job: &str, request: &DataBatchRequest) -> Result<DataBat
         emit_batch_progress(app, job, Some(index as f64 / total as f64 * 100.0), index as u32, total, label);
         items.push(process(source, &directory, request.operation));
     }
+    emit_batch_progress(app, job, Some(100.0), total.saturating_sub(1), total, String::new());
     Ok(DataBatchOutcome { items, canceled: false })
 }
 
@@ -202,6 +225,25 @@ mod tests {
         assert!(refused.skipped && refused.error.is_none());
         assert_eq!(refused.message, "Not a spreadsheet file");
         assert!(process(notes.to_str().unwrap(), &root, DataBatchOp::PrettyJson).skipped);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn refuses_an_over_cap_file_before_reading_it() {
+        let root = std::env::temp_dir().join(format!(
+            "editfiles-batch-data-large-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        let big = root.join("big.csv");
+        let file = fs::File::create(&big).unwrap();
+        // Sparse: the size is real, the disk cost is not.
+        file.set_len(65 * 1024 * 1024).unwrap();
+        let item = process(big.to_str().unwrap(), &root, DataBatchOp::Lf);
+        let error = item.error.expect("over the cap");
+        assert!(error.contains("spreadsheet"), "unexpected error: {error}");
+        assert!(item.path.is_none() && item.bytes == 0);
         fs::remove_dir_all(root).unwrap();
     }
 }

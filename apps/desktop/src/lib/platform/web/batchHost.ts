@@ -2,7 +2,8 @@ import { get } from "svelte/store";
 import { addGeneratedDoc, deskMetrics, docs, openDoc, openPage } from "../../desk/state";
 import { readDocBlob, readDocBytes } from "../../desk/storage";
 import { downloadOriginal } from "../../desk/files";
-import { batchOutputName } from "../../workspaces/batch/naming";
+import { batchOutputName, tooLargeBatchMessage } from "../../workspaces/batch/naming";
+import { openLimit, tooLargeAtOpen, type KindId } from "../../limits";
 import { showToast } from "../../desk/ui";
 import { IMAGE_EXTENSIONS, MEDIA_EXTENSIONS, TABLE_EXTENSIONS, TEXT_EXTENSIONS } from "../../desk/fileTypes";
 import { batchText } from "../../desk/textCoreWasm";
@@ -27,12 +28,24 @@ import type {
 } from "../../workspaces/batch/contracts";
 
 const AUDIO = new Set(["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma"]);
+const SPREADSHEETS = new Set(["csv", "tsv", "xlsx", "xls", "ods"]);
 const MEDIA_LIMIT = 2000;
 const DATA_EXTENSIONS = [...TEXT_EXTENSIONS, ...TABLE_EXTENSIONS];
 
 function extOf(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot >= 0 ? name.slice(dot + 1).toLowerCase() : "";
+}
+
+/** The limits.json kind whose open cap applies to a batch item. */
+function limitKind(kind: "image" | "media" | "data", name: string): KindId {
+  if (kind === "image") return "image";
+  if (kind === "media") return AUDIO.has(extOf(name)) ? "audio" : "video";
+  return SPREADSHEETS.has(extOf(name)) ? "spreadsheet" : "text";
+}
+
+function capFor(kind: "image" | "media" | "data", name: string): number | null {
+  return openLimit(limitKind(kind, name), "web");
 }
 
 function mimeFor(ext: string): string {
@@ -350,15 +363,36 @@ export function createWebBatchHost(): BatchHost {
 
     async scanFolder(kind) {
       const files = await pickInput(kind, true);
-      const supported = files.filter((file) => kindOf(file));
-      const filtered = supported.filter((file) => {
+      const accepted: File[] = [];
+      const tooLarge: File[] = [];
+      let truncated = false;
+      let skipped = 0;
+      for (const file of files) {
         const fileKind = kindOf(file);
-        return kind === "images" ? fileKind === "image" : kind === "media" ? fileKind === "media" : kind === "data" ? fileKind === "data" : true;
-      });
+        const wanted =
+          kind === "images" ? "image" : kind === "media" ? "media" : kind === "data" ? "data" : null;
+        if (!fileKind || (wanted && fileKind !== wanted)) {
+          skipped += 1;
+          continue;
+        }
+        // Size first, then the queue cap: oversized files never take a queue slot.
+        const cap = capFor(fileKind, file.name);
+        if (cap !== null && file.size > cap) {
+          tooLarge.push(file);
+          continue;
+        }
+        if (accepted.length >= MEDIA_LIMIT) {
+          truncated = true;
+          continue;
+        }
+        accepted.push(file);
+      }
+      if (tooLarge.length) showToast(tooLargeBatchMessage(tooLarge));
       return {
-        items: addFiles(filtered.slice(0, MEDIA_LIMIT)),
-        truncated: filtered.length > MEDIA_LIMIT,
-        skipped: files.length - filtered.length,
+        items: addFiles(accepted),
+        truncated,
+        skipped,
+        tooLarge: tooLarge.length,
       };
     },
 
@@ -435,67 +469,97 @@ export function createWebBatchHost(): BatchHost {
     async run(list, settings, options) {
       const results: BatchOutcome[] = [];
       let canceled = false;
-      for (let index = 0; index < list.length; index += 1) {
-        if (options.signal.aborted) {
-          canceled = true;
-          break;
-        }
-        const item = list[index];
-        const file = items.get(item.ref);
-        options.onProgress(0, item.name, index, list.length);
-        if (!file) {
-          results.push({
-            ref: item.ref,
-            source: item.name,
-            destination: null,
-            bytes: 0,
-            width: 0,
-            height: 0,
-            duration: 0,
-            error: "This file is no longer available.",
-          });
-          continue;
-        }
-        try {
-          if (settings.kind === "data") {
-            const outcome = await processData(item, file, settings);
-            results.push({ ref: item.ref, source: item.name, destination: outcome.destination, output: outcome.output, bytes: outcome.bytes, width: 0, height: 0, duration: 0, error: null, skipped: outcome.skipped, message: outcome.message });
+      // Cancel reaches the engine too: a long media item stops, not just the queue.
+      const stopMedia = () => {
+        cancelMediaOperation();
+      };
+      options.signal.addEventListener("abort", stopMedia, { once: true });
+      try {
+        for (let index = 0; index < list.length; index += 1) {
+          if (options.signal.aborted) {
+            canceled = true;
+            break;
+          }
+          const item = list[index];
+          // One item at a time: the File is read only when its turn comes, and its bytes
+          // are released before the next one (docs/LARGE_FILES_PLAN.md 4D).
+          const file = items.get(item.ref);
+          options.onProgress(0, item.name, index, list.length);
+          if (!file) {
+            results.push({
+              ref: item.ref,
+              source: item.name,
+              destination: null,
+              bytes: 0,
+              width: 0,
+              height: 0,
+              duration: 0,
+              error: "This file is no longer available.",
+            });
+            continue;
+          }
+          const cap = capFor(item.kind, item.name);
+          if (cap !== null && file.size > cap) {
+            results.push({
+              ref: item.ref,
+              source: item.name,
+              destination: null,
+              bytes: 0,
+              width: 0,
+              height: 0,
+              duration: 0,
+              error: tooLargeAtOpen({
+                kind: limitKind(item.kind, item.name),
+                size: file.size,
+                host: "web",
+              }),
+            });
             options.onProgress(100, item.name, index, list.length);
             continue;
           }
-          const outcome = await (settings.kind === "images"
-            ? processImage(item, file, settings)
-            : processMedia(item, file, settings));
-          results.push({
-            ref: item.ref,
-            source: item.name,
-            destination: outcome.destination,
-            output: outcome.output,
-            bytes: outcome.bytes,
-            width: 0,
-            height: 0,
-            duration: 0,
-            error: null,
-          });
-        } catch (error) {
-          results.push({
-            ref: item.ref,
-            source: item.name,
-            destination: null,
-            bytes: 0,
-            width: 0,
-            height: 0,
-            duration: 0,
-            error: error instanceof Error ? error.message : "This file could not be processed.",
-          });
+          try {
+            if (settings.kind === "data") {
+              const outcome = await processData(item, file, settings);
+              results.push({ ref: item.ref, source: item.name, destination: outcome.destination, output: outcome.output, bytes: outcome.bytes, width: 0, height: 0, duration: 0, error: null, skipped: outcome.skipped, message: outcome.message });
+              options.onProgress(100, item.name, index, list.length);
+              continue;
+            }
+            const outcome = await (settings.kind === "images"
+              ? processImage(item, file, settings)
+              : processMedia(item, file, settings));
+            results.push({
+              ref: item.ref,
+              source: item.name,
+              destination: outcome.destination,
+              output: outcome.output,
+              bytes: outcome.bytes,
+              width: 0,
+              height: 0,
+              duration: 0,
+              error: null,
+            });
+          } catch (error) {
+            results.push({
+              ref: item.ref,
+              source: item.name,
+              destination: null,
+              bytes: 0,
+              width: 0,
+              height: 0,
+              duration: 0,
+              error: error instanceof Error ? error.message : "This file could not be processed.",
+            });
+          }
+          options.onProgress(100, item.name, index, list.length);
         }
-        options.onProgress(100, item.name, index, list.length);
+        if (options.signal.aborted) {
+          canceled = true;
+        }
+        return { results, canceled };
+      } finally {
+        options.signal.removeEventListener("abort", stopMedia);
+        if (canceled) cancelMediaOperation();
       }
-      if (options.signal.aborted) {
-        cancelMediaOperation();
-        canceled = true;
-      }
-      return { results, canceled };
     },
 
     notify(message) {

@@ -1,10 +1,12 @@
+use crate::limits;
 use serde::Serialize;
 use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 
 /// Batch inputs are files only. Folders and unsupported formats are reported
-/// separately so the UI can explain what was skipped.
+/// separately so the UI can explain what was skipped. Files over their kind's cap
+/// are checked while scanning, before this cap, and reported on their own.
 const MAX_FILES: usize = 2000;
 
 #[derive(Debug, Clone, Serialize)]
@@ -23,6 +25,33 @@ pub struct BatchScan {
     pub files: Vec<BatchFileInfo>,
     pub skipped: usize,
     pub truncated: bool,
+    /// Supported files left out because they are over their kind's cap. The queue never
+    /// holds them, so the UI can name exactly what was left out.
+    pub too_large: Vec<BatchFileInfo>,
+}
+
+fn audio_extension(extension: &str) -> bool {
+    matches!(
+        extension,
+        "mp3" | "wav" | "ogg" | "flac" | "m4a" | "aac" | "opus" | "aiff" | "wma"
+    )
+}
+
+/// The entry in limits.json that holds this file's cap.
+fn kind_key(extension: &str, kind: &str) -> &'static str {
+    match kind {
+        "image" => "image",
+        "media" if audio_extension(extension) => "audio",
+        "media" => "video",
+        _ if matches!(extension, "xlsx" | "xls" | "ods" | "csv" | "tsv") => "spreadsheet",
+        _ => "text",
+    }
+}
+
+/// The largest file of this kind that a batch takes, or None when the app has no cap.
+fn cap_for(info: &BatchFileInfo) -> Option<u64> {
+    let extension = crate::files::extension(Path::new(&info.path));
+    limits::open_limit(kind_key(&extension, &info.kind), "native")
 }
 
 fn file_info(path: &Path) -> Option<BatchFileInfo> {
@@ -105,6 +134,7 @@ fn scan_batch_folder_blocking(directory: String) -> Result<BatchScan, String> {
 
     let mut stack = vec![root];
     let mut files = Vec::new();
+    let mut too_large = Vec::new();
     let mut skipped = 0usize;
     let mut truncated = false;
 
@@ -128,6 +158,14 @@ fn scan_batch_folder_blocking(directory: String) -> Result<BatchScan, String> {
                 stack.push(path);
             } else if file_type.is_file() {
                 if let Some(info) = file_info(&path) {
+                    // The size check comes before the 2,000-file cap: a folder full of
+                    // oversized files must not hide the files that would run.
+                    if let Some(cap) = cap_for(&info) {
+                        if info.bytes > cap {
+                            too_large.push(info);
+                            continue;
+                        }
+                    }
                     if files.len() >= MAX_FILES {
                         truncated = true;
                         break;
@@ -146,10 +184,12 @@ fn scan_batch_folder_blocking(directory: String) -> Result<BatchScan, String> {
     }
 
     files.sort_by(|left, right| left.path.cmp(&right.path));
+    too_large.sort_by(|left, right| left.path.cmp(&right.path));
     Ok(BatchScan {
         files,
         skipped,
         truncated,
+        too_large,
     })
 }
 
@@ -189,7 +229,39 @@ mod tests {
         assert_eq!(scan.files.len(), 4);
         assert_eq!(scan.files.iter().filter(|file| file.kind == "data").count(), 1);
         assert_eq!(scan.skipped, 1);
+        assert!(scan.too_large.is_empty());
         assert!(!scan.truncated);
+
+        fs::remove_dir_all(root).expect("cleanup");
+    }
+
+    #[test]
+    fn checks_each_file_size_during_the_scan() {
+        let root = temp_dir("sizes");
+        let mut over = Vec::new();
+        for index in 0..3 {
+            let path = root.join(format!("big-{index}.csv"));
+            let file = fs::File::create(&path).expect("big");
+            // A sparse file: the size is real, the disk cost is not.
+            file.set_len(65 * 1024 * 1024).expect("size");
+            over.push(path.file_name().unwrap().to_string_lossy().to_string());
+        }
+        fs::write(root.join("notes.txt"), b"small").expect("small");
+        fs::write(root.join("people.csv"), b"a,b\n1,2\n").expect("csv");
+
+        let scan = scan_batch_folder_blocking(root.to_string_lossy().to_string()).expect("scan");
+        assert_eq!(scan.files.len(), 2);
+        assert_eq!(scan.skipped, 0);
+        assert!(!scan.truncated);
+        assert_eq!(scan.too_large.len(), 3);
+        let mut names: Vec<String> = scan
+            .too_large
+            .iter()
+            .map(|file| file.name.clone())
+            .collect();
+        names.sort();
+        over.sort();
+        assert_eq!(names, over);
 
         fs::remove_dir_all(root).expect("cleanup");
     }

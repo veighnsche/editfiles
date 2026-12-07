@@ -5,7 +5,7 @@
 //
 // --out    Output folder. Default: <os.tmpdir()>/editfiles-large-fixtures. Paths inside the repo are refused.
 // --only   Comma list. Each token matches a fixture name (substring) or a group (csv, log, pdf, zip, tar,
-//          video, audio, image, text, xlsx, desk).
+//          video, audio, image, text, xlsx, document, batch, desk).
 // --scale  Multiplies sizes, row counts, page counts and durations. Syntax never scales: quoting, CRLF, the
 //          2 MB log line, Zip64 records and the 14,400 pt page stay as they are. The manifest records the
 //          values actually used.
@@ -19,7 +19,7 @@
 // Needs Node 20+. ffmpeg (brew install ffmpeg) is needed only for video, audio, scans and photo-100mp.jpg.
 
 import { createHash } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, openAsBlob, readFileSync, realpathSync, statfsSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { once } from "node:events";
 import os from "node:os";
@@ -335,7 +335,7 @@ function jpegInfo(buf) {
 
 // ---------------------------------------------------------------- PNG writer (no ffmpeg needed)
 
-async function buildPng(file, width, height, seed) {
+async function buildPng(file, width, height, seed, options = {}) {
   const rng = makeRng(seed);
   const stream = openOut(file);
   const chunkBuf = (type, data) => {
@@ -376,6 +376,13 @@ async function buildPng(file, width, height, seed) {
     const g = Math.floor((y / height) * 255);
     const gridRow = y % 500 === 0;
     for (let x = 0, o = base + 1; x < width; x++, o += 3) {
+      if (options.randomNoise) {
+        // Nearly incompressible, so a moderate picture is a genuinely large part.
+        band[o] = rng.int(256);
+        band[o + 1] = rng.int(256);
+        band[o + 2] = rng.int(256);
+        continue;
+      }
       const checker = ((x >> 8) ^ (y >> 8)) & 1 ? 0x30 : 0;
       const n = noise[((x >> 4) + (y >> 4) * 7) & 255];
       const grid = gridRow || x % 500 === 0 ? 0xff : 0;
@@ -435,6 +442,59 @@ async function openZipWriter(file, options = {}) {
   const out = openOut(file);
   const writer = new zip.ZipWriter(Writable.toWeb(out), options);
   return { zip, writer, out };
+}
+
+// ---------------------------------------------------------------- DOCX writers
+
+const ZIP_DATE = new Date(Date.UTC(2026, 0, 1));
+const TEXT_ENCODER = new TextEncoder();
+
+const DOCX_CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+<Default Extension="xml" ContentType="application/xml"/>
+<Default Extension="png" ContentType="image/png"/>
+<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`;
+
+const DOCX_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+const DOCX_HEAD = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>`;
+const DOCX_TAIL = "</w:body></w:document>";
+
+function docxParagraph(text) {
+  return `<w:p><w:r><w:t xml:space="preserve">${text}</w:t></w:r></w:p>`;
+}
+
+/** The common package parts. Text is added by the caller so each fixture can stream it. */
+async function addDocxShell(writer, zip) {
+  await writer.add("[Content_Types].xml", new zip.TextReader(DOCX_CONTENT_TYPES), { level: 6, lastModDate: ZIP_DATE });
+  await writer.add("_rels/.rels", new zip.TextReader(DOCX_RELS), { level: 6, lastModDate: ZIP_DATE });
+}
+
+/** A paragraph stream that holds exactly `textBytes` of visible text. */
+function docxTextStream(textBytes, rng) {
+  return webStreamFromGenerator(async function* () {
+    yield TEXT_ENCODER.encode(DOCX_HEAD);
+    let produced = 0;
+    let chunk = "";
+    while (produced < textBytes) {
+      const room = textBytes - produced;
+      const paragraph = makeProse(rng, WORDS, 14).slice(0, room);
+      produced += Buffer.byteLength(paragraph);
+      chunk += docxParagraph(paragraph);
+      if (chunk.length >= 64 * 1024) {
+        yield TEXT_ENCODER.encode(chunk);
+        chunk = "";
+      }
+    }
+    if (chunk) yield TEXT_ENCODER.encode(chunk);
+    yield TEXT_ENCODER.encode(DOCX_TAIL);
+  });
 }
 
 const FIXTURES = [
@@ -859,6 +919,115 @@ const FIXTURES = [
     },
   },
   {
+    name: "document-256mb-text.docx",
+    groups: ["document", "docx"],
+    estimate: (s) => scaled(250 * MB, s, 4096) + MB,
+    params: (s) => ({
+      textBytes: scaled(250 * MB, s, 4096),
+      xml: "word/document.xml, one paragraph per line",
+      compression: "deflate level 6",
+      media: "none (proves the text cap and the streaming reader)",
+    }),
+    async build({ file, params, rng }) {
+      const { zip, writer, out } = await openZipWriter(file);
+      await addDocxShell(writer, zip);
+      await writer.add("word/document.xml", docxTextStream(params.textBytes, rng), { level: 6, lastModDate: ZIP_DATE });
+      await writer.close();
+      await finished(out);
+    },
+  },
+  {
+    name: "document-picture-heavy.docx",
+    groups: ["document", "docx", "media-doc"],
+    estimate: (s) => {
+      const f = Math.sqrt(s);
+      return 45 * MB * f * f + 64 * 1024;
+    },
+    params: (s) => {
+      const f = Math.sqrt(s);
+      return {
+        width: Math.max(320, Math.round(4500 * f)),
+        height: Math.max(240, Math.round(3000 * f)),
+        image: "one stored PNG, word/media/image1.png",
+        imageNoise: "random pixels, incompressible",
+        parts: "content types, rels, document.xml, media/image1.png, document.xml.rels, padding.xml",
+        textBytes: 96,
+        note: "A large picture and two short paragraphs: a text read must skip the media part.",
+      };
+    },
+    async build({ file, params, log, outDir }) {
+      const temporary = path.join(outDir, `.tmp-picture-heavy-${process.pid}.png`);
+      log(`    media: ${params.width}×${params.height} PNG`);
+      await buildPng(temporary, params.width, params.height, fnv1a("document-picture-heavy.png"), {
+        randomNoise: true,
+      });
+      try {
+        const { zip, writer, out } = await openZipWriter(file);
+        await addDocxShell(writer, zip);
+        const text = `${DOCX_HEAD}${docxParagraph("This document is mostly a picture.")}${docxParagraph("The picture is not text, so reading this page must not read it.")}${DOCX_TAIL}`;
+        await writer.add("word/document.xml", new zip.TextReader(text), { level: 6, lastModDate: ZIP_DATE });
+        const picture = await openAsBlob(temporary, { type: "image/png" });
+        await writer.add("word/media/image1.png", new zip.BlobReader(picture), { level: 0, lastModDate: ZIP_DATE });
+        const rels = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+</Relationships>`;
+        await writer.add("word/_rels/document.xml.rels", new zip.TextReader(rels), { level: 6, lastModDate: ZIP_DATE });
+        // A small part after the picture, so the reader's trailing ZIP records never have
+        // to touch the picture's bytes.
+        const padding = `${DOCX_HEAD}${"<w:p/>".repeat(1024)}${DOCX_TAIL}`;
+        await writer.add("word/padding.xml", new zip.TextReader(padding), { level: 0, lastModDate: ZIP_DATE });
+        await writer.close();
+        await finished(out);
+      } finally {
+        await rm(temporary, { force: true });
+      }
+    },
+  },
+  {
+    name: "batch-200",
+    groups: ["batch"],
+    kind: "folder",
+    estimate: () => 197 * 8 * 1024 + 3 * 65 * MB,
+    params: () => ({
+      files: 200,
+      overCap: 3,
+      overCapBytes: 3 * 65 * MB,
+      cap: "spreadsheet 64 MiB",
+      note: "Exactly three files are over the current spreadsheet cap; the other 197 are small CSVs.",
+    }),
+    async build({ dir, params, rng, log }) {
+      await mkdir(dir, { recursive: true });
+      let totalBytes = 0;
+      for (let index = 0; index < params.files; index += 1) {
+        // The last three are over the 64 MiB spreadsheet cap the batch checks.
+        const over = index >= params.files - params.overCap;
+        const target = path.join(dir, `batch-${String(index).padStart(3, "0")}.csv`);
+        const out = openOut(target);
+        let written = 0;
+        let buffer = `${ORDER_HEADER}\n`;
+        written += Buffer.byteLength(buffer);
+        const until = over ? 65 * MB : 8 * 1024;
+        let row = 0;
+        while (written < until) {
+          const line = `${makeOrderRow(rng, index * 1000 + row)}\n`;
+          buffer += line;
+          written += Buffer.byteLength(line);
+          row += 1;
+          if (buffer.length >= 1 * MB) {
+            await write(out, buffer);
+            buffer = "";
+          }
+        }
+        await write(out, buffer);
+        await closeStream(out);
+        totalBytes += (await stat(target)).size;
+      }
+      log(`    batch: ${params.files} files, ${fmtBytes(totalBytes)} (${params.overCap} over the cap)`);
+      return { files: params.files, bytes: totalBytes };
+    },
+  },
+  {
     name: "desk-3gb/list.json",
     groups: ["desk"],
     kind: "list",
@@ -1013,6 +1182,43 @@ async function main() {
       await writeManifest(manifestPath, manifest);
       results.push({ name: fixture.name, status: "built", size: entry.size, note: `${members.length} files, ${fmtBytes(list.totalBytes)} total` });
       log(`built    ${fixture.name} (${members.length} files, ${fmtBytes(list.totalBytes)} listed)`);
+      continue;
+    }
+
+    if (fixture.kind === "folder") {
+      if (existing && existsSync(target) && JSON.stringify(existing.params) === JSON.stringify(params)) {
+        results.push({ name: fixture.name, status: "kept", size: existing.size });
+        log(`kept     ${fixture.name} (${fmtBytes(existing.size)}, manifest matches)`);
+        continue;
+      }
+      await rm(target, { recursive: true, force: true });
+      const started = Date.now();
+      log(`building ${fixture.name} (200 files, 3 over the cap)…`);
+      try {
+        const built = await fixture.build({
+          dir: target,
+          params,
+          rng: makeRng(fnv1a(fixture.name)),
+          log,
+          outDir,
+        });
+        const entry = {
+          name: fixture.name,
+          size: built.bytes,
+          sha256: null,
+          params: { ...params, fileCount: built.files },
+          builtAt: new Date().toISOString(),
+        };
+        if (existingIndex >= 0) manifest.files[existingIndex] = entry;
+        else manifest.files.push(entry);
+        await writeManifest(manifestPath, manifest);
+        results.push({ name: fixture.name, status: "built", size: built.bytes, ms: Date.now() - started });
+        log(`built    ${fixture.name} (${built.files} files, ${fmtBytes(built.bytes)}) in ${fmtSeconds(Date.now() - started)}`);
+      } catch (error) {
+        await rm(target, { recursive: true, force: true });
+        results.push({ name: fixture.name, status: "failed", note: error instanceof Error ? error.message : String(error) });
+        log(`FAILED   ${fixture.name}: ${error instanceof Error ? error.message : error}`);
+      }
       continue;
     }
 

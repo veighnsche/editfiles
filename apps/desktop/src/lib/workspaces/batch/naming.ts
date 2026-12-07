@@ -74,6 +74,17 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
+/**
+ * "3 files skipped: too large — big-1.csv, big-2.csv, big-3.csv." A folder scan names
+ * exactly what it left out, not just a count (docs/LARGE_FILES_PLAN.md 4D).
+ */
+export function tooLargeBatchMessage(files: { name: string }[]): string {
+  const count = files.length;
+  const names = files.slice(0, 5).map((file) => file.name).join(", ");
+  const more = count > 5 ? `, and ${count - 5} more` : "";
+  return `${plural(count, "file", "files")} skipped: too large — ${names}${more}.`;
+}
+
 /** What the queue holds: "24 images", "3 audio files", "2 videos", "5 files". */
 export function batchNoun(kind: BatchKind, items: BatchItem[]): string {
   const count = items.length;

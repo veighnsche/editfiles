@@ -183,6 +183,14 @@ fn run_batch_blocking(
             .and_then(|name| name.to_str())
             .unwrap_or("media file")
             .to_string();
+        emit_batch_progress(
+            app,
+            job,
+            Some(index as f64 / total as f64 * 100.0),
+            index_u32,
+            total,
+            label.clone(),
+        );
         let result = (|| -> Result<BatchItemResult, String> {
             let source_path = canonical_file(Path::new(source))?;
             let info = media_info(app, &source_path)?;

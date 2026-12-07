@@ -308,7 +308,9 @@
     try {
       const scan = await host.scanFolder(activeKind);
       if (!scan.items.length) {
-        host.notify(`No ${activeKind ? KIND_WORDS[activeKind] : "supported files"} were found in that folder.`);
+        if (!scan.tooLarge) {
+          host.notify(`No ${activeKind ? KIND_WORDS[activeKind] : "supported files"} were found in that folder.`);
+        }
         return;
       }
       addItems(scan.items);

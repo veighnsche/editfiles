@@ -1,6 +1,7 @@
 import { addCloseGuard } from "./closeGuard";
 import { folderOf, openInEditFiles, revealPath } from "./paths";
 import { revealLabel } from "../../vocabulary";
+import { tooLargeBatchMessage } from "../../workspaces/batch/naming";
 import {
   DATA_EXTENSIONS,
   IMAGE_EXTENSIONS,
@@ -22,6 +23,11 @@ import type {
 interface DataBatchOutcome {
   items: { source: string; path: string | null; error: string | null; skipped: boolean; bytes: number; message: string }[];
   canceled: boolean;
+}
+
+/** The native scan now names the files it left out because of their size. */
+interface BatchScanWithLarge extends BatchScan {
+  tooLarge?: BatchFileInfo[];
 }
 
 /** The default destination: each output goes into its original's folder. */
@@ -153,13 +159,17 @@ export function createTauriBatchHost(notify: (message: string) => void): BatchHo
         return { items: [], truncated: false, skipped: 0 };
       }
       const { invoke } = await import("@tauri-apps/api/core");
-      const scan = await invoke<BatchScan>("scan_batch_folder", { directory });
+      const scan = await invoke<BatchScanWithLarge>("scan_batch_folder", { directory });
       const items = scan.files
         .map(toItem)
         .filter((item) =>
           kind === "images" ? item.kind === "image" : kind === "media" ? item.kind === "media" : kind === "data" ? item.kind === "data" : true,
         );
-      return { items, truncated: scan.truncated, skipped: scan.skipped };
+      const tooLarge = (scan.tooLarge ?? []).filter((file) =>
+        kind === "images" ? file.kind === "image" : kind === "media" ? file.kind === "media" : kind === "data" ? file.kind === "data" : true,
+      );
+      if (tooLarge.length) notify(tooLargeBatchMessage(tooLarge));
+      return { items, truncated: scan.truncated, skipped: scan.skipped, tooLarge: tooLarge.length };
     },
 
     defaultDestination() {
