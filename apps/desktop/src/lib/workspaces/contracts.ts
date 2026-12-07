@@ -1,3 +1,4 @@
+import type { JobOptions } from "./jobs";
 import type { ColumnStats, CombineOp, CombinePreview, ConvertFormat, PickedTable, TableFormat, TableOp, TextFormatId, TextOp, TextProblem, TextSaveFormat, TextTarget, TransformSummary, WriteOptions } from "./transforms";
 
 export interface TableDoc {
@@ -102,6 +103,12 @@ export interface WorkspaceMenuItem {
 
 export interface TableHost {
   readTable(): Promise<TableData>;
+  /** Open a large file as a session (an index built as a job). Phase 3 implements it. */
+  open?(options?: JobOptions): Promise<TableData>;
+  /** `count` rows from row `from` (0-based) of the open sheet, for a virtual grid. */
+  rows?(from: number, count: number): Promise<string[][]>;
+  /** Save the edited cells (the cell's key to its new value) by streaming the source into a new file. Resolves false when cancelled. */
+  savePatch?(patch: Record<string, string>, options?: JobOptions): Promise<boolean>;
   loadWorking(): Promise<TableWorking | null>;
   saveWorking(working: TableWorking): Promise<void>;
   /** Called synchronously on every edit, before the debounced saveWorking. */
@@ -122,14 +129,14 @@ export interface TableHost {
    * Resolves true when saved. `sheet` is set when that sheet was only partly loaded, and
    * `base` when a transform's full rows stand in for the source.
    */
-  save?(rows: string[][], delimiter: string, sheet?: number, base?: string | null): Promise<boolean>;
+  save?(rows: string[][], delimiter: string, sheet?: number, base?: string | null, options?: JobOptions): Promise<boolean>;
   /** Run a Transform menu item on the whole sheet. */
-  transform?(request: TableTransformRequest): Promise<TableTransformResult>;
+  transform?(request: TableTransformRequest, options?: JobOptions): Promise<TableTransformResult>;
   /**
    * Convert to…: write the whole sheet as a new file. Native asks where; the web adds it to
    * Files. The open document is not changed. Resolves false when the user cancelled.
    */
-  convert?(request: TableConvertRequest): Promise<boolean>;
+  convert?(request: TableConvertRequest, options?: JobOptions): Promise<boolean>;
   /** The start of what `convert` would write for `rows`, for the panel. Text formats only. */
   convertPreview?(rows: string[][], format: TableFormat, options: WriteOptions): Promise<string>;
   /** Stats for each column of the whole sheet, for the Inspect panel. */
@@ -138,7 +145,7 @@ export interface TableHost {
    * Save a workbook (XLSX, XLS, ODS) as values-only XLSX: in place for XLSX, as a new XLSX
    * file otherwise. Resolves true when the open file itself was saved.
    */
-  saveWorkbook?(sheets: WorkbookSheetRequest[], options: WriteOptions): Promise<boolean>;
+  saveWorkbook?(sheets: WorkbookSheetRequest[], options: WriteOptions, job?: JobOptions): Promise<boolean>;
   /** Ask a yes-or-no question. */
   ask?(message: string, okLabel: string): Promise<boolean>;
   /** Pick other spreadsheets for Append or Merge. Resolves an empty list when cancelled. */
@@ -150,7 +157,7 @@ export interface TableHost {
    * folder next to the original for several; the web adds them to Files. The open document
    * is not changed. Resolves false when the user cancelled.
    */
-  combine?(request: TableCombineRequest): Promise<boolean>;
+  combine?(request: TableCombineRequest, options?: JobOptions): Promise<boolean>;
   /** Drop every edit: restore the opened version on disk if it was saved in place. */
   revert?(): Promise<void>;
   notify(message: string): void;
@@ -169,9 +176,9 @@ export interface TextHost {
   saveWorking(text: string): Promise<void>;
   /** Called synchronously on every edit, before the debounced saveWorking. */
   noteChange?(text: string): void;
-  saveCopy(text: string, suggestedName: string): Promise<void>;
+  saveCopy(text: string, suggestedName: string, options?: JobOptions): Promise<void>;
   /** Save the edits into the open file (native) or confirm they are kept (web). */
-  save?(text: string): Promise<boolean>;
+  save?(text: string, options?: JobOptions): Promise<boolean>;
   /** Drop every edit: restore the opened version on disk if it was saved in place. */
   revert?(): Promise<void>;
   notify(message: string): void;
@@ -194,6 +201,15 @@ export interface TextHost {
   convertText?(request: { text: string; from: TextFormatId; to: TextTarget; name: string; title: string }): Promise<boolean>;
   /** The Markdown preview's HTML. */
   markdownHtml?(text: string): Promise<string>;
+  /**
+   * Open a file too large to edit as one string: build a line index as a job and describe
+   * the file. The workspace then reads it with `lines` and `search`. Phase 3 implements it.
+   */
+  openLarge?(options?: JobOptions): Promise<{ bytes: number; lines: number; encoding: string; lineEnding: "LF" | "CRLF"; readOnly: boolean }>;
+  /** `count` lines from line `from` (0-based) of a file opened with `openLarge`. */
+  lines?(from: number, count: number): Promise<string[]>;
+  /** Every line that contains `query`, as a job. `line` is 0-based. */
+  search?(query: string, options?: JobOptions): Promise<{ line: number; preview: string }[]>;
 }
 
 export interface FontDoc {
@@ -262,12 +278,15 @@ export interface ArchiveData {
 
 export interface ArchiveHost {
   list(): Promise<ArchiveData>;
+  /** One page of a long listing; `total` is the number of entries in the archive. */
+  listPage?(offset: number, count: number): Promise<{ entries: ArchiveEntry[]; total: number }>;
   /**
    * Extract `only` these entries (folders include what's inside), or everything. Without
    * `ask`, native writes a folder named after the archive next to it and the web adds the
-   * files to Files; with `ask`, the user chooses where. Returns a status line.
+   * files to Files; with `ask`, the user chooses where. `signal` stops it and `onProgress`
+   * reports it. Returns a status line.
    */
-  extract(options?: { only?: string[]; ask?: boolean }): Promise<string>;
+  extract(options?: { only?: string[]; ask?: boolean } & JobOptions): Promise<string>;
   /** Double-click: extract one entry to a temporary place and open it. */
   openEntry?(name: string): Promise<void>;
   saveCopy(): Promise<void>;
@@ -318,10 +337,10 @@ export type ImageEdit =
 
 export interface ImageHost {
   open(): Promise<ImageSnapshot>;
-  edit(base: ImageSnapshot, edit: ImageEdit): Promise<ImageSnapshot | null>;
+  edit(base: ImageSnapshot, edit: ImageEdit, options?: JobOptions): Promise<ImageSnapshot | null>;
   /** The byte size `edit` would produce, without changing the image (Compress's estimate). */
   estimate?(base: ImageSnapshot, edit: ImageEdit): Promise<number>;
-  stripMetadata(base: ImageSnapshot): Promise<ImageSnapshot | null>;
+  stripMetadata(base: ImageSnapshot, options?: JobOptions): Promise<ImageSnapshot | null>;
   saveCopy(snapshot: ImageSnapshot, suggestedName: string): Promise<void>;
   /** Export…: write `snapshot` in another format as a new file; the open image is unchanged. */
   exportCopy?(snapshot: ImageSnapshot, edit: Extract<ImageEdit, { kind: "encode" }>, suggestedName: string): Promise<void>;
@@ -348,13 +367,42 @@ export interface PdfSource {
   bytes: Uint8Array;
 }
 
+/** One page edit a host can apply to the open document by itself (no bytes over the boundary). */
+export interface PdfPageOp {
+  kind: "rotate" | "delete" | "move" | "insert";
+  /** 1-based pages the edit applies to (rotate, delete). */
+  pages?: number[];
+  /** Clockwise degrees: 90, 180 or 270 (rotate). */
+  degrees?: number;
+  /** 1-based page to move (move). */
+  from?: number;
+  /** 1-based position after the edit: the moved page, or the first inserted page (move, insert). */
+  to?: number;
+  /** The file whose pages are inserted: a source from pickSources, or a host path (insert). */
+  source?: PdfSource | string;
+}
+
 export interface PdfHost {
   readBytes(): Promise<Uint8Array>;
+  /**
+   * Where the viewer reads the document: a URL it can range-load, or a Blob. Without it the
+   * viewer falls back to `readBytes`.
+   */
+  openSource?(options?: JobOptions): Promise<{ url: string } | { blob: Blob }>;
+  /** Apply a page edit inside the host and resolve the page count after it. */
+  applyOp?(op: PdfPageOp, options?: JobOptions): Promise<{ pages: number }>;
+  /** Print the real file with the system print panel (native). */
+  printFile?(options?: JobOptions): Promise<void>;
+  /**
+   * Ask where a file will be written before the work starts. Resolves null when the user
+   * cancels, which is silent because nothing has started.
+   */
+  chooseDestination?(suggestedName: string): Promise<string | null>;
   saveCopy(): Promise<void>;
   /** Save a generated file and return its saved name. */
-  saveFile(name: string, bytes: Uint8Array): Promise<string>;
+  saveFile(name: string, bytes: Uint8Array, options?: JobOptions): Promise<string>;
   /** Save several generated files and return a short summary name. */
-  saveFiles(files: PdfSource[]): Promise<string>;
+  saveFiles(files: PdfSource[], options?: JobOptions): Promise<string>;
   savePageImage?(name: string, bytes: Uint8Array): Promise<boolean | void>;
   pickSources(): Promise<PdfSource[]>;
   print?(images: string[], title: string): Promise<void>;
@@ -374,7 +422,7 @@ export interface PdfHost {
    * Page edits (rotate, delete, reorder, insert) change the open document. Save writes the
    * edited bytes back: in place on native, into this browser on the web. Resolves true when saved.
    */
-  save?(bytes: Uint8Array): Promise<boolean>;
+  save?(bytes: Uint8Array, options?: JobOptions): Promise<boolean>;
   /** Drop every page edit: restore the opened version (on disk, or in this browser). */
   revert?(): Promise<void>;
   /** Edits kept from an earlier session (web), or null. */

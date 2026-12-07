@@ -30,12 +30,8 @@
   }
 
   $: percent = total && total > 0 ? Math.min(100, Math.round((done / total) * 100)) : null;
-  $: detail =
-    percent === null
-      ? done > 0
-        ? `${label} ${formatCount(done)}`
-        : label
-      : `${label} ${percent}%`;
+  // The caller owns the words ("Adding 3 of 20…"); the component owns the bar and Cancel.
+  $: detail = label || (done > 0 ? formatCount(done) : "");
 
   onDestroy(() => {
     if (timer) clearTimeout(timer);
@@ -88,7 +84,7 @@
   .job-fill {
     display: block;
     height: 100%;
-    background: var(--accent);
+    background: var(--action-primary);
     transition: width 120ms linear;
   }
   .job-cancel {

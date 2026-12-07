@@ -1,6 +1,10 @@
 <script lang="ts">
   import { ACTIONS } from "../../vocabulary.ts";
   import { onMount } from "svelte";
+  import { cancelledMessage } from "../../limits.ts";
+  import { formatCount } from "../../format.ts";
+  import JobStatus from "../JobStatus.svelte";
+  import { isJobCancelled, type JobProgress } from "../jobs";
   import type { ArchiveDoc, ArchiveEntry, ArchiveHost, WorkspaceMenuItem } from "../contracts";
 
   export let doc: ArchiveDoc;
@@ -14,6 +18,8 @@
   let error = "";
   let busy = "";
   let status = "";
+  let job: AbortController | null = null;
+  let progress: JobProgress = { done: 0, label: "Extracting" };
   /** Selected entry names; the last clicked one anchors Shift-click ranges. */
   let selected = new Set<string>();
   let anchor = -1;
@@ -115,17 +121,36 @@
     if (busy) return;
     busy = "extract";
     status = "";
+    progress = { done: 0, label: "Extracting" };
+    const controller = new AbortController();
+    job = controller;
     try {
-      status = await host.extract({ only, ask });
+      status = await host.extract({
+        only,
+        ask,
+        signal: controller.signal,
+        onProgress: (next) => {
+          progress = { ...next, label: next.label || "Extracting" };
+        },
+      });
     } catch (err) {
-      if ((err as { name?: string } | null)?.name === "AbortError") {
-        status = "Extraction cancelled.";
+      if (isJobCancelled(err)) {
+        status = cancelledMessage(
+          progress.done > 0 && progress.total
+            ? `${formatCount(progress.done)} of ${formatCount(progress.total)} files were extracted.`
+            : "Nothing was written.",
+        );
       } else {
         status = err instanceof Error ? err.message : "The archive could not be extracted.";
       }
     } finally {
       busy = "";
+      job = null;
     }
+  }
+
+  function cancelExtract() {
+    job?.abort();
   }
 
   async function openEntry(entry: ArchiveEntry) {
@@ -245,6 +270,12 @@
       <p class="archive-note">Showing the first 1,000 entries.</p>
     {/if}
 
+    {#if busy === "extract"}
+      <div class="archive-job">
+        <JobStatus label={progress.label} done={progress.done} total={progress.total} active onCancel={cancelExtract} />
+      </div>
+    {/if}
+
     {#if !showFooter}
       <p class="archive-status" role="status" aria-live="polite">{status || hint}</p>
     {/if}
@@ -306,6 +337,7 @@
   .entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .entry-size { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .archive-note { margin: 6px 0 0; color: var(--text-secondary); font-size: var(--text-2xs); }
+  .archive-job { flex: none; margin-top: 8px; }
   .archive-status { margin: 8px 0 0; min-height: 16px; font-size: var(--text-xs); color: var(--text-secondary); }
   .desk-empty { color: var(--text-secondary); font-size: var(--text-xs); }
   .archive-live { display: block; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
