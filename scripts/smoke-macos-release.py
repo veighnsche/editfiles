@@ -12,7 +12,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 APP = ROOT / "apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
-VERSION = os.environ.get("EDITFILES_RELEASE_VERSION", "1.1.0-unsigned")
+VERSION = os.environ.get("EDITFILES_RELEASE_VERSION", "1.2.0-unsigned")
 DMG = ROOT / f"dist/EditFiles-{VERSION}-aarch64.dmg"
 FIXTURES = ROOT / "fixtures"
 

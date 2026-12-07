@@ -1,8 +1,8 @@
-# EditFiles 1.1.0-unsigned — macOS release
+# EditFiles 1.2.0-unsigned — macOS release
 
 Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later** (`LICENSE`). Unsigned and not notarized.
 
-Release: <https://github.com/veighnsche/editfiles/releases/tag/v1.1.0-unsigned>  
+Release: <https://github.com/veighnsche/editfiles/releases/tag/v1.2.0-unsigned>  
 Pinned engines: <https://github.com/veighnsche/editfiles/releases/tag/engines-v1>
 
 ## Artifacts
@@ -23,6 +23,24 @@ The app bundle itself is **73.80 MiB** (down from the 103.11 MiB nonfree baselin
 - Bundled GPL legal notices (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `engines.lock.json`) in `EditFiles.app/Contents/Resources/legal/` (plus `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `SOURCE_OFFER.txt` at the root of the DMG).
 
 No Intel slices or `ffprobe` binary are included. Upstream source tarballs (and published `typst` binary/archive digests) are SHA-256 pinned in `apps/desktop/scripts/engines.lock.json`, and `scripts/build-ffmpeg.sh` / `scripts/build-libarchive.sh` build with fixed prefixes and `SOURCE_DATE_EPOCH`.
+
+## What's new in 1.2
+
+- **Transform for text and spreadsheets:** a Transform menu and panel with:
+  - **Spreadsheet:** Clean up (trim, dedupe, fill, split and join columns), Reshape,
+    Convert to…, Save as XLSX, and Inspect.
+  - **Text:** Lines, Case and character tools, Encode/Decode, line endings, and regex Find.
+  - **Structured data:** JSON, YAML, XML and NDJSON pretty-print, minify, validate and
+    convert, plus a Markdown preview with HTML and PDF export.
+  - **Files:** Append Files, Merge with File and Split File, and Batch for text and
+    spreadsheets.
+- **Visual redesign:**
+  - shared sizes, spacing and status colours, with one side rail, footer and control style
+    in every workspace;
+  - fewer dividers and better alignment;
+  - layouts that fit narrow windows and phones in the browser version;
+  - submenus in the menu bar, Undo and Redo for workspace history in the Edit menu, and
+    commands in Title Case.
 
 ## What's new in 1.1
 

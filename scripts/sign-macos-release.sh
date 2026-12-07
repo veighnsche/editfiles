@@ -8,7 +8,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APP="$ROOT/apps/desktop/src-tauri/target/release/bundle/macos/EditFiles.app"
 ENTITLEMENTS="$ROOT/apps/desktop/src-tauri/Entitlements.plist"
-RELEASE_VERSION="${EDITFILES_RELEASE_VERSION:-1.1.0-signed}"
+RELEASE_VERSION="${EDITFILES_RELEASE_VERSION:-1.2.0-signed}"
 export EDITFILES_RELEASE_VERSION="$RELEASE_VERSION"
 DMG="$ROOT/dist/EditFiles-${RELEASE_VERSION}-aarch64.dmg"
 ZIP="$ROOT/dist/EditFiles-${RELEASE_VERSION}-aarch64.zip"
