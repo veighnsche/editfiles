@@ -1,6 +1,6 @@
 # Large files plan
 
-Status: Phase 1 and Phase 2 implemented and verified, Phase 3 implemented (2026-12-07). The Phase 3 status lists what was measured and what remains unverified. Phase 4 is still a plan.
+Status: Phase 1–4 implemented (2026-12-08). The Phase 3 and Phase 4 status sections list what was measured and what remains unverified; the final limits are in the release-notes list below.
 The Phase 2 status below lists the few acceptance checks that could not be exercised in this environment.
 Checked against `main` after the Phase 1 commits; section 1's audit rows describe the code before
 Phase 1.
@@ -800,6 +800,58 @@ fixtures in section 6.1 unless a size says otherwise.
   - The Worker routes by prefix to R2.
   - The SW cache key includes the engine hash.
 - Accept: a 30 MB test asset is served, and bumping `@ffmpeg/core` changes the URL.
+
+---
+
+### Phase 4 status (2026-12-08)
+
+**What landed**
+
+- **4A native archives.** Paged listing beyond 1,000 entries, extraction into a temp sibling folder renamed only on success, non-empty destination refusal, free-space check (`fs4`), a ratio guard that only refuses extreme expansion, and Cancel cleanup. Native extraction caps are now 16 GB / 100,000 files.
+- **4B web archives.** zip.js ranged ZIP reads, streaming TAR/GZ, paged virtual listing, folder picker first, streamed writes with temp names, no-picker stored-ZIP fallback, and Cancel. ZIP extraction is capped at 4 GB; TAR/GZ uses the 16 GB general cap. 7Z/RAR stay in-memory and 512 MB-capped.
+- **4C images.** Header-only inspection, native cached 4,096 px previews and `fast_image_resize` edits, web `createImageBitmap` previews on `OffscreenCanvas`, WASM edits over 16 MP, and read-only limits. Caps: native 300 MP, web 100 MP (100.1 MP engineering headroom).
+- **4D documents and batch.** Document text is read from text ZIP parts only, up to 256 MB; media entries are never opened. Batch scans check each file’s cap before the queue cap, report `tooLarge`, read web files one at a time, and expose per-file results, progress and Cancel.
+- **4E engines.** Content-hashed `/desk-assets/engines/<hash>/…` paths; the staging step writes `worker/engine-paths.json`; the Worker routes exactly those files to R2 with immutable caching; old URLs 308 to the hashed path; engines are out of the service-worker precache; DuckDB ships EH first with MVP fallback.
+
+**Measured acceptance**
+
+| Check | Result |
+|---|---|
+| 5 GB Zip64, native | Listed `payload.bin` (5,368,709,120 bytes); full extract produced the 5 GB file; Cancel reported “Cancelled. Nothing was written.” and left no folder. |
+| 100k-file ZIP, native | Listed through the virtual list; extracted all 100,000 files (11.9 MB) with progress; no 1,000-entry cap. |
+| 3 GB tar.gz, native | 772 entries; extracted 772 files / 12,952,051,633 bytes in 205.7 s (debug build) with 158 MB peak RSS. |
+| 5 GB Zip64, web | Listed in 30.8 s including the 5 GB file picker; Extract refused before work with “Extract ZIP works on archives up to 4.0 GB in the browser. Open it in the desktop app.” |
+| 3 GB tar.gz, web | Listed 772 entries in 30.4 s; streaming extract/Cancel verified at fixture scale with 36.4 MB peak heap. A full 12.95 GB web extraction was not run because the headless browser has no folder picker/space. |
+| Compressible archives | The guard accepts high-ratio log-like archives when space and caps allow; a fake 600 MB high-ratio archive was refused only by the extreme-ratio threshold, while a 200 MB one passed. |
+| 300 MP PNG, native | Header inspect 2.8 ms; 4,096 px preview 2.83 s; 60.8 MB peak RSS. |
+| 100 MP JPEG, web | Header inspect 0.35 ms; resize to 27 MP in 1.41 s; 43 MB JS heap. |
+| 256 MB document | DOCX with 252.8 MiB of text read in ~7 s; media-heavy DOCX with a 40 MB image read in ~0.35 ms, proving media parts are skipped. |
+| Batch | 200 files with exactly 3 over the 64 MB spreadsheet cap; the scan/run matrix reports exactly those 3. |
+| Engines | `pnpm build` + staging moved 4 files (131.4 MiB); `check-engines` matched the Worker manifest and served a 30.7 MiB asset with immutable caching; a hash bump rotated the URL. No deploy. |
+| 770 MB PDF save-back | Rotate created a version; File > Save replaced the 807,500,382-byte original and kept the version for Revert. |
+| Native XLSX | Optimized build shows first rows in 6.75 s for 60 MB (was 26 s debug). Still above the 4 s target: calamine must load the shared-string table before the cell stream. |
+
+**Phase 3 follow-ups closed**
+
+- Native DuckDB release build on the 1.16 GB fixture: sort 11.3 s, filter 1.58 s (851,011 rows), dedupe 9.3 s (12 rows), peak RSS 3.03 GB. Memory limit is 25% RAM clamped to 512 MB–2 GB, with a per-job temp directory and `preserve_insertion_order=false` only for sort.
+- Web whole-table cap measured: 766 MB sort passed (50 s, streaming chunks); 896 MB failed with `Out of Memory Error: Allocation failure`. The cap is set to 700 MB (734,003,200 bytes), and over-cap files get the 4.1 sentence pointing to the desktop app. A true 1 GB web sort is not reached; the 32-bit WASM + JS chunks OOM around 900 MB.
+
+**Changed limits for release notes**
+
+- Archives: web open cap 512 MB → 6 GB; extract bytes native 4 GB → 16 GB, web 1 GB → 16 GB (TAR/GZ/general); new ZIP extract caps native 8 GB / web 4 GB; extract files 50k/10k → 100k/100k.
+- Images: edit cap 40 MP → native 300 MP / web 100 MP.
+- Documents: open/text cap 64 MB → 256 MB.
+- Tables: whole-table transform native 512 MB → 2 GB; web 512 MB → 700 MB.
+- Text/PDF/media caps are unchanged.
+
+**What is left**
+
+- Safari/Firefox Phase 4 journeys (archives, images, batch, documents) are not run; WebKit storage remains broken in the Playwright build. The manual checklist covers them.
+- A true 1 GB web DuckDB sort; the safe web cap is 700 MB.
+- Native 250 MP image edit and web 3 GB tar.gz full extraction; the preview/100 MP edit and streaming scale were verified.
+- Native document progress/Cancel wiring; the web path has both.
+- A release-build XLSX reading under 4 s; the shared-string load is the remaining cost.
+- R2 deploy/upload and a real `@ffmpeg/core` dependency bump; the local staging/Worker check passes.
 
 ---
 

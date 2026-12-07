@@ -26,7 +26,7 @@ test("limits.json is keyed by kind, host and operation", () => {
   assert.equal(openLimit("video", "native"), null, "video has no app cap");
   assert.equal(openLimit("archive", "native"), null, "a native archive has no app cap");
   assert.equal(operationLimit("pdf.split", "web"), 500);
-  assert.equal(operationLimit("archive.extractFiles", "native"), 50_000);
+  assert.equal(operationLimit("archive.extractFiles", "native"), 100_000);
 });
 
 test("the agreed words exist once", () => {
@@ -61,7 +61,7 @@ test("refused for one operation names the operation, kind, cap and unit", () => 
   );
   assert.equal(
     tooLargeForOperation({ operation: "archive.extractFiles", host: "native" }),
-    "Extract All works on archives up to 50,000 files.",
+    "Extract All works on archives up to 100,000 files.",
   );
   assert.equal(formatLimit("bytes", 512 * 1024 * 1024), "512.0 MB");
   assert.equal(formatLimit("pages", 500), "500 pages");

@@ -260,7 +260,7 @@ mod tests {
         assert_eq!(open_limit("video", "native"), None);
         assert_eq!(open_limit("archive", "native"), None);
         assert_eq!(operation_limit("pdf.split", "web"), Some(500));
-        assert_eq!(operation_limit("archive.extractFiles", "native"), Some(50_000));
+        assert_eq!(operation_limit("archive.extractFiles", "native"), Some(100_000));
         assert_eq!(read_only_above("text"), Some(64 * 1024 * 1024));
     }
 

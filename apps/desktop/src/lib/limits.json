@@ -83,7 +83,7 @@
         "nextStep": null
       },
       "web": {
-        "openBytes": 536870912,
+        "openBytes": 6442450944,
         "nextStep": "Open it in the desktop app."
       }
     },
@@ -91,11 +91,11 @@
       "label": "document",
       "plural": "documents",
       "native": {
-        "openBytes": 67108864,
+        "openBytes": 268435456,
         "nextStep": "Use a smaller document."
       },
       "web": {
-        "openBytes": 67108864,
+        "openBytes": 268435456,
         "nextStep": "Open it in the desktop app."
       }
     }
@@ -133,15 +133,22 @@
       "label": "Extract All",
       "kind": "archive",
       "unit": "bytes",
-      "native": 4294967296,
-      "web": 1073741824
+      "native": 17179869184,
+      "web": 17179869184
+    },
+    "archive.extractZip": {
+      "label": "Extract ZIP",
+      "kind": "archive",
+      "unit": "bytes",
+      "native": 8589934592,
+      "web": 4294967296
     },
     "archive.extractFiles": {
       "label": "Extract All",
       "kind": "archive",
       "unit": "files",
-      "native": 50000,
-      "web": 10000
+      "native": 100000,
+      "web": 100000
     },
     "table.workbook": {
       "label": "Open",
@@ -154,15 +161,15 @@
       "label": "Transform",
       "kind": "spreadsheet",
       "unit": "bytes",
-      "native": 536870912,
-      "web": 536870912
+      "native": 2147483648,
+      "web": 734003200
     },
     "document.text": {
       "label": "Open",
       "kind": "document",
       "unit": "bytes",
-      "native": 67108864,
-      "web": 67108864
+      "native": 268435456,
+      "web": 268435456
     },
     "document.rtf": {
       "label": "Open",
@@ -175,8 +182,8 @@
       "label": "Edit",
       "kind": "image",
       "unit": "megapixels",
-      "native": 40,
-      "web": 40
+      "native": 300,
+      "web": 100
     },
     "text.edit": {
       "label": "Edit",
