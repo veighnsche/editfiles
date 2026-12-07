@@ -166,6 +166,10 @@ impl Job {
             channel: None,
         }
     }
+
+    pub fn cancel_for_test(&self) {
+        self.control.cancel();
+    }
 }
 
 impl Drop for Job {

@@ -185,12 +185,16 @@ fn xml_text_reader<R: BufRead>(
     break_tags: &[&str],
     skip_tags: &[&str],
     sink: &mut TextSink,
+    cancel: &mut dyn FnMut() -> bool,
 ) -> Result<(), String> {
     let mut reader = Reader::from_reader(reader);
     let mut buffer = Vec::new();
     let mut skip_depth = 0usize;
 
     loop {
+        if cancel() {
+            return Err("Cancelled.".into());
+        }
         match reader.read_event_into(&mut buffer) {
             Ok(Event::Start(start)) => {
                 let name = local_name(start.name().as_ref()).to_ascii_lowercase();
@@ -524,6 +528,7 @@ fn read_package_text<R: Read + Seek>(
     extension: &str,
     options: &ReadOptions,
     progress: &mut dyn FnMut(u64, u64),
+    cancel: &mut dyn FnMut() -> bool,
 ) -> Result<String, String> {
     let parts = text_parts(&mut archive, extension);
 
@@ -565,6 +570,7 @@ fn read_package_text<R: Read + Seek>(
             break_tags(extension),
             skip_tags(extension),
             &mut sink,
+            cancel,
         )?;
         sink.push_break()?;
         base += size;
@@ -584,12 +590,16 @@ fn read_from<R: Read + Seek>(
     extension: &str,
     options: &ReadOptions,
     progress: &mut dyn FnMut(u64, u64),
+    cancel: &mut dyn FnMut() -> bool,
 ) -> Result<String, String> {
     let extension = extension.trim().trim_start_matches('.').to_ascii_lowercase();
 
     if extension == "rtf" {
         if byte_len.is_some_and(|len| len > MAX_RTF_BYTES) {
             return Err("This RTF document is larger than the preview limit.".into());
+        }
+        if cancel() {
+            return Err("Cancelled.".into());
         }
         let mut bytes = Vec::new();
         reader
@@ -622,7 +632,7 @@ fn read_from<R: Read + Seek>(
 
     let archive = zip::ZipArchive::new(reader)
         .map_err(|_| "This document is not a readable package.".to_string())?;
-    read_package_text(archive, &extension, options, progress)
+    read_package_text(archive, &extension, options, progress, cancel)
 }
 
 /// Read a package already in memory (the web build and the tests).
@@ -634,6 +644,7 @@ pub fn read_document_text(bytes: &[u8], extension: &str) -> Result<String, Strin
         extension,
         &ReadOptions::default(),
         &mut progress,
+        &mut || false,
     )
 }
 
@@ -646,7 +657,19 @@ pub fn read_document_text_stream<R: Read + Seek>(
     options: &ReadOptions,
     progress: &mut dyn FnMut(u64, u64),
 ) -> Result<String, String> {
-    read_from(reader, byte_len, extension, options, progress)
+    read_from(reader, byte_len, extension, options, progress, &mut || false)
+}
+
+/// The same reader with a Cancel check that runs between decompressed chunks.
+pub fn read_document_text_stream_cancellable<R: Read + Seek>(
+    reader: R,
+    byte_len: Option<u64>,
+    extension: &str,
+    options: &ReadOptions,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &mut dyn FnMut() -> bool,
+) -> Result<String, String> {
+    read_from(reader, byte_len, extension, options, progress, cancel)
 }
 
 #[cfg(test)]

@@ -939,10 +939,18 @@ fn write_table_csv_with(
 }
 
 #[tauri::command]
-async fn read_document_text(path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || office::read_document_text(Path::new(&path)))
-        .await
-        .map_err(|_| "Reading the document stopped unexpectedly.".to_string())?
+async fn read_document_text(
+    app: tauri::AppHandle,
+    path: String,
+    job: Option<String>,
+    on_event: crate::documents::OptionalChannel,
+) -> Result<String, String> {
+    let job = crate::jobs::Job::start(&app, job, on_event.0)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        job.run(|job| office::read_document_text_with_job(Path::new(&path), job))
+    })
+    .await
+    .map_err(|_| "Reading the document stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]
