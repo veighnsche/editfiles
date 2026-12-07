@@ -1,6 +1,6 @@
 # EditFiles UX redesign
 
-Status: **approved 2026-12-07**, including the four decisions in section 8. Implementation follows the phases in section 7.
+Status: **approved 2026-12-07**, including the four decisions in section 8. Implementation follows the phases in section 7. Section 9 (Transform) is **approved 2026-12-07**, including its four decisions (9.8).
 
 Inputs: [EXPECTATION_AUDIT.md](EXPECTATION_AUDIT.md) (154 expectation gaps, 8 themes), [USER_JOURNEYS_AUDIT.md](USER_JOURNEYS_AUDIT.md) (its data-loss items are fixed in `d985f83`), [SHELL.md](../SHELL.md), [DESIGN_RULES.md](../DESIGN_RULES.md), [PARITY.md](PARITY.md), [ACCESSIBILITY.md](ACCESSIBILITY.md).
 
@@ -463,3 +463,149 @@ Phase E is the largest. If it runs long, it is split per workspace (PDF, then sp
 2. **Web ⌘S confirms that edits are kept in the browser** and offers Download, rather than downloading a file on every press.
 3. **"PDF document" in New is a page you type into, saved as PDF**, rather than an empty one-page PDF that nothing can edit.
 4. **Names**: "New" for the chooser, "Templates" for the generator, "Spreadsheet" and "Video & audio" as workspace names, "Home" for the native start window.
+
+---
+
+## 9. Transform: text and spreadsheet files
+
+Status: **approved 2026-12-07**, including the four decisions in 9.8. Implementation follows the parts in 9.7.
+
+Text and spreadsheet files get a **Transform** menu: the everyday clean-ups and conversions people now do in a spreadsheet app, a code editor or a website that asks them to upload the file. It follows the rule at the top: each item says what it does, it works the same on both surfaces, and nothing leaves the computer.
+
+### 9.1 Where it lives
+
+| | Native | Web |
+|---|---|---|
+| Menu | A **Transform** section tab in the shell bar (File / Spreadsheet / **Transform** / View / Help), and a **Transform** menu in the macOS menu bar between Edit and View | **Transform** in the window's menu bar (between Edit and View) |
+| Search ⌘K | Every transform, by name ("Remove duplicate rows") | Same |
+| Right-click | Column header: Sort, Filter, Split, Rename, Change case, Column stats. Selected text: Change case, Sort lines, Encode/Decode | Same |
+
+- The menu comes from the capability record (2.6), which gains a `transforms: TransformCommand[]` list next to `tools`. The native menu bar, the shell tab, the desk window menu and Search are built from it, with one id and one label per item in `vocabulary.ts` (mirrored in `menu.rs`).
+- It is shown only for the Spreadsheet and Text workspaces. A JSON, YAML, XML, Markdown or NDJSON file opens in Text and gets the matching Structured and Markdown items. A CSV or TSV opens in Spreadsheet; "Open as Text" in the title menu switches to the Text workspace for the raw view.
+- Items that need settings open a **Transform panel** on the right (like the media inspector). It shows the settings, a before → after preview of the first 20 rows or lines, and one button named after the job ("Remove 14 duplicate rows"). Items without settings run at once.
+
+### 9.2 What a transform does to the file
+
+There are two kinds of item, and the menu groups them so the difference is visible:
+
+1. **Edits** change the open document, the way the image and media tools do. Each one is one Undo step ("Undo Remove Duplicate Rows"), sets "Edited", and is kept with **Save** (2.2, 2.3). Save keeps the file's format, encoding and line endings unless a transform changed them on purpose (Convert to UTF-8, LF ↔ CRLF).
+2. **Convert to…** produces a different kind of file (CSV → JSON, Markdown → PDF). Per principle 2 this is not Save. On native it opens the Export sheet with that format chosen. On the web it adds the new file to Files. Both end with the usual next step (2.5): Open / Show in Finder, or Open / Download. The open document is not changed.
+
+Transforms always run on **the whole file**, never just the 200 × 30 grid preview. The crates gain a full read (`read_table_full`, no row or column cap) used only by transforms and Save. The grid then shows the first 200 rows of the result, with the existing note. On native the result is a working copy in the app cache (like the image work cache). On the web it stays in memory with the document. Undo goes back one version, and Revert to Original drops them all.
+
+Large files: transforms on more than 50 MB (web) or 500 MB (native) show progress and Cancel. The web runs them in a worker.
+
+### 9.3 Spreadsheets (CSV, TSV, XLSX, XLS, ODS)
+
+**Convert to…** (an export, 9.2): XLSX, CSV, TSV, CSV with semicolons (for Excel in locales that use a comma for decimals), JSON (array of objects keyed by the header row, or array of arrays when "First row is a header" is off), Markdown table, HTML table, SQL `INSERT` statements (table name and a `CREATE TABLE` line optional, values quoted and escaped), and **PDF** (the table typeset with Typst: header row repeated on each page, landscape when wide).
+
+**Clean up** (edits):
+- Trim spaces: leading/trailing, and optionally collapse inner runs.
+- Remove duplicate rows: compare all columns or chosen ones; keep the first.
+- Remove empty rows. Remove empty columns.
+- Even out rows: pad short rows and report long ones, so every row has the header's width.
+- Change case in a column: UPPER, lower, Title.
+
+**Reshape** (edits):
+- Sort by several columns, each A→Z or Z→A, numbers and dates sorted as numbers and dates.
+- Filter rows: keep or remove the rows where a column contains, equals, starts with, or is empty. This is a real edit, not a hidden view, so the panel says how many rows go.
+- Split a column on a delimiter into new columns. Join columns with a separator.
+- Transpose.
+- Reorder columns by dragging the header; rename by double-clicking it.
+
+**Combine** (each writes a new file, 9.2):
+- **Append files…**: pick CSV/TSV/XLSX files with the same columns. Columns are matched by header name; mismatches are listed before anything runs.
+- **Merge with file…** on a key column: inner, left or full; when names clash, the other file's columns get its name as a prefix.
+- **Split file…** by the values in a column (one file per value) or every N rows. The output is a folder next to the original on native, or several files in Files on the web, with Show all / Download all (.zip).
+
+**Inspect** (read-only, a panel): for each column the count, empty, unique, min, max, sum, average and the detected type (number, date, text, mixed). Detection follows the file's own conventions: decimal comma when the delimiter is a semicolon, ISO and the common day/month orders. Clicking a column's "empty" count filters to those rows.
+
+**Workbooks**:
+- **Export All Sheets** (CSV per sheet) is already there.
+- **Save as XLSX** writes with `rust_xlsxwriter`. It keeps values, sheet names, the header row and column widths, but drops formulas, formatting, charts and macros. So for a file opened as XLSX/XLS/ODS, Save writes XLSX only after a one-time warning that says exactly that ("Saving keeps the values and sheets. Formulas, formatting and charts are not kept."). The original stays recoverable through Revert to Original (2.2). CSV and TSV are untouched by this rule.
+
+### 9.4 Text
+
+**Lines** (edits; they apply to the selection when there is one, otherwise the whole file):
+- Sort A→Z / Z→A, with numbers in number order and an optional case-insensitive sort.
+- Remove duplicate lines. Reverse. Shuffle. Number the lines (format chosen in the panel).
+- Remove trailing spaces. Remove empty lines.
+
+**Case and characters** (edits):
+- UPPER, lower, Title Case, slug (`my-file-name`).
+- Tabs to spaces and spaces to tabs (width 2, 4 or 8).
+- Remove invisible characters: zero-width, non-breaking space → space, the soft hyphen, the BOM. The panel shows how many of each it found.
+
+**Encoding and line endings** (edits that change how Save writes the file): Convert to UTF-8 (from the detected encoding, shown in the status bar), LF ↔ CRLF. The status bar updates at once.
+
+**Structured** (JSON, YAML, XML, NDJSON):
+- Pretty-print and Minify (edits). JSON keeps key order.
+- **Validate**: the result shows in the panel with the line and column of the first error, and the editor jumps there.
+- **Convert to…** (an export): JSON → CSV (flattening nested keys as `a.b`, arrays joined, with a preview of the columns), CSV → JSON, YAML → JSON, JSON → YAML, NDJSON → CSV.
+
+**Markdown**:
+- A **Preview** toggle in View (side by side or preview only).
+- **Convert to…** HTML (a standalone page) or PDF (typeset with Typst).
+
+**Other**:
+- Base64 encode/decode and URL encode/decode (edits, on the selection or the file).
+- Regex find and replace: the Find bar gets a `.*` toggle with capture groups (`$1`), and the same regex engine runs on both surfaces.
+- Word, character and line count: always in the status bar ("1,204 words · 7,310 characters"), with the selection's count when there is one.
+
+### 9.5 Batch
+
+Batch gets a third kind, **Text & spreadsheets**, next to Images and Video & audio. It applies one transform to many files: Convert to UTF-8, LF ↔ CRLF, Trim spaces, Remove empty lines, Pretty-print JSON, CSV ↔ TSV, CSV → JSON, CSV → XLSX. Output follows the existing Batch rules (next to the originals or into Files, named with a suffix such as `notes-utf8.txt`, with results showing before → after). Encoding and line-ending conversions in Batch never overwrite originals.
+
+### 9.6 Engine: shared crates, same result on both surfaces
+
+All logic lives in `crates/core-table` and `crates/core-text`. The native commands and the WASM wrappers are thin and take the same JSON spec, so one test suite covers both surfaces. Grid and editor code only call `transform(spec)` and render the result.
+
+```rust
+// core-table
+pub fn read_table_full(bytes: &[u8], ext: &str) -> Result<TableData, String>;
+pub fn transform_table(table: &TableData, op: &TableOp) -> Result<(TableData, Summary), String>;
+pub fn write_table(table: &TableData, format: TableFormat, opts: &WriteOptions) -> Result<Vec<u8>, String>;
+pub fn column_stats(sheet: &SheetData, header: bool) -> Vec<ColumnStats>;
+// core-text
+pub fn transform_text(text: &str, op: &TextOp, selection: Option<Range>) -> Result<(String, Summary), String>;
+pub fn convert_structured(text: &str, from: DataFormat, to: DataFormat) -> Result<String, String>;
+pub fn encode_text(text: &str, encoding: &str, line_ending: LineEnding) -> Result<Vec<u8>, String>;
+```
+
+`Summary` carries what the panel and toast report ("Removed 14 duplicate rows").
+
+| Need | Crate | Why |
+|---|---|---|
+| XLSX write | `rust_xlsxwriter` | Pure Rust, builds for WASM |
+| JSON | `serde_json` with `preserve_order` | Already in core-table; key order kept |
+| YAML | `serde_yaml_ng` | Maintained fork of the deprecated `serde_yaml` |
+| XML pretty-print and validate | `quick-xml` | Streaming, pure Rust |
+| Regex | `regex` | One engine for both surfaces, so Find behaves the same |
+| Base64, URL encoding | `base64`, `percent-encoding` | Small and standard |
+| Slugs | `deunicode` | "Café Ünïcode" → `cafe-unicode` |
+| Markdown → HTML | `pulldown-cmark` | CommonMark, also feeds the Typst PDF path |
+| PDF | Typst (sidecar on native, `typst.ts` on web) | Already bundled; a `table.typ` and `markdown.typ` template |
+
+Shuffle takes a seed from the caller, so the crates stay deterministic and tests can pin it. Each new dependency is checked by `cargo-deny` and listed in `THIRD_PARTY_NOTICES.md`. The WASM sizes of core-table and core-text are measured before and after; the target is under +1.5 MB each.
+
+### 9.7 Implementation plan
+
+Each part ends like section 7 (checks, tests, desk check) with one commit on `main`.
+
+| Part | Scope |
+|---|---|
+| **T1. Foundations** | `transforms` in the capability record; Transform tab, macOS menu, desk window menu, Search; the Transform panel with preview; full-data working copies with Undo/Revert on both surfaces; `read_table_full`; spec types and the WASM/native wrappers. |
+| **T2. Spreadsheet edits** | Clean up and Reshape, including header drag and rename and the column right-click menu. |
+| **T3. Spreadsheet convert and inspect** | Convert to… (all formats including XLSX and PDF), Save as XLSX with its warning, Inspect panel. |
+| **T4. Combine** | Append, Merge, Split, with their pickers and multi-file outputs. |
+| **T5. Text edits** | Lines, Case and characters, Encoding and line endings, Base64/URL, regex Find, the count in the status bar. |
+| **T6. Structured and Markdown** | Pretty-print, minify, validate, the conversions, Markdown preview and HTML/PDF. |
+| **T7. Batch** | Text & spreadsheets kind with the batch transforms. |
+| **T8. Docs and pass** | Help, README, PARITY.md, the vocabulary test, axe in light and dark. |
+
+### 9.8 Decisions to confirm
+
+1. **Conversions are exports, not edits.** "Convert to JSON" writes a new file and leaves the CSV open as it was, instead of turning the open window into a JSON document. Edits (clean up, reshape, lines, case) change the open file and are kept with Save.
+2. **Saving an opened XLSX/XLS/ODS writes values-only XLSX** after a one-time warning, rather than offering only Export for workbooks. The alternative is to keep workbooks export-only and leave Save for CSV/TSV.
+3. **Filter is an edit that removes rows**, not a temporary view. A view-only filter can come later as part of the virtualised grid.
+4. **Transform is its own menu**, separate from Tools (which stays for page, image and archive actions) and from Edit.
