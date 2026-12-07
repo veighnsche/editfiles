@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onDestroy, onMount, tick } from "svelte";
   import type {
+    TableData,
     TableDoc,
     TableHost,
     TableSheet,
@@ -8,11 +9,15 @@
     WorkspaceMenuItem,
   } from "../contracts";
   import SheetGrid from "./SheetGrid.svelte";
+  import VirtualSheetGrid from "./VirtualSheetGrid.svelte";
   import { copyName } from "../../vocabulary";
   import SheetTabs from "./SheetTabs.svelte";
   import TransformPanel from "../TransformPanel.svelte";
   import FindBar from "../FindBar.svelte";
   import InspectPanel from "./InspectPanel.svelte";
+  import JobStatus from "../JobStatus.svelte";
+  import { cancelledMessage, tooLargeForOperation, type LimitHost } from "../../limits";
+  import { isJobCancelled, type JobProgress } from "../jobs";
   import {
     initialSettings,
     needsPanel,
@@ -41,10 +46,48 @@
   let loading = true;
   let error = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let grid: { focusCell: (row: number, column: number) => Promise<void> } | undefined;
+  let grid: { focusCell: (row: number, column: number) => Promise<void>; goToRow?: (row: number) => void } | undefined;
   /** False when the first row holds data, not column names. */
   let header = true;
   let version = 0;
+
+  // ---- Large tables (docs/LARGE_FILES_PLAN.md 3.5) ----
+  // A table whose index holds more rows or columns than the preview opens in pages: the
+  // grid shows a window, edits live in a patch map, and Save streams the source with the
+  // patch applied. Everything below the small-table path stays exactly as it was.
+  const WHOLE_TABLE = new Set(["sort-rows", "filter-rows", "remove-duplicate-rows"]);
+  const limitHost: LimitHost = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window ? "native" : "web";
+  const WHOLE_TABLE_REASON = tooLargeForOperation({ operation: "table.transform", host: limitHost });
+  const NEEDS_EVERY_ROW = "This transform needs every row, so it works on tables that open at once.";
+  let large = false;
+  /** Every row of the sheet, including the header row when there is one. */
+  let totalRows = 0;
+  let totalColumns = 0;
+  /** The first rows the host showed; the grid draws them before page 0 fills in. */
+  let largeSeed: string[][] = [];
+  /** Bumped when a whole-table job or Revert replaces the session. */
+  let largeSession = 0;
+  let patch: Record<string, string> = {};
+  let patchVersion = 0;
+  /** Edits from a preview working copy, carried into the paged session. */
+  let carriedPatch: Record<string, string> = {};
+  type PatchStep = { row: number; column: number; before: string; after: string };
+  let patchUndo: PatchStep[] = [];
+  let patchRedo: PatchStep[] = [];
+  let duckNote = "";
+  /** A whole-table result lives in the session until Save writes it; Export waits for that. */
+  let sessionChanged = false;
+  let goOpen = false;
+  let goValue = "";
+  let goInput: HTMLInputElement | undefined;
+
+  // ---- One job at a time: opening a large table, a whole-table transform, a save ----
+  let jobActive = false;
+  let jobCancellable = false;
+  let jobLabel = "";
+  let jobDone = 0;
+  let jobTotal: number | undefined = undefined;
+  let jobController: AbortController | null = null;
 
   // ---- Undo and Redo: each entry is the whole sheet before one change ----
   // A transform can reach past the preview; its full result is kept by the host as the
@@ -100,22 +143,122 @@
   }
   export function undo() {
     commitActiveCell();
+    if (large) {
+      undoPatch();
+      return;
+    }
     step("undo");
   }
   export function redo() {
     commitActiveCell();
+    if (large) {
+      redoPatch();
+      return;
+    }
     step("redo");
   }
   export function historyLabels(): { undo: string | null; redo: string | null } {
+    if (large) return { undo: patchUndo.length ? "Typing" : null, redo: patchRedo.length ? "Typing" : null };
     return { undo: undoStack.at(-1)?.label ?? null, redo: redoStack.at(-1)?.label ?? null };
   }
 
   /** A cell's edit finished: one Undo step that puts the old value back. */
   function commitCell(rowIndex: number, column: number, before: string) {
+    if (large) {
+      commitPatchCell(rowIndex, column, before);
+      return;
+    }
     const previous = snapshot();
     previous[rowIndex][column] = before;
     undoStack = [...undoStack.slice(-199), stepHere("Typing", previous)];
     redoStack = [];
+  }
+
+  // ---- Large-table edits: a patch map, with its own small Undo ----
+  function commitPatchCell(rowIndex: number, column: number, before: string) {
+    const key = `${rowIndex}:${column}`;
+    const after = patch[key] ?? "";
+    if (after === before) return;
+    patchUndo = [...patchUndo.slice(-199), { row: rowIndex, column, before, after }];
+    patchRedo = [];
+  }
+
+  function setPatchCell(rowIndex: number, column: number, value: string) {
+    patch = { ...patch, [`${rowIndex}:${column}`]: value };
+    patchVersion += 1;
+    host.noteChange?.(largeWorkingCopy());
+  }
+
+  function undoPatch() {
+    const step = patchUndo.at(-1);
+    if (!step) return;
+    patchUndo = patchUndo.slice(0, -1);
+    patchRedo = [...patchRedo, step];
+    patch = { ...patch, [`${step.row}:${step.column}`]: step.before };
+    patchVersion += 1;
+    host.noteChange?.(largeWorkingCopy());
+    void grid?.focusCell(step.row, step.column);
+  }
+
+  function redoPatch() {
+    const step = patchRedo.at(-1);
+    if (!step) return;
+    patchRedo = patchRedo.slice(0, -1);
+    patchUndo = [...patchUndo, step];
+    patch = { ...patch, [`${step.row}:${step.column}`]: step.after };
+    patchVersion += 1;
+    host.noteChange?.(largeWorkingCopy());
+    void grid?.focusCell(step.row, step.column);
+  }
+
+  /** A working copy that tells the host the patch is unsaved without sending every row. */
+  function largeWorkingCopy(): TableWorking {
+    const sheet = sheets[activeSheet];
+    const edited = Object.keys(patch).length > 0;
+    return {
+      sheets: [{
+        name: sheet?.name ?? "Data",
+        rows: sheet?.rows ?? [],
+        truncated: true,
+        rowCount: totalRows,
+        columnCount: totalColumns,
+        base: edited ? `patch-${patchVersion}` : (sheet?.base ?? null),
+      }],
+      activeSheet,
+      format,
+      delimiter,
+    };
+  }
+
+  // ---- Job line: label, bar and Cancel (docs/LARGE_FILES_PLAN.md 4.2) ----
+  function startJob(label: string, cancellable = true): AbortController {
+    const controller = new AbortController();
+    jobController = controller;
+    jobActive = true;
+    jobCancellable = cancellable;
+    jobLabel = label;
+    jobDone = 0;
+    jobTotal = undefined;
+    return controller;
+  }
+
+  function updateJob(progress: JobProgress) {
+    jobDone = progress.done;
+    jobTotal = progress.total;
+    jobLabel = progress.label;
+  }
+
+  function finishJob() {
+    jobActive = false;
+    jobCancellable = false;
+    jobLabel = "";
+    jobDone = 0;
+    jobTotal = undefined;
+    jobController = null;
+  }
+
+  function cancelJob() {
+    jobController?.abort();
   }
 
   // ---- Find ----
@@ -145,7 +288,7 @@
     if (!findList.length) return;
     findIndex = (findIndex + delta + findList.length) % findList.length;
     const [r, c] = findList[findIndex].split(":").map(Number);
-    document.querySelector(`.desk-table [data-r="${r}"][data-c="${c}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    void grid?.focusCell(r, c);
   }
 
   function closeFind() {
@@ -155,10 +298,15 @@
 
   // ---- Rows, columns and sorting ----
   function columnCount(): number {
+    if (large) return Math.max(1, totalColumns);
     return Math.max(1, ...rows.map((row) => row.length));
   }
 
   function addRow(at = rows.length) {
+    if (large) {
+      host.notify("Rows can't be inserted while the table is open in pages.");
+      return;
+    }
     change("Add Row", () => {
       rows.splice(at, 0, Array.from({ length: columnCount() }, () => ""));
       rows = [...rows];
@@ -167,6 +315,10 @@
   }
 
   function addColumn(at = columnCount()) {
+    if (large) {
+      host.notify("Columns can't be inserted while the table is open in pages.");
+      return;
+    }
     const count = columnCount();
     change("Add Column", () => {
       rows = rows.map((row, index) => {
@@ -208,7 +360,12 @@
   }
 
   function queueSave() {
+    if (large) {
+      host.noteChange?.(largeWorkingCopy());
+      return;
+    }
     host.noteChange?.(workingCopy());
+    if (jobActive) return;
     clearTimeout(timer);
     timer = setTimeout(() => {
       void host.saveWorking(workingCopy());
@@ -217,12 +374,21 @@
 
   function flushSave() {
     if (loading) return;
+    if (jobActive) return;
+    if (large) {
+      host.noteChange?.(largeWorkingCopy());
+      return;
+    }
     clearTimeout(timer);
     void host.saveWorking(workingCopy());
   }
 
   function switchSheet(index: number) {
     if (index === activeSheet || !sheets[index]) return;
+    if (large) {
+      host.notify("Save this sheet before switching to another one.");
+      return;
+    }
     clearTimeout(timer);
     void host.saveWorking(workingCopy());
     activeSheet = index;
@@ -231,6 +397,10 @@
   }
 
   function updateCellValue(rowIndex: number, column: number, value: string) {
+    if (large) {
+      setPatchCell(rowIndex, column, value);
+      return;
+    }
     rows[rowIndex][column] = value;
     queueSave();
   }
@@ -239,6 +409,10 @@
     if (!host.showMenu) return;
     const columns = columnCount();
     const removeRow = (at: number) => {
+      if (large) {
+        host.notify("Rows can't be deleted while the table is open in pages.");
+        return;
+      }
       if (rows.length <= (header ? 2 : 1)) {
         host.notify("A table needs at least one row.");
         return;
@@ -249,6 +423,10 @@
       });
     };
     const removeColumn = (at: number) => {
+      if (large) {
+        host.notify("Columns can't be deleted while the table is open in pages.");
+        return;
+      }
       if (columns <= 1) {
         host.notify("A table needs at least one column.");
         return;
@@ -279,19 +457,19 @@
       { label: "Sort A to Z", icon: "sort-ascending", action: () => sort(false) },
       { label: "Sort Z to A", icon: "sort-descending", action: () => sort(true) },
       { label: "Filter Rows…", icon: "funnel", action: () => runTransform("filter-rows", { column, value: rowIndex >= (header ? 1 : 0) ? (rows[rowIndex]?.[column] ?? "") : "" }) },
-      { label: "Split Column…", action: () => runTransform("split-column", { column }) },
-      { label: "Change Case…", action: () => runTransform("change-case", { column }) },
+      { label: "Split Column…", disabled: large, action: () => runTransform("split-column", { column }) },
+      { label: "Change Case…", disabled: large, action: () => runTransform("change-case", { column }) },
       { separator: true },
       ...(dataRow
         ? [
-            { label: "Insert Row Above", icon: "rows-plus-top", action: () => addRow(rowIndex) },
-            { label: "Insert Row Below", icon: "rows-plus-bottom", action: () => addRow(rowIndex + 1) },
+            { label: "Insert Row Above", icon: "rows-plus-top", disabled: large, action: () => addRow(rowIndex) },
+            { label: "Insert Row Below", icon: "rows-plus-bottom", disabled: large, action: () => addRow(rowIndex + 1) },
           ]
         : []),
-      { label: "Insert Column Left", icon: "columns-plus-left", action: () => addColumn(column) },
-      { label: "Insert Column Right", icon: "columns-plus-right", action: () => addColumn(column + 1) },
-      ...(dataRow ? [{ label: "Delete Row", icon: "trash", danger: true, action: () => removeRow(rowIndex) }] : []),
-      { label: "Delete Column", icon: "trash", danger: true, action: () => removeColumn(column) },
+      { label: "Insert Column Left", icon: "columns-plus-left", disabled: large, action: () => addColumn(column) },
+      { label: "Insert Column Right", icon: "columns-plus-right", disabled: large, action: () => addColumn(column + 1) },
+      ...(dataRow ? [{ label: "Delete Row", icon: "trash", danger: true, disabled: large, action: () => removeRow(rowIndex) }] : []),
+      { label: "Delete Column", icon: "trash", danger: true, disabled: large, action: () => removeColumn(column) },
     ];
     host.showMenu(x, y, items);
   }
@@ -323,11 +501,21 @@
   let panelBusy = false;
   let panelError = "";
   let previewRun = 0;
+  /** Why the panel's Run is disabled for this table, in the 4.1 words; empty when it can run. */
+  $: panelReason = panelDef && large ? largeReason(panelDef) : "";
+  $: panelWholeTable = large && !!panelDef && WHOLE_TABLE.has(panelDef.id);
+
+  /** A large table's menu items: the three whole-table jobs, or a reason to leave Run off. */
+  function largeReason(def: TransformDef): string {
+    if (WHOLE_TABLE.has(def.id)) return host.duckdbTransform ? "" : WHOLE_TABLE_REASON;
+    return NEEDS_EVERY_ROW;
+  }
 
   /** Names for the panel's column pickers: the header row, or "Column A" without one. */
-  function columnNames(data: string[][], hasHeader: boolean): string[] {
-    return Array.from({ length: Math.max(1, ...data.map((row) => row.length)) }, (_, index) => {
-      const name = hasHeader ? String(data[0]?.[index] ?? "").trim() : "";
+  function columnNames(data: string[][], hasHeader: boolean, edits: Record<string, string> = {}): string[] {
+    const total = Math.max(1, large ? totalColumns : 0, ...data.map((row) => row.length));
+    return Array.from({ length: total }, (_, index) => {
+      const name = hasHeader ? String(edits[`0:${index}`] ?? data[0]?.[index] ?? "").trim() : "";
       return name || `Column ${letter(index)}`;
     });
   }
@@ -452,6 +640,10 @@
 
   /** Inspect: stats for every column of the whole sheet. */
   async function openInspect() {
+    if (large) {
+      host.notify(NEEDS_EVERY_ROW);
+      return;
+    }
     if (!host.columnStats) {
       host.notify("Column stats are not available here yet.");
       return;
@@ -489,13 +681,43 @@
   export function runTransform(id: string, preset: TransformSettings = {}, direct = false) {
     const def = transformById(id);
     if (!def || def.kind !== "table" || loading || error) return;
-    if (!host.transform || (def.mode === "combine" && !host.combine)) {
-      host.notify("Transforms are not available here yet.");
+    if (jobActive) {
+      host.notify("Wait for the current job to finish.");
       return;
     }
     commitActiveCell();
     if (def.mode === "inspect") {
+      if (large) {
+        host.notify(largeReason(def));
+        return;
+      }
+      if (!host.transform) {
+        host.notify("Transforms are not available here yet.");
+        return;
+      }
       void openInspect();
+      return;
+    }
+    if (large) {
+      const reason = largeReason(def);
+      if (needsPanel(def) && !direct) {
+        inspectOpen = false;
+        panelDef = def;
+        panelSettings = initialSettings(def, preset);
+        panelAfter = null;
+        panelCombined = null;
+        panelSummary = null;
+        panelText = null;
+        panelError = "";
+      } else if (reason) {
+        host.notify(reason);
+      } else {
+        void applyTransform(def, initialSettings(def, preset));
+      }
+      return;
+    }
+    if (!host.transform || (def.mode === "combine" && !host.combine)) {
+      host.notify("Transforms are not available here yet.");
       return;
     }
     inspectOpen = false;
@@ -511,7 +733,19 @@
   }
 
   async function refreshPreview() {
-    if (!panelDef || !host.transform) return;
+    if (!panelDef) return;
+    if (large) {
+      // There is no before/after sample of a table that is read in pages; the jobs that can
+      // run on it go straight to the host's whole-table engine.
+      previewRun += 1;
+      panelBusy = false;
+      panelError = "";
+      panelAfter = null;
+      panelSummary = null;
+      panelText = null;
+      return;
+    }
+    if (!host.transform) return;
     const run = (previewRun += 1);
     panelBusy = true;
     panelError = "";
@@ -537,13 +771,80 @@
   }
 
   async function applyTransform(def: TransformDef, settings: TransformSettings) {
+    if (large) {
+      const reason = largeReason(def);
+      if (reason) {
+        host.notify(reason);
+        return;
+      }
+      if (!WHOLE_TABLE.has(def.id) || !host.duckdbTransform) {
+        host.notify(reason || NEEDS_EVERY_ROW);
+        return;
+      }
+      await runDuckTransform(opFor(def, settings));
+      return;
+    }
     if (def.mode === "convert") return runConvert(def, settings);
     if (def.mode === "combine") return runCombine(def, settings);
     if (await applyOp(opFor(def, settings), def.undo)) panelDef = null;
   }
 
+  /**
+   * A whole-table sort, filter or dedupe on a large table: DuckDB reads the source and the
+   * result becomes the session's rows (docs/LARGE_FILES_PLAN.md 3.5, decision 2).
+   */
+  async function runDuckTransform(op: TableOp) {
+    const duckdbTransform = host.duckdbTransform;
+    if (!duckdbTransform) {
+      host.notify(WHOLE_TABLE_REASON);
+      return;
+    }
+    if (Object.keys(patch).length) {
+      host.notify("Save the table before running a whole-table transform.");
+      return;
+    }
+    panelBusy = true;
+    panelError = "";
+    const controller = startJob("Running on every row…");
+    try {
+      const result = await duckdbTransform(op, { signal: controller.signal, onProgress: updateJob });
+      patch = {};
+      patchVersion = 0;
+      patchUndo = [];
+      patchRedo = [];
+      totalRows = Math.max(0, result.totalRows);
+      totalColumns = Math.max(totalColumns, 1, ...(result.rows[0]?.length ? [result.rows[0].length] : []));
+      largeSeed = result.rows;
+      rows = result.rows;
+      sessionChanged = true;
+      if (sheets[activeSheet]) {
+        sheets[activeSheet] = {
+          ...sheets[activeSheet],
+          rows: result.rows,
+          truncated: false,
+          base: null,
+          rowCount: totalRows,
+          columnCount: totalColumns,
+        };
+      }
+      largeSession += 1;
+      version += 1;
+      duckNote = `${result.summary.message}. ${totalRows.toLocaleString("en-US")} ${totalRows === 1 ? "row" : "rows"} in the result. Save writes all of them; Export works after saving.`;
+      host.noteChange?.(largeWorkingCopy());
+      panelDef = null;
+      if (result.summary.changed === 0) host.notify(`${result.summary.message}.`);
+    } catch (err) {
+      if (isJobCancelled(err)) host.notify(cancelledMessage());
+      else host.notify(err instanceof Error ? err.message : String(err || "The transform could not run."));
+    } finally {
+      finishJob();
+      panelBusy = false;
+    }
+  }
+
   /** Run one op on the whole sheet as one Undo step named `label`. True when it changed something. */
   async function applyOp(op: TableOp, label: string): Promise<boolean> {
+    if (large) return false;
     if (!host.transform) return false;
     panelBusy = true;
     try {
@@ -569,6 +870,10 @@
   /** Dragging a header moves its column, through every row of the sheet. */
   function moveColumn(from: number, to: number) {
     if (from === to || loading || error || !host.transform) return;
+    if (large) {
+      host.notify("Columns can't be moved while the table is open in pages.");
+      return;
+    }
     commitActiveCell();
     void applyOp({ kind: "move-column", from, to }, "Move Column");
   }
@@ -576,6 +881,11 @@
   /** Save: the host writes CSV and TSV back into the file; workbooks it can't write go to Export as CSV. */
   export async function save(): Promise<boolean> {
     if (loading || error) return false;
+    if (jobActive) {
+      host.notify("Wait for the current job to finish.");
+      return false;
+    }
+    if (large) return saveLarge();
     if (!host.save) {
       await exportCsv();
       return false;
@@ -588,6 +898,45 @@
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The file could not be saved."));
       return false;
+    }
+  }
+
+  /** Save a large table: the host streams the source into a new file with the patch applied. */
+  async function saveLarge(): Promise<boolean> {
+    const savePatch = host.savePatch;
+    if (!savePatch) {
+      host.notify("Saving is not available here yet. Export the table instead.");
+      return false;
+    }
+    if (!Object.keys(patch).length && !sessionChanged) {
+      host.notify("No changes to save.");
+      return true;
+    }
+    const controller = startJob(patchVersion ? "Saving the edits…" : "Saving…");
+    try {
+      const saved = await savePatch({ ...patch }, { signal: controller.signal, onProgress: updateJob });
+      if (!saved) {
+        host.notify(cancelledMessage());
+        return false;
+      }
+      const savedSeed = seedWithPatch(largeSeed, patch);
+      patch = {};
+      patchVersion = 0;
+      duckNote = "";
+      sessionChanged = false;
+      largeSeed = savedSeed;
+      rows = savedSeed;
+      if (sheets[activeSheet]) sheets[activeSheet] = { ...sheets[activeSheet], rows: savedSeed, base: null };
+      largeSession += 1;
+      host.noteChange?.(largeWorkingCopy());
+      host.notify(`Saved ${doc.name}.`);
+      return true;
+    } catch (err) {
+      if (isJobCancelled(err)) host.notify(cancelledMessage());
+      else host.notify(err instanceof Error ? err.message : String(err || "The file could not be saved."));
+      return false;
+    } finally {
+      finishJob();
     }
   }
 
@@ -639,6 +988,22 @@
   /** Revert to Original: drop every edit and show the opened version again. */
   export async function revert() {
     clearTimeout(timer);
+    if (large) {
+      try {
+        await host.revert?.();
+        patch = {};
+        patchVersion = 0;
+        patchUndo = [];
+        patchRedo = [];
+        duckNote = "";
+        await loadSession(true);
+        panelDef = null;
+        version += 1;
+      } catch (err) {
+        host.notify(err instanceof Error ? err.message : String(err || "The original could not be restored."));
+      }
+      return;
+    }
     try {
       await host.revert?.();
       const data = await host.readTable();
@@ -659,14 +1024,20 @@
 
   /** Export as CSV: the active sheet, with every row and column. */
   export async function exportCsv(name?: string) {
+    if (large && (Object.keys(patch).length || sessionChanged)) {
+      host.notify("Save the table before exporting it.");
+      return;
+    }
     const sheet = sheets[activeSheet];
     const suffix = sheets.length > 1 && sheet ? ` ${sheet.name.replace(/[\\/:*?"<>|]+/g, "-")}` : "";
     const extension = delimiter === "\t" && DELIMITED ? "tsv" : "csv";
     const suggested = name ?? `${doc.name.replace(/\.[^.]+$/, "")}${suffix}.${extension}`;
     // A partly loaded sheet is exported in full: the host merges these edits with every
-    // row and column of the source that the preview did not load.
+    // row and column of the source that the preview did not load. A large table passes its
+    // sheet index so the host reads every row of its session, including a DuckDB result.
     try {
-      await host.exportCsv(rows, delimiter, suggested, partialSheet(), activeBase());
+      if (large) await host.exportCsv(rows, delimiter, suggested, activeSheet, null);
+      else await host.exportCsv(rows, delimiter, suggested, partialSheet(), activeBase());
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The file could not be exported."));
     }
@@ -701,29 +1072,252 @@
     };
   });
 
+  onDestroy(() => {
+    void host.close?.().catch(() => undefined);
+  });
+
+  // ---- Opening: preview first where that is cheap, then the host's paged session ----
+
+  /** More rows or columns than the preview, on a host that can page them. */
+  function sheetIsLarge(sheet: TableSheet, sheetCount: number): boolean {
+    if (!host.open || !host.rows || sheetCount !== 1) return false;
+    // A host that does not report the total cannot page soundly (a workbook preview, say).
+    if (sheet.rowCount === undefined) return false;
+    const shown = sheet.rows?.length ?? 0;
+    const columns = sheet.columnCount ?? Math.max(0, ...(sheet.rows ?? []).map((row) => row.length));
+    return sheet.rowCount > shown || columns > 30;
+  }
+
+  function applyWorking(working: TableWorking) {
+    sheets = working.sheets.map((sheet) => ({ ...sheet, rows: sheet.rows ?? [] }));
+    activeSheet = Math.min(Math.max(0, working.activeSheet ?? 0), Math.max(0, sheets.length - 1));
+    rows = sheets[activeSheet]?.rows ?? [];
+    delimiter = working.delimiter ?? delimiter;
+    format = working.format ?? format;
+    large = false;
+    largeSeed = [];
+    patch = {};
+    patchVersion = 0;
+    patchUndo = [];
+    patchRedo = [];
+    undoStack = [];
+    redoStack = [];
+    duckNote = "";
+    sessionChanged = false;
+  }
+
+  function enterLarge(sheet: TableSheet, initialPatch: Record<string, string> = {}) {
+    large = true;
+    totalRows = Math.max(0, sheet.rowCount ?? 0, sheet.rows?.length ?? 0);
+    totalColumns = Math.max(1, sheet.columnCount ?? 0, ...(sheet.rows ?? []).map((row) => row.length));
+    largeSeed = sheet.rows ?? [];
+    rows = largeSeed;
+    patch = { ...initialPatch };
+    patchVersion = Object.keys(patch).length;
+    patchUndo = [];
+    patchRedo = [];
+    undoStack = [];
+    redoStack = [];
+    duckNote = "";
+    sessionChanged = false;
+    largeSession += 1;
+    if (sheets[activeSheet]) {
+      sheets[activeSheet] = { ...sheets[activeSheet], rows, rowCount: totalRows, columnCount: totalColumns };
+    }
+    if (Object.keys(patch).length) host.noteChange?.(largeWorkingCopy());
+  }
+
+  /** Put edits made on the preview into the rows the host returned. */
+  function overlayPatch(dataRows: string[][], edits: Record<string, string>) {
+    for (const [key, value] of Object.entries(edits)) {
+      const [row, column] = key.split(":").map(Number);
+      while (dataRows.length <= row) dataRows.push([]);
+      while (dataRows[row].length <= column) dataRows[row].push("");
+      dataRows[row][column] = value;
+    }
+  }
+
+  function applyData(data: TableData, edits: Record<string, string> = {}) {
+    format = data.format;
+    sheets = data.sheets;
+    activeSheet = 0;
+    rows = sheets[0]?.rows ?? [];
+    const sheet = sheets[0];
+    if (sheet && sheetIsLarge(sheet, sheets.length)) {
+      enterLarge(sheet, edits);
+      return;
+    }
+    large = false;
+    largeSeed = [];
+    patch = {};
+    patchVersion = 0;
+    patchUndo = [];
+    patchRedo = [];
+    undoStack = [];
+    redoStack = [];
+    duckNote = "";
+    sessionChanged = false;
+    if (Object.keys(edits).length) {
+      rows = rows.map((row) => [...row]);
+      overlayPatch(rows, edits);
+      if (sheets[0]) sheets[0] = { ...sheets[0], rows };
+    }
+  }
+
+  /** Put the saved edits into the first page, so the grid does not flip back until it reloads. */
+  function seedWithPatch(seed: string[][], edits: Record<string, string>): string[][] {
+    const out = seed.map((row) => [...row]);
+    for (const [key, value] of Object.entries(edits)) {
+      const [row, column] = key.split(":").map(Number);
+      if (row < 0 || row >= out.length || column < 0 || column >= out[row].length) continue;
+      out[row][column] = value;
+    }
+    return out;
+  }
+
+  /** Cells changed since the preview was shown, so an edit made while opening is not lost. */
+  function previewEdits(before: TableSheet | null): Record<string, string> {
+    if (!before) return {};
+    return diffRows(before.rows, rows);
+  }
+
+  /** Every cell that differs between two row arrays, as a patch. */
+  function diffRows(base: string[][], edited: string[][]): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (let row = 0; row < Math.min(base.length, edited.length); row += 1) {
+      for (let column = 0; column < Math.min(base[row].length, edited[row].length); column += 1) {
+        if (edited[row][column] !== base[row][column]) out[`${row}:${column}`] = edited[row][column];
+      }
+    }
+    return out;
+  }
+
+  /** Open the host's session. Its first rows show at once; later rows come in pages. */
+  async function openWithHost(before: TableSheet | null) {
+    const open = host.open;
+    if (!open) return;
+    const edits = { ...carriedPatch, ...previewEdits(before) };
+    carriedPatch = {};
+    const controller = startJob("Opening the table…");
+    try {
+      const data = await open({ signal: controller.signal, onProgress: updateJob });
+      if (data.sheets.length === 1 && sheetIsLarge(data.sheets[0], 1)) {
+        applyData(data, edits);
+      } else if (data.sheets.length > 1 && data.sheets.some((sheet) =>
+        (sheet.rowCount ?? 0) > sheet.rows.length || (sheet.rowCount === undefined && sheet.rows.length > 200))) {
+        // A workbook whose sheets cannot share the one paged session: keep the capped preview.
+        applyData(await host.readTable(), edits);
+      } else {
+        applyData(data, edits);
+      }
+      loading = false;
+      version += 1;
+    } catch (err) {
+      if (isJobCancelled(err)) {
+        host.notify(cancelledMessage());
+        if (!before) error = "The table was not opened.";
+      } else if (!before) {
+        try {
+          applyData(await host.readTable(), edits);
+        } catch (fallback) {
+          error = fallback instanceof Error ? fallback.message : String(fallback || "This table could not be read.");
+        }
+      } else {
+        host.notify(err instanceof Error ? err.message : String(err || "The table could not be opened."));
+      }
+    } finally {
+      finishJob();
+    }
+  }
+
+  async function loadSession(reset = false) {
+    const working = reset ? null : await host.loadWorking();
+    let previewWorking: TableSheet | null = null;
+    if (working?.sheets?.length) {
+      const index = Math.min(Math.max(0, working.activeSheet ?? 0), working.sheets.length - 1);
+      const sheet = working.sheets[index];
+      if (!sheetIsLarge(sheet, working.sheets.length)) {
+        // A working copy from before paging holds the 200 × 30 preview with its edits. For a
+        // delimited file the host can page, carry those edits into the indexed session.
+        if (sheet?.truncated && DELIMITED && host.open && host.rows) {
+          previewWorking = sheet;
+        } else {
+          applyWorking(working);
+          return;
+        }
+      }
+    }
+    if (host.open) {
+      if (DELIMITED) {
+        // The 4 MB preview is quick and gives the first rows immediately; the index follows.
+        const preview = await host.readTable();
+        if (previewWorking) carriedPatch = diffRows(preview.sheets[0]?.rows ?? [], previewWorking.rows);
+        applyData(preview, carriedPatch);
+        loading = false;
+        if (preview.sheets[0]?.truncated) {
+          const before = sheets[0] ? { ...sheets[0], rows: snapshot() } : null;
+          await openWithHost(before);
+        } else {
+          carriedPatch = {};
+        }
+        return;
+      }
+      if (working?.sheets?.length) {
+        applyWorking(working);
+        return;
+      }
+      await openWithHost(null);
+      return;
+    }
+    if (working?.sheets?.length) {
+      applyWorking(working);
+      return;
+    }
+    applyData(await host.readTable());
+  }
+
   onMount(async () => {
     try {
-      const working = await host.loadWorking();
-      if (working?.sheets?.length) {
-        sheets = working.sheets;
-        activeSheet = Math.min(Math.max(0, working.activeSheet ?? 0), sheets.length - 1);
-        rows = sheets[activeSheet].rows;
-        delimiter = working.delimiter ?? delimiter;
-        format = working.format ?? format;
-      } else {
-        const data = await host.readTable();
-        sheets = data.sheets;
-        activeSheet = 0;
-        rows = sheets[0]?.rows ?? [];
-        format = data.format;
-      }
+      await loadSession();
     } catch (err) {
       error = err instanceof Error ? err.message : "This table could not be read.";
     } finally {
       loading = false;
     }
   });
+
+  function jumpToRow() {
+    const number = Math.floor(Number(goValue));
+    const dataRows = Math.max(0, totalRows - (header ? 1 : 0));
+    if (!number || number < 1 || !dataRows) {
+      host.notify("Enter a row number.");
+      return;
+    }
+    grid?.goToRow?.(Math.min(number, dataRows));
+    goOpen = false;
+    goValue = "";
+  }
+
+  async function openGoToRow() {
+    goOpen = true;
+    await tick();
+    goInput?.focus();
+  }
+
+  /** Esc cancels a running job; with nothing running it keeps its old meaning (4.2). */
+  function onWindowKeydown(event: KeyboardEvent) {
+    if (event.key !== "Escape" || !jobActive) return;
+    event.preventDefault();
+    if (jobCancellable) cancelJob();
+  }
+
+  /** The grid's page reader: `count` rows from row `from` of the open sheet. */
+  function readPage(from: number, count: number): Promise<string[][]> {
+    return host.rows ? host.rows(from, count) : Promise.resolve([]);
+  }
 </script>
+
+<svelte:window onkeydown={onWindowKeydown} />
 
 <div class="desk-table-shell">
 <div class="desk-table">
@@ -732,6 +1326,28 @@
   <div class="desk-workspace-tools">
     <label class="desk-table-header"><input type="checkbox" bind:checked={header} onchange={() => (version += 1)} /> First row is a header</label>
     <span class="desk-table-actions">
+      {#if large}
+        {#if goOpen}
+          <form
+            class="desk-table-goto"
+            onsubmit={(event) => { event.preventDefault(); jumpToRow(); }}
+          >
+            <input
+              type="number"
+              min="1"
+              bind:this={goInput}
+              bind:value={goValue}
+              aria-label="Row number"
+              placeholder="Row"
+              onkeydown={(event) => { if (event.key === "Escape") { event.preventDefault(); goOpen = false; } }}
+            />
+            <button type="button" class="btn-tool" onclick={jumpToRow}>Go</button>
+            <button type="button" class="btn-tool" aria-label="Close Go to Row" onclick={() => (goOpen = false)}>×</button>
+          </form>
+        {:else}
+          <button type="button" class="btn-tool" onclick={() => void openGoToRow()} title="Go to a row by its number">Go to Row…</button>
+        {/if}
+      {/if}
       <button type="button" class="btn-tool" onclick={() => void find()} title="⌘F">Find…</button>
       {#if sheets.length > 1 && host.exportAllCsv}
         <button type="button" class="btn-tool" onclick={() => void exportAllCsv()} title="Export All Sheets: one CSV file for each sheet">
@@ -740,11 +1356,19 @@
       {/if}
     </span>
   </div>
+  {#if jobActive && !panelDef}
+    <div class="desk-table-job">
+      <JobStatus label={jobLabel} done={jobDone} total={jobTotal} active onCancel={jobCancellable ? cancelJob : undefined} />
+    </div>
+  {/if}
+  {#if duckNote}
+    <p class="desk-table-note" role="status">{duckNote}</p>
+  {/if}
   {#if findOpen}
     <FindBar
       bind:this={findBar}
       bind:query={findQuery}
-      placeholder="Find in this sheet"
+      placeholder={large ? "Find in the first rows" : "Find in this sheet"}
       current={findList.length ? findIndex : -1}
       total={findList.length}
       onStep={stepFind}
@@ -759,24 +1383,49 @@
   {:else}
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <div class="desk-table-grid" onkeydown={gridKeydown}>
-    <SheetGrid
-      bind:this={grid}
-      {rows}
-      {header}
-      {version}
-      matches={matchSet}
-      {activeMatch}
-      onAddRow={() => addRow()}
-      onAddColumn={() => addColumn()}
-      onMoveColumn={host.transform ? moveColumn : null}
-      onCellCommit={(rowIndex, column, before) => commitCell(rowIndex, column, before)}
-      onCellInput={updateCellValue}
-      onCellContextMenu={(event, rowIndex, column) =>
-        cellMenu(rowIndex < 0 ? null : (event.currentTarget as HTMLElement), Math.max(rowIndex, 0), column, event.clientX, event.clientY)}
-      onCellKeydown={(event, rowIndex, column) =>
-        cellKeydown(event, event.currentTarget as HTMLElement, rowIndex, column)}
-      attached={sheets.length > 1}
-    />
+    {#if large}
+      {#key largeSession}
+        <VirtualSheetGrid
+          bind:this={grid}
+          readRows={readPage}
+          rowCount={totalRows}
+          columnCount={totalColumns}
+          {header}
+          seedRows={largeSeed}
+          {patch}
+          matches={matchSet}
+          {activeMatch}
+          label={doc.name}
+          onCellCommit={(rowIndex, column, before) => commitCell(rowIndex, column, before)}
+          onCellInput={updateCellValue}
+          onCellContextMenu={(event, rowIndex, column) =>
+            cellMenu(rowIndex < 0 ? null : (event.currentTarget as HTMLElement), Math.max(rowIndex, 0), column, event.clientX, event.clientY)}
+          onCellKeydown={(event, rowIndex, column) =>
+            cellKeydown(event, event.currentTarget as HTMLElement, rowIndex, column)}
+          onLoadError={(err) => host.notify(err instanceof Error ? err.message : String(err || "The rows could not be read."))}
+          attached={sheets.length > 1}
+        />
+      {/key}
+    {:else}
+      <SheetGrid
+        bind:this={grid}
+        {rows}
+        {header}
+        {version}
+        matches={matchSet}
+        {activeMatch}
+        onAddRow={() => addRow()}
+        onAddColumn={() => addColumn()}
+        onMoveColumn={host.transform ? moveColumn : null}
+        onCellCommit={(rowIndex, column, before) => commitCell(rowIndex, column, before)}
+        onCellInput={updateCellValue}
+        onCellContextMenu={(event, rowIndex, column) =>
+          cellMenu(rowIndex < 0 ? null : (event.currentTarget as HTMLElement), Math.max(rowIndex, 0), column, event.clientX, event.clientY)}
+        onCellKeydown={(event, rowIndex, column) =>
+          cellKeydown(event, event.currentTarget as HTMLElement, rowIndex, column)}
+        attached={sheets.length > 1}
+      />
+    {/if}
     <SheetTabs {sheets} active={activeSheet} onSelect={switchSheet} showMenu={host.showMenu} />
     </div>
   {/if}
@@ -792,7 +1441,7 @@
     settings={panelSettings}
     before={rows}
     after={panelAfter}
-    columns={columnNames(rows, header)}
+    columns={columnNames(rows, header, patch)}
     previewText={panelText}
     files={panelFiles}
     combined={panelCombined}
@@ -800,7 +1449,12 @@
     summary={panelSummary}
     busy={panelBusy}
     error={panelError}
-    scope={sheets[activeSheet]?.truncated ? "every row of this sheet, not just the rows shown" : "this sheet"}
+    wholeTable={panelWholeTable}
+    runDisabledReason={panelReason}
+    job={jobActive ? { label: jobLabel, done: jobDone, total: jobTotal } : null}
+    jobActive={jobActive}
+    onCancel={jobCancellable ? cancelJob : undefined}
+    scope={large ? "every row of the table" : sheets[activeSheet]?.truncated ? "every row of this sheet, not just the rows shown" : "this sheet"}
     onChange={(next) => { panelSettings = next; void refreshPreview(); }}
     onRun={() => panelDef && void applyTransform(panelDef, panelSettings)}
     onClose={() => (panelDef = null)}
@@ -823,9 +1477,11 @@
   <span class="statusbar-cell ws-foot-opt">{format}</span>
   {#if sheets.length > 1}<span class="statusbar-cell ws-foot-opt">{sheets.length} sheets</span>{/if}
   <span class="statusbar-end">
-    <span class="statusbar-cell">{Math.max(0, rows.length - (header ? 1 : 0)).toLocaleString("en-US")} rows</span>
-    <span class="statusbar-cell">{(rows[0] ?? []).length.toLocaleString("en-US")} columns</span>
-    {#if sheets[activeSheet]?.truncated}
+    <span class="statusbar-cell">{Math.max(0, (large ? totalRows : rows.length) - (header ? 1 : 0)).toLocaleString("en-US")} rows</span>
+    <span class="statusbar-cell">{Math.max(0, large ? totalColumns : (rows[0] ?? []).length).toLocaleString("en-US")} columns</span>
+    {#if large}
+      <span class="statusbar-cell truncated" title="Rows load as you scroll. Saving keeps every row and column.">Rows load as you scroll</span>
+    {:else if sheets[activeSheet]?.truncated}
       <span class="statusbar-cell truncated" title="Showing the first 200 rows and 30 columns. Saving keeps every row and column.">Showing first 200 rows, 30 columns</span>
     {/if}
   </span>
@@ -863,6 +1519,19 @@
     gap: 8px;
   }
   .desk-table-header { display: inline-flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .desk-table-goto { display: inline-flex; align-items: center; gap: 4px; }
+  .desk-table-goto input {
+    width: 92px;
+    height: var(--control-sm);
+    padding: 0 6px;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-control);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+  }
+  .desk-table-job { flex: none; margin-bottom: 8px; }
+  .desk-table-note { margin: 0 0 8px; color: var(--text-secondary); font-size: var(--text-xs); }
   .desk-table-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-bottom: 16px; }
   .desk-empty { color: var(--text-secondary); font-size: var(--text-sm); }
   .statusbar-end { min-width: 0; }

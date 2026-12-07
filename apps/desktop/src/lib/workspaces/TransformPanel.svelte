@@ -2,7 +2,9 @@
   // The Transform panel (docs/REDESIGN.md 9.1): a transform's settings, a before → after
   // preview of the first 20 rows or lines, and one button named after the job. Spreadsheet
   // and Text share it; each passes its preview as rows (a text line is a one-cell row).
+  import type { JobProgress } from "./jobs";
   import type { CombinePreview, PickedTable, SortKey, TransformDef, TransformSettingValue, TransformSettings, TransformSummary } from "./transforms";
+  import JobStatus from "./JobStatus.svelte";
 
   export let def: TransformDef;
   export let settings: TransformSettings;
@@ -25,6 +27,17 @@
   export let scope = "";
   /** The file's extension, for choices that depend on its format (text Convert to…). */
   export let ext = "";
+  /**
+   * A whole-table transform on a large table: there is no before/after sample to show, and
+   * the job runs on every row through the host's engine (docs/LARGE_FILES_PLAN.md 3.5).
+   */
+  export let wholeTable = false;
+  /** When set, Run stays enabled but cannot start, and this sentence is its tooltip. */
+  export let runDisabledReason = "";
+  /** A running job: the shared label, bar and Cancel line (4.2). */
+  export let job: JobProgress | null = null;
+  export let jobActive = false;
+  export let onCancel: (() => void) | undefined = undefined;
   export let onChange: (settings: TransformSettings) => void = () => {};
   export let onRun: () => void = () => {};
   export let onClose: () => void = () => {};
@@ -48,6 +61,9 @@
   const count = (value: number) => value.toLocaleString("en-US");
   $: nothing = !converting && summary?.changed === 0;
   $: format = String(settings.format ?? "");
+  // A whole-table job has no dry run to enable it with; that is not a reason to disable Run.
+  $: ready = converting || wholeTable || !!summary;
+  $: runBlocked = busy || !!error || nothing || !ready || !!runDisabledReason;
 
   function set(key: string, value: TransformSettingValue) {
     onChange({ ...settings, [key]: value });
@@ -256,6 +272,10 @@
       {/if}
       <p class="note">The open file is not changed.</p>
     </section>
+  {:else if wholeTable}
+    <section class="preview" aria-label="Preview">
+      <p class="note">Runs on every row of the table. The first rows show when it finishes.</p>
+    </section>
   {:else}
   <section class="preview" aria-label="Preview">
     <div class="preview-head">
@@ -284,11 +304,18 @@
   </section>
   {/if}
 
+  {#if runDisabledReason}
+    <p class="note reason">{runDisabledReason}</p>
+  {/if}
+
   <footer>
     <p class="summary" aria-live="polite">
-      {#if error}<span class="error">{error}</span>{:else if busy && (converting || combining) && !summary}Working…{:else if busy && !summary}Checking…{:else if summary && !converting}{summary.message}.{/if}
+      {#if error}<span class="error">{error}</span>{:else if busy && (converting || combining || wholeTable) && !summary}Working…{:else if busy && !summary}Checking…{:else if summary && !converting}{summary.message}.{/if}
     </p>
-    <button type="button" class="run" disabled={busy || !!error || nothing || (!summary && !converting)} onclick={onRun}>{def.button(summary, settings)}</button>
+    <button type="button" class="run" disabled={runBlocked} title={runDisabledReason || undefined} onclick={onRun}>{def.button(summary, settings)}</button>
+    {#if jobActive || job}
+      <JobStatus label={job?.label ?? "Working…"} done={job?.done ?? 0} total={job?.total} active={jobActive} onCancel={onCancel} />
+    {/if}
   </footer>
 </aside>
 
@@ -413,6 +440,7 @@
     background: var(--bg-surface);
   }
   .summary { margin: 0; min-height: 16px; color: var(--text-secondary); }
+  .reason { margin: 0; padding: 6px 8px; border-radius: var(--radius-control); background: var(--status-warning-bg); line-height: 1.4; }
   .error { color: var(--text-danger); }
   .run {
     height: var(--control-md);

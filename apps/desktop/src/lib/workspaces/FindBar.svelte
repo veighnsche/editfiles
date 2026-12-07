@@ -10,6 +10,10 @@
   /** The 0-based match Find is on, or -1 before the first step. */
   export let current = -1;
   export let total = 0;
+  /** A search is still running: show that rather than "No matches". */
+  export let busy = false;
+  /** A short state line that replaces the count, such as "Cancelled". */
+  export let note = "";
   /** Shown in place of the count, such as "Not a valid pattern"; the detail goes in its title. */
   export let error = "";
   export let errorDetail = "";
@@ -46,7 +50,8 @@
 
   $: hasOptions = caseOption || regexOption || replaceOption;
   // Before the first step there is no current match, so show the total rather than "0 of N".
-  $: countText = error ? "" : query
+  $: countText = error ? "" : busy ? "Searching…" : note ? note
+    : query
     ? !total ? "No matches"
     : current < 0 ? (total === 1 ? "1 match" : `${total.toLocaleString("en-US")} matches`)
     : `${current + 1} of ${total.toLocaleString("en-US")}`

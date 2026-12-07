@@ -1,12 +1,31 @@
 <script lang="ts">
-  // Plain-text editor: Find and Replace, the shared edit menu, monospace and line numbers for
-  // code and data files, and a status bar with the file's encoding and line endings.
-  import { onMount, tick } from "svelte";
+  // Plain-text editor: CodeMirror renders only the visible lines, so a large file stays
+  // responsive while it is edited. Find and Replace, the shared edit menu, monospace and
+  // line numbers for code and data files, and a status bar with the file's encoding and
+  // line endings. Files too large to edit open in the read-only LargeTextView.
+  import { onDestroy, onMount, tick } from "svelte";
   import type { TextDoc, TextHost, WorkspaceMenuItem } from "../contracts";
   import { copyName } from "../../vocabulary";
-  import { countText, findAll, findPattern, isCodeExt, type TextDescription } from "./textFormat";
+  import { cancelledMessage, readOnlyMessage } from "../../limits";
+  import { countText, findPattern, isCodeExt, isTooLargeForEditing, type LargeTextInfo, type TextDescription } from "./textFormat";
+  import { isJobCancelled, type JobProgress } from "../jobs";
+  import JobStatus from "../JobStatus.svelte";
   import TransformPanel from "../TransformPanel.svelte";
   import FindBar from "../FindBar.svelte";
+  import LargeTextView from "./LargeTextView.svelte";
+  import { Compartment, EditorState, StateEffect, StateField } from "@codemirror/state";
+  import {
+    Decoration,
+    EditorView,
+    drawSelection,
+    highlightSpecialChars,
+    keymap,
+    lineNumbers,
+    type DecorationSet,
+    type ViewUpdate,
+  } from "@codemirror/view";
+  import { defaultKeymap, history, historyKeymap, indentWithTab, redo as redoCommand, undo as undoCommand } from "@codemirror/commands";
+  import { RegExpCursor, SearchCursor } from "@codemirror/search";
   import {
     TEXT_CONVERSIONS,
     firstOption,
@@ -26,45 +45,45 @@
   export let host: TextHost;
   export let showFooter = true;
 
+  const code = isCodeExt(doc.ext);
+  const markdown = textFormatFor(doc.ext) === "markdown";
+  const FIND_LIMIT = 5000;
+  /** Above this, edits still work but the whole-string status counts wait for a pause. */
+  const STATUS_PAUSE = 400;
+  const formatNumber = (value: number) => value.toLocaleString("en-US");
+
+  /** The text read before the editor mounted, and what Save a Copy/revert fall back to. */
   let text = "";
   let loading = true;
   let error = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let editor: HTMLTextAreaElement | undefined;
-  let mirror: HTMLDivElement | undefined;
-  let gutter: HTMLDivElement | undefined;
-  let findBar: { focus: () => Promise<void>; focusQuery: () => void } | undefined;
+  let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  let countTimer: ReturnType<typeof setTimeout> | undefined;
+  let selectionTimer: ReturnType<typeof setTimeout> | undefined;
   let description: TextDescription | null = null;
 
-  const code = isCodeExt(doc.ext);
+  let editorHost: HTMLDivElement | undefined;
+  let view: EditorView | undefined;
+
   let wrap = !code;
-  let lineNumbers = code;
+  let lineNumbersOn = code;
   let caret = { line: 1, column: 1 };
+  let lineCount = 1;
+  let counts = { words: 0, characters: 0 };
+  let selectedLength = 0;
+  let selectedCounts: { words: number; characters: number } | null = null;
 
   // ---- Markdown preview: beside the text, or instead of it ----
-  const markdown = textFormatFor(doc.ext) === "markdown";
   let previewMode: "off" | "side" | "only" = "off";
   let previewHtml = "";
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   let previewRun = 0;
-  $: if (markdown && previewMode !== "off") queuePreview(text);
-
-  function queuePreview(value: string) {
-    clearTimeout(previewTimer);
-    previewTimer = setTimeout(async () => {
-      if (!host.markdownHtml) return;
-      const run = (previewRun += 1);
-      const html = await host.markdownHtml(value).catch(() => "");
-      if (run === previewRun) previewHtml = html;
-    }, previewHtml ? 200 : 0);
-  }
-
-  /** Links in the preview don't navigate this window away. */
-  function previewClick(event: MouseEvent) {
-    if ((event.target as HTMLElement | null)?.closest("a")) event.preventDefault();
-  }
 
   // ---- Find and Replace ----
+  interface Match {
+    from: number;
+    to: number;
+  }
   let findOpen = false;
   let replaceOpen = false;
   let query = "";
@@ -72,151 +91,294 @@
   let matchCase = false;
   let useRegex = false;
   let current = -1;
+  let matches: Match[] = [];
+  let patternError = "";
+  let findTimer: ReturnType<typeof setTimeout> | undefined;
+  let findBar: { focus: () => Promise<void>; focusQuery: () => void } | undefined;
 
-  $: pattern = findOpen && useRegex ? findPattern(query, matchCase) : null;
-  $: patternError = pattern instanceof Error ? pattern.message : "";
-  $: matches = !findOpen ? [] : useRegex ? (pattern instanceof RegExp ? findAll(text, pattern, matchCase) : []) : findAll(text, query, matchCase);
-  $: if (current >= matches.length) current = matches.length ? 0 : -1;
-  $: lineCount = text ? text.split("\n").length : 1;
-  $: showGutter = lineNumbers && !wrap;
-  $: segments = buildSegments(text, matches, current);
-  $: if (mirror) void tick().then(() => syncScroll());
+  // ---- Large read-only text ----
+  let largeInfo: LargeTextInfo | null = null;
+  let largeEligible = false;
+  let largeOpening = false;
+  let openProgress: JobProgress = { done: 0, label: "Reading the file" };
+  let openController: AbortController | null = null;
+  let largeView: { find: () => Promise<void> } | undefined;
 
-  function buildSegments(value: string, found: Array<[number, number]>, active: number) {
-    const parts: Array<{ text: string; mark: "" | "match" | "active" }> = [];
-    let at = 0;
-    found.forEach(([start, end], index) => {
-      if (start > at) parts.push({ text: value.slice(at, start), mark: "" });
-      parts.push({ text: value.slice(start, end), mark: index === active ? "active" : "match" });
-      at = end;
+  // ---- Editor wiring ----
+
+  const wrapCompartment = new Compartment();
+  const gutterCompartment = new Compartment();
+
+  /** Highlights every match while Find is open, with the current one stronger. */
+  const matchEffect = StateEffect.define<{ matches: Match[]; active: number }>();
+  const matchMark = Decoration.mark({ class: "cm-find-match" });
+  const matchMarkActive = Decoration.mark({ class: "cm-find-active" });
+  const matchField = StateField.define<DecorationSet>({
+    create: () => Decoration.none,
+    update(value, transaction) {
+      let next = value.map(transaction.changes);
+      for (const effect of transaction.effects) {
+        if (!effect.is(matchEffect)) continue;
+        const active = effect.value.active >= 0 ? effect.value.matches[effect.value.active] : null;
+        const ranges = effect.value.matches
+          .filter((match) => match.to > match.from)
+          .map((match) =>
+            (active && match.from === active.from && match.to === active.to ? matchMarkActive : matchMark).range(
+              match.from,
+              match.to,
+            ),
+          );
+        next = Decoration.set(ranges, true);
+      }
+      return next;
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  });
+
+  function editorTheme() {
+    return EditorView.theme({
+      "&": {
+        height: "100%",
+        backgroundColor: "transparent",
+        color: "var(--text-primary)",
+        fontFamily: code ? "var(--font-mono)" : "var(--font-ui)",
+        fontSize: "var(--text-sm)",
+        fontWeight: "400",
+        lineHeight: code ? "1.6" : "1.65",
+      },
+      "&.cm-focused": { outline: "none" },
+      ".cm-scroller": { fontFamily: "inherit", lineHeight: "inherit", overflow: "auto" },
+      ".cm-content": { padding: "16px 20px", caretColor: "var(--text-primary)" },
+      ".cm-line": { padding: "0" },
+      ".cm-gutters": {
+        backgroundColor: "var(--bg-subtle)",
+        color: "var(--text-secondary)",
+        border: "none",
+        borderRight: "1px solid var(--border-subtle)",
+        paddingTop: "16px",
+      },
+      ".cm-lineNumbers .cm-gutterElement": { padding: "0 8px 0 12px", minWidth: "20px" },
     });
-    // A trailing newline needs a character after it to keep the mirror's height.
-    parts.push({ text: value.slice(at) + " ", mark: "" });
-    return parts;
   }
 
-  /** Find… (⌘F), or Find and Replace… (⌥⌘F) with `replace`. */
-  export async function find(replace = false) {
-    findOpen = true;
-    if (replace) replaceOpen = true;
-    if (editor && editor.selectionStart !== editor.selectionEnd) {
-      const selected = text.slice(editor.selectionStart, editor.selectionEnd);
-      if (!selected.includes("\n")) query = selected;
+  function wrapExtensions() {
+    return wrap ? EditorView.lineWrapping : [];
+  }
+
+  function gutterExtensions() {
+    return lineNumbersOn && !wrap ? lineNumbers() : [];
+  }
+
+  function findKeymap() {
+    return [
+      {
+        key: "Mod-f",
+        run: () => {
+          void find();
+          return true;
+        },
+      },
+      {
+        key: "Alt-Mod-f",
+        run: () => {
+          void find(true);
+          return true;
+        },
+      },
+      {
+        key: "Mod-g",
+        run: () => {
+          if (!findOpen) return false;
+          stepFind(1);
+          return true;
+        },
+      },
+      {
+        key: "Shift-Mod-g",
+        run: () => {
+          if (!findOpen) return false;
+          stepFind(-1);
+          return true;
+        },
+      },
+      {
+        key: "Escape",
+        run: () => {
+          if (!findOpen) return false;
+          closeFind();
+          return true;
+        },
+      },
+      {
+        key: "Shift-F10",
+        run: () => {
+          if (!host.showMenu || !view) return false;
+          const rect = view.dom.getBoundingClientRect();
+          openEditorMenu(rect.left + 32, rect.top + 44);
+          return true;
+        },
+      },
+    ];
+  }
+
+  function extensions() {
+    return [
+      wrapCompartment.of(wrapExtensions()),
+      gutterCompartment.of(gutterExtensions()),
+      history(),
+      drawSelection(),
+      highlightSpecialChars(),
+      matchField,
+      EditorState.tabSize.of(4),
+      EditorView.contentAttributes.of({
+        spellcheck: code ? "false" : "true",
+        autocapitalize: "off",
+        "aria-label": `Edit ${doc.name}`,
+      }),
+      editorTheme(),
+      keymap.of([
+        ...findKeymap(),
+        ...(code ? [indentWithTab] : []),
+        ...defaultKeymap,
+        ...historyKeymap,
+      ]),
+      EditorView.updateListener.of(onUpdate),
+      EditorView.domEventHandlers({
+        contextmenu(event) {
+          if (!host.showMenu) return false;
+          event.preventDefault();
+          openEditorMenu(event.clientX, event.clientY);
+          return true;
+        },
+        beforeinput(event) {
+          // The shell's Undo/Redo menu sends document.execCommand; route it to editor history.
+          if (event.inputType === "historyUndo" && view) {
+            event.preventDefault();
+            undoCommand(view);
+            return true;
+          }
+          if (event.inputType === "historyRedo" && view) {
+            event.preventDefault();
+            redoCommand(view);
+            return true;
+          }
+          return false;
+        },
+      }),
+    ];
+  }
+
+  function makeState(value: string): EditorState {
+    return EditorState.create({ doc: value, extensions: extensions() });
+  }
+
+  function mountEditor(value: string) {
+    if (view || !editorHost) return;
+    view = new EditorView({ state: makeState(value), parent: editorHost });
+    lineCount = view.state.doc.lines;
+    updateCaret(view.state);
+    scheduleStatus();
+    if (findOpen) queueFind();
+  }
+
+  /** Every full document read goes through here, so the untracked text is never stale. */
+  function docText(): string {
+    return view ? view.state.doc.toString() : text;
+  }
+
+  function docLength(): number {
+    return view ? view.state.doc.length : text.length;
+  }
+
+  function docSlice(from: number, to: number): string {
+    return view ? view.state.sliceDoc(from, to) : text.slice(from, to);
+  }
+
+  function onUpdate(update: ViewUpdate) {
+    if (update.docChanged) {
+      lineCount = update.state.doc.lines;
+      queueSave();
+      scheduleStatus();
+      if (findOpen) queueFind();
+      if (markdown && previewMode !== "off") queuePreviewFromEditor();
     }
-    await tick();
-    await findBar?.focus();
+    if (update.selectionSet || update.docChanged) updateCaret(update.state);
   }
 
-  function closeFind() {
-    findOpen = false;
-    replaceOpen = false;
-    if (current >= 0 && matches[current] && editor) {
-      editor.focus();
-      editor.setSelectionRange(matches[current][0], matches[current][1]);
-    } else editor?.focus();
-  }
-
-  function scrollToOffset(offset: number) {
-    if (!editor) return;
-    const line = text.slice(0, offset).split("\n").length - 1;
-    const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
-    const top = line * lineHeight;
-    if (wrap) {
-      // Wrapped lines: let the browser place the caret, then restore focus to Find.
-      const active = document.activeElement as HTMLElement | null;
-      editor.focus();
-      editor.setSelectionRange(offset, offset);
-      active?.focus();
+  function updateCaret(state: EditorState) {
+    const main = state.selection.main;
+    const line = state.doc.lineAt(main.head);
+    caret = { line: line.number, column: main.head - line.from + 1 };
+    selectedLength = main.to - main.from;
+    clearTimeout(selectionTimer);
+    if (!selectedLength) {
+      selectedCounts = null;
       return;
     }
-    if (top < editor.scrollTop || top > editor.scrollTop + editor.clientHeight - lineHeight * 2) {
-      const area = editor;
-      area.scrollTop = Math.max(0, top - area.clientHeight / 3);
-    }
+    selectionTimer = setTimeout(() => {
+      if (!view) return;
+      const now = view.state.selection.main;
+      const length = now.to - now.from;
+      selectedLength = length;
+      if (length > 2_000_000) {
+        selectedCounts = null;
+        return;
+      }
+      selectedCounts = countText(view.state.sliceDoc(now.from, now.to));
+    }, 200);
   }
 
-  function stepFind(delta: 1 | -1) {
-    if (!matches.length) return;
-    current = current < 0 ? (delta > 0 ? 0 : matches.length - 1) : (current + delta + matches.length) % matches.length;
-    const [start, end] = matches[current];
-    editor?.setSelectionRange(start, end);
-    scrollToOffset(start);
+  function scheduleStatus() {
+    clearTimeout(countTimer);
+    countTimer = setTimeout(refreshStatus, STATUS_PAUSE);
   }
 
-  /** Replace through the editor, so each replacement is one Undo step. */
-  function insertAt(start: number, end: number, value: string) {
-    if (!editor) return;
-    editor.focus();
-    editor.setSelectionRange(start, end);
-    if (!document.execCommand("insertText", false, value)) {
-      editor.setRangeText(value, start, end, "end");
-      editor.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-  }
-
-  /** What a match is replaced with: with a pattern, `$1` and the like refer to its groups. */
-  function replacementFor(start: number, end: number): string {
-    if (!(pattern instanceof RegExp)) return replacement;
-    const one = new RegExp(pattern.source, pattern.flags.replace("g", ""));
-    return text.slice(start, end).replace(one, replacement);
-  }
-
-  async function replaceOne() {
-    if (!matches.length) return;
-    const index = current < 0 ? 0 : current;
-    const [start, end] = matches[index];
-    insertAt(start, end, replacementFor(start, end));
-    await tick();
-    current = Math.min(index, matches.length - 1);
-    if (matches.length) {
-      editor?.setSelectionRange(matches[current][0], matches[current][1]);
-      scrollToOffset(matches[current][0]);
-    }
-    findBar?.focusQuery();
-  }
-
-  async function replaceAll() {
-    if (!matches.length) return;
-    const count = matches.length;
-    let next = "";
-    let at = 0;
-    for (const [start, end] of matches) {
-      next += text.slice(at, start) + replacementFor(start, end);
-      at = end;
-    }
-    next += text.slice(at);
-    insertAt(0, text.length, next);
-    await tick();
-    host.notify(`Replaced ${count} ${count === 1 ? "match" : "matches"}.`);
-    findBar?.focusQuery();
+  /** Word and character counts are the one whole-file cost, so they wait for a pause. */
+  function refreshStatus() {
+    if (!view) return;
+    lineCount = view.state.doc.lines;
+    counts = countText(view.state.doc.toString());
   }
 
   // ---- Saving ----
 
+  /** Tell the host the file changed, and save the working copy after a pause. */
   function queueSave() {
-    host.noteChange?.(text);
+    const length = docLength();
+    clearTimeout(noteTimer);
+    if (length <= 1_048_576) host.noteChange?.(docText());
+    else noteTimer = setTimeout(() => host.noteChange?.(docText()), 80);
     clearTimeout(timer);
     timer = setTimeout(() => {
-      void host.saveWorking(text);
+      void host.saveWorking(docText());
     }, 300);
   }
 
   function flushSave() {
-    if (loading) return;
+    if (loading || largeInfo || !view) return;
     clearTimeout(timer);
-    void host.saveWorking(text);
+    clearTimeout(noteTimer);
+    const value = docText();
+    host.noteChange?.(value);
+    void host.saveWorking(value);
   }
 
   /** Save: write the edits into the file, or fall back to Save a Copy where the host can't. */
   export async function save(): Promise<boolean> {
-    if (loading || error) return false;
+    if (largeInfo) {
+      host.notify(readOnlyMessage(largeInfo.bytes));
+      return false;
+    }
+    if (loading || largeOpening || error) return false;
     clearTimeout(timer);
+    clearTimeout(noteTimer);
+    const value = docText();
     if (!host.save) {
       await saveCopy();
       return false;
     }
     try {
-      const saved = await host.save(text);
+      const saved = await host.save(value);
       // A save can change the encoding (to UTF-8): read the status again from the file.
       if (saved && host.describeText) {
         description = (await host.describeText().catch(() => null)) ?? description;
@@ -232,9 +394,13 @@
 
   /** Save a Copy: a new file with the edits; this window keeps the original. */
   export async function saveCopy() {
-    if (loading || error) return;
+    if (largeInfo) {
+      host.notify(readOnlyMessage(largeInfo.bytes));
+      return;
+    }
+    if (loading || largeOpening || error) return;
     try {
-      await host.saveCopy(text, copyName(doc.name));
+      await host.saveCopy(docText(), copyName(doc.name));
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The copy could not be saved."));
     }
@@ -242,12 +408,21 @@
 
   /** Revert to Original: drop every edit and show the opened version again. */
   export async function revert() {
+    if (largeInfo || largeOpening) return;
     clearTimeout(timer);
+    clearTimeout(noteTimer);
     try {
       await host.revert?.();
-      text = await host.readText();
-      host.noteChange?.(text);
-      await host.saveWorking(text);
+      const original = (await host.readText()).replace(/\r\n?/g, "\n");
+      text = original;
+      if (view) {
+        view.setState(makeState(original));
+        updateCaret(view.state);
+        lineCount = view.state.doc.lines;
+        refreshStatus();
+      }
+      host.noteChange?.(original);
+      await host.saveWorking(original);
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The original could not be restored."));
     }
@@ -255,12 +430,35 @@
 
   /** Replace the text, for example to undo a revert. */
   export function setText(next: string) {
+    if (largeInfo || largeOpening) return;
     text = next;
-    queueSave();
+    if (!view) {
+      queueSave();
+      return;
+    }
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: next },
+      selection: { anchor: next.length },
+    });
+    view.focus();
   }
 
   export function currentText(): string {
-    return text;
+    return largeInfo ? "" : docText();
+  }
+
+  export function undo() {
+    if (view) {
+      undoCommand(view);
+      view.focus();
+    }
+  }
+
+  export function redo() {
+    if (view) {
+      redoCommand(view);
+      view.focus();
+    }
   }
 
   // ---- Transform (docs/REDESIGN.md 9.4) ----
@@ -269,6 +467,8 @@
   let panelDef: TransformDef | null = null;
   let panelSettings: TransformSettings = {};
   let panelRange: [number, number] = [0, 0];
+  let panelLines: string[][] = [];
+  let panelScope = "";
   let panelAfter: string[][] | null = null;
   let panelSummary: TransformSummary | null = null;
   let panelBusy = false;
@@ -279,20 +479,42 @@
 
   /** The whole lines the selection touches, or the whole text without a final newline. */
   function lineRange(): [number, number] {
-    const whole: [number, number] = [0, text.endsWith("\n") ? text.length - 1 : text.length];
-    if (!editor || editor.selectionStart === editor.selectionEnd) return whole;
-    let end = editor.selectionEnd;
-    if (end > editor.selectionStart && text[end - 1] === "\n") end -= 1;
-    const start = text.lastIndexOf("\n", editor.selectionStart - 1) + 1;
-    const lineEnd = text.indexOf("\n", end);
-    const range: [number, number] = [start, lineEnd < 0 ? text.length : lineEnd];
+    const whole: [number, number] =
+      docLength() > 0 && docSlice(docLength() - 1, docLength()) === "\n"
+        ? [0, docLength() - 1]
+        : [0, docLength()];
+    if (!view) return whole;
+    const selection = view.state.selection.main;
+    if (selection.empty) return whole;
+    let end = selection.to;
+    if (selection.to > selection.from && docSlice(selection.to - 1, selection.to) === "\n") end -= 1;
+    const start = view.state.doc.lineAt(selection.from).from;
+    const lineEnd = view.state.doc.lineAt(end).to;
+    const range: [number, number] = [start, lineEnd];
     return range[1] > range[0] ? range : whole;
   }
 
   /** Exactly what is selected, or the whole text without a final newline. */
   function selectionRange(): [number, number] {
-    if (editor && editor.selectionStart !== editor.selectionEnd) return [editor.selectionStart, editor.selectionEnd];
-    return [0, text.endsWith("\n") ? text.length - 1 : text.length];
+    if (view && !view.state.selection.main.empty) {
+      return [view.state.selection.main.from, view.state.selection.main.to];
+    }
+    return [0, docLength() > 0 && docSlice(docLength() - 1, docLength()) === "\n" ? docLength() - 1 : docLength()];
+  }
+
+  function panelRangeFor(def: TransformDef): [number, number] {
+    if (def.range === "selection") return selectionRange();
+    if (def.range === "file") return [0, docLength()];
+    return lineRange();
+  }
+
+  function setPanel(def: TransformDef, range: [number, number]) {
+    panelDef = def;
+    panelRange = range;
+    panelLines = docSlice(range[0], range[1])
+      .split("\n")
+      .map((line) => [line]);
+    panelScope = range[0] === 0 && range[1] >= docLength() - 1 ? "the whole file" : "the selected lines";
   }
 
   // ---- Encoding and line endings: how Save writes the file from now on ----
@@ -320,13 +542,14 @@
     host.notify(wanted.utf8 ? "Save will write this file as UTF-8." : `Save will write ${wanted.lineEnding} line endings.`);
   }
 
-  $: panelLines = panelDef ? text.slice(panelRange[0], panelRange[1]).split("\n").map((line) => [line]) : [];
-  $: panelScope = panelDef ? (panelRange[0] === 0 && panelRange[1] >= text.length - 1 ? "the whole file" : "the selected lines") : "";
-
   /** Run a Transform menu item: at once, or after its panel when it has settings. */
   export function runTransform(id: string) {
     const def = transformById(id);
-    if (!def || def.kind !== "text" || loading || error) return;
+    if (!def || def.kind !== "text" || loading || largeOpening || error) return;
+    if (largeInfo) {
+      host.notify(readOnlyMessage(largeInfo.bytes));
+      return;
+    }
     if (!host.transformText) {
       host.notify("Transforms are not available here yet.");
       return;
@@ -339,19 +562,19 @@
       void validate();
       return;
     }
-    panelRange = def.range === "selection" ? selectionRange() : def.range === "file" ? [0, text.length] : lineRange();
+    const range = panelRangeFor(def);
     if (def.mode === "convert") {
-      panelRange = [0, text.length];
-      panelDef = def;
+      setPanel(def, [0, docLength()]);
       panelSettings = initialSettings(def, { format: firstOption(def, "format", doc.ext) ?? "" });
       void refreshPreview();
       return;
     }
     if (needsPanel(def)) {
-      panelDef = def;
+      setPanel(def, range);
       panelSettings = initialSettings(def);
       void refreshPreview();
     } else {
+      panelRange = range;
       void applyTransform(def, initialSettings(def));
     }
   }
@@ -364,7 +587,7 @@
       return;
     }
     try {
-      const problem = await host.validateText(text, format);
+      const problem = await host.validateText(docText(), format);
       const name = { json: "JSON", ndjson: "NDJSON", yaml: "YAML", xml: "XML" }[format as string] ?? format.toUpperCase();
       if (!problem) {
         host.notify(`Valid ${name}.`);
@@ -379,19 +602,15 @@
 
   /** Put the caret at a 1-based line and column and bring it into view. */
   function goTo(line: number, column: number) {
-    if (!editor) return;
-    let offset = 0;
-    for (let at = 1; at < line; at++) {
-      const next = text.indexOf("\n", offset);
-      if (next < 0) break;
-      offset = next + 1;
-    }
-    const lineEnd = text.indexOf("\n", offset);
-    offset = Math.min(offset + Math.max(0, column - 1), lineEnd < 0 ? text.length : lineEnd);
-    editor.focus();
-    editor.setSelectionRange(offset, offset);
-    scrollToOffset(offset);
-    updateCaret();
+    if (!view) return;
+    const target = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
+    const at = Math.min(target.from + Math.max(0, column - 1), target.to);
+    view.dispatch({
+      selection: { anchor: at },
+      effects: EditorView.scrollIntoView(at, { y: "center" }),
+    });
+    view.focus();
+    updateCaret(view.state);
   }
 
   /** The new file's name: this file's name with the target's extension. */
@@ -410,7 +629,7 @@
     if (!from || !to || to === "pdf" || !host.convertTextPreview) return;
     panelBusy = true;
     try {
-      const preview = await host.convertTextPreview(text, from, to as TextTarget, doc.name);
+      const preview = await host.convertTextPreview(docText(), from, to as TextTarget, doc.name);
       if (run === panelRun) panelPreviewText = preview;
     } catch (err) {
       if (run === panelRun) panelError = err instanceof Error ? err.message : String(err);
@@ -425,7 +644,7 @@
     if (!from || !to || !host.convertText) return;
     panelBusy = true;
     try {
-      const done = await host.convertText({ text, from, to, name: convertedName(to), title: doc.name });
+      const done = await host.convertText({ text: docText(), from, to, name: convertedName(to), title: doc.name });
       if (done !== false) panelDef = null;
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The file could not be converted."));
@@ -442,7 +661,10 @@
     panelError = "";
     panelSummary = null;
     try {
-      const result = await host.transformText(text.slice(panelRange[0], panelRange[1]), panelDef.op!(panelSettings, opContext()) as TextOp);
+      const result = await host.transformText(
+        docSlice(panelRange[0], panelRange[1]),
+        panelDef.op!(panelSettings, opContext()) as TextOp,
+      );
       if (run !== panelRun) return;
       panelAfter = result.text.split("\n").map((line) => [line]);
       panelSummary = result.summary;
@@ -458,13 +680,18 @@
     const [start, end] = panelRange;
     panelBusy = true;
     try {
-      const result = await host.transformText(text.slice(start, end), def.op!(settings, opContext()) as TextOp);
+      const result = await host.transformText(docSlice(start, end), def.op!(settings, opContext()) as TextOp);
       if (result.summary.changed === 0) {
         host.notify(`${result.summary.message}.`);
         return;
       }
-      insertAt(start, end, result.text);
-      editor?.setSelectionRange(start, start + result.text.length);
+      if (view) {
+        view.dispatch({
+          changes: { from: start, to: end, insert: result.text },
+          selection: { anchor: start + result.text.length },
+        });
+        view.focus();
+      }
       panelDef = null;
       host.notify(`${result.summary.message}.`);
     } catch (err) {
@@ -474,40 +701,196 @@
     }
   }
 
+  // ---- Find and Replace ----
+
+  /** Find… (⌘F), or Find and Replace… (⌥⌘F) with `replace`. */
+  export async function find(replace = false) {
+    if (largeInfo) {
+      await largeView?.find();
+      return;
+    }
+    findOpen = true;
+    if (replace) replaceOpen = true;
+    if (view) {
+      const selection = view.state.selection.main;
+      const length = selection.to - selection.from;
+      if (length > 0 && length <= 10_000) {
+        const selected = view.state.sliceDoc(selection.from, selection.to);
+        if (!selected.includes("\n")) query = selected;
+      }
+    }
+    await tick();
+    queueFind();
+    await findBar?.focus();
+  }
+
+  function closeFind() {
+    findOpen = false;
+    replaceOpen = false;
+    matches = [];
+    current = -1;
+    patternError = "";
+    applyHighlights();
+    view?.focus();
+  }
+
+  function queueFind() {
+    clearTimeout(findTimer);
+    findTimer = setTimeout(recomputeMatches, 120);
+  }
+
+  function recomputeMatches() {
+    if (!view) return;
+    patternError = "";
+    if (!findOpen || !query) {
+      matches = [];
+      current = -1;
+      applyHighlights();
+      return;
+    }
+    if (useRegex) {
+      const pattern = findPattern(query, matchCase);
+      if (pattern instanceof Error) {
+        patternError = pattern.message;
+        matches = [];
+        current = -1;
+        applyHighlights();
+        return;
+      }
+    }
+    const found: Match[] = [];
+    try {
+      if (useRegex) {
+        const cursor = new RegExpCursor(view.state.doc, query, { ignoreCase: !matchCase });
+        cursor.next();
+        while (!cursor.done && found.length < FIND_LIMIT) {
+          const { from, to } = cursor.value;
+          if (to > from) found.push({ from, to });
+          cursor.next();
+        }
+      } else {
+        const cursor = new SearchCursor(
+          view.state.doc,
+          query,
+          0,
+          undefined,
+          matchCase ? undefined : (value) => value.toLowerCase(),
+        );
+        cursor.next();
+        while (!cursor.done && found.length < FIND_LIMIT) {
+          const { from, to } = cursor.value;
+          if (to > from) found.push({ from, to });
+          cursor.next();
+        }
+      }
+    } catch (err) {
+      patternError = err instanceof Error ? err.message : String(err);
+    }
+    matches = found;
+    if (current >= matches.length) current = matches.length ? 0 : -1;
+    applyHighlights();
+  }
+
+  function applyHighlights() {
+    if (!view) return;
+    view.dispatch({ effects: matchEffect.of({ matches: findOpen ? matches : [], active: current }) });
+  }
+
+  function reveal(match: Match) {
+    if (!view) return;
+    view.dispatch({
+      selection: { anchor: match.from, head: match.to },
+      effects: EditorView.scrollIntoView(match.from, { y: "center" }),
+    });
+    applyHighlights();
+  }
+
+  function stepFind(delta: 1 | -1) {
+    if (!matches.length) return;
+    current =
+      current < 0
+        ? delta > 0
+          ? 0
+          : matches.length - 1
+        : (current + delta + matches.length) % matches.length;
+    reveal(matches[current]);
+  }
+
+  /** What a match is replaced with: with a pattern, `$1` and the like refer to its groups. */
+  function replacementFor(match: Match): string {
+    if (!useRegex || !view) return replacement;
+    const one = new RegExp(query, matchCase ? "u" : "iu");
+    return view.state.sliceDoc(match.from, match.to).replace(one, replacement);
+  }
+
+  function replaceOne() {
+    if (!view || !matches.length) return;
+    const index = current < 0 ? 0 : current;
+    const match = matches[index];
+    view.dispatch({ changes: { from: match.from, to: match.to, insert: replacementFor(match) } });
+    recomputeMatches();
+    if (matches.length) {
+      current = Math.min(index, matches.length - 1);
+      reveal(matches[current]);
+    }
+    findBar?.focusQuery();
+  }
+
+  function replaceAll() {
+    if (!view || !matches.length) return;
+    const count = matches.length;
+    const changes = matches.map((match) => ({
+      from: match.from,
+      to: match.to,
+      insert: replacementFor(match),
+    }));
+    view.dispatch({ changes });
+    recomputeMatches();
+    current = matches.length ? 0 : -1;
+    host.notify(`Replaced ${count} ${count === 1 ? "match" : "matches"}.`);
+    if (matches.length) reveal(matches[0]);
+    findBar?.focusQuery();
+  }
+
+  $: if (current >= matches.length) current = matches.length ? 0 : -1;
+
   // ---- The edit menu ----
 
-  function selection(): string {
-    if (!editor) return "";
-    return text.slice(editor.selectionStart, editor.selectionEnd);
+  function replaceRange(from: number, to: number, value: string) {
+    if (!view) return;
+    view.dispatch({ changes: { from, to, insert: value } });
   }
 
   async function copySelection(cut: boolean) {
-    const value = selection();
+    if (!view) return;
+    const selection = view.state.selection.main;
+    const value = view.state.sliceDoc(selection.from, selection.to);
     if (!value) return;
     try {
       if (host.copyText) await host.copyText(value);
       else await navigator.clipboard.writeText(value);
-      if (cut && editor) insertAt(editor.selectionStart, editor.selectionEnd, "");
+      if (cut) replaceRange(selection.from, selection.to, "");
     } catch {
       host.notify("The clipboard isn't available here. Use ⌘C instead.");
     }
   }
 
   async function paste() {
-    if (!editor) return;
-    const start = editor.selectionStart;
-    const end = editor.selectionEnd;
+    if (!view) return;
+    const selection = view.state.selection.main;
     try {
       const value = await navigator.clipboard.readText();
-      insertAt(start, end, value);
+      replaceRange(selection.from, selection.to, value);
     } catch {
       host.notify("The clipboard isn't available here. Use ⌘V instead.");
     }
   }
 
-  function history(kind: "undo" | "redo") {
-    editor?.focus();
-    document.execCommand(kind);
+  function historyStep(kind: "undo" | "redo") {
+    if (!view) return;
+    if (kind === "undo") undoCommand(view);
+    else redoCommand(view);
+    view.focus();
   }
 
   function transformRows(ids: string[]): WorkspaceMenuItem[] {
@@ -521,7 +904,7 @@
   function openEditorMenu(x: number, y: number) {
     if (!host.showMenu) return;
     const show = host.showMenu;
-    const hasSelection = Boolean(selection());
+    const hasSelection = Boolean(view && !view.state.selection.main.empty);
     // A submenu row (docs/VISUAL_AUDIT.md 2.11): a menu with submenus opens `items`; a host
     // without them runs `action`, which reopens the menu in place with the child rows.
     const submenu = (label: string, children: WorkspaceMenuItem[]): WorkspaceMenuItem => ({
@@ -530,13 +913,21 @@
       action: () => show(x, y, children),
     });
     const items: WorkspaceMenuItem[] = [
-      { label: "Undo", icon: "undo", shortcut: "⌘Z", action: () => history("undo") },
-      { label: "Redo", icon: "redo", shortcut: "⇧⌘Z", action: () => history("redo") },
+      { label: "Undo", icon: "undo", shortcut: "⌘Z", action: () => historyStep("undo") },
+      { label: "Redo", icon: "redo", shortcut: "⇧⌘Z", action: () => historyStep("redo") },
       { separator: true },
       { label: "Cut", icon: "cut", shortcut: "⌘X", disabled: !hasSelection, action: () => void copySelection(true) },
       { label: "Copy", icon: "copy", shortcut: "⌘C", disabled: !hasSelection, action: () => void copySelection(false) },
       { label: "Paste", icon: "clipboard-text", shortcut: "⌘V", action: () => void paste() },
-      { label: "Select All", shortcut: "⌘A", action: () => { editor?.focus(); editor?.select(); } },
+      {
+        label: "Select All",
+        shortcut: "⌘A",
+        action: () => {
+          if (!view) return;
+          view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
+          view.focus();
+        },
+      },
       { separator: true },
       { label: "Find…", icon: "search", shortcut: "⌘F", action: () => void find() },
       { label: "Find and Replace…", shortcut: "⌥⌘F", action: () => void find(true) },
@@ -554,65 +945,109 @@
     show(x, y, items);
   }
 
-  function editorMenu(event: MouseEvent) {
-    if (!host.showMenu) return;
-    event.preventDefault();
-    event.stopPropagation();
-    openEditorMenu(event.clientX, event.clientY);
+  // ---- Markdown preview ----
+
+  function queuePreviewFromEditor() {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      if (!view || !host.markdownHtml) return;
+      const run = (previewRun += 1);
+      const html = await host.markdownHtml(view.state.doc.toString()).catch(() => "");
+      if (run === previewRun) previewHtml = html;
+    }, previewHtml ? 200 : 0);
   }
 
-  function editorKeydown(event: KeyboardEvent) {
-    const mod = event.metaKey || event.ctrlKey;
-    if (mod && event.key.toLowerCase() === "f") {
-      event.preventDefault();
-      event.stopPropagation();
-      void find(event.altKey);
-      return;
-    }
-    if (mod && event.key.toLowerCase() === "g" && matches.length) {
-      event.preventDefault();
-      stepFind(event.shiftKey ? -1 : 1);
-      return;
-    }
-    if (code && event.key === "Tab" && !event.shiftKey && !mod && editor) {
-      // Code files take a Tab; elsewhere Tab moves on.
-      event.preventDefault();
-      insertAt(editor.selectionStart, editor.selectionEnd, "\t");
-      return;
-    }
-    if (!host.showMenu) return;
-    if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const target = event.currentTarget as HTMLTextAreaElement;
-    const rect = target.getBoundingClientRect();
-    openEditorMenu(rect.left + 32, rect.top + 44);
+  function onPreviewMode(event: Event) {
+    previewMode = (event.currentTarget as HTMLSelectElement).value as "off" | "side" | "only";
+    if (previewMode === "off") previewHtml = "";
+    else queuePreviewFromEditor();
+    void tick().then(() => view?.requestMeasure());
   }
 
-  let selected = "";
-  $: counts = countText(text);
-  $: selectedCounts = selected ? countText(selected) : null;
-  const format = (value: number) => value.toLocaleString("en-US");
-
-  function updateCaret() {
-    if (!editor) return;
-    selected = editor.selectionStart === editor.selectionEnd ? "" : text.slice(editor.selectionStart, editor.selectionEnd);
-    const before = text.slice(0, editor.selectionStart);
-    const lines = before.split("\n");
-    caret = { line: lines.length, column: lines[lines.length - 1].length + 1 };
+  /** Links in the preview don't navigate this window away. */
+  function previewClick(event: MouseEvent) {
+    if ((event.target as HTMLElement | null)?.closest("a")) event.preventDefault();
   }
 
-  function syncScroll() {
-    // Local references: assigning through `mirror.` would mark it changed and rerun $: blocks.
-    const area = editor;
-    const overlay = mirror;
-    const numbers = gutter;
-    if (!area) return;
-    if (overlay) {
-      overlay.scrollTop = area.scrollTop;
-      overlay.scrollLeft = area.scrollLeft;
+  // ---- Layout toggles ----
+
+  function applyLayout() {
+    view?.dispatch({
+      effects: [
+        wrapCompartment.reconfigure(wrapExtensions()),
+        gutterCompartment.reconfigure(gutterExtensions()),
+      ],
+    });
+    void tick().then(() => view?.requestMeasure());
+  }
+
+  function onWrapChange(event: Event) {
+    wrap = (event.currentTarget as HTMLInputElement).checked;
+    applyLayout();
+  }
+
+  function onLineNumbersChange(event: Event) {
+    lineNumbersOn = (event.currentTarget as HTMLInputElement).checked;
+    applyLayout();
+  }
+
+  // ---- Large read-only text ----
+
+  /** A host error as a message: Tauri rejects with a string, the web with an Error. */
+  function messageOf(err: unknown, fallback: string): string {
+    if (typeof err === "string" && err.trim()) return err;
+    if (err instanceof Error && err.message) return err.message;
+    return fallback;
+  }
+
+  async function openLargeDocument() {
+    if (!host.openLarge) return;
+    error = "";
+    largeOpening = true;
+    openProgress = { done: 0, label: "Reading the file" };
+    const controller = new AbortController();
+    openController = controller;
+    try {
+      const info = await host.openLarge({
+        signal: controller.signal,
+        onProgress: (progress) => {
+          if (!controller.signal.aborted) openProgress = progress;
+        },
+      });
+      largeInfo = info;
+      description = { encoding: info.encoding, lineEnding: info.lineEnding };
+    } catch (err) {
+      error = isJobCancelled(err)
+        ? cancelledMessage()
+        : messageOf(err, "This file could not be read.");
+    } finally {
+      largeOpening = false;
+      if (openController === controller) openController = null;
     }
-    if (numbers) numbers.scrollTop = area.scrollTop;
+  }
+
+  async function loadDocument() {
+    loading = true;
+    error = "";
+    largeEligible = false;
+    try {
+      const [original, working] = await Promise.all([host.readText(), host.loadWorking()]);
+      text = (working ?? original).replace(/\r\n?/g, "\n");
+      description = (await host.describeText?.().catch(() => null)) ?? null;
+      loading = false;
+      await tick();
+      mountEditor(text);
+    } catch (err) {
+      const message = messageOf(err, "This file could not be read.");
+      if (host.openLarge && isTooLargeForEditing(message)) {
+        largeEligible = true;
+        loading = false;
+        await openLargeDocument();
+        return;
+      }
+      error = message;
+      loading = false;
+    }
   }
 
   onMount(() => {
@@ -627,99 +1062,96 @@
     };
   });
 
-  onMount(async () => {
-    try {
-      const [original, working] = await Promise.all([host.readText(), host.loadWorking()]);
-      text = (working ?? original).replace(/\r\n?/g, "\n");
-      description = (await host.describeText?.().catch(() => null)) ?? null;
-    } catch (err) {
-      error = err instanceof Error ? err.message : "This file could not be read.";
-    } finally {
-      loading = false;
-    }
+  onMount(() => {
+    void loadDocument();
+  });
+
+  onDestroy(() => {
+    clearTimeout(timer);
+    clearTimeout(noteTimer);
+    clearTimeout(countTimer);
+    clearTimeout(selectionTimer);
+    clearTimeout(previewTimer);
+    clearTimeout(findTimer);
+    openController?.abort();
+    view?.destroy();
+    view = undefined;
+    if (largeInfo) void host.closeLarge?.().catch(() => undefined);
   });
 </script>
 
 <div class="desk-text-shell">
 <div class="desk-text">
-  <div class="desk-workspace-tools">
-    <label class="toggle" title={wrap ? "Line numbers show when lines don't wrap" : undefined}>
-      <input type="checkbox" bind:checked={wrap} /> Wrap lines
-    </label>
-    {#if !wrap}
-      <!-- Wrapped lines can't be numbered in this editor, so the option shows only while lines don't wrap. -->
-      <label class="toggle"><input type="checkbox" bind:checked={lineNumbers} /> Line numbers</label>
-    {/if}
-    <span class="tools-end">
-      {#if markdown && host.markdownHtml}
-        <!-- Each option names the preview itself, so the select reads on its own at every width. -->
-        <select bind:value={previewMode} aria-label="Markdown preview">
-          <option value="off">No preview</option>
-          <option value="side">Preview side by side</option>
-          <option value="only">Preview only</option>
-        </select>
+  {#if !loading && !largeOpening && !largeInfo && !error}
+    <div class="desk-workspace-tools">
+      <label class="toggle" title={wrap ? "Line numbers show when lines don't wrap" : undefined}>
+        <input type="checkbox" bind:checked={wrap} onchange={onWrapChange} /> Wrap lines
+      </label>
+      {#if !wrap}
+        <!-- CM numbers wrapped lines too, but wrapped prose reads better without them. -->
+        <label class="toggle"><input type="checkbox" bind:checked={lineNumbersOn} onchange={onLineNumbersChange} /> Line numbers</label>
       {/if}
-      <button type="button" class="btn-tool" title="⌘F" onclick={() => void find()}>Find…</button>
-    </span>
-  </div>
+      <span class="tools-end">
+        {#if markdown && host.markdownHtml}
+          <!-- Each option names the preview itself, so the select reads on its own at every width. -->
+          <select bind:value={previewMode} onchange={onPreviewMode} aria-label="Markdown preview">
+            <option value="off">No preview</option>
+            <option value="side">Preview side by side</option>
+            <option value="only">Preview only</option>
+          </select>
+        {/if}
+        <button type="button" class="btn-tool" title="⌘F" onclick={() => void find()}>Find…</button>
+      </span>
+    </div>
 
-  {#if findOpen}
-    <FindBar
-      bind:this={findBar}
-      bind:query
-      bind:matchCase
-      bind:useRegex
-      bind:replaceOpen
-      bind:replacement
-      current={current}
-      total={matches.length}
-      error={patternError ? "Not a valid pattern" : ""}
-      errorDetail={patternError}
-      caseOption
-      regexOption
-      replaceOption
-      onStep={stepFind}
-      onClose={closeFind}
-      onQueryChange={() => (current = -1)}
-      onReplace={() => void replaceOne()}
-      onReplaceAll={() => void replaceAll()}
-    />
+    {#if findOpen}
+      <FindBar
+        bind:this={findBar}
+        bind:query
+        bind:matchCase
+        bind:useRegex
+        bind:replaceOpen
+        bind:replacement
+        current={current}
+        total={matches.length}
+        error={patternError ? "Not a valid pattern" : ""}
+        errorDetail={patternError}
+        caseOption
+        regexOption
+        replaceOption
+        onStep={stepFind}
+        onClose={closeFind}
+        onQueryChange={() => { current = -1; queueFind(); }}
+        onReplace={replaceOne}
+        onReplaceAll={replaceAll}
+      />
+    {/if}
   {/if}
 
   {#if loading}
     <p class="desk-empty">Reading the file…</p>
+  {:else if largeOpening}
+    <div class="large-opening">
+      <p class="desk-empty">Reading the file…</p>
+      <JobStatus
+        label={openProgress.label}
+        done={openProgress.done}
+        total={openProgress.total}
+        active
+        onCancel={() => openController?.abort()}
+      />
+    </div>
   {:else if error}
     <p class="desk-empty">{error}</p>
+    {#if largeEligible && host.openLarge}
+      <p class="desk-empty"><button type="button" class="btn-tool" onclick={() => void openLargeDocument()}>Try Again</button></p>
+    {/if}
+  {:else if largeInfo}
+    <LargeTextView bind:this={largeView} {doc} {host} info={largeInfo} {showFooter} />
   {:else}
     <div class="editor-row">
     <div class="editor-frame" class:mono={code} class:nowrap={!wrap} class:hidden={previewMode === "only"}>
-      {#if showGutter}
-        <div class="gutter" bind:this={gutter} aria-hidden="true">
-          {#each Array.from({ length: lineCount }, (_, index) => index + 1) as number}
-            <div>{number}</div>
-          {/each}
-        </div>
-      {/if}
-      <div class="editor-stack">
-        {#if findOpen && matches.length}
-          <div class="mirror" bind:this={mirror} aria-hidden="true">{#each segments as part}{#if part.mark}<mark class={part.mark}>{part.text}</mark>{:else}{part.text}{/if}{/each}</div>
-        {/if}
-        <textarea
-          bind:this={editor}
-          class="desk-textarea"
-          bind:value={text}
-          spellcheck={!code}
-          wrap={wrap ? "soft" : "off"}
-          aria-label={`Edit ${doc.name}`}
-          oninput={() => { queueSave(); updateCaret(); }}
-          onkeyup={updateCaret}
-          onclick={updateCaret}
-          onselect={updateCaret}
-          onscroll={syncScroll}
-          oncontextmenu={editorMenu}
-          onkeydown={editorKeydown}
-        ></textarea>
-      </div>
+      <div class="editor-host" bind:this={editorHost}></div>
     </div>
     {#if markdown && previewMode !== "off"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
@@ -731,7 +1163,7 @@
 {#if panelDef}
   <!-- Below 960px the panel overlays the editor; a click on the scrim closes it (2.3). -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-  <div class="ws-scrim" role="presentation" onclick={() => { panelDef = null; editor?.focus(); }}></div>
+  <div class="ws-scrim" role="presentation" onclick={() => { panelDef = null; view?.focus(); }}></div>
   <TransformPanel
     def={panelDef}
     settings={panelSettings}
@@ -745,22 +1177,26 @@
     previewText={panelPreviewText}
     onChange={(next) => { panelSettings = next; void refreshPreview(); }}
     onRun={() => panelDef && void (panelDef.mode === "convert" ? runConvert() : applyTransform(panelDef, panelSettings))}
-    onClose={() => { panelDef = null; editor?.focus(); }}
+    onClose={() => { panelDef = null; view?.focus(); }}
   />
 {/if}
 </div>
 
-{#if showFooter}
+{#if showFooter && !largeInfo}
 <!-- File facts on the left, live state on the right (docs/VISUAL_AUDIT.md 2.6). At narrow
      widths the ws-foot-opt cells drop, leaving encoding, words and the caret (2.3). -->
 <footer class="desk-window-footer statusbar">
   <span class="statusbar-cell ws-foot-opt">{doc.ext.toUpperCase()}</span>
   {#if shownDescription}<span class="statusbar-cell" title={Object.keys(saveFormat).length ? "Save changes the file to this encoding and these line endings" : "Save keeps this encoding and these line endings"}>{shownDescription.encoding} · {shownDescription.lineEnding}{Object.keys(saveFormat).length ? " (on Save)" : ""}</span>{/if}
   <span class="statusbar-end">
-    {#if selectedCounts}<span class="statusbar-cell">Selected: {format(selectedCounts.words)} {selectedCounts.words === 1 ? "word" : "words"}, {format(selectedCounts.characters)} {selectedCounts.characters === 1 ? "character" : "characters"}</span>{/if}
-    <span class="statusbar-cell ws-foot-opt">{format(lineCount)} {lineCount === 1 ? "line" : "lines"}</span>
-    <span class="statusbar-cell" class:ws-foot-opt={!!selectedCounts}>{format(counts.words)} {counts.words === 1 ? "word" : "words"}</span>
-    <span class="statusbar-cell ws-foot-opt">{format(counts.characters)} {counts.characters === 1 ? "character" : "characters"}</span>
+    {#if selectedCounts}
+      <span class="statusbar-cell">Selected: {formatNumber(selectedCounts.words)} {selectedCounts.words === 1 ? "word" : "words"}, {formatNumber(selectedCounts.characters)} {selectedCounts.characters === 1 ? "character" : "characters"}</span>
+    {:else if selectedLength}
+      <span class="statusbar-cell">Selected: {formatNumber(selectedLength)} {selectedLength === 1 ? "character" : "characters"}</span>
+    {/if}
+    <span class="statusbar-cell ws-foot-opt">{formatNumber(lineCount)} {lineCount === 1 ? "line" : "lines"}</span>
+    <span class="statusbar-cell" class:ws-foot-opt={!!selectedCounts}>{formatNumber(counts.words)} {counts.words === 1 ? "word" : "words"}</span>
+    <span class="statusbar-cell ws-foot-opt">{formatNumber(counts.characters)} {counts.characters === 1 ? "character" : "characters"}</span>
     <span class="statusbar-cell">Line {caret.line}, column {caret.column}</span>
   </span>
 </footer>
@@ -838,52 +1274,17 @@
   }
   .editor-frame.mono { --editor-font: 400 var(--text-sm)/1.6 var(--font-mono); }
   .editor-frame:focus-within { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
-  .gutter {
-    flex: none;
-    min-width: 44px;
-    padding: 16px 8px;
-    overflow: hidden;
-    border-right: 1px solid var(--border-subtle);
-    background: var(--bg-subtle);
-    color: var(--text-secondary);
-    font: var(--editor-font);
-    text-align: right;
-    font-variant-numeric: tabular-nums;
-    user-select: none;
+  .editor-host { flex: 1; min-width: 0; min-height: 0; display: flex; }
+  .editor-host :global(.cm-editor) { flex: 1; min-width: 0; }
+  .editor-host :global(.cm-find-match) {
+    border-radius: var(--radius-inline);
+    background: var(--highlight-match);
   }
-  .editor-stack { position: relative; flex: 1; min-width: 0; display: flex; }
-  .desk-textarea,
-  .mirror {
-    margin: 0;
-    padding: 16px 20px;
-    border: 0;
-    font: var(--editor-font);
-    tab-size: 4;
-    white-space: pre-wrap;
-    overflow-wrap: break-word;
-    scrollbar-gutter: stable;
+  .editor-host :global(.cm-find-active) {
+    border-radius: var(--radius-inline);
+    background: var(--highlight-match-active);
   }
-  .nowrap .desk-textarea,
-  .nowrap .mirror { white-space: pre; overflow-wrap: normal; }
-  .desk-textarea {
-    position: relative;
-    flex: 1;
-    min-height: 0;
-    resize: none;
-    background: transparent;
-    color: var(--text-primary);
-    overflow: auto;
-  }
-  .desk-textarea:focus { outline: none; }
-  .mirror {
-    position: absolute;
-    inset: 0;
-    overflow: hidden;
-    color: transparent;
-    pointer-events: none;
-  }
-  .mirror mark { color: transparent; border-radius: var(--radius-inline); background: var(--highlight-match); }
-  .mirror mark.active { background: var(--highlight-match-active); }
+  .large-opening { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
   .desk-empty { padding: 16px; color: var(--text-secondary); font-size: var(--text-sm); }
   @container workspace (max-width: 600px) {
     .desk-text { padding: 8px 12px 0; }

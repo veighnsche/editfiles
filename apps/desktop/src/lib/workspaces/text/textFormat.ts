@@ -91,9 +91,84 @@ export function findAll(text: string, query: string | RegExp, matchCase: boolean
   return found;
 }
 
-/** Words (runs of non-space characters) and characters as people count them (not UTF-16 units). */
+/** Whether a UTF-16 code unit is white space, matching what JavaScript's `\s` covers. */
+function isSpace(code: number): boolean {
+  return (
+    (code >= 0x09 && code <= 0x0d) ||
+    code === 0x20 ||
+    code === 0xa0 ||
+    code === 0x1680 ||
+    (code >= 0x2000 && code <= 0x200a) ||
+    code === 0x2028 ||
+    code === 0x2029 ||
+    code === 0x202f ||
+    code === 0x205f ||
+    code === 0x3000 ||
+    code === 0xfeff
+  );
+}
+
+/**
+ * Words (runs of non-space characters) and characters as people count them (not UTF-16 units).
+ * It walks the string once without building arrays, so a 64 MB file does not allocate a
+ * match list of every word on the way.
+ */
 export function countText(text: string): { words: number; characters: number } {
-  const words = text.match(/\S+/gu)?.length ?? 0;
-  const pairs = text.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)?.length ?? 0;
-  return { words, characters: text.length - pairs };
+  let words = 0;
+  let characters = 0;
+  let inWord = false;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code >= 0xd800 && code <= 0xdbff && i + 1 < text.length) {
+      const low = text.charCodeAt(i + 1);
+      if (low >= 0xdc00 && low <= 0xdfff) {
+        characters += 1;
+        if (!inWord) {
+          words += 1;
+          inWord = true;
+        }
+        i += 1;
+        continue;
+      }
+    }
+    characters += 1;
+    if (isSpace(code)) inWord = false;
+    else if (!inWord) {
+      words += 1;
+      inWord = true;
+    }
+  }
+  return { words, characters };
+}
+
+/** What `openLarge` reports for a file too large to edit as one string (contracts.ts). */
+export interface LargeTextInfo {
+  bytes: number;
+  lines: number;
+  encoding: string;
+  lineEnding: LineEnding;
+  readOnly: boolean;
+}
+
+/** One line that `host.search` found in a large file; `line` is 0-based. */
+export interface LargeTextMatch {
+  line: number;
+  preview: string;
+}
+
+/** Lines longer than this are cut in the read-only view (docs/LARGE_FILES_PLAN.md 3.5). */
+export const LARGE_LINE_CHARS = 10_000;
+
+/** A line for the read-only view, cut at `max` characters with a visible marker. */
+export function clipLargeLine(line: string, max = LARGE_LINE_CHARS): { text: string; clipped: boolean } {
+  if (line.length <= max) return { text: line, clipped: false };
+  return { text: `${line.slice(0, max)} … (line cut)`, clipped: true };
+}
+
+/**
+ * Whether a read error means "too large to edit": the agreed size or read-only message
+ * (limits.ts). It is what makes the workspace try the read-only view.
+ */
+export function isTooLargeForEditing(message: string): boolean {
+  return /opens text files up to|opens read-only|so it opens read-only/i.test(message);
 }
