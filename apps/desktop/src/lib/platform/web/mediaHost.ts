@@ -253,6 +253,10 @@ function toCoreEdit(edit: MediaEdit, base: MediaInfo): CoreMediaEdit {
   if (edit.kind === "speed") {
     return { kind: "speed", factor: edit.factor };
   }
+  if (edit.kind === "removeAudio") {
+    if (!base.video) throw new Error("Remove audio is for video files.");
+    return { kind: "removeAudio" };
+  }
   return {
     kind: "compress",
     quality: edit.quality,
@@ -472,12 +476,14 @@ export function createWebMediaHost(doc: Doc): MediaHost {
               ? "rotated"
               : edit.kind === "speed"
                 ? `speed-${edit.factor}x`
-                : "compressed";
+                : edit.kind === "removeAudio"
+                  ? "no-audio"
+                  : "compressed";
       const name = `${fileStem(doc.name)}-${suffix}.${outputExt}`;
       await persist(name, output, "media", outputExt);
       return snapshotFrom(output, outputExt, {
         video: base.video,
-        audio: base.audio,
+        audio: edit.kind === "removeAudio" ? false : base.audio,
       });
     },
 
@@ -495,10 +501,10 @@ export function createWebMediaHost(doc: Doc): MediaHost {
         ),
       );
       const extension = result.extension;
-      const suggested =
-        request.suggestedName || `${fileStem(doc.name)}-trim.${extension}`;
+      const suggested = request.suggestedName || `${fileStem(doc.name)}.${extension}`;
+      // The engine may pick another container; keep the name's extension honest.
       const name = await persist(
-        suggested.replace(/-trim(\.[^.]+)$/i, "-trimmed$1"),
+        suggested.replace(/\.[^.]+$/, `.${extension}`),
         result.bytes,
         "media",
         extension,
@@ -527,22 +533,24 @@ export function createWebMediaHost(doc: Doc): MediaHost {
 
     async extractFrame(ref, time, suggestedName): Promise<MediaActionResult | null> {
       const entry = entryFor(ref);
-      const output = await extractFrame(entry.bytes, entry.ext, time);
+      const format = /\.jpe?g$/i.test(suggestedName) ? "jpg" : "png";
+      const output = await extractFrame(entry.bytes, entry.ext, time, format);
       const name = await persist(
-        suggestedName || `${fileStem(doc.name)}-frame.png`,
+        suggestedName || `${fileStem(doc.name)}-frame.${format}`,
         output,
         "image",
-        "png",
+        format,
       );
       return { name, bytes: output.length };
     },
 
-    async extractAudio(ref, format, suggestedName): Promise<MediaActionResult | null> {
+    async extractAudio(ref, format, suggestedName, options): Promise<MediaActionResult | null> {
       const entry = entryFor(ref);
       const output = await extractAudio(
         entry.bytes,
         entry.ext,
         format as "m4a" | "mp3" | "wav",
+        options?.range,
       );
       const name = await persist(
         suggestedName || `${fileStem(doc.name)}-audio.${format}`,
@@ -553,12 +561,13 @@ export function createWebMediaHost(doc: Doc): MediaHost {
       return { name, bytes: output.length };
     },
 
-    async convert(ref, format, suggestedName): Promise<MediaActionResult | null> {
+    async convert(ref, format, suggestedName, options): Promise<MediaActionResult | null> {
       const entry = entryFor(ref);
       const output = await convertMedia(
         entry.bytes,
         entry.ext,
         format as "mp4" | "webm" | "mp3" | "wav" | "gif",
+        options?.range,
       );
       const extension = format === "gif" ? "gif" : format;
       const name = await persist(

@@ -45,6 +45,8 @@ pub enum MediaEdit {
         max_height: Option<u32>,
         audio_bitrate: Option<u32>,
     },
+    /// Drop every audio track; H.264/HEVC video is copied untouched.
+    RemoveAudio,
 }
 
 impl MediaEdit {
@@ -55,6 +57,7 @@ impl MediaEdit {
             MediaEdit::Rotate { .. } => "rotate",
             MediaEdit::Speed { .. } => "speed",
             MediaEdit::Compress { .. } => "compress",
+            MediaEdit::RemoveAudio => "remove-audio",
         }
     }
 
@@ -65,6 +68,7 @@ impl MediaEdit {
             MediaEdit::Rotate { .. } => "rotate",
             MediaEdit::Speed { .. } => "speed",
             MediaEdit::Compress { .. } => "compress",
+            MediaEdit::RemoveAudio => "remove audio",
         }
     }
 }
@@ -251,6 +255,25 @@ pub(crate) fn build_edit_command_from(
         ])
         .arg(source);
 
+    if let MediaEdit::RemoveAudio = edit {
+        if !info.video {
+            return Err("Remove audio is for video files.".into());
+        }
+        if !info.audio {
+            return Err("This video has no audio to remove.".into());
+        }
+        command.args(["-map", "0:v:0", "-an"]);
+        let codec = info.video_codec.to_ascii_lowercase();
+        if codec == "h264" || codec == "hevc" {
+            command.args(["-c:v", "copy"]);
+        } else {
+            command.args(["-c:v", "libx264", "-preset", "medium", "-crf", "16", "-pix_fmt", "yuv420p"]);
+        }
+        command.args(["-movflags", "+faststart", "-sn", "-dn", "-progress", "pipe:1", "-nostats"]);
+        command.arg(destination);
+        return Ok((command, info.duration, false));
+    }
+
     let mut video_filters: Vec<String> = Vec::new();
     let mut audio_filters: Vec<String> = Vec::new();
     let mut duration = info.duration;
@@ -365,6 +388,7 @@ pub(crate) fn build_edit_command_from(
                 }
             }
         }
+        MediaEdit::RemoveAudio => unreachable!("handled above"),
     }
 
     let needs_even_guard = info.video
@@ -773,6 +797,23 @@ mod tests {
                 "speed {factor}x: expected ~{expected_duration:.2}s, got {:.2}s",
                 out_info.duration
             );
+        }
+
+        if source_info.video && source_info.audio {
+            let out = dir.join("no-audio.mp4");
+            let (mut cmd, _, _) = build_edit_command_from(
+                Command::new(&ffmpeg),
+                &source_info,
+                &fixture,
+                &out,
+                &MediaEdit::RemoveAudio,
+            )
+            .expect("build remove-audio cmd");
+            let status = cmd.output().expect("run ffmpeg remove audio");
+            assert!(status.status.success(), "{}", String::from_utf8_lossy(&status.stderr));
+            let probe = Command::new(&ffmpeg).args(["-hide_banner", "-nostdin", "-i"]).arg(&out).output().expect("probe");
+            let info = crate::media::parse_media_info_for_test(&String::from_utf8_lossy(&probe.stderr), "mp4").expect("parse");
+            assert!(info.video && !info.audio, "remove audio left an audio track");
         }
 
         let _ = fs::remove_dir_all(&dir);

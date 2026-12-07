@@ -74,7 +74,8 @@ export type MediaEdit =
       quality: TrimQuality;
       maxHeight: number | null;
       audioBitrate: number | null;
-    };
+    }
+  | { kind: "removeAudio" };
 
 export type MediaEditResult = {
   path: string;
@@ -138,6 +139,8 @@ export type SessionSnapshot = {
   versionIndex: number;
   inPoint: number;
   outPoint: number;
+  /** What undoing this step brings back, for "Undo Crop". */
+  label?: string;
 };
 export type TrimMode = "copy" | "accurate";
 export type TrimFormat = "source" | "mp4" | "mov" | "webm" | "m4a" | "mp3" | "wav";

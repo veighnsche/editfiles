@@ -461,7 +461,7 @@ export function createWebImageHost(doc: Doc): ImageHost {
         showToast("Image copied.");
         return true;
       } catch {
-        showToast("The image could not be copied. Use Export a copy instead.");
+        showToast("The image could not be copied. Use Export… instead.");
         return false;
       }
     },

@@ -42,7 +42,11 @@
   export let onCropRect: (rect: CropRect) => void = () => {};
   export let onCropAspect: (aspect: number | null) => void = () => {};
   export let onExport: () => void = () => {};
-  export let onFrame: () => void = () => {};
+  export let onFrame: (format?: "png" | "jpg") => void = () => {};
+  export let undoText = "Undo";
+  export let redoText = "Redo";
+  /** True when In/Out mark less than the whole file; extracts then use the range. */
+  export let hasRange = false;
   export let onGif: () => void = () => {};
   export let onExtractAudio: (format: string) => void = () => {};
   export let onConvert: (format: string) => void = () => {};
@@ -57,6 +61,7 @@
   let inText = formatTimecode(inPoint);
   let outText = formatTimecode(outPoint);
   let audioFormat = "m4a";
+  let frameFormat: "png" | "jpg" = "png";
   let convertFormat = "mp4";
   let cropX = 0;
   let cropY = 0;
@@ -550,7 +555,7 @@
     {:else if activeTool === "audio"}
       <section class="section">
         <h3>Extract audio</h3>
-        <p class="hint">Writes the full audio track as an audio file. The video is left out.</p>
+        <p class="hint">Writes the audio as its own file{hasRange ? ", from In to Out" : ""}. The video is left out.</p>
         <label class="field">
           <span>Format</span>
           <select bind:value={audioFormat}>
@@ -559,19 +564,26 @@
             <option value="wav">WAV</option>
           </select>
         </label>
-        <div class="summary"><span>Source</span><b>Full file</b></div>
+        <div class="summary"><span>Source</span><b>{hasRange ? `In to Out · ${formatTimecode(selectionDuration)}` : "Full file"}</b></div>
       </section>
     {:else if activeTool === "frame"}
       <section class="section">
         <h3>Extract frame</h3>
-        <p class="hint">Saves the frame at the playhead as a full-size PNG.</p>
+        <p class="hint">Saves the frame at the playhead at full size, named by its time.</p>
+        <label class="field">
+          <span>Format</span>
+          <select bind:value={frameFormat}>
+            <option value="png">PNG</option>
+            <option value="jpg">JPEG</option>
+          </select>
+        </label>
         <div class="summary"><span>Frame time</span><b>{formatTimecode(playhead)}</b></div>
       </section>
     {:else if activeTool === "gif"}
       <section class="section">
         <h3>Make a GIF</h3>
-        <p class="hint">Writes a looping GIF of the whole clip at 12 frames per second, 640 pixels wide. Best for short clips.</p>
-        <div class="summary"><span>Source</span><b>Full file</b></div>
+        <p class="hint">Writes a looping GIF at 12 frames per second, 640 pixels wide{hasRange ? ", from In to Out" : ", of the whole clip"}. Best for short clips.</p>
+        <div class="summary"><span>Source</span><b>{hasRange ? `In to Out · ${formatTimecode(selectionDuration)}` : "Full file"}</b></div>
       </section>
     {:else}
       <section class="section">
@@ -611,10 +623,10 @@
       <div class="history-head">
         <h3>History</h3>
         <div class="history-actions">
-          <button type="button" title="Undo range change" aria-label="Undo range change" disabled={!canUndo} onclick={onUndo}>
+          <button type="button" title={undoText} aria-label={undoText} disabled={!canUndo} onclick={onUndo}>
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-undo" /></svg>
           </button>
-          <button type="button" title="Redo range change" aria-label="Redo range change" disabled={!canRedo} onclick={onRedo}>
+          <button type="button" title={redoText} aria-label={redoText} disabled={!canRedo} onclick={onRedo}>
             <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-redo" /></svg>
           </button>
         </div>
@@ -646,7 +658,7 @@
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export" /></svg>
         {ACTIONS.export}
       </button>
-      <button class="secondary" type="button" onclick={onFrame} disabled={busy || !info?.video}>
+      <button class="secondary" type="button" onclick={() => onFrame(frameFormat)} disabled={busy || !info?.video}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-frame" /></svg>
         Save a frame instead
       </button>
@@ -684,7 +696,7 @@
         Extract audio copy
       </button>
     {:else if activeTool === "frame"}
-      <button class="primary" type="button" onclick={onFrame} disabled={busy || !info?.video}>
+      <button class="primary" type="button" onclick={() => onFrame(frameFormat)} disabled={busy || !info?.video}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-frame" /></svg>
         Save frame
       </button>

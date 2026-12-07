@@ -105,12 +105,19 @@ export async function trimMedia(
   return { bytes, extension: outputExt };
 }
 
+/** Input seeking for the In/Out range, before `-i`. */
+function rangeArgs(range?: { start: number; end: number }): string[] {
+  if (!range) return [];
+  return ["-ss", range.start.toFixed(3), "-to", range.end.toFixed(3)];
+}
+
 export async function extractAudio(
   input: Uint8Array,
   inputExt: string,
   format: "m4a" | "mp3" | "wav",
+  range?: { start: number; end: number },
 ): Promise<Uint8Array> {
-  const args = ["-y", "-i", `input.${inputExt}`, "-map", "0:a:0", "-vn"];
+  const args = ["-y", ...rangeArgs(range), "-i", `input.${inputExt}`, "-map", "0:a:0", "-vn"];
   if (format === "m4a") args.push("-c:a", "aac", "-b:a", "192k");
   if (format === "mp3") args.push("-c:a", "libmp3lame", "-q:a", "2");
   if (format === "wav") args.push("-c:a", "pcm_s16le");
@@ -122,20 +129,23 @@ export async function extractFrame(
   input: Uint8Array,
   inputExt: string,
   time: number,
+  format: "png" | "jpg" = "png",
 ): Promise<Uint8Array> {
+  const output = `output.${format}`;
   const args = [
     "-y", "-ss", time.toFixed(3), "-i", `input.${inputExt}`,
-    "-map", "0:v:0", "-frames:v", "1", "output.png",
+    "-map", "0:v:0", "-frames:v", "1", ...(format === "jpg" ? ["-q:v", "2"] : []), output,
   ];
-  return run(input, `input.${inputExt}`, args, "output.png");
+  return run(input, `input.${inputExt}`, args, output);
 }
 
 export async function convertMedia(
   input: Uint8Array,
   inputExt: string,
   format: "mp4" | "webm" | "mp3" | "wav" | "gif",
+  range?: { start: number; end: number },
 ): Promise<Uint8Array> {
-  const args = ["-y", "-i", `input.${inputExt}`];
+  const args = ["-y", ...rangeArgs(range), "-i", `input.${inputExt}`];
   if (format === "mp4") {
     args.push("-map", "0:v:0", "-map", "0:a:0?", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-c:v", "libx264", "-preset", "medium", "-crf", "20", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart");
   } else if (format === "webm") {
@@ -178,7 +188,7 @@ export function cancelMediaOperation(): void {
 }
 
 export interface MediaEdit {
-  kind: "crop" | "resize" | "rotate" | "speed" | "compress";
+  kind: "crop" | "resize" | "rotate" | "speed" | "compress" | "removeAudio";
   x?: number;
   y?: number;
   width?: number;
@@ -213,6 +223,9 @@ export async function editMedia(
     if (edit.flipHorizontal) filters.push("hflip");
     if (edit.flipVertical) filters.push("vflip");
     if (filters.length) args.push("-vf", filters.join(","));
+  } else if (edit.kind === "removeAudio") {
+    // Drop the audio; the video stream is copied as it is.
+    args.push("-map", "0:v:0", "-an", "-c:v", "copy");
   } else if (edit.kind === "speed") {
     const factor = Math.min(4, Math.max(0.25, edit.factor ?? 1));
     let atempo = factor;

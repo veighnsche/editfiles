@@ -329,10 +329,11 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
     },
 
     async extractFrame(ref, time, suggestedName) {
+      const jpeg = /\.jpe?g$/i.test(suggestedName);
       const destination = await saveDestination(
         suggestedName,
-        "png",
-        "PNG",
+        jpeg ? "jpg" : "png",
+        jpeg ? "JPEG" : "PNG",
       );
       if (!destination) return null;
       const result = await call<{ path: string; bytes: number }>(
@@ -346,7 +347,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
       } satisfies MediaActionResult;
     },
 
-    async extractAudio(ref, format, suggestedName) {
+    async extractAudio(ref, format, suggestedName, options) {
       const destination = await saveDestination(
         suggestedName,
         format,
@@ -355,7 +356,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
       if (!destination) return null;
       const result = await call<{ path: string; bytes: number }>(
         "extract_audio",
-        { source: ref, destination },
+        { source: ref, destination, start: options?.range?.start ?? null, end: options?.range?.end ?? null },
       );
       written(result.path);
       return {
@@ -364,7 +365,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
       } satisfies MediaActionResult;
     },
 
-    async convert(ref, format, suggestedName) {
+    async convert(ref, format, suggestedName, options) {
       const destination = await saveDestination(
         suggestedName,
         format,
@@ -373,7 +374,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
       if (!destination) return null;
       const result = await call<{ path: string; bytes: number }>(
         "convert_media",
-        { source: ref, destination, format },
+        { source: ref, destination, format, start: options?.range?.start ?? null, end: options?.range?.end ?? null },
       );
       setUnsaved("media", false);
       written(result.path);

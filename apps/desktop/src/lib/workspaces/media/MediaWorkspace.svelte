@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ACTIONS } from "../../vocabulary.ts";
+  import { ACTIONS, copyName, undoLabel } from "../../vocabulary.ts";
   import { onDestroy, onMount, tick } from "svelte";
   import MediaTimeline from "./MediaTimeline.svelte";
   import MediaInspector from "./MediaInspector.svelte";
@@ -281,7 +281,7 @@
       compressMaxHeight = "source";
       settings = {
         mode: "accurate",
-        format: data.video ? "mp4" : "m4a",
+        format: defaultExportFormat(data),
         height: "source",
         quality: "balanced",
         audio: data.audio ? "aac" : "remove",
@@ -520,7 +520,33 @@
         return `Speed ${edit.factor}× · ${formatTimecode(result.info.duration)}`;
       case "compress":
         return `Compressed to ${formatBytes(result.bytes)}`;
+      case "removeAudio":
+        return "Removed audio";
     }
+  }
+
+  /** What Undo says for an edit: "Undo Crop". */
+  function undoNameFor(edit: MediaEdit): string {
+    switch (edit.kind) {
+      case "crop": return "Crop";
+      case "resize": return "Resize";
+      case "rotate": return "Rotate";
+      case "speed": return "Speed";
+      case "compress": return "Compress";
+      case "removeAudio": return "Remove Audio";
+    }
+  }
+
+  // The In/Out range, when it is narrower than the whole file; extracts use it.
+  $: hasRange = duration > 0 && (inPoint > 0.01 || outPoint < duration - 0.01);
+  $: rangeOptions = hasRange ? { range: { start: Math.max(0, inPoint), end: Math.min(duration, outPoint) } } : {};
+
+  /** Export defaults to the source's own format when it can be written. */
+  function defaultExportFormat(data: MediaInfo): TrimSettings["format"] {
+    const ext = (doc.ext || "").toLowerCase();
+    const writable = data.video ? ["mp4", "mov", "webm"] : ["m4a", "mp3", "wav"];
+    if (writable.includes(ext)) return ext as TrimSettings["format"];
+    return data.video ? "mp4" : "m4a";
   }
 
   async function applyEdit(edit: MediaEdit) {
@@ -551,7 +577,7 @@
       const next = snapshotVersion(result, labelForEdit(edit, result));
       versions = [...versions, next];
       versionIndex = versions.length - 1;
-      pushUndo(previous);
+      pushUndo(previous, undoNameFor(edit));
       redoStack = [];
       restoreVersion(versionIndex, true);
       duration = result.info.duration;
@@ -593,7 +619,7 @@
   function resetToOriginal() {
     if (editBusy || exportBusy || actionBusy) return;
     if (versionIndex === 0) return;
-    pushUndo({ versionIndex, inPoint, outPoint });
+    pushUndo({ versionIndex, inPoint, outPoint }, "Revert");
     redoStack = [];
     restoreVersion(0);
     lastCompress = null;
@@ -801,8 +827,8 @@
     history = [...history, { id: historyId++, label }];
   }
 
-  function pushUndo(snapshot: SessionSnapshot) {
-    undoStack = [...undoStack, snapshot];
+  function pushUndo(snapshot: SessionSnapshot, label = "Trim Range") {
+    undoStack = [...undoStack, { ...snapshot, label }];
     redoStack = [];
   }
 
@@ -936,7 +962,10 @@
     exportAbort = controller;
     exportProgress = 0;
     try {
-      const suggestedName = `${fileStem(doc.name)}-trim.${extension}`;
+      const suggestedName =
+        extension.toLowerCase() === (doc.ext || "").toLowerCase()
+          ? copyName(doc.name)
+          : `${fileStem(doc.name)}.${extension}`;
       const result = await host.trim(buildRequest(suggestedName), {
         signal: controller.signal,
         onProgress: (percent) => {
@@ -985,15 +1014,17 @@
     }
   }
 
-  async function extractFrame() {
+  async function extractFrame(format: "png" | "jpg" = "png") {
     if (actionBusy || exportBusy || editBusy) return;
     try {
       actionBusy = true;
       actionError = "";
+      // Named by its time, so several frames from one clip don't collide.
+      const stamp = formatTimecode(playhead).replaceAll(":", ".");
       const result = await host.extractFrame(
         workingRef,
         playhead,
-        `${fileStem(doc.name)}-frame.png`,
+        `${fileStem(doc.name)} ${stamp}.${format}`,
       );
       if (!result) return;
       recordingHistory(`Saved frame · ${formatTimecode(playhead)}`);
@@ -1014,10 +1045,11 @@
       const result = await host.extractAudio(
         workingRef,
         format,
-        `${fileStem(doc.name)}-audio.${format}`,
+        `${fileStem(doc.name)}.${format}`,
+        rangeOptions,
       );
       if (!result) return;
-      recordingHistory(`Extracted ${format.toUpperCase()} audio`);
+      recordingHistory(`Extracted ${format.toUpperCase()} audio${hasRange ? " · In to Out" : ""}`);
       onNotify(`Audio copy written (${formatBytes(result.bytes)}). The original is untouched.`);
     } catch (error) {
       actionError = errorMessage(error, "The audio track could not be written.");
@@ -1059,9 +1091,10 @@
         workingRef,
         "gif",
         `${fileStem(doc.name)}.gif`,
+        rangeOptions,
       );
       if (!result) return;
-      recordingHistory("Wrote a GIF copy");
+      recordingHistory(`Made a GIF${hasRange ? " · In to Out" : ""}`);
       onNotify(`Wrote a GIF (${formatBytes(result.bytes)}). The original is untouched.`);
     } catch (error) {
       actionError = errorMessage(error, "The GIF could not be written.");
@@ -1081,7 +1114,7 @@
         `${fileStem(doc.name)}-copy.${workingExtension || "media"}`,
       );
       if (!result) return;
-      recordingHistory("Saved an exact copy");
+      recordingHistory("Saved a copy");
       onNotify(`Saved a copy (${formatBytes(result.bytes)}). The original is untouched.`);
     } catch (error) {
       actionError = errorMessage(error, "The copy could not be written.");
@@ -1123,7 +1156,7 @@
     // Separate name avoids a self-reference inside the exported function.
     const previous = undoStack[undoStack.length - 1];
     if (!previous) return;
-    redoStack = [...redoStack, { versionIndex, inPoint, outPoint }];
+    redoStack = [...redoStack, { versionIndex, inPoint, outPoint, label: previous.label }];
     undoStack = undoStack.slice(0, -1);
     restoreVersion(previous.versionIndex, true);
     inPoint = previous.inPoint;
@@ -1131,14 +1164,14 @@
     playhead = clamp(playhead, inPoint, outPoint);
     seekTo(playhead);
     lastCompress = null;
-    recordingHistory("Undo");
+    recordingHistory(undoLabel("undo", previous.label));
   }
 
   function redoRange() {
     if (editBusy || exportBusy || actionBusy) return;
     const next = redoStack[redoStack.length - 1];
     if (!next) return;
-    undoStack = [...undoStack, { versionIndex, inPoint, outPoint }];
+    undoStack = [...undoStack, { versionIndex, inPoint, outPoint, label: next.label }];
     redoStack = redoStack.slice(0, -1);
     restoreVersion(next.versionIndex, true);
     inPoint = next.inPoint;
@@ -1146,7 +1179,7 @@
     playhead = clamp(playhead, inPoint, outPoint);
     seekTo(playhead);
     lastCompress = null;
-    recordingHistory("Redo");
+    recordingHistory(undoLabel("redo", next.label));
   }
 </script>
 
@@ -1232,6 +1265,11 @@
       <button class="rail-tool" class:active={activeTool === "compress"} type="button" onclick={() => selectTool("compress")}>
         <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
       </button>
+      <button class="rail-tool" type="button" onclick={() => void applyEdit({ kind: "removeAudio" })}
+        disabled={!info?.video || !info?.audio || editBusy || exportBusy || actionBusy}
+        title={info?.video && !info?.audio ? "This video has no audio" : "Removes the sound; the picture is kept as it is"}>
+        <svg class="ico" viewBox="0 0 24 24"><use href="#i-mute" /></svg>Remove audio
+      </button>
     </div>
 
     <div class="toolgroup">
@@ -1247,12 +1285,6 @@
       </button>
     </div>
 
-    <div class="toolgroup">
-      <h2>Convert</h2>
-      <button class="rail-tool" class:active={activeTool === "format"} type="button" onclick={() => selectTool("format")}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-convert" /></svg>Format
-      </button>
-    </div>
 
     <button class="rail-copy" type="button" onclick={saveCopy} disabled={actionBusy || exportBusy || editBusy || !info}>
       <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>{ACTIONS.saveCopy}
@@ -1485,6 +1517,9 @@
       {lastExport}
       {history}
       canUndo={undoStack.length > 0}
+      undoText={undoLabel("undo", undoStack.at(-1)?.label)}
+      redoText={undoLabel("redo", redoStack.at(-1)?.label)}
+      {hasRange}
       canRedo={redoStack.length > 0}
       onSettings={updateSettings}
       onRange={handleRange}

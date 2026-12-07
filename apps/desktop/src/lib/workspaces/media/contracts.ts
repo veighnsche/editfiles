@@ -68,6 +68,8 @@ export interface MediaProcessOptions {
   signal?: AbortSignal;
   /** Progress from 0 to 100, or null when the engine cannot estimate it. */
   onProgress?: (percent: number | null) => void;
+  /** Only this part of the source (the In/Out range), in seconds. */
+  range?: { start: number; end: number };
 }
 
 export interface MediaTrimRequest {

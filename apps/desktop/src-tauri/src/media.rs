@@ -712,10 +712,35 @@ fn scale_filter(height: u32) -> String {
     )
 }
 
+/// Input seeking for the In/Out range, placed before `-i` so only the range is read.
+fn with_range(mut arguments: Vec<String>, start: Option<f64>, end: Option<f64>) -> Result<Vec<String>, String> {
+    let mut range = Vec::new();
+    if let Some(start) = start {
+        if !start.is_finite() || start < 0.0 {
+            return Err("The range start is not valid.".into());
+        }
+        range.extend(["-ss".to_string(), format!("{start:.3}")]);
+    }
+    if let Some(end) = end {
+        if !end.is_finite() || end <= start.unwrap_or(0.0) {
+            return Err("Choose a range longer than zero.".into());
+        }
+        range.extend(["-to".to_string(), format!("{end:.3}")]);
+    }
+    if let Some(position) = arguments.iter().position(|value| value == "-i") {
+        for (offset, value) in range.into_iter().enumerate() {
+            arguments.insert(position + offset, value);
+        }
+    }
+    Ok(arguments)
+}
+
 fn extract_audio_blocking(
     app: &AppHandle,
     source: String,
     destination: String,
+    start: Option<f64>,
+    end: Option<f64>,
 ) -> Result<MediaResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
     let info = media_info(app, &source_path)?;
@@ -727,9 +752,7 @@ fn extract_audio_blocking(
     let ext = extension(&destination_path);
     let temp = temp_sibling_with_ext(&destination_path, if ext.is_empty() { "m4a" } else { &ext })?;
 
-    if let Err(error) = run_engine(
-        app,
-        "ffmpeg",
+    let arguments = with_range(
         vec![
             "-y".into(),
             "-i".into(),
@@ -739,7 +762,10 @@ fn extract_audio_blocking(
             "-vn".into(),
             temp.to_string_lossy().to_string(),
         ],
-    ) {
+        start,
+        end,
+    )?;
+    if let Err(error) = run_engine(app, "ffmpeg", arguments) {
         let _ = std::fs::remove_file(&temp);
         return Err(error);
     }
@@ -756,8 +782,10 @@ pub async fn extract_audio(
     app: AppHandle,
     source: String,
     destination: String,
+    start: Option<f64>,
+    end: Option<f64>,
 ) -> Result<MediaResult, String> {
-    tauri::async_runtime::spawn_blocking(move || extract_audio_blocking(&app, source, destination))
+    tauri::async_runtime::spawn_blocking(move || extract_audio_blocking(&app, source, destination, start, end))
         .await
         .map_err(|_| "Audio extraction stopped unexpectedly.".to_string())?
 }
@@ -838,6 +866,8 @@ fn convert_media_blocking(
     source: String,
     destination: String,
     format: String,
+    start: Option<f64>,
+    end: Option<f64>,
 ) -> Result<MediaResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
     let info = media_info(app, &source_path)?;
@@ -961,6 +991,7 @@ fn convert_media_blocking(
         }
         _ => return Err("Choose MP4, WebM, MP3, WAV or GIF.".into()),
     };
+    let arguments = with_range(arguments, start, end)?;
 
     if let Err(error) = run_engine(app, "ffmpeg", arguments) {
         let _ = std::fs::remove_file(&temp);
@@ -979,9 +1010,11 @@ pub async fn convert_media(
     source: String,
     destination: String,
     format: String,
+    start: Option<f64>,
+    end: Option<f64>,
 ) -> Result<MediaResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        convert_media_blocking(&app, source, destination, format)
+        convert_media_blocking(&app, source, destination, format, start, end)
     })
     .await
     .map_err(|_| "Media conversion stopped unexpectedly.".to_string())?
@@ -1006,6 +1039,18 @@ pub(crate) fn parse_media_info_for_test(text: &str, extension: &str) -> Result<M
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn puts_the_range_before_the_input() {
+        let args = super::with_range(
+            vec!["-y".into(), "-i".into(), "in.mp4".into(), "out.gif".into()],
+            Some(1.5),
+            Some(4.0),
+        )
+        .unwrap();
+        assert_eq!(args, ["-y", "-ss", "1.500", "-to", "4.000", "-i", "in.mp4", "out.gif"]);
+        assert!(super::with_range(vec!["-i".into()], Some(3.0), Some(2.0)).is_err());
+    }
 
     #[test]
     fn parses_mp4_probe_output() {

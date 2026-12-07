@@ -991,6 +991,8 @@ pub fn run() {
                     handle.clone(),
                     source.clone(),
                     output.join("audio.m4a").to_string_lossy().to_string(),
+                    None,
+                    None,
                 ));
                 let _ = tauri::async_runtime::block_on(media::extract_frame(
                     handle.clone(),
@@ -1139,12 +1141,16 @@ pub fn run() {
                     source.clone(),
                     output.join("clip.gif").to_string_lossy().to_string(),
                     "gif".into(),
+                    None,
+                    None,
                 ));
                 let audio = tauri::async_runtime::block_on(media::convert_media(
                     handle.clone(),
                     source,
                     output.join("audio.mp3").to_string_lossy().to_string(),
                     "mp3".into(),
+                    None,
+                    None,
                 ));
                 eprintln!("EF_MEDIA_CONVERT: {:?} {:?}", gif, audio);
                 eprintln!("EF_MEDIA_TEST complete: {}", output.display());
