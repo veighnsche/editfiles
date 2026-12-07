@@ -1,7 +1,10 @@
-use crate::files::{canonical_file, finish_atomic, refuse_same_path, temp_sibling};
-use crate::jobs::{Job, CANCELLED};
+use crate::documents::OptionalChannel;
+use crate::files::{
+    canonical_file, finish_atomic, refuse_same_path, temp_sibling, temp_sibling_with_ext,
+};
+use crate::jobs::Job;
 use crate::limits;
-use editfiles_core_archive::{ExtractLimits, ExtractSink};
+use editfiles_core_archive::{ExtractLimits, ExtractSink, DEFAULT_LIST_PAGE};
 pub use editfiles_core_archive::{ArchiveData, ArchiveEntry};
 use serde::Serialize;
 use std::fs::{self, File};
@@ -11,24 +14,22 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 
-const MAX_ENTRIES: usize = 1000;
 const MAX_EXTRACT_FILES: usize = 50_000;
 const MAX_EXTRACT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const EXTRACT_LIMIT_MESSAGE: &str = "This archive exceeds the extraction limit.";
 
 fn copy_bounded(
     reader: &mut (impl Read + ?Sized),
     writer: &mut (impl Write + ?Sized),
     remaining: u64,
-    job: Option<&Job>,
+    cancel: &dyn Fn() -> Result<(), String>,
 ) -> Result<u64, String> {
     // Copy in chunks so Cancel stops a single large entry, not only between entries.
     let mut limited = reader.take(remaining.saturating_add(1));
     let mut buffer = vec![0_u8; 1024 * 1024];
     let mut copied = 0_u64;
     loop {
-        if let Some(job) = job {
-            job.check()?;
-        }
+        cancel()?;
         let read = limited
             .read(&mut buffer)
             .map_err(|_| "An archive file could not be written.".to_string())?;
@@ -37,7 +38,7 @@ fn copy_bounded(
         }
         copied += read as u64;
         if copied > remaining {
-            return Err("This archive exceeds the extraction limit.".into());
+            return Err(EXTRACT_LIMIT_MESSAGE.into());
         }
         writer
             .write_all(&buffer[..read])
@@ -61,6 +62,7 @@ fn escape_bsdtar_glob(name: &str) -> String {
 pub struct ExtractResult {
     pub destination: String,
     pub files: usize,
+    pub folders: usize,
     pub bytes: u64,
 }
 
@@ -206,17 +208,32 @@ fn inspect_rar_entries(app: Option<&AppHandle>, path: &Path) -> Result<Vec<RarLi
     Ok(entries)
 }
 
-fn list_rar_with(app: Option<&AppHandle>, path: &Path) -> Result<Vec<ArchiveEntry>, String> {
-    let listed = inspect_rar_entries(app, path)?;
-    Ok(listed
+fn rar_page(listed: Vec<RarListedEntry>, offset: usize, count: usize) -> ArchiveData {
+    let total = listed.len();
+    let folders = listed.iter().filter(|entry| entry.is_dir).count();
+    let expanded_bytes = listed
+        .iter()
+        .filter(|entry| !entry.is_dir)
+        .fold(0_u64, |total, entry| total.saturating_add(entry.size));
+    let entries = listed
         .into_iter()
-        .take(MAX_ENTRIES)
+        .skip(offset)
+        .take(count)
         .map(|entry| ArchiveEntry {
             name: entry.name,
             size: entry.size,
             is_dir: entry.is_dir,
         })
-        .collect())
+        .collect::<Vec<_>>();
+    ArchiveData {
+        format: "RAR".into(),
+        truncated: total > entries.len(),
+        entries,
+        total,
+        folders,
+        files: total.saturating_sub(folders),
+        expanded_bytes,
+    }
 }
 
 fn move_verified_staging(
@@ -224,6 +241,7 @@ fn move_verified_staging(
     current: &Path,
     destination: &Path,
     files: &mut usize,
+    folders: &mut usize,
     bytes: &mut u64,
 ) -> Result<(), String> {
     let entries = fs::read_dir(current)
@@ -245,7 +263,8 @@ fn move_verified_staging(
         if meta.is_dir() {
             fs::create_dir_all(&target)
                 .map_err(|_| "An archive folder could not be created.".to_string())?;
-            move_verified_staging(staging_root, &path, destination, files, bytes)?;
+            *folders += 1;
+            move_verified_staging(staging_root, &path, destination, files, folders, bytes)?;
         } else if meta.is_file() {
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent)
@@ -294,22 +313,18 @@ fn is_selected(name: &str, only: Option<&[String]>) -> bool {
     })
 }
 
-fn extract_rar_with(
+fn extract_rar_into_temp(
     app: Option<&AppHandle>,
     path: &Path,
-    destination: &Path,
+    root: &Path,
     only: Option<&[String]>,
     job: Option<&Job>,
-) -> Result<ExtractResult, String> {
-    if let Some(job) = job {
-        job.check()?;
-    }
+    cancel: &dyn Fn() -> Result<(), String>,
+    max_files: usize,
+    max_bytes: u64,
+) -> Result<(usize, usize, u64), String> {
+    cancel()?;
     let listed = inspect_rar_entries(app, path)?;
-    let max_files = limits::operation_limit("archive.extractFiles", "native")
-        .map(|value| value as usize)
-        .unwrap_or(MAX_EXTRACT_FILES);
-    let max_bytes = limits::operation_limit("archive.extractBytes", "native")
-        .unwrap_or(MAX_EXTRACT_BYTES);
     let mut has_unsafe = false;
     let mut safe_entries = Vec::new();
     let mut safe_file_count = 0usize;
@@ -328,34 +343,25 @@ fn extract_rar_with(
         if !entry.is_dir {
             safe_file_count += 1;
             if safe_file_count > max_files {
-                return Err("This archive exceeds the extraction limit.".into());
+                return Err(EXTRACT_LIMIT_MESSAGE.into());
             }
             safe_total_bytes = safe_total_bytes.saturating_add(entry.size);
             if safe_total_bytes > max_bytes {
-                return Err("This archive exceeds the extraction limit.".into());
+                return Err(EXTRACT_LIMIT_MESSAGE.into());
             }
         }
         safe_entries.push(entry.name);
     }
 
-    fs::create_dir_all(destination)
-        .map_err(|_| "The output folder could not be created.".to_string())?;
     if safe_entries.is_empty() {
-        return Ok(ExtractResult {
-            destination: destination.to_string_lossy().to_string(),
-            files: 0,
-            bytes: 0,
-        });
+        return Ok((0, 0, 0));
     }
 
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let staging = std::env::temp_dir().join(format!(
-        "editfiles-rar-stage-{}-{stamp}",
-        std::process::id()
-    ));
+    let staging = temp_sibling_with_ext(root, "rar-stage")?;
     let listfile = std::env::temp_dir().join(format!(
         "editfiles-rar-list-{}-{stamp}.txt",
         std::process::id()
@@ -383,10 +389,8 @@ fn extract_rar_with(
     }
 
     let output = cmd.output();
-    let result = (|| -> Result<ExtractResult, String> {
-        if let Some(job) = job {
-            job.check()?;
-        }
+    let result = (|| -> Result<(usize, usize, u64), String> {
+        cancel()?;
         let output = output
             .map_err(|_| "The libarchive engine is not available on this computer.".to_string())?;
         if !output.status.success() {
@@ -400,16 +404,31 @@ fn extract_rar_with(
             return Err("This RAR could not be extracted or uses an unsupported RAR feature.".into());
         }
         let mut files = 0usize;
+        let mut folders = 0usize;
         let mut bytes = 0u64;
-        move_verified_staging(&staging, &staging, destination, &mut files, &mut bytes)?;
-        Ok(ExtractResult {
-            destination: destination.to_string_lossy().to_string(),
-            files,
-            bytes,
-        })
+        move_verified_staging(
+            &staging,
+            &staging,
+            root,
+            &mut files,
+            &mut folders,
+            &mut bytes,
+        )?;
+        Ok((files, folders, bytes))
     })();
     let _ = fs::remove_dir_all(&staging);
     let _ = fs::remove_file(&listfile);
+    if let (Ok((files, _, _)), Some(job)) = (&result, job) {
+        job.progress(
+            *files as u64,
+            None,
+            format!(
+                "Extracting {} file{}…",
+                files,
+                if *files == 1 { "" } else { "s" }
+            ),
+        );
+    }
     result
 }
 
@@ -418,17 +437,27 @@ pub fn list_archive_at(path: &Path) -> Result<ArchiveData, String> {
     list_archive_with(None, path)
 }
 
+#[allow(dead_code)]
 pub fn list_archive_with(app: Option<&AppHandle>, path: &Path) -> Result<ArchiveData, String> {
+    list_archive_page_with(app, path, 0, DEFAULT_LIST_PAGE, &mut |_| Ok(()))
+}
+
+/// One page of a listing, with the whole archive counted. `total` carries the real entry
+/// count, so a 100k-entry ZIP lists without a 1,000-entry cap.
+pub fn list_archive_page_with(
+    app: Option<&AppHandle>,
+    path: &Path,
+    offset: usize,
+    count: usize,
+    progress: &mut dyn FnMut(usize) -> Result<(), String>,
+) -> Result<ArchiveData, String> {
     let canonical = canonical_file(path)?;
     let extension = extension(&canonical);
 
     if extension == "rar" {
-        let entries = list_rar_with(app, &canonical)?;
-        return Ok(ArchiveData {
-            format: "RAR".into(),
-            truncated: entries.len() >= MAX_ENTRIES,
-            entries,
-        });
+        let listed = inspect_rar_entries(app, &canonical)?;
+        progress(listed.len())?;
+        return Ok(rar_page(listed, offset, count));
     }
 
     let file = File::open(&canonical)
@@ -437,7 +466,7 @@ pub fn list_archive_with(app: Option<&AppHandle>, path: &Path) -> Result<Archive
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("archive");
-    editfiles_core_archive::list_archive(file, name)
+    editfiles_core_archive::list_archive_page_with_progress(file, name, offset, count, progress)
 }
 
 #[cfg(test)]
@@ -449,46 +478,46 @@ struct NativeSink<'a> {
     root: PathBuf,
     only: Option<&'a [String]>,
     files: usize,
+    folders: usize,
     bytes: u64,
+    /// Known only for a full extraction, so a selection reports a count without a total.
+    total_files: Option<u64>,
     job: Option<&'a Job>,
-    created: Vec<PathBuf>,
+    cancel: &'a dyn Fn() -> Result<(), String>,
 }
 
 impl NativeSink<'_> {
-    /// Cancel and failure leave the folder as it was: every file this job wrote is removed.
-    fn cleanup(&mut self) {
-        for path in self.created.drain(..).rev() {
-            let _ = fs::remove_file(&path);
-            let mut parent = path.parent();
-            while let Some(folder) = parent {
-                if folder == self.root || !folder.starts_with(&self.root) {
-                    break;
-                }
-                if fs::remove_dir(folder).is_err() {
-                    break;
-                }
-                parent = folder.parent();
-            }
+    /// Progress is throttled: 100k entries must not flood the channel.
+    fn report(&self) {
+        let Some(job) = self.job else { return };
+        if self.files == 1 || self.files % 100 == 0 {
+            job.progress(
+                self.files as u64,
+                self.total_files,
+                format!(
+                    "Extracting {} file{}…",
+                    self.files,
+                    if self.files == 1 { "" } else { "s" }
+                ),
+            );
         }
     }
 }
 
 impl ExtractSink for NativeSink<'_> {
     fn directory(&mut self, name: &str) -> Result<(), String> {
-        if let Some(job) = self.job {
-            job.check()?;
-        }
+        (self.cancel)()?;
         if !is_selected(name, self.only) {
             return Ok(());
         }
         fs::create_dir_all(self.root.join(name))
-            .map_err(|_| "An archive folder could not be created.".to_string())
+            .map_err(|_| "An archive folder could not be created.".to_string())?;
+        self.folders += 1;
+        Ok(())
     }
 
     fn file(&mut self, name: &str, reader: &mut dyn Read, limit: u64) -> Result<u64, String> {
-        if let Some(job) = self.job {
-            job.check()?;
-        }
+        (self.cancel)()?;
         if !is_selected(name, self.only) {
             return Ok(0);
         }
@@ -499,18 +528,11 @@ impl ExtractSink for NativeSink<'_> {
         }
         let mut output =
             File::create(&target).map_err(|_| "An archive file could not be written.".to_string())?;
-        match copy_bounded(reader, &mut output, limit, self.job) {
+        match copy_bounded(reader, &mut output, limit, self.cancel) {
             Ok(bytes) => {
                 self.files += 1;
                 self.bytes += bytes;
-                self.created.push(target);
-                if let Some(job) = self.job {
-                    job.progress(
-                        self.files as u64,
-                        None,
-                        format!("Extracting {} file{}…", self.files, if self.files == 1 { "" } else { "s" }),
-                    );
-                }
+                self.report();
                 Ok(bytes)
             }
             Err(error) => {
@@ -519,6 +541,79 @@ impl ExtractSink for NativeSink<'_> {
                 Err(error)
             }
         }
+    }
+}
+
+/// The destination is created only when extraction finishes: a non-empty folder is refused
+/// before any work, because merging would make Cancel dishonest.
+fn prepare_destination(destination: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(destination) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("The output folder could not be read.".into()),
+        Ok(meta) if !meta.is_dir() => {
+            Err("Choose a folder for the extracted files. That path is a file.".into())
+        }
+        Ok(_) => {
+            let empty = fs::read_dir(destination)
+                .map_err(|_| "The output folder could not be read.".to_string())?
+                .next()
+                .is_none();
+            if !empty {
+                return Err(
+                    "That folder already contains files. Choose an empty folder or a new one."
+                        .into(),
+                );
+            }
+            fs::remove_dir(destination)
+                .map_err(|_| "The output folder could not be prepared.".to_string())
+        }
+    }
+}
+
+fn ensure_destination_parent(destination: &Path) -> Result<(), String> {
+    if let Some(parent) = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+    {
+        fs::create_dir_all(parent)
+            .map_err(|_| "The output folder could not be created.".to_string())?;
+    }
+    Ok(())
+}
+
+fn extraction_space_problem(
+    archive_size: u64,
+    expanded_bytes: u64,
+    max_bytes: u64,
+    destination: &Path,
+) -> Result<(), String> {
+    let available = destination
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let available = fs4::available_space(available).ok();
+    match editfiles_core_archive::check_extraction_size(
+        archive_size,
+        expanded_bytes,
+        max_bytes,
+        available,
+    ) {
+        Ok(()) => Ok(()),
+        Err(editfiles_core_archive::ExtractionSizeProblem::ExceedsLimit) => {
+            Err(EXTRACT_LIMIT_MESSAGE.into())
+        }
+        Err(editfiles_core_archive::ExtractionSizeProblem::LooksLikeBomb) => Err(
+            "This archive expands to far more data than its size suggests, so it was not extracted."
+                .into(),
+        ),
+        Err(editfiles_core_archive::ExtractionSizeProblem::NotEnoughSpace {
+            needed,
+            available,
+        }) => Err(format!(
+            "There isn't enough free space to extract this archive ({} needed, {} free).",
+            limits::format_bytes(needed),
+            limits::format_bytes(available)
+        )),
     }
 }
 
@@ -539,51 +634,111 @@ pub fn extract_archive_with_job(
     only: Option<&[String]>,
     job: Option<&Job>,
 ) -> Result<ExtractResult, String> {
+    let cancel = move || match job {
+        Some(job) => job.check(),
+        None => Ok(()),
+    };
+    extract_archive_inner(app, path, destination, only, job, &cancel)
+}
+
+fn extract_archive_inner(
+    app: Option<&AppHandle>,
+    path: &Path,
+    destination: &Path,
+    only: Option<&[String]>,
+    job: Option<&Job>,
+    cancel: &dyn Fn() -> Result<(), String>,
+) -> Result<ExtractResult, String> {
     let canonical = canonical_file(path)?;
+    let archive_size = fs::metadata(&canonical)
+        .map_err(|_| "The archive could not be read.".to_string())?
+        .len();
     let extension = extension(&canonical);
+    let max_files = limits::operation_limit("archive.extractFiles", "native")
+        .map(|value| value as usize)
+        .unwrap_or(MAX_EXTRACT_FILES);
+    let max_bytes = limits::operation_limit("archive.extractBytes", "native")
+        .unwrap_or(MAX_EXTRACT_BYTES);
 
-    if extension == "rar" {
-        return extract_rar_with(app, &canonical, destination, only, job);
-    }
+    ensure_destination_parent(destination)?;
 
-    fs::create_dir_all(destination)
-        .map_err(|_| "The output folder could not be created.".to_string())?;
-    let file = File::open(&canonical)
-        .map_err(|_| "The archive could not be opened.".to_string())?;
-    let name = canonical
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or("archive");
-    let mut sink = NativeSink {
-        root: destination.to_path_buf(),
-        only,
-        files: 0,
-        bytes: 0,
-        job,
-        created: Vec::new(),
+    // Count the whole archive before writing: the cap, the ratio guard and the free-space
+    // check all need the expanded total. The listing scan reports progress for TAR/GZ.
+    let counted = list_archive_page_with(app, &canonical, 0, 0, &mut |scanned| {
+        if let Some(job) = job {
+            job.check()?;
+            if scanned > 0 {
+                job.progress(
+                    scanned as u64,
+                    None,
+                    format!("Reading archive… {scanned} entries"),
+                );
+            }
+        }
+        Ok(())
+    })?;
+    extraction_space_problem(archive_size, counted.expanded_bytes, max_bytes, destination)?;
+    cancel()?;
+    prepare_destination(destination)?;
+
+    let temp = temp_sibling_with_ext(destination, "extract")?;
+    fs::create_dir_all(&temp)
+        .map_err(|_| "The temporary extraction folder could not be created.".to_string())?;
+    let result = (|| -> Result<(usize, usize, u64), String> {
+        if extension == "rar" {
+            extract_rar_into_temp(
+                app, &canonical, &temp, only, job, cancel, max_files, max_bytes,
+            )
+        } else {
+            let file = File::open(&canonical)
+                .map_err(|_| "The archive could not be opened.".to_string())?;
+            let name = canonical
+                .file_name()
+                .and_then(|value| value.to_str())
+                .unwrap_or("archive");
+            let mut sink = NativeSink {
+                root: temp.clone(),
+                only,
+                files: 0,
+                folders: 0,
+                bytes: 0,
+                total_files: only.is_none().then_some(counted.files as u64),
+                job,
+                cancel,
+            };
+            editfiles_core_archive::extract_archive(
+                file,
+                name,
+                ExtractLimits {
+                    max_files,
+                    max_bytes,
+                },
+                &mut sink,
+            )?;
+            Ok((sink.files, sink.folders, sink.bytes))
+        }
+    })();
+
+    let (files, folders, bytes) = match result {
+        Ok(counts) => counts,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&temp);
+            return Err(error);
+        }
     };
-    let extract_limits = ExtractLimits {
-        max_files: limits::operation_limit("archive.extractFiles", "native")
-            .map(|value| value as usize)
-            .unwrap_or(MAX_EXTRACT_FILES),
-        max_bytes: limits::operation_limit("archive.extractBytes", "native")
-            .unwrap_or(MAX_EXTRACT_BYTES),
-    };
-    let result = editfiles_core_archive::extract_archive(file, name, extract_limits, &mut sink);
-    if let Err(error) = result {
-        sink.cleanup();
+    if let Err(error) = cancel() {
+        let _ = fs::remove_dir_all(&temp);
         return Err(error);
     }
-    if let Some(job) = job {
-        if job.check().is_err() {
-            sink.cleanup();
-            return Err(CANCELLED.into());
-        }
+    if fs::rename(&temp, destination).is_err() {
+        let _ = fs::remove_dir_all(&temp);
+        return Err("The extracted files could not be moved into place.".into());
     }
     Ok(ExtractResult {
         destination: destination.to_string_lossy().to_string(),
-        files: sink.files,
-        bytes: sink.bytes,
+        files,
+        folders,
+        bytes,
     })
 }
 
@@ -795,14 +950,37 @@ pub fn create_zip_at(sources: &[String], destination: &Path) -> Result<u64, Stri
 
 // ---------- commands ----------
 //
-// All of these run off the main thread. Extraction is a real job: it reports how many
-// files it has written and Cancel removes every file it wrote (docs/LARGE_FILES_PLAN.md 4.2).
+// All of these run off the main thread. Extraction is a real job: it writes into a temp
+// folder next to the destination and moves it into place only when complete, so Cancel and
+// failure leave nothing behind (docs/LARGE_FILES_PLAN.md 4A and 4.2).
 
 #[tauri::command]
-pub async fn list_archive(app: AppHandle, path: String) -> Result<ArchiveData, String> {
-    tauri::async_runtime::spawn_blocking(move || list_archive_with(Some(&app), Path::new(&path)))
-        .await
-        .map_err(|_| "Reading the archive stopped unexpectedly.".to_string())?
+pub async fn list_archive(
+    app: AppHandle,
+    path: String,
+    job: Option<String>,
+    on_event: OptionalChannel,
+) -> Result<ArchiveData, String> {
+    let job = Job::start(&app, job, on_event.0)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        job.run(|job| {
+            job.started(None);
+            let path = PathBuf::from(path);
+            list_archive_page_with(Some(&app), &path, 0, DEFAULT_LIST_PAGE, &mut |scanned| {
+                job.check()?;
+                if scanned > 0 {
+                    job.progress(
+                        scanned as u64,
+                        None,
+                        format!("Reading archive… {scanned} entries"),
+                    );
+                }
+                Ok(())
+            })
+        })
+    })
+    .await
+    .map_err(|_| "Reading the archive stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]
@@ -866,10 +1044,37 @@ pub async fn compress_gz(source: String, destination: String) -> Result<u64, Str
     .map_err(|_| "Compressing the file stopped unexpectedly.".to_string())?
 }
 
-// Phase 4 stub, registered now so later lanes never edit the registration list.
+/// Phase 4: one page of a long listing. `total` carries the real entry count, so a 100k
+/// ZIP lists without a cap. A caller may omit `job`/`onEvent` for a listing it will not cancel.
 #[tauri::command]
-pub async fn archive_list_page() -> Result<(), String> {
-    Err("Not available yet.".into())
+pub async fn archive_list_page(
+    app: AppHandle,
+    path: String,
+    offset: usize,
+    count: usize,
+    job: Option<String>,
+    on_event: OptionalChannel,
+) -> Result<ArchiveData, String> {
+    let job = Job::start(&app, job, on_event.0)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        job.run(|job| {
+            job.started(None);
+            let path = PathBuf::from(path);
+            list_archive_page_with(Some(&app), &path, offset, count, &mut |scanned| {
+                job.check()?;
+                if scanned > 0 {
+                    job.progress(
+                        scanned as u64,
+                        None,
+                        format!("Reading archive… {scanned} entries"),
+                    );
+                }
+                Ok(())
+            })
+        })
+    })
+    .await
+    .map_err(|_| "Reading the archive stopped unexpectedly.".to_string())?
 }
 
 #[cfg(test)]
@@ -899,15 +1104,121 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs EF_ARCHIVE_BENCH and a large tar.gz"]
+    fn benchmark_extract_a_large_tar_gz() {
+        let path = std::env::var("EF_ARCHIVE_BENCH").expect("EF_ARCHIVE_BENCH");
+        let destination = temp_dir().join("out");
+        let job = crate::jobs::Job::for_test();
+        let start = std::time::Instant::now();
+        let result = extract_archive_with_job(
+            None,
+            Path::new(&path),
+            &destination,
+            None,
+            Some(&job),
+        )
+        .expect("extract");
+        eprintln!(
+            "archive: {} ms, {} files, {} bytes, {} folders",
+            start.elapsed().as_millis(),
+            result.files,
+            result.bytes,
+            result.folders
+        );
+        let _ = fs::remove_dir_all(&destination);
+    }
+
+    #[test]
     fn lists_and_extracts_zip() {
         let data = list_archive_at(&fixture()).expect("list");
         assert_eq!(data.format, "ZIP");
         assert!(data.entries.len() >= 3);
+        assert_eq!(data.total, data.entries.len());
+        assert_eq!(data.folders + data.files, data.total);
         let destination = temp_dir();
         let result = extract_archive_to(&fixture(), &destination).expect("extract");
         assert!(result.files >= 3);
         assert!(destination.join("sample.md").exists());
         let _ = fs::remove_dir_all(destination);
+    }
+
+    fn write_many_entry_zip(path: &Path, count: usize) {
+        let file = File::create(path).expect("create zip");
+        let mut writer = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for index in 0..count {
+            writer
+                .start_file(format!("entry-{index}.txt"), options)
+                .expect("start entry");
+            writer.write_all(b"x").expect("write entry");
+        }
+        writer.finish().expect("finish zip");
+    }
+
+    #[test]
+    fn lists_past_one_thousand_entries_in_pages() {
+        let directory = temp_dir();
+        let archive = directory.join("many.zip");
+        write_many_entry_zip(&archive, 1205);
+
+        let first = list_archive_at(&archive).expect("first page");
+        assert_eq!(first.total, 1205);
+        assert_eq!(first.entries.len(), 1000);
+        assert!(first.truncated);
+        assert_eq!(first.files, 1205);
+        assert_eq!(first.folders, 0);
+
+        let last = list_archive_page_with(None, &archive, 1200, 100, &mut |_| Ok(()))
+            .expect("last page");
+        assert_eq!(last.total, 1205);
+        assert_eq!(last.entries.len(), 5);
+        assert_eq!(last.entries[0].name, "entry-1200.txt");
+
+        let extracted = directory.join("out");
+        let result = extract_archive_to(&archive, &extracted).expect("extract all");
+        assert_eq!(result.files, 1205);
+        assert!(extracted.join("entry-1204.txt").is_file());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn cancelling_leaves_no_temp_folder_or_destination() {
+        let directory = temp_dir();
+        let destination = directory.join("out");
+        // Cancel on the second check, after the temp folder already holds part of the work.
+        let seen = std::cell::Cell::new(0usize);
+        let cancel = || {
+            seen.set(seen.get() + 1);
+            if seen.get() > 1 {
+                Err(crate::jobs::CANCELLED.to_string())
+            } else {
+                Ok(())
+            }
+        };
+        let error = extract_archive_inner(None, &fixture(), &destination, None, None, &cancel)
+            .expect_err("cancel should fail");
+        assert_eq!(error, crate::jobs::CANCELLED);
+        assert!(!destination.exists());
+        let leftovers: Vec<String> = fs::read_dir(&directory)
+            .expect("read workspace")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.starts_with(".editfiles-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "temp folders left: {leftovers:?}");
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn refuses_a_non_empty_destination_before_writing() {
+        let directory = temp_dir();
+        let destination = directory.join("out");
+        fs::create_dir_all(&destination).unwrap();
+        fs::write(destination.join("keep.txt"), b"keep").unwrap();
+        let error = extract_archive_to(&fixture(), &destination).expect_err("refuse");
+        assert!(error.contains("already contains files"), "message: {error}");
+        assert_eq!(fs::read_to_string(destination.join("keep.txt")).unwrap(), "keep");
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]

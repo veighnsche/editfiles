@@ -13,6 +13,14 @@ export function createArchiveHost(context: HostContext): ArchiveHost {
       const { invoke } = await import("@tauri-apps/api/core");
       return invoke("list_archive", { path: context.doc.path });
     },
+    async listPage(offset, count) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const data = await invoke<{
+        entries: Array<{ name: string; size: number; is_dir: boolean }>;
+        total: number;
+      }>("archive_list_page", { path: context.doc.path, offset, count });
+      return { entries: data.entries, total: data.total };
+    },
     async extract(options = {}) {
       let destination: string | null = null;
       if (options.ask) {
@@ -21,7 +29,7 @@ export function createArchiveHost(context: HostContext): ArchiveHost {
         if (typeof chosen !== "string") throw new DOMException("Cancelled", "AbortError");
         destination = chosen;
       }
-      const result = await runTauriJob<{ destination: string; files: number; bytes: number }>(
+      const result = await runTauriJob<{ destination: string; files: number; folders?: number; bytes: number }>(
         "extract_archive",
         {
           path: context.doc.path,

@@ -1,6 +1,6 @@
 use crate::{
     ArchiveFormat, ArchiveInput, ExtractLimits, ExtractSink, create_archive_bytes, detect_format,
-    extract_archive, list_archive,
+    extract_archive, list_archive, list_archive_page,
 };
 use std::io::{Cursor, Read};
 use wasm_bindgen::prelude::*;
@@ -22,6 +22,20 @@ pub fn archive_format(name: &str) -> Option<String> {
 #[wasm_bindgen(js_name = listArchive)]
 pub fn list_archive_js(bytes: &[u8], name: &str) -> Result<String, JsValue> {
     let data = list_archive(Cursor::new(bytes), name).map_err(error)?;
+    serde_json::to_string(&data)
+        .map_err(|_| error("The archive list could not be prepared.".into()))
+}
+
+/// One page of a long listing. `offset` and `count` are entry indexes.
+#[wasm_bindgen(js_name = listArchivePage)]
+pub fn list_archive_page_js(
+    bytes: &[u8],
+    name: &str,
+    offset: u32,
+    count: u32,
+) -> Result<String, JsValue> {
+    let data =
+        list_archive_page(Cursor::new(bytes), name, offset as usize, count as usize).map_err(error)?;
     serde_json::to_string(&data)
         .map_err(|_| error("The archive list could not be prepared.".into()))
 }

@@ -17,10 +17,22 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 
-pub const MAX_ENTRIES: usize = 1000;
+/// How many entries `list_archive` returns when the caller does not page. The full count
+/// travels in `ArchiveData::total`; `list_archive_page` has no 1,000-entry cap.
+pub const DEFAULT_LIST_PAGE: usize = 1000;
 pub const MAX_EXTRACT_FILES: usize = 50_000;
 pub const MAX_EXTRACT_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_CREATE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+
+/// A compression ratio above this is "extreme" for the zip-bomb guard.
+pub const BOMB_RATIO: u64 = 100;
+/// The ratio guard only fires above this expanded total. Real archives of very compressible
+/// files are common: a 2 GB log can zip to a few MB at a 500:1 ratio and must still extract.
+/// The extract cap and the free-space check are the protections that matter for those; this
+/// threshold sits above them so it only catches absurd expansions when the cap is raised.
+pub const BOMB_TOTAL_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+/// Headroom added to the free-space requirement for filesystem metadata and slack.
+pub const EXTRACT_SPACE_MARGIN: u64 = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveFormat {
@@ -74,8 +86,60 @@ pub struct ArchiveEntry {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 pub struct ArchiveData {
     pub format: String,
+    /// The requested page, or the first page when the caller used `list_archive`.
     pub entries: Vec<ArchiveEntry>,
+    /// True when `entries` is only a page of a longer listing.
     pub truncated: bool,
+    /// Every entry in the archive, folders included, whether or not the page shows them.
+    pub total: usize,
+    /// Directory entries in the whole archive.
+    pub folders: usize,
+    /// File entries in the whole archive.
+    pub files: usize,
+    /// Sum of the files' declared uncompressed sizes, for the extraction guard.
+    pub expanded_bytes: u64,
+}
+
+/// Why an extraction is refused before any file is written.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtractionSizeProblem {
+    /// The expanded size is over the extraction cap.
+    ExceedsLimit,
+    /// The archive expands far beyond its own size, for an absurd total.
+    LooksLikeBomb,
+    /// The destination volume does not have room for the expanded files.
+    NotEnoughSpace { needed: u64, available: u64 },
+}
+
+/// The zip-bomb and free-space guard, kept pure so it can be tested without huge fixtures.
+///
+/// A normal archive of very compressible files (a 2 GB log, say) is allowed: only an
+/// extreme ratio *and* an expanded total over `BOMB_TOTAL_BYTES` is treated as a bomb. The
+/// caller still has to check the extract cap and the available space, and pass them here.
+pub fn check_extraction_size(
+    compressed_bytes: u64,
+    expanded_bytes: u64,
+    max_bytes: u64,
+    available_bytes: Option<u64>,
+) -> Result<(), ExtractionSizeProblem> {
+    if expanded_bytes > max_bytes {
+        return Err(ExtractionSizeProblem::ExceedsLimit);
+    }
+    let needed = expanded_bytes
+        .saturating_add(compressed_bytes)
+        .saturating_add(EXTRACT_SPACE_MARGIN);
+    if let Some(available) = available_bytes {
+        if needed > available {
+            return Err(ExtractionSizeProblem::NotEnoughSpace { needed, available });
+        }
+    }
+    if compressed_bytes > 0
+        && expanded_bytes > BOMB_TOTAL_BYTES
+        && expanded_bytes / compressed_bytes > BOMB_RATIO
+    {
+        return Err(ExtractionSizeProblem::LooksLikeBomb);
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -151,32 +215,128 @@ fn zip_name<R: Read + Seek>(entry: &mut zip::read::ZipFile<'_, R>) -> Option<Str
         .or_else(|| entry.name().ok().map(|name| name.to_string()))
 }
 
-fn list_zip<R: Read + Seek>(reader: R) -> Result<Vec<ArchiveEntry>, String> {
+/// Gzip stores the uncompressed size modulo 2^32 in its last four bytes. It is a good
+/// pre-extraction estimate (and the native cap is 4 GiB, so the modulo rarely hides anything).
+fn gz_announced_size<R: Read + Seek>(reader: &mut R) -> Option<u64> {
+    let length = reader.seek(SeekFrom::End(0)).ok()?;
+    if length < 4 {
+        return None;
+    }
+    reader.seek(SeekFrom::End(-4)).ok()?;
+    let mut buffer = [0_u8; 4];
+    reader.read_exact(&mut buffer).ok()?;
+    let size = u32::from_le_bytes(buffer) as u64;
+    let _ = reader.seek(SeekFrom::Start(0));
+    Some(size)
+}
+
+fn page_bounds(total: usize, offset: usize, count: usize) -> (usize, usize) {
+    let start = offset.min(total);
+    let end = start.saturating_add(count).min(total);
+    (start, end)
+}
+
+/// Counts for the whole archive, plus only the entries in `[offset, offset + count)`.
+struct PageCollector {
+    entries: Vec<ArchiveEntry>,
+    offset: usize,
+    count: usize,
+    total: usize,
+    folders: usize,
+    expanded_bytes: u64,
+}
+
+impl PageCollector {
+    fn new(offset: usize, count: usize) -> Self {
+        Self {
+            entries: Vec::new(),
+            offset,
+            count,
+            total: 0,
+            folders: 0,
+            expanded_bytes: 0,
+        }
+    }
+
+    fn push(&mut self, entry: ArchiveEntry) {
+        let index = self.total;
+        self.total += 1;
+        if entry.is_dir {
+            self.folders += 1;
+        } else {
+            self.expanded_bytes = self.expanded_bytes.saturating_add(entry.size);
+        }
+        if index >= self.offset && self.entries.len() < self.count {
+            self.entries.push(entry);
+        }
+    }
+
+    fn finish(self, format: String) -> ArchiveData {
+        let total = self.total;
+        let entries = self.entries;
+        ArchiveData {
+            format,
+            truncated: total > entries.len(),
+            entries,
+            total,
+            folders: self.folders,
+            files: total.saturating_sub(self.folders),
+            expanded_bytes: self.expanded_bytes,
+        }
+    }
+}
+
+fn list_zip_page<R: Read + Seek>(
+    reader: R,
+    offset: usize,
+    count: usize,
+    progress: &mut dyn FnMut(usize) -> Result<(), String>,
+) -> Result<PageCollector, String> {
     let mut archive =
         ZipArchive::new(reader).map_err(|_| "The ZIP could not be read.".to_string())?;
-    let mut entries = Vec::new();
-    for index in 0..archive.len().min(MAX_ENTRIES) {
+    let total = archive.len();
+    let (start, end) = page_bounds(total, offset, count);
+    let mut collector = PageCollector::new(offset, count);
+    for index in 0..total {
         let mut entry = archive
             .by_index(index)
             .map_err(|_| "A ZIP entry could not be read.".to_string())?;
-        entries.push(ArchiveEntry {
-            name: zip_name(&mut entry).unwrap_or_else(|| "Unnamed entry".into()),
-            size: entry.size(),
-            is_dir: entry.is_dir(),
-        });
+        let is_dir = entry.is_dir();
+        let size = entry.size();
+        let name = if index >= start && index < end {
+            zip_name(&mut entry).unwrap_or_else(|| "Unnamed entry".into())
+        } else {
+            String::new()
+        };
+        if index >= start && index < end {
+            collector.push(ArchiveEntry { name, size, is_dir });
+        } else {
+            // Count without building a page entry.
+            collector.total += 1;
+            if is_dir {
+                collector.folders += 1;
+            } else {
+                collector.expanded_bytes = collector.expanded_bytes.saturating_add(size);
+            }
+        }
+        if index % 1000 == 0 {
+            progress(index)?;
+        }
     }
-    Ok(entries)
+    progress(total)?;
+    Ok(collector)
 }
 
-fn list_tar(reader: impl Read) -> Result<Vec<ArchiveEntry>, String> {
-    let mut archive = TarArchive::new(reader);
-    let entries = archive
-        .entries()
-        .map_err(|_| "The TAR could not be read.".to_string())?;
-    let mut output = Vec::new();
-    for entry in entries.take(MAX_ENTRIES) {
+fn list_tar_entries<R: Read>(
+    entries: tar::Entries<'_, R>,
+    offset: usize,
+    count: usize,
+    progress: &mut dyn FnMut(usize) -> Result<(), String>,
+) -> Result<PageCollector, String> {
+    let mut collector = PageCollector::new(offset, count);
+    for entry in entries {
         let entry = entry.map_err(|_| "A TAR entry could not be read.".to_string())?;
-        output.push(ArchiveEntry {
+        collector.push(ArchiveEntry {
             name: entry
                 .path()
                 .map(|path| path.to_string_lossy().to_string())
@@ -184,11 +344,46 @@ fn list_tar(reader: impl Read) -> Result<Vec<ArchiveEntry>, String> {
             size: entry.header().size().unwrap_or(0),
             is_dir: entry.header().entry_type().is_dir(),
         });
+        if collector.total % 1024 == 0 {
+            progress(collector.total)?;
+        }
     }
-    Ok(output)
+    progress(collector.total)?;
+    Ok(collector)
 }
 
-fn list_7z(reader: impl Read + Seek) -> Result<Vec<ArchiveEntry>, String> {
+fn list_tar_page(
+    reader: impl Read,
+    offset: usize,
+    count: usize,
+    progress: &mut dyn FnMut(usize) -> Result<(), String>,
+) -> Result<PageCollector, String> {
+    let mut archive = TarArchive::new(reader);
+    let entries = archive
+        .entries()
+        .map_err(|_| "The TAR could not be read.".to_string())?;
+    list_tar_entries(entries, offset, count, progress)
+}
+
+fn list_tar_seek_page<R: Read + Seek>(
+    reader: R,
+    offset: usize,
+    count: usize,
+    progress: &mut dyn FnMut(usize) -> Result<(), String>,
+) -> Result<PageCollector, String> {
+    let mut archive = TarArchive::new(reader);
+    // A plain TAR can skip file bodies, so counting a multi-GB archive stays quick.
+    let entries = archive
+        .entries_with_seek()
+        .map_err(|_| "The TAR could not be read.".to_string())?;
+    list_tar_entries(entries, offset, count, progress)
+}
+
+fn list_7z_page(
+    reader: impl Read + Seek,
+    offset: usize,
+    count: usize,
+) -> Result<PageCollector, String> {
     let archive = sevenz_rust2::ArchiveReader::new(reader, sevenz_rust2::Password::empty())
         .map_err(|error| {
             if error.to_string().to_lowercase().contains("password") {
@@ -197,55 +392,95 @@ fn list_7z(reader: impl Read + Seek) -> Result<Vec<ArchiveEntry>, String> {
                 "The 7Z could not be read.".to_string()
             }
         })?;
-    Ok(archive
-        .archive()
-        .files
-        .iter()
-        .take(MAX_ENTRIES)
-        .map(|entry| ArchiveEntry {
+    let files = &archive.archive().files;
+    let (start, end) = page_bounds(files.len(), offset, count);
+    let mut collector = PageCollector::new(offset, count);
+    for entry in files {
+        let listed = ArchiveEntry {
             name: entry.name().to_string(),
             size: entry.size(),
             is_dir: entry.is_directory(),
-        })
-        .collect())
+        };
+        // `push` keeps the page window; for entries outside it we only need the counts.
+        if collector.total >= start && collector.total < end {
+            collector.push(listed);
+        } else {
+            collector.total += 1;
+            if listed.is_dir {
+                collector.folders += 1;
+            } else {
+                collector.expanded_bytes = collector.expanded_bytes.saturating_add(listed.size);
+            }
+        }
+    }
+    Ok(collector)
 }
 
-pub fn list_archive<R: Read + Seek>(mut reader: R, name: &str) -> Result<ArchiveData, String> {
+/// List one page of an archive and count the whole archive.
+///
+/// ZIP and 7z read only the central directory, so any offset is cheap. TAR and TAR.GZ have to
+/// be scanned; `progress` receives the number of entries read so a caller can show a job.
+/// Returning `Err` from `progress` stops the scan (Cancel during a long TAR/GZ listing).
+pub fn list_archive_page_with_progress<R: Read + Seek>(
+    mut reader: R,
+    name: &str,
+    offset: usize,
+    count: usize,
+    progress: &mut dyn FnMut(usize) -> Result<(), String>,
+) -> Result<ArchiveData, String> {
     let format = detect_format(name)
         .ok_or_else(|| "This archive format is not supported yet.".to_string())?;
-    let gz_size = if format == ArchiveFormat::Gz {
-        let size = reader.seek(SeekFrom::End(0)).unwrap_or(0);
-        let _ = reader.seek(SeekFrom::Start(0));
-        size
+    let label = if format == ArchiveFormat::TarGz && name.to_ascii_lowercase().ends_with(".tar.gz")
+    {
+        "TAR.GZ".to_string()
     } else {
-        0
+        format.label().to_string()
     };
-    let entries = match format {
-        ArchiveFormat::Zip => list_zip(reader)?,
-        ArchiveFormat::SevenZ => list_7z(reader)?,
-        ArchiveFormat::Tar => list_tar(reader)?,
-        ArchiveFormat::TarGz => list_tar(GzDecoder::new(reader))?,
-        ArchiveFormat::Gz => vec![ArchiveEntry {
-            name: gz_stem(name),
-            size: gz_size,
-            is_dir: false,
-        }],
+    let collector = match format {
+        ArchiveFormat::Zip => list_zip_page(reader, offset, count, progress)?,
+        ArchiveFormat::SevenZ => list_7z_page(reader, offset, count)?,
+        ArchiveFormat::Tar => list_tar_seek_page(reader, offset, count, progress)?,
+        ArchiveFormat::TarGz => list_tar_page(GzDecoder::new(reader), offset, count, progress)?,
+        ArchiveFormat::Gz => {
+            let compressed = reader.seek(SeekFrom::End(0)).unwrap_or(0);
+            let _ = reader.seek(SeekFrom::Start(0));
+            let size = gz_announced_size(&mut reader)
+                .filter(|size| *size > 0)
+                .unwrap_or(compressed);
+            let mut collector = PageCollector::new(offset, count);
+            if offset == 0 && count > 0 {
+                collector.push(ArchiveEntry {
+                    name: gz_stem(name),
+                    size,
+                    is_dir: false,
+                });
+            } else {
+                collector.total = 1;
+                collector.expanded_bytes = size;
+            }
+            progress(1)?;
+            collector
+        }
         ArchiveFormat::Rar => {
             return Err("RAR listing is handled by libarchive.".into());
         }
     };
-    let truncated = entries.len() >= MAX_ENTRIES;
-    let label = if format == ArchiveFormat::TarGz && name.to_ascii_lowercase().ends_with(".tar.gz")
-    {
-        "TAR.GZ"
-    } else {
-        format.label()
-    };
-    Ok(ArchiveData {
-        format: label.to_string(),
-        entries,
-        truncated,
-    })
+    Ok(collector.finish(label))
+}
+
+/// List the first page and count the rest, for callers that only need a small archive.
+pub fn list_archive<R: Read + Seek>(reader: R, name: &str) -> Result<ArchiveData, String> {
+    list_archive_page_with_progress(reader, name, 0, DEFAULT_LIST_PAGE, &mut |_| Ok(()))
+}
+
+/// List one page of an archive. See `list_archive_page_with_progress`.
+pub fn list_archive_page<R: Read + Seek>(
+    reader: R,
+    name: &str,
+    offset: usize,
+    count: usize,
+) -> Result<ArchiveData, String> {
+    list_archive_page_with_progress(reader, name, offset, count, &mut |_| Ok(()))
 }
 
 fn extract_file<S: ExtractSink>(
@@ -768,5 +1003,95 @@ mod tests {
     fn rar_is_left_to_libarchive() {
         assert!(list_archive(Cursor::new(Vec::<u8>::new()), "a.rar").is_err());
         assert!(create_archive_bytes(ArchiveFormat::Rar, &[]).is_err());
+    }
+
+    #[test]
+    fn counts_folders_files_and_expanded_bytes() {
+        let sources = vec![
+            ArchiveInput {
+                name: "folder".into(),
+                bytes: Vec::new(),
+                is_dir: true,
+            },
+            ArchiveInput {
+                name: "folder/a.txt".into(),
+                bytes: b"hello".to_vec(),
+                is_dir: false,
+            },
+            ArchiveInput {
+                name: "b.txt".into(),
+                bytes: b"abc".to_vec(),
+                is_dir: false,
+            },
+        ];
+        let bytes = create_archive_bytes(ArchiveFormat::Zip, &sources).expect("create");
+        let data = list_archive(Cursor::new(&bytes), "counts.zip").expect("list");
+        assert_eq!(data.total, 3);
+        assert_eq!(data.folders, 1);
+        assert_eq!(data.files, 2);
+        assert_eq!(data.expanded_bytes, 8);
+        assert!(!data.truncated);
+    }
+
+    #[test]
+    fn pages_past_one_thousand_entries() {
+        let sources: Vec<ArchiveInput> = (0..1205)
+            .map(|index| ArchiveInput {
+                name: format!("file-{index}.txt"),
+                bytes: b"x".to_vec(),
+                is_dir: false,
+            })
+            .collect();
+        let bytes = create_archive_bytes(ArchiveFormat::Zip, &sources).expect("create");
+
+        let first = list_archive(Cursor::new(&bytes), "many.zip").expect("first page");
+        assert_eq!(first.total, 1205);
+        assert_eq!(first.entries.len(), DEFAULT_LIST_PAGE);
+        assert!(first.truncated);
+        assert_eq!(first.files, 1205);
+
+        let page =
+            list_archive_page(Cursor::new(&bytes), "many.zip", 1200, 50).expect("last page");
+        assert_eq!(page.total, 1205);
+        assert_eq!(page.entries.len(), 5);
+        assert_eq!(page.entries[0].name, "file-1200.txt");
+        assert_eq!(page.expanded_bytes, 1205);
+    }
+
+    #[test]
+    fn ratio_guard_accepts_a_high_ratio_log() {
+        let log = 2 * 1024 * 1024 * 1024_u64;
+        let zipped = 4 * 1024 * 1024_u64;
+        assert_eq!(
+            check_extraction_size(zipped, log, 4 * log, Some(8 * log)),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn ratio_guard_refuses_an_absurd_expansion() {
+        let zipped = 10 * 1024 * 1024_u64;
+        let expanded = 10 * 1024 * 1024 * 1024_u64;
+        assert_eq!(
+            check_extraction_size(
+                zipped,
+                expanded,
+                32 * 1024 * 1024 * 1024,
+                Some(64 * 1024 * 1024 * 1024),
+            ),
+            Err(ExtractionSizeProblem::LooksLikeBomb)
+        );
+    }
+
+    #[test]
+    fn extract_guard_refuses_the_cap_and_short_free_space() {
+        assert_eq!(
+            check_extraction_size(10, 200, 100, None),
+            Err(ExtractionSizeProblem::ExceedsLimit)
+        );
+        assert!(matches!(
+            check_extraction_size(10, 100, 1000, Some(1024)),
+            Err(ExtractionSizeProblem::NotEnoughSpace { .. })
+        ));
     }
 }
