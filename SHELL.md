@@ -13,27 +13,32 @@ This is not a fake Windows title bar on macOS, and it is not traffic lights draw
 Windows. Native where the platform has a strong convention, shared where it does not.
 
 ```
-macOS    ● ● ●   File  PDF  View  Help   [PDF] Invoice-March.pdf        Undo Redo  Saved 12:03  Theme Help  ⌘K
-Windows          File  PDF  View  Help   [PDF] Invoice-March.pdf        Undo Redo  Saved 12:03  Theme Help  Ctrl K   —  □  ✕
-Linux            File  PDF  View  Help   [PDF] Invoice-March.pdf        Undo Redo  Saved 12:03  Theme Help  Ctrl K   —  □  ✕
+macOS    ● ● ●   File  PDF  View  Help   [PDF] Invoice-March.pdf  Edited ⌄      Undo Redo  Help  Search ⌘K
+Windows          File  PDF  View  Help   [PDF] Invoice-March.pdf  Edited ⌄      Undo Redo  Help  Search Ctrl K   —  □  ✕
+Linux            File  PDF  View  Help   [PDF] Invoice-March.pdf  Edited ⌄      Undo Redo  Help  Search Ctrl K   —  □  ✕
 ```
+
+The second tab is the workspace's name: PDF, Image, Video & audio, Spreadsheet, Text,
+Document, Font, Archive, Batch or Templates (`WORKSPACE_NAMES` in `lib/vocabulary.ts`).
 
 The bar never wraps and never scrolls. The section tabs always start in the same place, in
 every window and on every platform. The document name follows them as a muted title, never
-as a chip that pushes the tabs around. When space gets tight, the search label goes first,
-then the saved text, then the document name. The File panel opens below the bar so the window
-controls stay reachable.
+as a chip that pushes the tabs around. It is also the title menu (Rename…, Show in Finder,
+Copy path, Revert to Original), and "Edited" follows it while there are unsaved edits. When
+space gets tight, the search label goes first, then the document name. The File panel opens
+below the bar so the window controls stay reachable. Appearance lives in Settings (⌘,), not
+in the bar.
 
 ## Each document gets its own window
 
-The Start window is the app home. Opening a file does not replace the Start screen or reuse
+The Home window is the app home. Opening a file does not replace Home or reuse
 the current document; it creates a new top-level window with its own shell, page rail, history,
 undo stack and File panel. This is the Office model: one document, one window, one app.
 
 - Opening a file that is already open focuses its existing window instead of making a duplicate.
 - The macOS menu bar routes its commands to the focused window, not to every open window.
 - The Window menu lists every open document by its native title.
-- Closing a document closes that window. The Start window stays available for the next file.
+- Closing a document closes that window. Home stays available for the next file (⇧⌘H).
 - New document windows use the same shell and the same platform chrome as the home window.
 
 ## Why one bar
@@ -66,7 +71,7 @@ undo stack and File panel. This is the Office model: one document, one window, o
 - `hiddenTitle` removes the duplicate title bar; the file name moves into the shell.
 - The app menu, File, Edit, View, Window and Help live in the system menu bar, where macOS
   users expect them. The in-window File / PDF / View / Help are sections, not a second menu bar.
-- Closing a file returns to Start. The window stays open.
+- Closing a document closes its window; Home (⇧⌘H) opens the next one.
 - The File panel starts below the shell; the traffic lights stay visible and clickable.
 
 ### Windows
@@ -99,16 +104,17 @@ undo stack and File panel. This is the Office model: one document, one window, o
 
 ## States
 
-- **Start:** File / Home / Help. The app has no in-window wordmark on any platform; the menu
+- **Home:** File / Home / Help. The app has no in-window wordmark on any platform; the menu
   bar, Dock or taskbar carries the app identity.
-- **File open:** File / PDF / View / Help, then the document name as a muted title with a bare
-  file glyph, then undo/redo, saved state, theme, help, search. There is no back button; the
-  document has its own window.
+- **File open:** File / \<workspace\> / View / Help, then the document name as a title menu with
+  a bare file glyph and "Edited" while there are unsaved edits, then undo/redo, help, search.
+  There is no back button; the document has its own window. The close button shows the
+  standard dot while edits are unsaved.
 - **File panel:** the shell stays; File is the active section; the panel covers the content below it.
 - **Maximized:** the middle caption glyph becomes Restore.
 - **Full screen:** the traffic-light inset and caption buttons collapse; the toolbar remains.
 - **Inactive window:** title text dims; controls keep their platform behaviour.
-- **Narrow:** saved text hides, then the search label, then the wordmark. Under 560px the
+- **Narrow:** the search label hides, then the document name. Under 560px the
   secondary tabs and search hide; the desktop minimum is 1000px, so this is a fallback.
 
 ## What the shell deliberately does not do
@@ -130,6 +136,8 @@ in order:
 4. Recent files in the macOS Dock menu and the Windows jump list.
 5. Window size, position and maximized state restored from SQLite.
 6. Menu items enabled/disabled against the current document, including real Undo/Redo state.
+   (Done: the menu bar follows the focused window's capability record. Undo and Redo don't
+   yet name the image or video step there; the workspace rail does.)
 7. Native open/save/print dialogs and real file I/O.
 8. Signed and notarized builds; Windows installer and WebView2 bootstrapper.
 

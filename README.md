@@ -8,15 +8,18 @@ Source: <https://github.com/veighnsche/editfiles> · Releases: <https://github.c
 
 ## Workspaces
 
-- **Page** — PDF render, selectable text layer, in-document search, native print, export, stream compress, combine, split, extract, rotate.
-- **Canvas** — image inspect, resize, crop, rotate/flip, convert, compress, lossless EXIF/metadata strip (JPEG/PNG/WebP), pure-Rust AVIF decode/encode, SVG rasterization, and macOS HEIC.
-- **Table** — editable CSV/TSV, XLSX/XLS/ODS sheets, save active sheet as CSV.
-- **Text** — text/code editing with automatic UTF-8 / UTF-16 / legacy encoding detection, save an edited copy.
-- **Media** — inspect, proxy preview, real waveform and filmstrip, trim, crop, resize, rotate, speed, compress, undo/redo, audio/frame/GIF extraction and convert (powered by a minimal GPL-3.0 FFmpeg 7.1.6 sidecar).
-- **Batch** — start with no file open, queue many images or media files, run one operation into a chosen folder, and see per-file progress, cooperative cancel and real results.
-- **Archive** — ZIP/TAR/TGZ/GZ/7Z list, safe extract and create, plus RAR/RAR5 read-only list and safe extract via bundled `libarchive` (`bsdtar`, `BSD-2-Clause`).
-- **Generator** — invoices, receipts, quotes, résumés, QR codes and vCards with a live Typst PDF preview.
-- **Inspector** — read-only text preview for DOCX/PPTX/ODT/ODP/EPUB/RTF, local font preview, and honest boundaries for blocked formats (DOC/PPT).
+- **PDF** — render with selectable text, find, go to page, print; rotate, delete, insert, extract and split pages with thumbnails; compress; combine; export pages as PNG or the text as TXT.
+- **Image** — resize, crop, rotate/flip, compress to a chosen size (PNG palette, JPEG, WebP, AVIF), compare with the original, strip metadata, Export… to another format; SVG rasterization and macOS HEIC.
+- **Spreadsheet** — editable CSV/TSV and XLSX/XLS/ODS sheets with keyboard navigation, undo, add rows and columns, sort, header toggle and find; CSV/TSV save in place, Export… writes CSV.
+- **Text** — text and code editing with Find and Replace, line numbers, encoding detection and line endings kept on save.
+- **Video & audio** — preview, waveform and filmstrip; trim, crop, resize, rotate, speed, compress and remove audio with undo/redo; In/Out-aware audio, GIF and frame extracts; Export… defaults to the source format.
+- **Batch** — many images, or many video and audio files, with one setting. Outputs go next to the originals (browser: into Files) with a shared naming rule, and results show before → after sizes with Open and Show actions.
+- **Archive** — ZIP/7Z/TAR/TGZ/GZ and read-only RAR: open entries, extract the selection into a folder named after the archive, Extract to…. Compress files… makes ZIPs.
+- **Templates** — invoices, receipts, quotes, résumés, PDF documents, QR codes and contact cards (.vcf) with a live preview.
+- **Document** — read-only text preview of DOCX/PPTX/ODT/ODP/EPUB/RTF with Copy All Text, Export as Text… and Open in Default App.
+- **Font** — sample text, glyph grid, family/style/version/glyph count, and Install Font on macOS.
+
+Saving: on macOS, Save writes into the open file where the format allows and keeps the opened version for 7 days so Revert to Original always works. Save a Copy… and Export… write new files next to the original. In the browser, Save keeps edits in browser storage and Download writes a file. See `docs/REDESIGN.md` for the full model and vocabulary.
 
 ## Run from source
 
@@ -94,5 +97,8 @@ python3 scripts/smoke-macos-release.py
 - `WINDOWS.md` — Windows build, associations, verification matrix and blockers.
 - `SIGNING.md` — signing, notarization and updater checklist.
 - `THIRD_PARTY_NOTICES.md` — bundled engines and licenses.
-- `SHELL.md` — frozen shell rules.
+- `SHELL.md` — window shell rules.
+- `docs/REDESIGN.md` — the UX model: places, save and export, vocabulary, per-workspace actions.
+- `docs/PARITY.md` — native and browser engines and differences.
+- `docs/ACCESSIBILITY.md` — accessibility target, audits and known limits.
 - `STACK.md` — stack decisions.

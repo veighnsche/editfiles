@@ -785,9 +785,9 @@
                 <label class="bfield"><span>Max height</span>
                   <select bind:value={compressMaxHeight} disabled={busy}>
                     <option value="source">Keep original</option>
-                    <option value="1080">1080p box</option>
-                    <option value="720">720p box</option>
-                    <option value="480">480p box</option>
+                    <option value="1080">1080p (Full HD)</option>
+                    <option value="720">720p (HD)</option>
+                    <option value="480">480p (SD)</option>
                   </select>
                 </label>
               </div>
@@ -1190,7 +1190,8 @@
     padding: 0;
     border: 0;
     background: none;
-    color: var(--action-primary);
+    /* Underlined text links use the text colour: the action blue is under 4.5:1 on dark surfaces. */
+    color: var(--text-primary);
     font: inherit;
     font-size: var(--text-2xs);
     text-decoration: underline;

@@ -19,39 +19,39 @@
     },
     {
       name: WORKSPACE_NAMES.image,
-      summary: "Open PNG, JPEG, WebP, AVIF, BMP, TIFF, GIF, ICO, SVG and HEIC (macOS). Adjust size, crop, rotate, flip, convert and compress, with undo and redo. Use Batch for many files.",
+      summary: "Open PNG, JPEG, WebP, AVIF, BMP, TIFF, GIF, ICO, SVG and HEIC (macOS). Resize, crop, rotate, flip, strip metadata and compress to a size you choose, with undo and redo. Hold Compare (or \\) to see the original. Export… writes another format. Use Batch for many files.",
     },
     {
       name: WORKSPACE_NAMES.table,
-      summary: "Open CSV, TSV, XLSX, XLS and ODS files with sheet tabs, edit cells, save CSV and TSV in place, and export any sheet as CSV.",
+      summary: "Open CSV, TSV, XLSX, XLS and ODS files with sheet tabs. Edit cells with Enter, Tab and the arrow keys, add rows and columns, sort, find, and undo. CSV and TSV save in place; Export… writes any sheet as CSV.",
     },
     {
       name: WORKSPACE_NAMES.text,
-      summary: "Edit plain text, Markdown, JSON, YAML, XML, HTML, CSS, JavaScript, TypeScript, Python, Rust and SQL, then save.",
+      summary: "Edit plain text, Markdown, JSON, YAML, XML, HTML, CSS, JavaScript, TypeScript, Python, Rust and SQL with Find and Replace and line numbers. Saving keeps the file's line endings.",
     },
     {
       name: WORKSPACE_NAMES.media,
-      summary: "Play and inspect video and audio, then trim, crop, resize, rotate, change speed, compress, extract audio or frames, make GIFs and convert. Use Batch for many files.",
+      summary: "Play video and audio, then trim, crop, resize, rotate, change speed, compress or remove the audio. Set In and Out to extract just that part as audio, a GIF or a new file, or save the current frame as PNG or JPEG. Use Batch for many files.",
     },
     {
       name: WORKSPACE_NAMES.batch,
-      summary: "Add images, videos or audio files, choose one operation, pick where results go, and run with progress for each file. The originals are unchanged.",
+      summary: "Add images, or video and audio files, choose one operation and start. New files go next to the originals unless you choose a folder, and each gets a suffix such as “photo-resized.jpg”. The originals are unchanged.",
     },
     {
       name: WORKSPACE_NAMES.archive,
-      summary: "List and extract ZIP, 7Z, TAR, TGZ, GZ and RAR (read-only), safely, and make new ZIP, 7Z, TAR, TAR.GZ and GZ archives. Compress files… makes a ZIP from Home.",
+      summary: "Open ZIP, 7Z, TAR, TGZ, GZ and RAR archives. Double-click a file to open it, or select files and Extract them into a folder named after the archive. Compress files… on Home makes a ZIP.",
     },
     {
       name: WORKSPACE_NAMES.generator,
-      summary: "Start an invoice, receipt, quote or résumé with a live PDF preview, make PNG or SVG QR codes, and export vCard contacts. Open it from New….",
+      summary: "Start an invoice, receipt, quote, résumé or PDF document with a live preview, make PNG or SVG QR codes, and make contact cards (.vcf). Open it from New….",
     },
     {
       name: WORKSPACE_NAMES.document,
-      summary: "Read the text of DOCX, PPTX, ODT, ODP, EPUB and RTF files. Older DOC and PPT files can't be opened yet.",
+      summary: "Read the text of DOCX, PPTX, ODT, ODP, EPUB and RTF files, copy it or export it as plain text, or open the file in its own app. Older DOC and PPT files can't be opened yet.",
     },
     {
       name: WORKSPACE_NAMES.font,
-      summary: "Preview TTF, OTF, WOFF and WOFF2 fonts with your own sample text.",
+      summary: "Preview TTF, OTF, WOFF and WOFF2 fonts with your own sample text, see their family, style, version and glyphs, and install them with Install Font.",
     },
   ];
 
@@ -63,6 +63,7 @@
     { keys: isMac ? "⇧⌘E" : "Ctrl+Shift+E", action: ACTIONS.export },
     { keys: `${mod}P`, action: ACTIONS.print },
     { keys: `${mod}F`, action: `${ACTIONS.find} (G for the next match)` },
+    { keys: isMac ? "⌥⌘F" : "Ctrl+Alt+F", action: ACTIONS.findReplace },
     { keys: isMac ? "⌥⌘G" : "Ctrl+Alt+G", action: "Go to Page…" },
     { keys: `${mod}Z`, action: ACTIONS.undo },
     { keys: isMac ? "⇧⌘Z" : "Ctrl+Shift+Z", action: ACTIONS.redo },
@@ -78,28 +79,28 @@
 
   const limits = [
     {
-      topic: "Originals stay untouched",
-      detail: "EditFiles refuses to overwrite the source file. Every edit writes a cached working copy or a new file at the destination you choose.",
+      topic: "Saving and the original",
+      detail: "Save writes into the open file where its format allows. EditFiles keeps the version you opened for 7 days, so Revert to Original always works. Save a Copy… and Export… write new files next to the original.",
     },
     {
       topic: "Local only",
-      detail: "There is no account, telemetry, cloud upload or remote network runtime. Typst, ffmpeg and libarchive (bsdtar) are bundled inside the application.",
+      detail: "There is no account, telemetry or upload. Everything EditFiles needs to read, convert and make files is built into the app.",
     },
     {
       topic: "Legacy & read-only formats",
-      detail: "DOC and PPT need an engine EditFiles doesn't include yet, so they open with a notice instead. RAR/RAR5 supports read-only listing and safe extraction via bundled libarchive (bsdtar); creating RAR archives is unsupported.",
+      detail: "DOC and PPT open with a notice instead of their text for now. RAR archives can be opened and extracted but not made.",
     },
     {
       topic: "PDF boundaries",
-      detail: "PDF forms, annotations, OCR and cryptographic digital signatures are not implemented yet. PDF compression re-saves compressed streams via lopdf and does not downsample embedded images. Password-protected PDFs are read-only.",
+      detail: "PDF forms, annotations, text recognition (OCR) and digital signatures aren't available yet. Compress tightens how a PDF is stored but doesn't shrink its images. Password-protected PDFs are read-only.",
     },
     {
       topic: "Platform notes",
       detail: "macOS minimum is 14.4 (Apple Silicon). HEIC decoding uses macOS ImageIO and is currently macOS-only. Office documents open as text to read, not as editable page layouts.",
     },
     {
-      topic: "Media working copies",
-      detail: "Applied media edits write cached H.264/AAC intermediates inside the app cache so you can undo and redo. Repeated re-encodes can compound generation loss; working copies are cleared when you close the window.",
+      topic: "Video and audio edits",
+      detail: "Each edit makes a working copy so you can undo and redo. Many edits in a row can lower quality a little each time; the working copies are cleared when you close the window.",
     },
   ];
 
@@ -131,7 +132,7 @@
     <header class="help-head">
       <div>
         <h2>EditFiles help</h2>
-        <p>One window per file, local engines only. Everything stays on this computer.</p>
+        <p>One window per file. Everything stays on this computer.</p>
       </div>
       <button type="button" class="iconbtn" aria-label="Close help" onclick={onClose}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close" /></svg>

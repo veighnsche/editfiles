@@ -16,6 +16,7 @@ not.
 | Archives: ZIP/7Z/TAR/TAR.GZ/GZ | `core-archive` (Rust) | `core-archive` WASM worker |
 | RAR list/extract | `bsdtar` (libarchive) | libarchive WASM |
 | Images: PNG/JPEG/WebP/BMP/TIFF/GIF/ICO/AVIF output | `image` / `webp` / AVIF | Canvas + `core-image` WASM |
+| Image Compress (PNG palette, target size) | `core-image` (Rust) | `core-image` WASM worker |
 | HEIC/HEIF input | macOS `sips` | heic2any |
 | SVG input | resvg | browser SVG decode + Canvas |
 | Media inspect/trim/crop/resize/rotate/speed/compress/convert | `ffmpeg` sidecar | `ffmpeg.wasm` |
@@ -23,6 +24,9 @@ not.
 | Typst documents | `typst` sidecar | typst.ts WASM + local fonts |
 | QR PNG/SVG | `qrcode` Rust | `core-qr` WASM |
 | Fonts TTF/OTF/WOFF/WOFF2 | FontFace API | FontFace API |
+| Font details (family, style, version, glyphs) | `fontInfo.ts` | `fontInfo.ts` |
+| Install Font | `fonts.rs` (copies to ~/Library/Fonts) | Download instead |
+| Batch output names | `naming.ts` rule, mirrored by the Rust suffixes | `naming.ts` |
 
 Fonts used by `generator.typ` are bundled under
 `apps/desktop/static/desk-assets/typst-core/fonts/`. The Typst compiler and
@@ -34,8 +38,17 @@ These are mechanics, not missing capabilities:
 
 - Native uses real folders and OS dialogs. Browser uses OPFS/IndexedDB, file
   pickers and the File System Access API where available.
-- Batch outputs go to a chosen folder where the browser supports it; otherwise
-  they are added to the workspace.
+- Save writes into the open file on native, keeping the opened version for 7
+  days for Revert to Original. In the browser, Save keeps edits in browser
+  storage and Download writes a file.
+- Batch outputs go next to the originals on native, or into Files in the
+  browser, unless a folder is chosen. Both name them the same way
+  (`photo-resized.jpg`).
+- Archive Extract writes a folder named after the archive next to it on
+  native; in the browser it adds the files to Files. Extract to… asks in both.
+- Document windows offer Open in Default App and Show in Finder on native,
+  Download in the browser. Fonts offer Install Font on native, Download in the
+  browser.
 - Browser size limits are lower than native: PDF input is limited to 256 MB and
   50-page operations; archive input/extraction is limited to 512 MB/1 GB; images
   are limited to 12,000 px per side and 40 megapixels. The app reports these
@@ -48,14 +61,16 @@ These are mechanics, not missing capabilities:
 ## Verification
 
 - `pnpm check` — clean.
-- `pnpm test` — 20/20, including a format-coverage test against the native
+- `pnpm test` — 49/49, including a format-coverage test against the native
   extension list, a capability-registry gate that fails if anything is still
-  `planned` or unavailable on one platform, and a workspace-boundary test that
-  keeps shared views free of Tauri, web-state and shell imports.
-- Native Rust — 77/77.
+  `planned` or unavailable on one platform, a workspace-boundary test that
+  keeps shared views free of Tauri, web-state and shell imports, and a
+  vocabulary test that bans retired words and engine names in UI copy.
+- Native Rust — 92/92.
 - Shared cores — PDF, table, office, text, archive, image and QR fixtures pass.
 - axe WCAG 2.1/2.2 A/AA — clean for desk, palette, dialogs, document, image,
-  archive, media, font, generator and batch surfaces in light and dark.
+  archive, media, font, generator and batch surfaces in light and dark (rerun
+  after the redesign; see `ACCESSIBILITY.md`).
 - Lighthouse — 1.0 Accessibility, Best Practices and SEO on `/desk` and
   `/download`.
 

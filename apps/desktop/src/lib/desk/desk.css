@@ -1201,7 +1201,7 @@
 }
 .desk-dock-status { height: 30px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
 .desk-dock-status:hover { background: var(--bg-surface); color: var(--text-primary); }
-.desk-dock-btn kbd { font-size: 11px; opacity: 0.7; }
+.desk-dock-btn kbd { font-size: 11px; color: var(--text-secondary); }
 .desk-dock-btn {
   display: flex;
   align-items: center;

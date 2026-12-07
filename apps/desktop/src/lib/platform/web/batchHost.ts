@@ -179,7 +179,7 @@ export function createWebBatchHost(): BatchHost {
       canvas.width = image.naturalWidth || 1024;
       canvas.height = image.naturalHeight || 1024;
       const context = canvas.getContext("2d");
-      if (!context) throw new Error("Canvas unavailable.");
+      if (!context) throw new Error("This browser couldn't draw the image.");
       context.drawImage(image, 0, 0);
       const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
       if (!blob) throw new Error("Conversion failed.");

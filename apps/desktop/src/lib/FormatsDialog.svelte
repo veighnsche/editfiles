@@ -95,10 +95,10 @@
     {
       group: "Archives and fonts",
       items: [
-        { ext: "ZIP", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "List, extract safely, create", status: "full" },
-        { ext: "RAR", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "List and extract safely (read-only via libarchive)", status: "text" },
-        { ext: "7Z", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "List, extract safely, create", status: "full" },
-        { ext: "TAR", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "List, extract safely, create", status: "full" },
+        { ext: "ZIP", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "Open, extract, compress files into ZIP", status: "full" },
+        { ext: "RAR", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "Open and extract (can't make RAR files)", status: "text" },
+        { ext: "7Z", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "Open and extract", status: "full" },
+        { ext: "TAR", name: "Archive", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "Open and extract", status: "full" },
         { ext: "GZ", name: "Compressed", icon: "#i-file-zip", color: "var(--file-archive)", workspace: "Archive", detail: "Decompress and compress copy", status: "full" },
         { ext: "TTF", name: "TrueType font", icon: "#i-file-font", color: "var(--file-font)", workspace: "Font", detail: "Local glyph preview", status: "full" },
         { ext: "OTF", name: "OpenType font", icon: "#i-file-font", color: "var(--file-font)", workspace: "Font", detail: "Local glyph preview", status: "full" },
@@ -211,7 +211,7 @@
 
       <p class="sheet-extra">
         Also recognized in Media and Archives: OPUS, AIFF, WMA, M4V, WMV, FLV, MPEG, MPG and TGZ.
-        DOC and PPT open with an honest read-only notice because their engines are not bundled. RAR extraction is read-only via bundled libarchive.
+        DOC and PPT open with a notice for now. RAR archives can be opened and extracted but not made.
       </p>
     </div>
 

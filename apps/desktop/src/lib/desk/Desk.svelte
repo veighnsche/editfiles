@@ -909,17 +909,18 @@
   {:else if helpSection === "windows"}
     <h3>Working in a window</h3>
     <ul>
-      <li><b>File</b> holds Save, Download, Export…, Print…, Rename… and Revert to original. <b>Tools</b> lists what this kind of file can do.</li>
+      <li><b>File</b> holds {ACTIONS.save}, {ACTIONS.download}, {ACTIONS.export}, {ACTIONS.print}, {ACTIONS.rename} and {ACTIONS.revert}. <b>Tools</b> lists what this kind of file can do.</li>
       <li><b>Save</b> (<kbd>⌘S</kbd>) keeps your edits in this browser. A file with unsaved or kept edits shows “Edited”.</li>
-      <li><kbd>⌘F</kbd> finds text in a PDF and <kbd>⌘P</kbd> prints it.</li>
+      <li><kbd>⌘F</kbd> finds text in a PDF, spreadsheet or text file. <kbd>⌘Z</kbd> undoes the last edit, and the Edit menu names it.</li>
+      <li>Archives: double-click a file inside to open it, or select files and choose <b>{ACTIONS.extract}</b> to add them to Files.</li>
       <li><kbd>Alt W</kbd> closes the focused window and <kbd>Alt M</kbd> minimizes it.</li>
     </ul>
   {:else if helpSection === "batch"}
     <h3>Batch</h3>
-    <p>Batch converts, resizes or compresses many images, videos or audio files at once. Select files in Files and choose <b>{ACTIONS.batch}</b>, or add them in the Batch window. Results land in Files tagged “Batch output”; the originals are unchanged.</p>
+    <p>Batch converts, resizes or compresses many images, or many video and audio files, at once. Select files in Files and choose <b>{ACTIONS.batch}</b>, or use <b>Add from Files…</b> in the Batch window. New files are added to Files tagged “Batch output” with a suffix such as “photo-resized.jpg”, unless you choose a folder. The originals are unchanged.</p>
   {:else}
     <h3>Keyboard</h3>
-    <p><kbd>⌘K</kbd> search · <kbd>⌘O</kbd> open · <kbd>⌘S</kbd> save · <kbd>⌘F</kbd> find in PDF · <kbd>⌘P</kbd> print PDF · <kbd>Alt N</kbd> new · <kbd>Alt W</kbd> close window · <kbd>Alt M</kbd> minimize · <kbd>?</kbd> help · <kbd>Shift F10</kbd> menu for the focused control</p>
+    <p><kbd>⌘K</kbd> search · <kbd>⌘O</kbd> open · <kbd>⌘S</kbd> save · <kbd>⌘F</kbd> find · <kbd>⌘Z</kbd> undo · <kbd>⌘P</kbd> print PDF · <kbd>Alt N</kbd> new · <kbd>Alt W</kbd> close window · <kbd>Alt M</kbd> minimize · <kbd>?</kbd> help · <kbd>Shift F10</kbd> menu for the focused control</p>
     <p class="desk-note">On a touch screen, press and hold for the same menus. PDF, image, spreadsheet, text, document, archive, font, video and audio files open here.</p>
   {/if}
 

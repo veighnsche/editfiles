@@ -1,3 +1,4 @@
+import { ACTIONS } from "../vocabulary";
 import type { MenuItem } from "./types";
 import {
   copySelection,
@@ -53,7 +54,7 @@ export function editMenuItems(target: HTMLElement, options: EditMenuOptions = {}
     { label: "Select all", icon: "check", shortcut: "⌘A", action: () => selectAllIn(target) },
   ];
   if (options.saveCopy) {
-    items.push({ separator: true }, { label: "Save a copy", icon: "save", action: options.saveCopy });
+    items.push({ separator: true }, { label: ACTIONS.saveCopy, icon: "save", action: options.saveCopy });
   }
   if (options.extra?.length) {
     items.push({ separator: true }, ...options.extra);

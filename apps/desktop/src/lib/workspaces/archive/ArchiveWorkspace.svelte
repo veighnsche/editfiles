@@ -131,16 +131,16 @@
   {:else if error}
     <p class="desk-empty">{error}</p>
   {:else}
-    <div
-      class="archive-scroll"
-      role="listbox"
-      aria-label="Archive contents"
-      aria-multiselectable="true"
-      tabindex="0"
-      onkeydown={listKeydown}
-    >
+    <div class="archive-scroll">
       {#if entries.length}
-        <ul class="archive-list">
+        <ul
+          class="archive-list"
+          role="listbox"
+          aria-label="Archive contents"
+          aria-multiselectable="true"
+          tabindex="0"
+          onkeydown={listKeydown}
+        >
           {#each entries as entry, index}
             <!-- svelte-ignore a11y_click_events_have_key_events -->
             <li
@@ -216,7 +216,7 @@
     border-radius: 8px;
     background: var(--bg-surface);
   }
-  .archive-scroll:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+  .archive-list:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .archive-list { list-style: none; margin: 0; padding: 4px; }
   .archive-list li {
     display: flex;

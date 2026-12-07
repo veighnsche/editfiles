@@ -305,12 +305,12 @@
       {:else}
         <p class="desk-note">{COPY.files.empty}</p>
       {/each}
-      {#if examples.length && !examplesOpen}
-        <button type="button" class="linkbtn desk-examples-toggle" onclick={() => (showExamples = true)}>Show {examples.length} examples</button>
-      {:else if examples.length && showExamples && ownFiles.length && !needle}
-        <button type="button" class="linkbtn desk-examples-toggle" onclick={() => (showExamples = false)}>Hide examples</button>
-      {/if}
     </div>
+    {#if examples.length && !examplesOpen}
+      <button type="button" class="linkbtn desk-examples-toggle" onclick={() => (showExamples = true)}>Show {examples.length} examples</button>
+    {:else if examples.length && showExamples && ownFiles.length && !needle}
+      <button type="button" class="linkbtn desk-examples-toggle" onclick={() => (showExamples = false)}>Hide examples</button>
+    {/if}
   </div>
 {:else}
   <div class="desk-page desk-download-page">

@@ -8,7 +8,12 @@ conformance certificate.
 ## What is implemented
 
 - Keyboard access to the desk, dock, windows, file pickers, menus, dialogs,
-  PDF controls, table cells, text editor and image tools.
+  PDF controls, table cells, text editor and image tools. Spreadsheet cells move
+  with Enter, Tab and the arrow keys; Escape cancels a cell's edit.
+- Find (⌘F) in PDF, spreadsheet and text windows, with the match count
+  announced in a status region.
+- Archive entries are a multi-select listbox: arrow keys and ⌘A select, Enter
+  opens the selected file, Escape clears the selection.
 - A visible “Skip to open windows” link.
 - Native modal dialogs for Help, Wallpaper and workspace restore; focus is
   contained while they are open and returns on close.
@@ -39,11 +44,40 @@ conformance certificate.
 
 ## Audit performed
 
+### Redesign pass (Phase F)
+
+After the UX redesign (`docs/REDESIGN.md`), axe-core with the same tags was run
+on every changed window, one window at a time, in the dark and light themes:
+Files, PDF, spreadsheet, text, image, video & audio, archive, document, font
+and Batch (chooser, setup with Add from Files, and results).
+
+It found and fixed:
+
+- archive list roles on the scroll container rather than the list
+  (`aria-required-children`, `aria-required-parent`, `list`);
+- the "Show examples" link inside the Files listbox (`aria-required-children`);
+- Batch's underlined text links at 3.7:1 on the dark surface;
+- the ⌘K hint on the dock's Search button at 2.9:1 in the light theme.
+
+The final runs show no violations other than Target Size (Minimum), which is
+WCAG 2.2 only. Two cases remain:
+
+- the close button of a window partly covered by another (see Known limits);
+- the 8 px In and Out handles on the video timeline. These are covered by the
+  equivalent-control exception: the I and O keys and the In and Out fields set
+  the same points.
+
+At 390 × 844 the page has no horizontal scrolling and every window fits the
+width. The spreadsheet grid scrolls inside its own region (two-dimensional
+content).
+
+### Earlier full audit
+
 Automated checks used **axe-core 4.14.1** with the tags `wcag2a`, `wcag2aa`,
 `wcag21a`, `wcag21aa` and `wcag22aa` against:
 
 - the desk in light and dark themes;
-- Welcome, Files, Download, PDF, image, table, text, document, archive,
+- Welcome, Files, Download, PDF, image, spreadsheet, text, document, archive,
   media, font, generator and batch windows;
 - PDF find bar, PDF thumbnail rail, context menus and command palette;
 - Help, Wallpaper and Restore workspace dialogs;

@@ -53,7 +53,7 @@ export async function renderPdfPageCanvas(
   canvas.style.width = "100%";
   canvas.style.height = "auto";
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("Canvas rendering is unavailable.");
+  if (!context) throw new Error("This browser couldn't draw the page.");
   await page.render({ canvas, canvasContext: context, viewport }).promise;
   return { canvas, base, viewport, cssWidth, cssScale, dpr };
 }

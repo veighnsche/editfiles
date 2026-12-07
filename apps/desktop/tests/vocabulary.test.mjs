@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import test from "node:test";
 import {
   ACTIONS,
@@ -82,8 +82,37 @@ test("workspace names and undo labels read as on screen", () => {
   assert.equal(undoLabel("redo"), "Redo");
 });
 
+/** Every Svelte file and the listed modules: after Phase F all UI copy is swept. */
+function uiFiles() {
+  const svelte = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(new URL(`../${dir}`, import.meta.url), { withFileTypes: true })) {
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) walk(path);
+      else if (entry.name.endsWith(".svelte")) svelte.push(path);
+    }
+  };
+  walk("src");
+  return [...new Set([...MIGRATED, ...svelte])];
+}
+
+// Engine and codec names stay out of UI copy (docs/REDESIGN.md 4, copy rules). The About
+// panel's open-source credit is the one place they are named.
+const ENGINE_NAMES = /\b(lopdf|Typst|libarchive|bsdtar|ffmpeg|FFmpeg|H\.264|HEVC|AAC|libx264|pdf\.js)\b|\d+p box\b/;
+const CREDITS = new Set(["Typst (documents), FFmpeg (media), and libarchive (RAR)"]);
+
+test("UI copy names no engine or codec", () => {
+  for (const path of uiFiles()) {
+    const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+    for (const text of uiStrings(source)) {
+      if (!/[a-z] [a-z]/i.test(text) || CREDITS.has(text.trim())) continue;
+      assert.ok(!ENGINE_NAMES.test(text), `${path}: ${text.trim()}`);
+    }
+  }
+});
+
 test("migrated files use no retired word in their UI copy", () => {
-  for (const path of MIGRATED) {
+  for (const path of uiFiles()) {
     const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
     for (const text of uiStrings(source)) {
       assert.deepEqual(retiredPhrasesIn(text), [], `${path}: ${text.trim()}`);

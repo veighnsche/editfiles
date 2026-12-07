@@ -385,9 +385,9 @@
                 onchange={(event) => onSettings({ height: event.currentTarget.value as TrimSettings["height"] })}
               >
                 <option value="source">Keep original</option>
-                <option value="1080">1080p box</option>
-                <option value="720">720p box</option>
-                <option value="480">480p box</option>
+                <option value="1080">1080p (Full HD)</option>
+                <option value="720">720p (HD)</option>
+                <option value="480">480p (SD)</option>
               </select>
             </label>
             <label class="field">
@@ -409,7 +409,7 @@
               onchange={(event) => onSettings({ audio: event.currentTarget.value as TrimSettings["audio"] })}
             >
               {#if info.audio}
-                <option value="aac">Re-encode AAC</option>
+                <option value="aac">Re-encode audio</option>
                 <option value="remove">Remove audio</option>
               {:else}
                 <option value="remove">No audio track</option>
@@ -529,9 +529,9 @@
           <label class="field"><span>Max height</span>
             <select bind:value={compressMaxHeight}>
               <option value="source">Keep original</option>
-              <option value="1080">1080p box</option>
-              <option value="720">720p box</option>
-              <option value="480">480p box</option>
+              <option value="1080">1080p (Full HD)</option>
+              <option value="720">720p (HD)</option>
+              <option value="480">480p (SD)</option>
             </select>
           </label>
           <label class="field"><span>Audio</span>
@@ -606,7 +606,7 @@
     {/if}
 
     {#if ["crop", "resize", "rotate", "speed", "compress"].includes(activeTool)}
-      <p class="note">Changes are stored as cached H.264/AAC intermediates. Repeated re-encodes can compound generation loss; the original file stays untouched.</p>
+      <p class="note">Each edit makes a working copy you can undo. Many edits in a row can lower quality a little each time; the original file isn't changed.</p>
     {:else}
       <p class="note">A new file is written where you choose. The original file stays untouched.</p>
     {/if}
