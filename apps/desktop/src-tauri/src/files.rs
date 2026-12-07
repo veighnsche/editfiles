@@ -241,7 +241,11 @@ pub fn read_text_file(path: &Path) -> Result<String, String> {
     let canonical = canonical_file(path)?;
     let metadata = fs::metadata(&canonical)
         .map_err(|_| "This file could not be read.".to_string())?;
-    limits::check_open("text", "native", metadata.len())?;
+    if let Some(cap) = limits::edit_limit("text") {
+        if metadata.len() > cap {
+            return Err(limits::read_only_message(metadata.len(), Some(cap)));
+        }
+    }
     let bytes = fs::read(&canonical).map_err(|_| "This file could not be read.".to_string())?;
     decode_text_bytes(&bytes)
 }

@@ -43,11 +43,11 @@
       "editBytes": 67108864,
       "readOnlyAbove": 67108864,
       "native": {
-        "openBytes": 8388608,
+        "openBytes": 2147483648,
         "nextStep": "Use a smaller text file."
       },
       "web": {
-        "openBytes": 8388608,
+        "openBytes": 2147483648,
         "nextStep": "Open it in the desktop app."
       }
     },

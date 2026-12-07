@@ -20,6 +20,7 @@ struct LimitsFile {
 struct Kind {
     label: String,
     plural: String,
+    edit_bytes: Option<u64>,
     read_only_above: Option<u64>,
     native: HostLimit,
     web: HostLimit,
@@ -62,6 +63,20 @@ pub fn open_limit(kind: &str, host: &str) -> Option<u64> {
 #[allow(dead_code)]
 pub fn read_only_above(kind: &str) -> Option<u64> {
     limits().kinds.get(kind).and_then(|entry| entry.read_only_above)
+}
+
+pub fn edit_limit(kind: &str) -> Option<u64> {
+    limits().kinds.get(kind).and_then(|entry| entry.edit_bytes)
+}
+
+/// "This file is 65.0 MB, so it opens read-only. Editing works on files up to 64.0 MB."
+pub fn read_only_message(size: u64, cap: Option<u64>) -> String {
+    let limit = cap.or_else(|| edit_limit("text")).unwrap_or(64 * 1024 * 1024);
+    format!(
+        "This file is {}, so it opens read-only. Editing works on files up to {}.",
+        format_bytes(size),
+        format_bytes(limit)
+    )
 }
 
 pub fn operation_limit(operation: &str, host: &str) -> Option<u64> {

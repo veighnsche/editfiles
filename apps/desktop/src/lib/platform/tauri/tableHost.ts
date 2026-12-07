@@ -3,6 +3,8 @@ import { openMenu } from "../../menu";
 import { exportName, revealLabel } from "../../vocabulary";
 import type { ToastAction } from "../../workspaces/capabilities";
 import type { TableData, TableHost } from "../../workspaces/contracts";
+import { isJobCancelled } from "../../workspaces/jobs";
+import type { TransformSummary } from "../../workspaces/transforms";
 import { besideSource, describeWrite, folderOf, revealPath } from "./paths";
 import { invokeSave, revertOnDisk, saveError, writtenActions, type HostContext } from "./hostSupport";
 
@@ -16,6 +18,9 @@ const tableSignature = (sheets: { rows: string[][]; base?: string | null }[]) =>
 export function createTableHost(context: HostContext): TableHost {
   let tableBaseline = "";
   let tableCurrent = "";
+  // The open large-table session, from `open`, and the delimiter its file uses.
+  let tableSession: string | null = null;
+  let tableDelimiter = context.ext === "tsv" ? "\t" : ",";
 
   const host: TableHost = {
     async readTable() {
@@ -23,6 +28,95 @@ export function createTableHost(context: HostContext): TableHost {
       const data = await invoke<TableData>("read_table", { path: context.doc.path });
       tableBaseline = tableCurrent = tableSignature(data.sheets);
       return data;
+    },
+    async open(options) {
+      const { runTauriJob } = await import("./jobs");
+      const data = await runTauriJob<TableData & { session: string; delimiter?: string }>(
+        "table_open",
+        { path: context.doc.path },
+        options,
+      );
+      tableSession = data.session;
+      if (data.delimiter) tableDelimiter = data.delimiter;
+      const table: TableData = { format: data.format, sheets: data.sheets };
+      tableBaseline = tableCurrent = tableSignature(table.sheets);
+      return table;
+    },
+    async rows(from, count) {
+      if (!tableSession) throw new Error("This spreadsheet is not open for reading.");
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<string[][]>("table_rows", { session: tableSession, from, count });
+    },
+    async savePatch(patch, options) {
+      if (!tableSession) throw new Error("This spreadsheet is not open for reading.");
+      const { runTauriJob } = await import("./jobs");
+      try {
+        await runTauriJob<number>("table_save_patch", { session: tableSession, patch }, options);
+      } catch (error) {
+        if (isJobCancelled(error)) return false;
+        throw new Error(
+          typeof error === "string"
+            ? error
+            : error instanceof Error
+              ? error.message
+              : "The spreadsheet could not be saved.",
+        );
+      }
+      tableBaseline = tableCurrent;
+      context.onUnsaved("table", false);
+      context.onNotify(`Saved ${context.doc.name}.`);
+      return true;
+    },
+    async duckdbTransform(op, options) {
+      const { runTauriJob } = await import("./jobs");
+      const header = "header" in op ? op.header : true;
+      const result = await runTauriJob<{
+        path: string;
+        rows: string[][];
+        totalRows: number;
+        summary: TransformSummary;
+      }>(
+        "duckdb_transform",
+        { path: context.doc.path, op, header, delimiter: tableDelimiter, destination: null },
+        options,
+      );
+      // The result is a new file. Point the session at it, or the virtual grid would keep
+      // reading the source's rows after the first page.
+      const previous = tableSession;
+      try {
+        const opened = await runTauriJob<TableData & { session: string; delimiter?: string }>(
+          "table_open",
+          { path: result.path },
+        );
+        tableSession = opened.session;
+        if (opened.delimiter) tableDelimiter = opened.delimiter;
+        tableBaseline = tableCurrent = tableSignature(opened.sheets);
+        if (previous) {
+          const { invoke } = await import("@tauri-apps/api/core");
+          await invoke("table_close", { session: previous }).catch(() => undefined);
+        }
+        return {
+          rows: opened.sheets[0]?.rows ?? result.rows,
+          // The grid counts the header row; DuckDB reports data rows only.
+          totalRows: result.totalRows + (header ? 1 : 0),
+          summary: result.summary,
+        };
+      } catch {
+        // The transform itself succeeded; keep its preview rows even if the session could
+        // not be reopened.
+        return result;
+      }
+    },
+    async close() {
+      const session = tableSession;
+      tableSession = null;
+      if (!session) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      try {
+        await invoke("table_close", { session });
+      } catch {
+        // The session is already gone; there is nothing left to release.
+      }
     },
     async loadWorking() {
       return null;
@@ -213,6 +307,8 @@ export function createTableHost(context: HostContext): TableHost {
     },
     async revert() {
       await revertOnDisk(context);
+      // The session's offsets described the saved file, not the restored original.
+      tableSession = null;
     },
     showMenu(x, y, items) {
       openMenu(x, y, items);

@@ -59,6 +59,12 @@ fn replace(root: &Path, path: &Path, temp: &Path) -> Result<u64, String> {
     finish_atomic(temp, path)
 }
 
+/// Keep the opened version and move `temp` over `path`. The streamed table save (`tables.rs`)
+/// uses this so Revert to Original still works, and a failed keep removes the temp file.
+pub fn replace_keeping_original(app: &tauri::AppHandle, path: &Path, temp: &Path) -> Result<u64, String> {
+    replace(&kept_root(app)?, path, temp)
+}
+
 fn write_replacing(root: &Path, path: &Path, bytes: &[u8]) -> Result<u64, String> {
     keep_original(root, path)?;
     write_atomic(path, bytes)

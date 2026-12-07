@@ -11,15 +11,74 @@ export function createTextHost(context: HostContext): TextHost {
   // UTF-8, LF or CRLF chosen with the Transform menu: how the next Save writes the file.
   let textFormat: { utf8?: boolean; lineEnding?: "LF" | "CRLF" } = {};
   let textCurrent = "";
+  // The session `openLarge` opened, and what it said about the file.
+  let large: {
+    session: string;
+    encoding: string;
+    lineEnding: "LF" | "CRLF";
+    readOnly: boolean;
+  } | null = null;
   const textUnsaved = () => textCurrent !== textBaseline || !!textFormat.utf8 || !!textFormat.lineEnding;
 
   const host: TextHost = {
     async readText() {
       const { invoke } = await import("@tauri-apps/api/core");
-      const text = (await invoke<string>("read_text_file", { path: context.doc.path })).replace(/\r\n?/g, "\n");
+      let text: string;
+      try {
+        // Rust checks the size before reading and refuses above the 64 MB edit cap with the
+        // agreed read-only message. The window then opens it with openLarge instead.
+        text = await invoke<string>("read_text_file", { path: context.doc.path });
+      } catch (error) {
+        throw new Error(typeof error === "string" ? error : "This file could not be read.");
+      }
+      text = text.replace(/\r\n?/g, "\n");
       textBaseline = text;
       textCurrent = text;
       return text;
+    },
+    async openLarge(options) {
+      const { runTauriJob } = await import("./jobs");
+      const info = await runTauriJob<{
+        session: string;
+        bytes: number;
+        lines: number;
+        encoding: string;
+        lineEnding: "LF" | "CRLF";
+        readOnly: boolean;
+      }>("text_open", { path: context.doc.path }, options);
+      large = { session: info.session, encoding: info.encoding, lineEnding: info.lineEnding, readOnly: info.readOnly };
+      return {
+        bytes: info.bytes,
+        lines: info.lines,
+        encoding: info.encoding,
+        lineEnding: info.lineEnding,
+        readOnly: info.readOnly,
+      };
+    },
+    async lines(from, count) {
+      if (!large) throw new Error("This file is not open for reading.");
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<string[]>("text_lines", { session: large.session, from, count });
+    },
+    async search(query, options) {
+      if (!large) throw new Error("This file is not open for reading.");
+      const { runTauriJob } = await import("./jobs");
+      return runTauriJob<{ line: number; preview: string }[]>(
+        "text_search",
+        { session: large.session, query, maxHits: 1000 },
+        options,
+      );
+    },
+    async closeLarge() {
+      const session = large?.session;
+      large = null;
+      if (!session) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      try {
+        await invoke("text_close", { session });
+      } catch {
+        // The session is already gone; there is nothing left to release.
+      }
     },
     async loadWorking() {
       return null;
@@ -116,6 +175,12 @@ export function createTextHost(context: HostContext): TextHost {
     },
     async describeText() {
       if (context.doc.untitled) return { encoding: "UTF-8", lineEnding: "LF" };
+      // A large file read with openLarge already told us how it is stored; do not read it
+      // again just to describe it.
+      if (large) {
+        textDescription = { encoding: large.encoding, lineEnding: large.lineEnding };
+        return textDescription;
+      }
       const { invoke } = await import("@tauri-apps/api/core");
       textDescription = await invoke<TextDescription>("describe_text_file", { path: context.doc.path });
       return textDescription;

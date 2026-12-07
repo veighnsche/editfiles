@@ -11,6 +11,10 @@ export interface TableSheet {
   name: string;
   rows: string[][];
   truncated: boolean;
+  /** Every data record in the file (not just the preview), when the host knows it. */
+  rowCount?: number;
+  /** Every column in the widest record, when the host knows it. */
+  columnCount?: number;
   /**
    * The full rows a transform produced, by the host's id, when `rows` shows only their
    * first part. Null or missing: `rows` was loaded from the source file.
@@ -107,8 +111,12 @@ export interface TableHost {
   open?(options?: JobOptions): Promise<TableData>;
   /** `count` rows from row `from` (0-based) of the open sheet, for a virtual grid. */
   rows?(from: number, count: number): Promise<string[][]>;
-  /** Save the edited cells (the cell's key to its new value) by streaming the source into a new file. Resolves false when cancelled. */
+  /** Save the edited cells ("row:column" to its new value) by streaming the source into a new file. Resolves false when cancelled. */
   savePatch?(patch: Record<string, string>, options?: JobOptions): Promise<boolean>;
+  /** Whole-table sort, filter or dedupe through DuckDB, with progress and Cancel. */
+  duckdbTransform?(op: TableOp, options?: JobOptions): Promise<{ rows: string[][]; totalRows: number; summary: TransformSummary }>;
+  /** Release a large-table session when the window closes. */
+  close?(): Promise<void>;
   loadWorking(): Promise<TableWorking | null>;
   saveWorking(working: TableWorking): Promise<void>;
   /** Called synchronously on every edit, before the debounced saveWorking. */
@@ -206,6 +214,8 @@ export interface TextHost {
    * the file. The workspace then reads it with `lines` and `search`. Phase 3 implements it.
    */
   openLarge?(options?: JobOptions): Promise<{ bytes: number; lines: number; encoding: string; lineEnding: "LF" | "CRLF"; readOnly: boolean }>;
+  /** Release a large-text session when the window closes. */
+  closeLarge?(): Promise<void>;
   /** `count` lines from line `from` (0-based) of a file opened with `openLarge`. */
   lines?(from: number, count: number): Promise<string[]>;
   /** Every line that contains `query`, as a job. `line` is 0-based. */
