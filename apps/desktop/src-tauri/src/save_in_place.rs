@@ -224,6 +224,7 @@ pub fn save_table_in_place(
     path: String,
     rows: Vec<Vec<String>>,
     sheet: Option<usize>,
+    base: Option<String>,
 ) -> Result<u64, String> {
     let path = canonical_file(Path::new(&path))?;
     let extension = crate::files::extension(&path);
@@ -233,10 +234,12 @@ pub fn save_table_in_place(
         _ => return Err("This spreadsheet format can't be saved in place. Use Export… instead.".into()),
     };
     // A partly loaded sheet keeps every row and column the preview never loaded.
-    let rows = match sheet {
-        Some(sheet) => tables::rows_for_export(&path, sheet, &rows)?,
-        None => rows,
-    };
+    use tauri::Manager;
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "The table work folder is unavailable.".to_string())?;
+    let rows = tables::rows_to_write(&cache, &path, sheet, base.as_deref(), rows)?;
     let temp = temp_sibling(&path)?;
     if let Err(error) = tables::write_delimited(&temp, &rows, delimiter) {
         let _ = fs::remove_file(&temp);

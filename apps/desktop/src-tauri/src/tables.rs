@@ -1,8 +1,12 @@
 use crate::files::{canonical_file, finish_atomic, temp_sibling};
 use editfiles_core_table::{
-    MAX_DELIMITED_READ_BYTES, MAX_EXPORT_DELIMITED_BYTES, MAX_WORKBOOK_BYTES,
-    read_table as read_table_bytes, rows_for_export as rows_for_export_bytes,
+    MAX_DELIMITED_READ_BYTES, MAX_EXPORT_DELIMITED_BYTES, MAX_WORKBOOK_BYTES, Summary, TableOp,
+    current_rows as current_rows_bytes, preview_rows, read_table as read_table_bytes,
+    rows_for_export as rows_for_export_bytes, transform_rows,
 };
+use serde::Serialize;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read};
 use std::path::Path;
@@ -65,6 +69,102 @@ pub fn rows_for_export(
     rows_for_export_bytes(&bytes, &extension, sheet, edited)
 }
 
+// ---------- transforms (docs/REDESIGN.md 9.2) ----------
+//
+// A transform runs on the whole sheet. When its result is larger than the grid's preview,
+// the full rows are kept in the app cache as the sheet's "base", by id; Undo steps, Save and
+// Export refer to it. Old bases are removed after two days.
+
+const BASE_MAX_AGE: Duration = Duration::from_secs(2 * 24 * 60 * 60);
+
+fn base_dir(cache: &Path) -> PathBuf {
+    cache.join("table-work")
+}
+
+fn base_path(cache: &Path, id: &str) -> Result<PathBuf, String> {
+    if id.is_empty() || !id.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '-') {
+        return Err("The transformed sheet could not be found.".into());
+    }
+    Ok(base_dir(cache).join(format!("{id}.json")))
+}
+
+fn load_base(cache: &Path, id: &str) -> Result<Vec<Vec<String>>, String> {
+    let bytes = fs::read(base_path(cache, id)?)
+        .map_err(|_| "The transformed sheet is no longer available. Use Revert to Original and try again.".to_string())?;
+    serde_json::from_slice(&bytes).map_err(|_| "The transformed sheet could not be read.".to_string())
+}
+
+fn keep_base(cache: &Path, rows: &[Vec<String>]) -> Result<String, String> {
+    let directory = base_dir(cache);
+    fs::create_dir_all(&directory).map_err(|_| "The table work folder could not be created.".to_string())?;
+    if let Ok(entries) = fs::read_dir(&directory) {
+        for entry in entries.flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|meta| meta.modified())
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age > BASE_MAX_AGE);
+            if old {
+                let _ = fs::remove_file(entry.path());
+            }
+        }
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let id = format!("t{}-{stamp}", std::process::id());
+    let bytes = serde_json::to_vec(rows).map_err(|_| "The transformed sheet could not be kept.".to_string())?;
+    fs::write(base_path(cache, &id)?, bytes).map_err(|_| "The transformed sheet could not be kept.".to_string())?;
+    Ok(id)
+}
+
+/// The rows to write for `sheet`: the edited preview merged with the sheet's base (an
+/// earlier transform's full rows) or, without one, with the source when it was truncated.
+pub fn rows_to_write(
+    cache: &Path,
+    source: &Path,
+    sheet: Option<usize>,
+    base: Option<&str>,
+    edited: Vec<Vec<String>>,
+) -> Result<Vec<Vec<String>>, String> {
+    match (base, sheet) {
+        (Some(id), _) => current_rows_bytes(&[], "", 0, Some(load_base(cache, id)?), &edited),
+        (None, Some(sheet)) => rows_for_export(source, sheet, &edited),
+        (None, None) => Ok(edited),
+    }
+}
+
+#[derive(Debug, Serialize)]
+pub struct TableTransformResult {
+    pub rows: Vec<Vec<String>>,
+    pub truncated: bool,
+    pub base: Option<String>,
+    pub summary: Summary,
+}
+
+/// Run `op` on the whole of `sheet`. `truncated` says the preview leaves rows or columns
+/// out; then the edits are merged with `base` or the source first. A dry run keeps nothing.
+#[allow(clippy::too_many_arguments)]
+pub fn transform_table(
+    cache: &Path,
+    source: &Path,
+    sheet: usize,
+    rows: Vec<Vec<String>>,
+    truncated: bool,
+    base: Option<&str>,
+    op: &TableOp,
+    dry_run: bool,
+) -> Result<TableTransformResult, String> {
+    let current = if truncated || base.is_some() {
+        rows_to_write(cache, source, Some(sheet), base, rows)?
+    } else {
+        rows
+    };
+    let (full, summary) = transform_rows(current, op)?;
+    let (preview, truncated) = preview_rows(&full);
+    let base = if truncated && !dry_run { Some(keep_base(cache, &full)?) } else { None };
+    Ok(TableTransformResult { rows: preview, truncated, base, summary })
+}
+
 /// Write `rows` to `path` as delimited text (comma for CSV, tab for TSV).
 pub fn write_delimited(path: &Path, rows: &[Vec<String>], delimiter: u8) -> Result<(), String> {
     let file = File::create(path).map_err(|_| "The table could not be written.".to_string())?;
@@ -113,6 +213,30 @@ mod tests {
             "editfiles-table-{}-{stamp}.csv",
             std::process::id()
         ))
+    }
+
+    #[test]
+    fn transforms_keep_a_base_for_large_sheets() {
+        let path = temp_path();
+        let cache = std::env::temp_dir().join(format!("editfiles-table-cache-{}", std::process::id()));
+        let mut text = String::new();
+        for row in 0..600 {
+            text.push_str(if row % 3 == 0 { ",\n" } else { " a ,b\n" });
+        }
+        fs::write(&path, text).expect("write");
+        let preview = read_table(&path).expect("read").sheets[0].rows.clone();
+        let result = transform_table(&cache, &path, 0, preview, true, None, &TableOp::RemoveEmptyRows, false).expect("transform");
+        assert_eq!(result.summary.changed, 200);
+        let base = result.base.clone().expect("base kept");
+        assert_eq!(result.rows.len(), MAX_ROWS);
+        let rows = rows_to_write(&cache, &path, Some(0), Some(&base), result.rows).expect("rows");
+        assert_eq!(rows.len(), 400);
+        let dry = transform_table(&cache, &path, 0, rows[..MAX_ROWS].to_vec(), true, Some(&base), &TableOp::TrimSpaces { collapse: false }, true).expect("dry");
+        assert_eq!(dry.summary.changed, 400);
+        assert!(dry.base.is_none());
+        assert!(base_path(&cache, "../x").is_err());
+        let _ = fs::remove_file(&path);
+        let _ = fs::remove_dir_all(&cache);
     }
 
     #[test]

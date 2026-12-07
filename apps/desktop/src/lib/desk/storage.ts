@@ -271,7 +271,9 @@ export interface WorkingCopy {
   data?: string;
   rows?: string[][];
   delimiter?: string;
-  sheets?: { name: string; rows: string[][]; truncated: boolean }[];
+  sheets?: { name: string; rows: string[][]; truncated: boolean; base?: string | null }[];
+  /** Full rows of transformed sheets, by the id in a sheet's `base`. */
+  bases?: Record<string, string[][]>;
   activeSheet?: number;
   format?: string;
   /** False when the working copy matches the imported file. */

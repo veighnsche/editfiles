@@ -9,6 +9,8 @@
   import { runDocCommand as runCommand, type DocCommand } from "./commands";
   import { ACTIONS, workspaceName } from "../vocabulary";
   import { capabilitiesFor, TOOL_IDS, TOOL_LABELS } from "../workspaces/capabilities";
+  import { transformMenu } from "../workspaces/transforms";
+  import type { MenuItem } from "./types";
   import { fileMenuItems, renameFile, showInfo } from "./fileActions";
   import PageView from "./PageView.svelte";
   import { docIcon, pageIcon } from "./labels";
@@ -45,6 +47,7 @@
   $: workspaceLabel = win.kind === "page" ? win.title : workspaceName(doc?.kind);
   $: caps = doc ? capabilitiesFor(doc.kind, doc.ext) : null;
   $: tools = doc ? TOOL_IDS[doc.kind] ?? [] : [];
+  $: transforms = caps?.transforms ?? [];
   $: helpTopic = win.kind === "page" ? win.page ?? null : doc?.kind ?? null;
   $: iconName = win.kind === "page" ? pageIcon(win.page) : docIcon(doc?.kind, doc?.ext);
 
@@ -237,6 +240,16 @@
     })));
   }
 
+  /** Transform: the spreadsheet and text clean-ups and conversions (docs/REDESIGN.md 9). */
+  function transformsMenu(event: MouseEvent) {
+    const [left, top] = below(event);
+    openMenu(left, top, transformMenu<MenuItem>(
+      doc?.kind,
+      (def) => ({ label: def.label, icon: "wand", action: () => runDocCommand(`transform:${def.id}`) }),
+      () => ({ separator: true }),
+    ));
+  }
+
   /** The document name opens the same file menu as its icon and its row in Files. */
   function nameMenu(event: MouseEvent) {
     const [left, top] = below(event);
@@ -278,6 +291,9 @@
         <span class="desk-tab active" aria-current="true">{workspaceLabel}</span>
         <button type="button" class="desk-tab" aria-haspopup="menu" onclick={fileMenu}>File</button>
         <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={editMenu}>Edit</button>
+        {#if transforms.length}
+          <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={transformsMenu}>Transform</button>
+        {/if}
         <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={viewMenu}>View</button>
         {#if tools.length}
           <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={toolsMenu}>Tools</button>

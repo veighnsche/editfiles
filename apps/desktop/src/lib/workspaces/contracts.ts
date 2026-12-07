@@ -1,3 +1,5 @@
+import type { TableOp, TextOp, TransformSummary } from "./transforms";
+
 export interface TableDoc {
   id: string;
   name: string;
@@ -8,6 +10,33 @@ export interface TableSheet {
   name: string;
   rows: string[][];
   truncated: boolean;
+  /**
+   * The full rows a transform produced, by the host's id, when `rows` shows only their
+   * first part. Null or missing: `rows` was loaded from the source file.
+   */
+  base?: string | null;
+}
+
+/** Run a transform on the whole of one sheet (docs/REDESIGN.md 9.2). */
+export interface TableTransformRequest {
+  sheet: number;
+  /** The sheet's preview with its edits. */
+  rows: string[][];
+  /** The preview leaves rows or columns out, so the host merges `rows` with `base` or the source. */
+  truncated: boolean;
+  base: string | null;
+  op: TableOp;
+  /** Report what would change without keeping a new base. */
+  dryRun?: boolean;
+}
+
+export interface TableTransformResult {
+  /** The first 200 rows and 30 columns of the result. */
+  rows: string[][];
+  truncated: boolean;
+  /** The id of the kept full result when `truncated`, otherwise null. */
+  base: string | null;
+  summary: TransformSummary;
 }
 
 export interface TableData {
@@ -43,17 +72,20 @@ export interface TableHost {
    * merges the edits with every row and column of the source that was not loaded.
    * Resolves false when the user cancelled.
    */
-  exportCsv(rows: string[][], delimiter: string, suggestedName: string, sheet?: number): Promise<boolean | void>;
+  exportCsv(rows: string[][], delimiter: string, suggestedName: string, sheet?: number, base?: string | null): Promise<boolean | void>;
   /**
    * Export every sheet as its own CSV, named "<file> <sheet>.csv". `sheet` is set on
    * sheets that were only partly loaded. Native asks for a folder; web adds them to Files.
    */
-  exportAllCsv?(sheets: { name: string; rows: string[][]; sheet?: number }[]): Promise<boolean | void>;
+  exportAllCsv?(sheets: { name: string; rows: string[][]; sheet?: number; base?: string | null }[]): Promise<boolean | void>;
   /**
    * Save the edits into the open file (native CSV/TSV) or confirm they are kept (web).
-   * Resolves true when saved. `sheet` is set when that sheet was only partly loaded.
+   * Resolves true when saved. `sheet` is set when that sheet was only partly loaded, and
+   * `base` when a transform's full rows stand in for the source.
    */
-  save?(rows: string[][], delimiter: string, sheet?: number): Promise<boolean>;
+  save?(rows: string[][], delimiter: string, sheet?: number, base?: string | null): Promise<boolean>;
+  /** Run a Transform menu item on the whole sheet. */
+  transform?(request: TableTransformRequest): Promise<TableTransformResult>;
   /** Drop every edit: restore the opened version on disk if it was saved in place. */
   revert?(): Promise<void>;
   notify(message: string): void;
@@ -82,6 +114,8 @@ export interface TextHost {
   showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
   /** The file's encoding and line endings, which Save keeps. */
   describeText?(): Promise<{ encoding: string; lineEnding: "LF" | "CRLF" }>;
+  /** Run a Transform menu item on `text` (the whole file or the selected lines). */
+  transformText?(text: string, op: TextOp): Promise<{ text: string; summary: TransformSummary }>;
 }
 
 export interface FontDoc {

@@ -4,7 +4,7 @@
 
   type Platform = "macos" | "windows" | "linux";
   type Mode = "start" | "pdf" | "media" | "generator" | "batch";
-  type Section = "file" | "home" | "pdf" | "media" | "view" | "help" | "batch";
+  type Section = "file" | "home" | "pdf" | "media" | "view" | "transform" | "help" | "batch";
 
   export let mode: Mode = "start";
   export let active: Section = "home";
@@ -14,6 +14,8 @@
   export let workspaceLabel = "PDF";
   export let showHistory = true;
   export let showView = true;
+  /** Spreadsheet and Text get a Transform tab (docs/REDESIGN.md 9.1). */
+  export let showTransform = false;
   export let canUndo = true;
   export let canRedo = true;
   export let saved = "Saved 12:03";
@@ -22,7 +24,7 @@
   export let onStart: () => void = () => {};
   export let onFile: () => void = () => {};
   /** A section tab was chosen; `anchor` is the tab's box, for a menu under it. */
-  export let onTab: (tab: "pdf" | "media" | "view" | "help", anchor: DOMRect) => void = () => {};
+  export let onTab: (tab: "pdf" | "media" | "view" | "transform" | "help", anchor: DOMRect) => void = () => {};
   /** The document name was clicked: the title menu (Rename…, Show in Finder, …). */
   export let onTitleMenu: (x: number, y: number) => void = () => {};
   export let onUndo: () => void = () => {};
@@ -143,6 +145,14 @@
         onclick={(event) => onTab(mode, event.currentTarget.getBoundingClientRect())}
         aria-current={active === mode ? "page" : undefined}>{workspaceLabel}</button
       >
+      {#if mode === "pdf" && showTransform}
+        <button
+          class="tab optional"
+          class:active={active === "transform"}
+          onclick={(event) => onTab("transform", event.currentTarget.getBoundingClientRect())}
+          aria-current={active === "transform" ? "page" : undefined}>Transform</button
+        >
+      {/if}
       {#if mode === "pdf" && showView}
         <button
           class="tab optional"

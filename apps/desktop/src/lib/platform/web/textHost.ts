@@ -1,6 +1,6 @@
 import type { Doc } from "../../desk/types";
 import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
-import { decodeTextBytes } from "../../desk/textCoreWasm";
+import { decodeTextBytes, transformText } from "../../desk/textCoreWasm";
 import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
@@ -31,6 +31,9 @@ export function createWebTextHost(doc: Doc): TextHost {
     },
     noteChange(text) {
       setEdited(doc.id, isEdited(text));
+    },
+    transformText(text, op) {
+      return transformText(text, op);
     },
     async saveCopy(text, suggestedName) {
       const blob = new Blob([withLineEnding(text, description?.lineEnding)], { type: "text/plain" });

@@ -1,6 +1,43 @@
 /* @ts-self-types="./core_table.d.ts" */
 
 /**
+ * The whole sheet as it stands: the edited preview merged with `base_json` (the full rows
+ * of an earlier transform, or "" for the source file).
+ * @param {Uint8Array} bytes
+ * @param {string} extension
+ * @param {number} sheet
+ * @param {string} base_json
+ * @param {string} edited_json
+ * @returns {string}
+ */
+export function currentRows(bytes, extension, sheet, base_json, edited_json) {
+    let deferred6_0;
+    let deferred6_1;
+    try {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(extension, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(base_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passStringToWasm0(edited_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len3 = WASM_VECTOR_LEN;
+        const ret = wasm.currentRows(ptr0, len0, ptr1, len1, sheet, ptr2, len2, ptr3, len3);
+        var ptr5 = ret[0];
+        var len5 = ret[1];
+        if (ret[3]) {
+            ptr5 = 0; len5 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred6_0 = ptr5;
+        deferred6_1 = len5;
+        return getStringFromWasm0(ptr5, len5);
+    } finally {
+        wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
+    }
+}
+
+/**
  * @param {Uint8Array} bytes
  * @param {string} extension
  * @returns {string}
@@ -62,6 +99,76 @@ export function rowsForExport(bytes, extension, sheet, edited_json) {
 
 export function start() {
     wasm.start();
+}
+
+/**
+ * Run a transform on rows that are the whole sheet (it was loaded in full). Returns
+ * `{ rows, truncated, summary, full }` like `transformSheet`.
+ * @param {string} rows_json
+ * @param {string} op_json
+ * @returns {string}
+ */
+export function transformRows(rows_json, op_json) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passStringToWasm0(rows_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(op_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.transformRows(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
+    }
+}
+
+/**
+ * Run a transform on a whole sheet. Returns `{ rows, truncated, summary, full }` as JSON,
+ * where `full` is null unless the preview leaves part of the result out.
+ * @param {Uint8Array} bytes
+ * @param {string} extension
+ * @param {number} sheet
+ * @param {string} base_json
+ * @param {string} edited_json
+ * @param {string} op_json
+ * @returns {string}
+ */
+export function transformSheet(bytes, extension, sheet, base_json, edited_json, op_json) {
+    let deferred7_0;
+    let deferred7_1;
+    try {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(extension, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(base_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passStringToWasm0(edited_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len3 = WASM_VECTOR_LEN;
+        const ptr4 = passStringToWasm0(op_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len4 = WASM_VECTOR_LEN;
+        const ret = wasm.transformSheet(ptr0, len0, ptr1, len1, sheet, ptr2, len2, ptr3, len3, ptr4, len4);
+        var ptr6 = ret[0];
+        var len6 = ret[1];
+        if (ret[3]) {
+            ptr6 = 0; len6 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred7_0 = ptr6;
+        deferred7_1 = len6;
+        return getStringFromWasm0(ptr6, len6);
+    } finally {
+        wasm.__wbindgen_free(deferred7_0, deferred7_1, 1);
+    }
 }
 function __wbg_get_imports() {
     const import0 = {

@@ -25,6 +25,7 @@
         setText: (text: string) => void;
         currentText: () => string;
         find: (replace?: boolean) => Promise<void>;
+        runTransform: (id: string) => void;
       }
     | undefined;
 
@@ -43,6 +44,7 @@
       else if (command === "download") void host.saveCopy(workspace.currentText(), doc.name);
       else if (command === "revert") void revert();
       else if (command === "find") void workspace.find();
+      else if (command.startsWith("transform:")) workspace.runTransform(command.slice(10));
       else return false;
     }),
   );

@@ -712,12 +712,67 @@ fn read_table(path: String) -> Result<tables::TableData, String> {
     tables::read_table(Path::new(&path))
 }
 
+fn table_cache(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    use tauri::Manager;
+    app.path()
+        .app_cache_dir()
+        .map_err(|_| "The table work folder is unavailable.".to_string())
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn transform_table(
+    app: tauri::AppHandle,
+    path: String,
+    sheet: usize,
+    rows: Vec<Vec<String>>,
+    truncated: bool,
+    base: Option<String>,
+    op: editfiles_core_table::TableOp,
+    dry_run: bool,
+) -> Result<tables::TableTransformResult, String> {
+    let cache = table_cache(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        tables::transform_table(&cache, Path::new(&path), sheet, rows, truncated, base.as_deref(), &op, dry_run)
+    })
+    .await
+    .map_err(|_| "The transform stopped unexpectedly.".to_string())?
+}
+
+#[derive(serde::Serialize)]
+struct TextTransformResult {
+    text: String,
+    summary: editfiles_core_text::Summary,
+}
+
+#[tauri::command]
+async fn transform_text(text: String, op: editfiles_core_text::TextOp) -> Result<TextTransformResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        editfiles_core_text::transform_text(&text, &op).map(|(text, summary)| TextTransformResult { text, summary })
+    })
+    .await
+    .map_err(|_| "The transform stopped unexpectedly.".to_string())?
+}
+
 #[tauri::command]
 fn write_table_csv(
+    app: tauri::AppHandle,
     destination: String,
     rows: Vec<Vec<String>>,
     source: Option<String>,
     sheet: Option<usize>,
+    base: Option<String>,
+) -> Result<u64, String> {
+    write_table_csv_with(&table_cache(&app)?, destination, rows, source, sheet, base)
+}
+
+fn write_table_csv_with(
+    cache: &Path,
+    destination: String,
+    rows: Vec<Vec<String>>,
+    source: Option<String>,
+    sheet: Option<usize>,
+    base: Option<String>,
 ) -> Result<u64, String> {
     let destination_path = Path::new(&destination);
     if let Some(source) = &source {
@@ -727,9 +782,9 @@ fn write_table_csv(
     }
     // A sheet index means the editor holds only a preview of that sheet: merge the edits
     // with the rows and columns that were never loaded, read fresh from the source.
-    let rows = match (&source, sheet) {
-        (Some(source), Some(sheet)) => tables::rows_for_export(Path::new(source), sheet, &rows)?,
-        _ => rows,
+    let rows = match &source {
+        Some(source) => tables::rows_to_write(cache, Path::new(source), sheet, base.as_deref(), rows)?,
+        None => rows,
     };
     tables::write_table_csv(destination_path, &rows)
 }
@@ -780,6 +835,8 @@ pub fn run() {
             list_recents,
             read_pdf_bytes,
             read_text_file,
+            transform_table,
+            transform_text,
             copy_file,
             images::inspect_image,
             images::resize_image,
@@ -1427,10 +1484,12 @@ mod tests {
         let same_dest = destination.to_string_lossy().to_string();
         assert!(write_base64_file(same_dest.clone(), data, Some(same_dest.clone())).is_err());
         assert!(
-            write_table_csv(
+            write_table_csv_with(
+                &std::env::temp_dir(),
                 same_dest.clone(),
                 vec![vec!["a".into()]],
                 Some(same_dest),
+                None,
                 None,
             )
             .is_err()

@@ -3,6 +3,8 @@
 // this one record, so a command is enabled exactly when it works. See docs/REDESIGN.md 2.2
 // and 2.6.
 
+import { TRANSFORM_IDS } from "./transforms.ts";
+
 /**
  * How ⌘S behaves:
  * - "in-place": writes the edits back into the open file, same name and format;
@@ -39,6 +41,8 @@ export interface WorkspaceCapabilities {
   redo: { label: string } | null;
   edited: boolean;
   tools: ToolCommand[];
+  /** Transform menu ids (docs/REDESIGN.md 9); see transforms.ts. */
+  transforms: string[];
 }
 
 /**
@@ -110,6 +114,7 @@ function base(): WorkspaceCapabilities {
     redo: null,
     edited: false,
     tools: [],
+    transforms: [],
   };
 }
 
@@ -122,7 +127,7 @@ export function capabilitiesFor(kind: string, ext = ""): WorkspaceCapabilities {
   const caps = base();
   switch (kind) {
     case "text":
-      return { ...caps, save: "in-place", saveCopy: true, export: null, print: true, revert: true, find: true, zoom: true };
+      return { ...caps, save: "in-place", saveCopy: true, export: null, print: true, revert: true, find: true, zoom: true, transforms: TRANSFORM_IDS.text };
     case "table":
       return {
         ...caps,
@@ -133,6 +138,7 @@ export function capabilitiesFor(kind: string, ext = ""): WorkspaceCapabilities {
         revert: true,
         find: true,
         zoom: true,
+        transforms: TRANSFORM_IDS.table,
       };
     case "pdf":
       return {

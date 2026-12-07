@@ -1,4 +1,11 @@
-import init, { readTable as wasmReadTable, rowsForExport as wasmRowsForExport } from "./table-core/core_table.js";
+import init, {
+  currentRows as wasmCurrentRows,
+  readTable as wasmReadTable,
+  rowsForExport as wasmRowsForExport,
+  transformRows as wasmTransformRows,
+  transformSheet as wasmTransformSheet,
+} from "./table-core/core_table.js";
+import type { TableOp, TransformSummary } from "../workspaces/transforms";
 import { createWasmLoader } from "./wasm";
 
 export interface TableSheet {
@@ -29,4 +36,44 @@ export async function rowsForExport(
 ): Promise<string[][]> {
   await load();
   return JSON.parse(wasmRowsForExport(bytes, extension, sheet, JSON.stringify(edited))) as string[][];
+}
+
+/** The whole sheet: the edited preview merged with `base` (an earlier transform's rows) or the source. */
+export async function currentRows(
+  bytes: Uint8Array,
+  extension: string,
+  sheet: number,
+  base: string[][] | null,
+  edited: string[][],
+): Promise<string[][]> {
+  await load();
+  return JSON.parse(wasmCurrentRows(bytes, extension, sheet, base ? JSON.stringify(base) : "", JSON.stringify(edited))) as string[][];
+}
+
+export interface SheetTransformResult {
+  rows: string[][];
+  truncated: boolean;
+  summary: TransformSummary;
+  /** Every row of the result, when `rows` leaves some out. */
+  full: string[][] | null;
+}
+
+export async function transformSheet(
+  bytes: Uint8Array,
+  extension: string,
+  sheet: number,
+  base: string[][] | null,
+  edited: string[][],
+  op: TableOp,
+): Promise<SheetTransformResult> {
+  await load();
+  return JSON.parse(
+    wasmTransformSheet(bytes, extension, sheet, base ? JSON.stringify(base) : "", JSON.stringify(edited), JSON.stringify(op)),
+  ) as SheetTransformResult;
+}
+
+/** Run a transform on rows that are already the whole sheet. */
+export async function transformRows(rows: string[][], op: TableOp): Promise<SheetTransformResult> {
+  await load();
+  return JSON.parse(wasmTransformRows(JSON.stringify(rows), JSON.stringify(op))) as SheetTransformResult;
 }

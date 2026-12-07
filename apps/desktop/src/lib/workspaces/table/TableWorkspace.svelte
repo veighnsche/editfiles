@@ -10,6 +10,16 @@
   import SheetGrid from "./SheetGrid.svelte";
   import { copyName, undoLabel } from "../../vocabulary";
   import SheetTabs from "./SheetTabs.svelte";
+  import TransformPanel from "../TransformPanel.svelte";
+  import {
+    initialSettings,
+    needsPanel,
+    transformById,
+    type TableOp,
+    type TransformDef,
+    type TransformSettings,
+    type TransformSummary,
+  } from "../transforms";
 
   export let doc: TableDoc;
   export let host: TableHost;
@@ -30,7 +40,9 @@
   let version = 0;
 
   // ---- Undo and Redo: each entry is the whole sheet before one change ----
-  type Step = { rows: string[][]; label: string; sheet: number };
+  // A transform can reach past the preview; its full result is kept by the host as the
+  // sheet's `base`, so a step records that too.
+  type Step = { rows: string[][]; label: string; sheet: number; base: string | null; truncated: boolean };
   let undoStack: Step[] = [];
   let redoStack: Step[] = [];
 
@@ -39,8 +51,13 @@
   }
 
   /** Record the sheet before a change named `label`, then apply it. */
+  function stepHere(label: string, data: string[][] = snapshot()): Step {
+    const sheet = sheets[activeSheet];
+    return { rows: data, label, sheet: activeSheet, base: sheet?.base ?? null, truncated: sheet?.truncated ?? false };
+  }
+
   function change(label: string, apply: () => void) {
-    undoStack = [...undoStack.slice(-199), { rows: snapshot(), label, sheet: activeSheet }];
+    undoStack = [...undoStack.slice(-199), stepHere(label)];
     redoStack = [];
     apply();
     version += 1;
@@ -51,7 +68,7 @@
     const stack = from === "undo" ? undoStack : redoStack;
     const entry = stack.at(-1);
     if (!entry) return;
-    const here: Step = { rows: snapshot(), label: entry.label, sheet: activeSheet };
+    const here: Step = stepHere(entry.label);
     if (from === "undo") {
       undoStack = undoStack.slice(0, -1);
       redoStack = [...redoStack, here];
@@ -64,6 +81,7 @@
       activeSheet = entry.sheet;
     }
     rows = entry.rows;
+    if (sheets[activeSheet]) sheets[activeSheet] = { ...sheets[activeSheet], rows, base: entry.base, truncated: entry.truncated };
     version += 1;
     queueSave();
   }
@@ -89,7 +107,7 @@
   function commitCell(rowIndex: number, column: number, before: string) {
     const previous = snapshot();
     previous[rowIndex][column] = before;
-    undoStack = [...undoStack.slice(-199), { rows: previous, label: "Typing", sheet: activeSheet }];
+    undoStack = [...undoStack.slice(-199), stepHere("Typing", previous)];
     redoStack = [];
   }
 
@@ -300,6 +318,83 @@
     return sheets[activeSheet]?.truncated ? activeSheet : undefined;
   }
 
+  /** The full rows of the sheet's last transform, which stand in for the source. */
+  function activeBase(): string | null {
+    return sheets[activeSheet]?.base ?? null;
+  }
+
+  // ---- Transform (docs/REDESIGN.md 9) ----
+  let panelDef: TransformDef | null = null;
+  let panelSettings: TransformSettings = {};
+  let panelAfter: string[][] | null = null;
+  let panelSummary: TransformSummary | null = null;
+  let panelBusy = false;
+  let panelError = "";
+  let previewRun = 0;
+
+  function transformRequest(op: TableOp, dryRun: boolean) {
+    const sheet = sheets[activeSheet];
+    return { sheet: activeSheet, rows: snapshot(), truncated: sheet?.truncated ?? false, base: sheet?.base ?? null, op, dryRun };
+  }
+
+  /** Run a Transform menu item: at once, or after its panel when it has settings. */
+  export function runTransform(id: string) {
+    const def = transformById(id);
+    if (!def || def.kind !== "table" || loading || error) return;
+    if (!host.transform) {
+      host.notify("Transforms are not available here yet.");
+      return;
+    }
+    commitActiveCell();
+    if (needsPanel(def)) {
+      panelDef = def;
+      panelSettings = initialSettings(def);
+      void refreshPreview();
+    } else {
+      void applyTransform(def, initialSettings(def));
+    }
+  }
+
+  async function refreshPreview() {
+    if (!panelDef || !host.transform) return;
+    const run = (previewRun += 1);
+    panelBusy = true;
+    panelError = "";
+    panelSummary = null;
+    try {
+      const result = await host.transform(transformRequest(panelDef.op(panelSettings) as TableOp, true));
+      if (run !== previewRun) return;
+      panelAfter = result.rows;
+      panelSummary = result.summary;
+    } catch (err) {
+      if (run === previewRun) panelError = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (run === previewRun) panelBusy = false;
+    }
+  }
+
+  async function applyTransform(def: TransformDef, settings: TransformSettings) {
+    if (!host.transform) return;
+    panelBusy = true;
+    try {
+      const result = await host.transform(transformRequest(def.op(settings) as TableOp, false));
+      if (result.summary.changed === 0) {
+        host.notify(`${result.summary.message}.`);
+        return;
+      }
+      change(def.undo, () => {
+        rows = result.rows;
+        sheets[activeSheet] = { ...sheets[activeSheet], rows, truncated: result.truncated, base: result.base };
+      });
+      panelDef = null;
+      host.notify(`${result.summary.message}.`);
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The transform could not run."));
+    } finally {
+      panelBusy = false;
+    }
+  }
+
   /** Save: the host writes CSV and TSV back into the file; workbooks it can't write go to Export as CSV. */
   export async function save(): Promise<boolean> {
     if (loading || error) return false;
@@ -310,7 +405,7 @@
     clearTimeout(timer);
     try {
       await host.saveWorking(workingCopy());
-      return await host.save(rows, delimiter, partialSheet());
+      return await host.save(rows, delimiter, partialSheet(), activeBase());
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The file could not be saved."));
       return false;
@@ -336,6 +431,7 @@
       await host.saveWorking(workingCopy());
       undoStack = [];
       redoStack = [];
+      panelDef = null;
       version += 1;
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The original could not be restored."));
@@ -351,7 +447,7 @@
     // A partly loaded sheet is exported in full: the host merges these edits with every
     // row and column of the source that the preview did not load.
     try {
-      await host.exportCsv(rows, delimiter, suggested, partialSheet());
+      await host.exportCsv(rows, delimiter, suggested, partialSheet(), activeBase());
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The file could not be exported."));
     }
@@ -367,6 +463,7 @@
         name: `${stem} ${sheet.name.replace(/[\\/:*?"<>|]+/g, "-")}.csv`,
         rows: sheet.rows,
         sheet: sheet.truncated ? index : undefined,
+        base: sheet.base ?? null,
       })));
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The sheets could not be exported."));
@@ -409,6 +506,7 @@
   });
 </script>
 
+<div class="desk-table-shell">
 <div class="desk-table">
   <div class="desk-workspace-tools">
     <SheetTabs {sheets} active={activeSheet} onSelect={switchSheet} compact />
@@ -468,6 +566,22 @@
     </div>
   {/if}
 </div>
+{#if panelDef}
+  <TransformPanel
+    def={panelDef}
+    settings={panelSettings}
+    before={rows}
+    after={panelAfter}
+    summary={panelSummary}
+    busy={panelBusy}
+    error={panelError}
+    scope={sheets[activeSheet]?.truncated ? "every row of this sheet, not just the rows shown" : "this sheet"}
+    onChange={(next) => { panelSettings = next; void refreshPreview(); }}
+    onRun={() => panelDef && void applyTransform(panelDef, panelSettings)}
+    onClose={() => (panelDef = null)}
+  />
+{/if}
+</div>
 
 {#if showFooter}
 <footer class="desk-window-footer">
@@ -478,8 +592,10 @@
 {/if}
 
 <style>
+  .desk-table-shell { flex: 1; height: 100%; min-height: 0; display: flex; }
   .desk-table {
     flex: 1;
+    min-width: 0;
     height: 100%;
     min-height: 0;
     display: flex;

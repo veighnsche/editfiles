@@ -28,6 +28,8 @@ pub struct MenuState {
     pub redo: Option<String>,
     /// Ids of the Tools menu items that apply, without the "tool:" prefix.
     pub tools: Vec<String>,
+    /// Ids of the Transform menu items that apply, without the "transform:" prefix.
+    pub transforms: Vec<String>,
 }
 
 /// Tools menu items: (id, label, accelerator). Shared ids (rotate) serve PDF and Image.
@@ -46,6 +48,15 @@ pub const TOOL_ITEMS: &[(&str, &str, Option<&str>)] = &[
     ("flip-vertical", "Flip Vertical", None),
     ("extract", "Extract", None),
     ("extract-to", "Extract to…", None),
+];
+
+/// Transform menu items (docs/REDESIGN.md 9): (id, label, group). The same ids and labels
+/// as src/lib/workspaces/transforms.ts; a separator goes between groups.
+pub const TRANSFORM_ITEMS: &[(&str, &str, &str)] = &[
+    ("trim-spaces", "Trim Spaces…", "table"),
+    ("remove-empty-rows", "Remove Empty Rows", "table"),
+    ("sort-lines", "Sort Lines…", "text"),
+    ("remove-trailing-spaces", "Remove Trailing Spaces", "text"),
 ];
 
 /// Ids sent to the focused window as a "shell-menu" event.
@@ -81,6 +92,7 @@ pub fn routes_to_window(id: &str) -> bool {
             | "shortcuts"
             | "formats"
     ) || id.starts_with("tool:")
+        || id.starts_with("transform:")
 }
 
 /// "Undo Crop", or "Undo" when there is nothing to name.
@@ -139,6 +151,7 @@ mod native {
     pub struct MenuHandles {
         items: HashMap<String, MenuItem<Wry>>,
         tools_menu: Submenu<Wry>,
+        transform_menu: Submenu<Wry>,
         recent_menu: Submenu<Wry>,
         recent_paths: Mutex<Vec<String>>,
     }
@@ -244,6 +257,18 @@ mod native {
             .fullscreen()
             .build()?;
 
+        let mut transform_builder = SubmenuBuilder::new(app, "Transform");
+        let mut group = "";
+        for (id, label, item_group) in TRANSFORM_ITEMS {
+            if !group.is_empty() && group != *item_group {
+                transform_builder = transform_builder.separator();
+            }
+            group = item_group;
+            let full_id = format!("transform:{id}");
+            transform_builder = transform_builder.item(&item(app, &mut items, &full_id, label, None)?);
+        }
+        let transform_menu = transform_builder.build()?;
+
         let mut tools_builder = SubmenuBuilder::new(app, "Tools");
         for (id, label, accelerator) in TOOL_ITEMS {
             let full_id = format!("tool:{id}");
@@ -271,6 +296,7 @@ mod native {
                 &app_menu,
                 &file_menu,
                 &edit_menu,
+                &transform_menu,
                 &view_menu,
                 &tools_menu,
                 &window_menu,
@@ -282,6 +308,7 @@ mod native {
         app.manage(MenuHandles {
             items,
             tools_menu,
+            transform_menu,
             recent_menu,
             recent_paths: Mutex::new(Vec::new()),
         });
@@ -325,6 +352,10 @@ mod native {
             set(&format!("tool:{id}"), state.tools.iter().any(|tool| tool == id));
         }
         let _ = handles.tools_menu.set_enabled(!state.home && !state.tools.is_empty());
+        for (id, _, _) in TRANSFORM_ITEMS {
+            set(&format!("transform:{id}"), state.transforms.iter().any(|transform| transform == id));
+        }
+        let _ = handles.transform_menu.set_enabled(!state.home && !state.transforms.is_empty());
     }
 
     /// Rebuild File > Open Recent from `paths`, newest first.
@@ -388,5 +419,6 @@ mod tests {
         assert_eq!(state.zoom, vec!["fit"]);
         assert_eq!(state.undo.as_deref(), Some("Crop"));
         assert!(routes_to_window("tool:crop") && routes_to_window("save") && !routes_to_window("quit"));
+        assert!(routes_to_window("transform:trim-spaces"));
     }
 }

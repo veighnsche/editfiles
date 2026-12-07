@@ -5,12 +5,18 @@ export function decodeTextBytes(bytes: Uint8Array): string;
 
 export function start(): void;
 
+/**
+ * Run a text transform; `op_json` is a `TextOp`. Returns `{ "text", "summary" }` as JSON.
+ */
+export function transformText(text: string, op_json: string): string;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly decodeTextBytes: (a: number, b: number) => [number, number, number, number];
     readonly start: () => void;
+    readonly transformText: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

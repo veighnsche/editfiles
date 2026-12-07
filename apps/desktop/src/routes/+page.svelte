@@ -17,6 +17,7 @@
   import { besideSource, describeWrite, folderOf, revealPath, writtenFileActions } from "../lib/platform/tauri/paths";
   import { ACTIONS, APPEARANCE, PLACES, revealLabel, workspaceName } from "../lib/vocabulary";
   import { TOOL_IDS, capabilitiesFor, type ToastAction } from "../lib/workspaces/capabilities";
+  import { transformMenu, transformsFor } from "../lib/workspaces/transforms";
   import PromptDialog from "../lib/PromptDialog.svelte";
   import CombinePdfs from "../lib/CombinePdfs.svelte";
   import SettingsWindow from "../lib/SettingsWindow.svelte";
@@ -24,7 +25,7 @@
   import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
   import { createTauriPdfHost } from "../lib/platform/tauri/pdfHost";
   import ContextMenu from "../lib/ContextMenu.svelte";
-  import { openMenu } from "../lib/menu";
+  import { openMenu, type MenuItem } from "../lib/menu";
   import { editMenuItems } from "../lib/desk/editMenu";
   import type { MediaStatus } from "../lib/media/media";
   import {
@@ -233,6 +234,7 @@
         redo: () => void;
         find: (replace?: boolean) => void;
         runTool: (id: string) => void;
+        runTransform: (id: string) => void;
         zoom: (mode: string) => void;
       }
     | undefined;
@@ -345,6 +347,12 @@
           { id: "zoom-fit", label: "Zoom to Fit", run: () => pdfWorkspace?.fit() },
         ]
       : []),
+    ...transformsFor(doc?.kind).map((def) => ({
+      id: `transform:${def.id}`,
+      label: def.label.replace(/…$/, ""),
+      detail: `Transform · ${def.group}`,
+      run: () => fileWorkspace?.runTransform(def.id),
+    })),
     ...(doc || generatorMode
       ? [{ id: "close", label: ACTIONS.closeWindow, shortcut: isMac ? "⌘W" : "Ctrl+W", run: closeFile }]
       : []),
@@ -897,6 +905,10 @@
       runTool(id.slice(5));
       return;
     }
+    if (id.startsWith("transform:")) {
+      fileWorkspace?.runTransform(id.slice(10));
+      return;
+    }
     switch (id) {
       case "new":
         openNew();
@@ -1183,7 +1195,7 @@
   }
 
   /** The section tabs: <kind> opens the workspace's Tools, View opens zoom and paging. */
-  function tabMenu(next: "pdf" | "media" | "view" | "help", anchor: DOMRect) {
+  function tabMenu(next: "pdf" | "media" | "view" | "transform" | "help", anchor: DOMRect) {
     if (next === "help") {
       openHelp();
       return;
@@ -1195,6 +1207,14 @@
     }
     const x = anchor.left;
     const y = anchor.bottom + 4;
+    if (next === "transform") {
+      openMenu(x, y, transformMenu<MenuItem>(
+        doc?.kind,
+        (def) => ({ label: def.label, icon: "wand", action: () => fileWorkspace?.runTransform(def.id) }),
+        () => ({ separator: true }),
+      ));
+      return;
+    }
     if (next === "view") {
       const zoom = menuState.zoom;
       openMenu(x, y, [
@@ -1297,6 +1317,7 @@
       undo: textual ? "" : current?.kind === "image" || pdf ? image.undo : current?.kind === "media" ? mediaUndo : null,
       redo: textual ? "" : current?.kind === "image" || pdf ? image.redo : current?.kind === "media" ? mediaRedo : null,
       tools: toolsFor(current?.kind),
+      transforms: caps?.transforms ?? [],
     };
   }
 
@@ -1610,6 +1631,7 @@
     showHistory={!batchMode && doc?.kind === "media"}
     edited={$unsavedState}
     showView={!!doc}
+    showTransform={transformsFor(doc?.kind).length > 0}
     canUndo={mediaCanUndo}
     canRedo={mediaCanRedo}
     saved={batchMode ? "Local only" : generatorMode ? "Live preview" : doc?.kind === "media" ? mediaStatus.saved : ""}

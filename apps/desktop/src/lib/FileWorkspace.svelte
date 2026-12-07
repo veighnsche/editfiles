@@ -66,11 +66,17 @@
 
   type Saveable = { save: () => Promise<boolean>; saveCopy: () => Promise<void>; revert: () => Promise<void> };
   let tableWorkspace:
-    | (Saveable & { exportCsv: (name?: string) => Promise<void>; undo: () => void; redo: () => void; find: () => Promise<void> })
+    | (Saveable & {
+        exportCsv: (name?: string) => Promise<void>;
+        undo: () => void;
+        redo: () => void;
+        find: () => Promise<void>;
+        runTransform: (id: string) => void;
+      })
     | undefined;
   let archiveWorkspace: { runTool: (id: string) => void } | undefined;
   let documentWorkspace: { exportText: () => Promise<void> } | undefined;
-  let textWorkspace: (Saveable & { find: (replace?: boolean) => Promise<void> }) | undefined;
+  let textWorkspace: (Saveable & { find: (replace?: boolean) => Promise<void>; runTransform: (id: string) => void }) | undefined;
   let imageWorkspace:
     | (Saveable & {
         undoActive: () => void;
@@ -327,8 +333,9 @@
   // or saved to know whether closing would lose anything.
   let tableBaseline = "";
   let tableCurrent = "";
-  const tableSignature = (sheets: { rows: string[][] }[]) =>
-    JSON.stringify(sheets.map((sheet) => sheet.rows));
+  // A transform that reaches past the preview changes the sheet's base, so it counts too.
+  const tableSignature = (sheets: { rows: string[][]; base?: string | null }[]) =>
+    JSON.stringify(sheets.map((sheet) => [sheet.rows, sheet.base ?? null]));
 
   const tableHost: TableHost = {
     async readTable() {
@@ -347,7 +354,7 @@
       tableCurrent = tableSignature(working.sheets);
       setUnsaved("table", tableCurrent !== tableBaseline);
     },
-    async exportCsv(rows, _delimiter, suggestedName, sheet) {
+    async exportCsv(rows, _delimiter, suggestedName, sheet, base) {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
         defaultPath: besideSource(doc.path, suggestedName.replace(/\.(tsv|csv)$/, ".csv")),
@@ -360,6 +367,7 @@
         rows,
         source: doc.path,
         sheet,
+        base: base ?? null,
       });
       tableBaseline = tableCurrent;
       setUnsaved("table", false);
@@ -375,16 +383,20 @@
       let first = "";
       for (const item of list) {
         const destination = await invoke<string>("available_file_path", { path: await join(folder, item.name) });
-        await invoke<number>("write_table_csv", { destination, rows: item.rows, source: doc.path, sheet: item.sheet ?? null });
+        await invoke<number>("write_table_csv", { destination, rows: item.rows, source: doc.path, sheet: item.sheet ?? null, base: item.base ?? null });
         first ||= destination;
       }
       onNotify(`Exported ${list.length} CSV files to ${describeWrite(first).replace(/^.* in /, "")}.`, after(first));
       return true;
     },
-    async save(rows, _delimiter, sheet) {
+    async transform({ sheet, rows, truncated, base, op, dryRun }) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke("transform_table", { path: doc.path, sheet, rows, truncated, base, op, dryRun: !!dryRun });
+    },
+    async save(rows, _delimiter, sheet, base) {
       if (doc.untitled) {
         const saved = await saveUntitled(async (destination) => {
-          await invokeSave<number>("write_table_csv", { destination, rows, source: doc.path, sheet: sheet ?? null });
+          await invokeSave<number>("write_table_csv", { destination, rows, source: doc.path, sheet: sheet ?? null, base: base ?? null });
         }, "csv");
         if (saved) {
           tableBaseline = tableCurrent;
@@ -394,11 +406,11 @@
       }
       if (ext !== "csv" && ext !== "tsv") {
         // Workbooks have no writer: Save exports the sheet as CSV and keeps the original.
-        await tableHost.exportCsv(rows, ",", exportName(doc.name, "csv"), sheet);
+        await tableHost.exportCsv(rows, ",", exportName(doc.name, "csv"), sheet, base);
         return false;
       }
       try {
-        await invokeSave<number>("save_table_in_place", { path: doc.path, rows, sheet: sheet ?? null });
+        await invokeSave<number>("save_table_in_place", { path: doc.path, rows, sheet: sheet ?? null, base: base ?? null });
       } catch (error) {
         saveError(error, "The spreadsheet could not be saved.");
       }
@@ -433,6 +445,10 @@
     },
     async saveWorking(text) {
       setUnsaved("text", text !== textBaseline);
+    },
+    async transformText(text, op) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke("transform_text", { text, op });
     },
     noteChange(text) {
       setUnsaved("text", text !== textBaseline);
@@ -680,6 +696,12 @@
   export function find(replace = false) {
     if (doc.kind === "table") void tableWorkspace?.find();
     if (doc.kind === "text") void textWorkspace?.find(replace);
+  }
+
+  /** A Transform menu item (docs/REDESIGN.md 9), for Spreadsheet and Text. */
+  export function runTransform(id: string) {
+    if (doc.kind === "table") tableWorkspace?.runTransform(id);
+    else if (doc.kind === "text") textWorkspace?.runTransform(id);
   }
 
   export function runTool(id: string) {

@@ -5,7 +5,7 @@ import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
 import { openMenu } from "../../desk/menu";
 import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
-import { readTable, rowsForExport } from "../../desk/tableCore";
+import { currentRows, readTable, transformRows, transformSheet } from "../../desk/tableCore";
 import type {
   TableData,
   TableHost,
@@ -39,10 +39,30 @@ function downloadCsv(rows: string[][], delimiter: string, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
-const signature = (sheets: { rows: string[][] }[]) => JSON.stringify(sheets.map((sheet) => sheet.rows));
+// A transform that reaches past the preview changes the sheet's base, so it counts too.
+const signature = (sheets: { rows: string[][]; base?: string | null }[]) =>
+  JSON.stringify(sheets.map((sheet) => [sheet.rows, sheet.base ?? null]));
 
 export function createWebTableHost(doc: Doc): TableHost {
   let original: string | null = null;
+  // Full rows kept by transforms, by id. Undo steps refer to them, so they stay for the
+  // session; the working copy keeps the ones its sheets still use.
+  const bases = new Map<string, string[][]>();
+  let nextBase = 0;
+  const keepBase = (rows: string[][]) => {
+    const id = `t${Date.now().toString(36)}-${(nextBase += 1)}`;
+    bases.set(id, rows);
+    return id;
+  };
+  const baseRows = (id: string | null | undefined) => {
+    if (!id) return null;
+    const rows = bases.get(id);
+    if (!rows) throw new Error("The transformed sheet is no longer available. Use Revert to Original and try again.");
+    return rows;
+  };
+  /** The whole sheet as it stands: the edited preview merged with its base or the source. */
+  const fullRows = async (rows: string[][], sheet: number | undefined, base?: string | null) =>
+    sheet === undefined && !base ? rows : currentRows(await readDocBytes(doc), doc.ext, sheet ?? 0, baseRows(base), rows);
   const isEdited = (working: TableWorking) => original === null || signature(working.sheets) !== original;
   const host: TableHost = {
     async readTable(): Promise<TableData> {
@@ -55,6 +75,7 @@ export function createWebTableHost(doc: Doc): TableHost {
       const copy = await loadWorking(doc.id);
       if (copy?.kind !== "table") return null;
       if (Array.isArray(copy.sheets) && copy.sheets.length) {
+        for (const [id, rows] of Object.entries(copy.bases ?? {})) bases.set(id, rows);
         return {
           sheets: copy.sheets,
           activeSheet: Math.min(Math.max(0, copy.activeSheet ?? 0), copy.sheets.length - 1),
@@ -88,24 +109,23 @@ export function createWebTableHost(doc: Doc): TableHost {
         rows: working.sheets[working.activeSheet]?.rows ?? [],
         delimiter: working.delimiter,
         sheets: working.sheets,
+        bases: Object.fromEntries(
+          working.sheets.flatMap((sheet) => (sheet.base && bases.has(sheet.base) ? [[sheet.base, bases.get(sheet.base)!]] : [])),
+        ),
         activeSheet: working.activeSheet,
         format: working.format,
         updatedAt: Date.now(),
       });
     },
 
-    async exportCsv(rows, delimiter, suggestedName, sheet): Promise<boolean> {
-      const full = sheet === undefined
-        ? rows
-        : await rowsForExport(await readDocBytes(doc), doc.ext, sheet, rows);
-      downloadCsv(full, delimiter, suggestedName);
+    async exportCsv(rows, delimiter, suggestedName, sheet, base): Promise<boolean> {
+      downloadCsv(await fullRows(rows, sheet, base), delimiter, suggestedName);
       return true;
     },
 
     async exportAllCsv(list) {
-      const bytes = list.length ? await readDocBytes(doc) : null;
       for (const item of list) {
-        const full = item.sheet === undefined || !bytes ? item.rows : await rowsForExport(bytes, doc.ext, item.sheet, item.rows);
+        const full = await fullRows(item.rows, item.sheet, item.base);
         await addGeneratedDoc(item.name, new Blob([csvText(full, ",")], { type: "text/csv" }), "table", "csv");
       }
       showToast(`Added ${list.length} CSV files from ${doc.name} to Files.`, [
@@ -114,12 +134,24 @@ export function createWebTableHost(doc: Doc): TableHost {
       return true;
     },
 
-    async save(rows, delimiter, sheet) {
+    async transform({ sheet, rows, truncated, base, op, dryRun }) {
+      const result = truncated || base
+        ? await transformSheet(await readDocBytes(doc), doc.ext, sheet, baseRows(base), rows, op)
+        : await transformRows(rows, op);
+      return {
+        rows: result.rows,
+        truncated: result.truncated,
+        base: result.full && !dryRun ? keepBase(result.full) : null,
+        summary: result.summary,
+      };
+    },
+
+    async save(rows, delimiter, sheet, base) {
       // The browser keeps the working copy; Save writes it now and offers the file itself.
       const delimited = doc.ext === "csv" || doc.ext === "tsv";
       const name = delimited ? doc.name : exportName(doc.name, "csv");
       showToast("Saved in this browser.", [
-        { label: delimited ? ACTIONS.download : "Download as CSV", run: () => void host.exportCsv(rows, delimiter, name, sheet) },
+        { label: delimited ? ACTIONS.download : "Download as CSV", run: () => void host.exportCsv(rows, delimiter, name, sheet, base) },
       ]);
       return true;
     },

@@ -26,6 +26,7 @@
   import { closeMenu, openMenu } from "./menu";
   import { editMenuItems } from "./editMenu";
   import { runDocCommand } from "./commands";
+  import { transformsFor } from "../workspaces/transforms";
   import { createNew, openNewChooser } from "./create";
   import NewChooser from "../NewChooser.svelte";
   import { BLANK_OPTIONS, TEMPLATE_OPTIONS } from "../newChoices";
@@ -93,7 +94,21 @@
   $: desktopFiles = Object.entries($icons)
     .map(([docId, position]) => ({ doc: $docs.find((item) => item.id === docId), position, docId }))
     .filter((entry): entry is { doc: Doc; position: Point; docId: string } => !!entry.doc);
+  // The front window's Transform items, by name ("Remove Empty Rows").
+  $: frontDoc = (() => {
+    const win = $windows.find((item) => item.id === $activeId);
+    return win?.docId ? $docs.find((item) => item.id === win.docId) : undefined;
+  })();
+  $: transformItems = frontDoc
+    ? transformsFor(frontDoc.kind).map((def) => ({
+        label: def.label.replace(/…$/, ""),
+        icon: "wand",
+        hint: "Transform",
+        run: () => void runDocCommand(frontDoc!, `transform:${def.id}`),
+      }))
+    : [];
   $: commandItems = [
+    ...transformItems,
     { label: PLACES.files, icon: "folder", run: () => shortcut("files") },
     { label: ACTIONS.open, icon: "open", hint: "⌘O", run: () => void pickFiles("open") },
     { label: "Add files to desktop…", icon: "plus", run: () => void pickFiles("desktop") },

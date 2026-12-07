@@ -561,13 +561,16 @@ Batch gets a third kind, **Text & spreadsheets**, next to Images and Video & aud
 All logic lives in `crates/core-table` and `crates/core-text`. The native commands and the WASM wrappers are thin and take the same JSON spec, so one test suite covers both surfaces. Grid and editor code only call `transform(spec)` and render the result.
 
 ```rust
-// core-table
+// core-table (T1 built these; a transform runs on one whole sheet)
 pub fn read_table_full(bytes: &[u8], ext: &str) -> Result<TableData, String>;
-pub fn transform_table(table: &TableData, op: &TableOp) -> Result<(TableData, Summary), String>;
+pub fn transform_rows(rows: Rows, op: &TableOp) -> Result<(Rows, Summary), String>;
+pub fn transform_sheet(bytes: &[u8], ext: &str, sheet: usize, base: Option<Rows>, edited: &[Vec<String>], op: &TableOp)
+    -> Result<(SheetTransform, Option<Rows>), String>; // preview + full rows when the preview leaves some out
+pub fn current_rows(bytes: &[u8], ext: &str, sheet: usize, base: Option<Rows>, edited: &[Vec<String>]) -> Result<Rows, String>;
 pub fn write_table(table: &TableData, format: TableFormat, opts: &WriteOptions) -> Result<Vec<u8>, String>;
 pub fn column_stats(sheet: &SheetData, header: bool) -> Vec<ColumnStats>;
-// core-text
-pub fn transform_text(text: &str, op: &TextOp, selection: Option<Range>) -> Result<(String, Summary), String>;
+// core-text (the editor passes the selected whole lines, or the whole text)
+pub fn transform_text(text: &str, op: &TextOp) -> Result<(String, Summary), String>;
 pub fn convert_structured(text: &str, from: DataFormat, to: DataFormat) -> Result<String, String>;
 pub fn encode_text(text: &str, encoding: &str, line_ending: LineEnding) -> Result<Vec<u8>, String>;
 ```

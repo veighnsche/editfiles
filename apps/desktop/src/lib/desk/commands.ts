@@ -19,7 +19,9 @@ export type DocCommand =
   | "print"
   | "find"
   /** A Tools menu item, by its id in workspaces/capabilities.ts TOOL_IDS. */
-  | `tool:${string}`;
+  | `tool:${string}`
+  /** A Transform menu item, by its id in workspaces/transforms.ts. */
+  | `transform:${string}`;
 
 type Detail = { docId: string; command: DocCommand; handled: boolean };
 
@@ -83,7 +85,7 @@ export async function runDocCommand(doc: Doc, command: DocCommand): Promise<void
     await removeWorking(doc.id);
     setEdited(doc.id, false);
     showToast(`Reverted ${doc.name} to the file you added.`);
-  } else if (command === "print" || command === "find" || command.startsWith("tool:")) {
+  } else if (command === "print" || command === "find" || command.startsWith("tool:") || command.startsWith("transform:")) {
     showToast(`Open ${doc.name} in a window first.`);
   } else {
     await downloadOriginal(doc);

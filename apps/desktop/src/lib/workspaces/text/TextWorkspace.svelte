@@ -5,6 +5,16 @@
   import type { TextDoc, TextHost, WorkspaceMenuItem } from "../contracts";
   import { copyName } from "../../vocabulary";
   import { findAll, isCodeExt, type TextDescription } from "./textFormat";
+  import TransformPanel from "../TransformPanel.svelte";
+  import {
+    initialSettings,
+    needsPanel,
+    transformById,
+    type TextOp,
+    type TransformDef,
+    type TransformSettings,
+    type TransformSummary,
+  } from "../transforms";
 
   export let doc: TextDoc;
   export let host: TextHost;
@@ -224,6 +234,90 @@
     return text;
   }
 
+  // ---- Transform (docs/REDESIGN.md 9.4) ----
+  // Line transforms run on the selected lines, or on the whole file when nothing is
+  // selected. The result goes in through the editor, so it is one Undo step.
+  let panelDef: TransformDef | null = null;
+  let panelSettings: TransformSettings = {};
+  let panelRange: [number, number] = [0, 0];
+  let panelAfter: string[][] | null = null;
+  let panelSummary: TransformSummary | null = null;
+  let panelBusy = false;
+  let panelError = "";
+  let previewRun = 0;
+
+  /** The whole lines the selection touches, or the whole text without a final newline. */
+  function lineRange(): [number, number] {
+    const whole: [number, number] = [0, text.endsWith("\n") ? text.length - 1 : text.length];
+    if (!editor || editor.selectionStart === editor.selectionEnd) return whole;
+    let end = editor.selectionEnd;
+    if (end > editor.selectionStart && text[end - 1] === "\n") end -= 1;
+    const start = text.lastIndexOf("\n", editor.selectionStart - 1) + 1;
+    const lineEnd = text.indexOf("\n", end);
+    const range: [number, number] = [start, lineEnd < 0 ? text.length : lineEnd];
+    return range[1] > range[0] ? range : whole;
+  }
+
+  $: panelLines = panelDef ? text.slice(panelRange[0], panelRange[1]).split("\n").map((line) => [line]) : [];
+  $: panelScope = panelDef ? (panelRange[0] === 0 && panelRange[1] >= text.length - 1 ? "the whole file" : "the selected lines") : "";
+
+  /** Run a Transform menu item: at once, or after its panel when it has settings. */
+  export function runTransform(id: string) {
+    const def = transformById(id);
+    if (!def || def.kind !== "text" || loading || error) return;
+    if (!host.transformText) {
+      host.notify("Transforms are not available here yet.");
+      return;
+    }
+    panelRange = lineRange();
+    if (needsPanel(def)) {
+      panelDef = def;
+      panelSettings = initialSettings(def);
+      void refreshPreview();
+    } else {
+      void applyTransform(def, initialSettings(def));
+    }
+  }
+
+  async function refreshPreview() {
+    if (!panelDef || !host.transformText) return;
+    const run = (previewRun += 1);
+    panelBusy = true;
+    panelError = "";
+    panelSummary = null;
+    try {
+      const result = await host.transformText(text.slice(panelRange[0], panelRange[1]), panelDef.op(panelSettings) as TextOp);
+      if (run !== previewRun) return;
+      panelAfter = result.text.split("\n").map((line) => [line]);
+      panelSummary = result.summary;
+    } catch (err) {
+      if (run === previewRun) panelError = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (run === previewRun) panelBusy = false;
+    }
+  }
+
+  async function applyTransform(def: TransformDef, settings: TransformSettings) {
+    if (!host.transformText) return;
+    const [start, end] = panelRange;
+    panelBusy = true;
+    try {
+      const result = await host.transformText(text.slice(start, end), def.op(settings) as TextOp);
+      if (result.summary.changed === 0) {
+        host.notify(`${result.summary.message}.`);
+        return;
+      }
+      insertAt(start, end, result.text);
+      editor?.setSelectionRange(start, start + result.text.length);
+      panelDef = null;
+      host.notify(`${result.summary.message}.`);
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The transform could not run."));
+    } finally {
+      panelBusy = false;
+    }
+  }
+
   // ---- The edit menu ----
 
   function selection(): string {
@@ -358,6 +452,7 @@
   });
 </script>
 
+<div class="desk-text-shell">
 <div class="desk-text">
   <div class="desk-workspace-tools">
     <span class="ext">{doc.ext.toUpperCase()}</span>
@@ -444,6 +539,22 @@
     </div>
   {/if}
 </div>
+{#if panelDef}
+  <TransformPanel
+    def={panelDef}
+    settings={panelSettings}
+    before={panelLines}
+    after={panelAfter}
+    summary={panelSummary}
+    busy={panelBusy}
+    error={panelError}
+    scope={panelScope}
+    onChange={(next) => { panelSettings = next; void refreshPreview(); }}
+    onRun={() => panelDef && void applyTransform(panelDef, panelSettings)}
+    onClose={() => { panelDef = null; editor?.focus(); }}
+  />
+{/if}
+</div>
 
 {#if showFooter}
 <footer class="desk-window-footer">
@@ -455,8 +566,10 @@
 {/if}
 
 <style>
+  .desk-text-shell { flex: 1; min-height: 0; display: flex; }
   .desk-text {
     flex: 1;
+    min-width: 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
