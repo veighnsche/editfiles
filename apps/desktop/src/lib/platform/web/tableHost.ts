@@ -1,7 +1,7 @@
 import { get } from "svelte/store";
 import type { Doc } from "../../desk/types";
 import { addGeneratedDoc, deskMetrics, openPage } from "../../desk/state";
-import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
+import { loadWorking, readDocBlob, readDocBytes, saveWorking } from "../../desk/storage";
 import { openMenu } from "../../desk/menu";
 import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
@@ -75,6 +75,27 @@ function downloadZip(bytes: Uint8Array, name: string) {
   downloadBlob(blobOf(bytes, "application/zip"), name);
 }
 
+/** The delimited-text preview reads this much, plus one byte to tell the file went on. */
+const PREVIEW_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Read only what the preview needs: the first 4 MB of a CSV or TSV. A workbook has to be
+ * read whole, so its size is checked against the workbook limit before any byte is read.
+ */
+async function readPreviewBytes(doc: Doc): Promise<Uint8Array> {
+  const blob = await readDocBlob(doc);
+  if (!blob) throw new Error("This file could not be read.");
+  if (doc.ext === "csv" || doc.ext === "tsv") {
+    return new Uint8Array(await blob.slice(0, PREVIEW_BYTES + 1).arrayBuffer());
+  }
+  const { operationLimit, tooLargeAtOpen } = await import("../../limits");
+  const cap = operationLimit("table.workbook", "web");
+  if (cap !== null && blob.size > cap) {
+    throw new Error(tooLargeAtOpen({ kind: "spreadsheet", size: blob.size, host: "web", cap }));
+  }
+  return new Uint8Array(await blob.arrayBuffer());
+}
+
 export function createWebTableHost(doc: Doc): TableHost {
   // Files picked for Append and Merge, read in full, by id.
   const picked = new Map<string, { name: string; rows: string[][] }>();
@@ -101,7 +122,7 @@ export function createWebTableHost(doc: Doc): TableHost {
   const isEdited = (working: TableWorking) => original === null || signature(working.sheets) !== original;
   const host: TableHost = {
     async readTable(): Promise<TableData> {
-      const data = await readTable(await readDocBytes(doc), doc.ext);
+      const data = await readTable(await readPreviewBytes(doc), doc.ext);
       original = signature(data.sheets);
       return data;
     },

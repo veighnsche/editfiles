@@ -1,4 +1,5 @@
 import type { Doc, Workspace } from "./types";
+import { checkJob, isJobCancelled, JobCancelledError, reportProgress, type JobOptions } from "../workspaces/jobs";
 
 const DB_NAME = "editfiles-desk";
 const DB_VERSION = 1;
@@ -207,6 +208,102 @@ export async function saveDocBlob(id: string, blob: Blob): Promise<void> {
     return;
   }
   await writeStores(BLOBS, (tx) => tx.objectStore(BLOBS).put(blob, id));
+}
+
+type WorkerOutcome =
+  | { status: "done" }
+  | { status: "aborted" }
+  | { status: "unavailable" }
+  | { status: "error"; name?: string };
+
+/** How long a cancelled copy gets to clean up before its worker is stopped. */
+const WORKER_ABORT_GRACE_MS = 5000;
+
+function writeBlobViaWorker(id: string, blob: Blob, options: JobOptions): Promise<WorkerOutcome> {
+  if (typeof Worker === "undefined") return Promise.resolve({ status: "unavailable" });
+  return new Promise((resolve) => {
+    let worker: Worker;
+    try {
+      worker = new Worker(new URL("./opfs-worker.ts", import.meta.url), { type: "module" });
+    } catch {
+      resolve({ status: "unavailable" });
+      return;
+    }
+    let settled = false;
+    let graceTimer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (outcome: WorkerOutcome) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(graceTimer);
+      options.signal?.removeEventListener("abort", onAbort);
+      worker.terminate();
+      resolve(outcome);
+    };
+    const onAbort = () => {
+      worker.postMessage({ type: "abort" });
+      graceTimer = setTimeout(() => finish({ status: "aborted" }), WORKER_ABORT_GRACE_MS);
+    };
+    worker.onmessage = (event: MessageEvent<{ type: string; written?: number; total?: number; name?: string; aborted?: boolean; unsupported?: boolean }>) => {
+      const message = event.data;
+      if (message.type === "progress") {
+        reportProgress(options, { done: message.written ?? 0, total: message.total, label: "" });
+      } else if (message.type === "done") {
+        finish({ status: "done" });
+      } else if (message.type === "error") {
+        if (message.aborted) finish({ status: "aborted" });
+        else if (message.unsupported) finish({ status: "unavailable" });
+        else finish({ status: "error", name: message.name });
+      }
+    };
+    worker.onerror = () => finish({ status: "unavailable" });
+    if (options.signal?.aborted) {
+      finish({ status: "aborted" });
+      return;
+    }
+    options.signal?.addEventListener("abort", onAbort, { once: true });
+    worker.postMessage({ type: "write", id, file: blob });
+  });
+}
+
+/**
+ * Store a document's bytes without holding them in memory, reporting bytes written as
+ * `done` of `total`. OPFS goes through a worker (Safari only allows a sync access handle
+ * there); without one it falls back to a main-thread write, and to IndexedDB only when OPFS
+ * is not available. Cancelling removes the partial file and throws a JobCancelledError.
+ */
+export async function saveDocBlobStreamed(id: string, blob: Blob, options: JobOptions = {}): Promise<void> {
+  assertWritable();
+  checkJob(options.signal);
+  if (await opfsDirectory()) {
+    const outcome = await writeBlobViaWorker(id, blob, options);
+    if (outcome.status === "done") {
+      await writeStores(BLOBS, (tx) => tx.objectStore(BLOBS).delete(id)).catch(() => undefined);
+      return;
+    }
+    if (outcome.status === "aborted") {
+      await deleteBlobOpfs(id);
+      throw new JobCancelledError();
+    }
+    if (outcome.status === "error" && outcome.name === "QuotaExceededError") {
+      await deleteBlobOpfs(id);
+      throw new StorageWriteError(quotaMessage({ name: outcome.name }));
+    }
+    await deleteBlobOpfs(id);
+  }
+  try {
+    checkJob(options.signal);
+    const written = await writeBlobOpfs(id, blob);
+    if (written) {
+      checkJob(options.signal);
+      await writeStores(BLOBS, (tx) => tx.objectStore(BLOBS).delete(id)).catch(() => undefined);
+      return;
+    }
+    await writeStores(BLOBS, (tx) => tx.objectStore(BLOBS).put(blob, id));
+    checkJob(options.signal);
+  } catch (error) {
+    if (isJobCancelled(error)) await deleteBlob(id).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function readDocBlob(doc: Doc): Promise<Blob | null> {

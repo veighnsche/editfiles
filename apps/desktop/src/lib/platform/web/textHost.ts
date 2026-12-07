@@ -1,5 +1,5 @@
 import type { Doc } from "../../desk/types";
-import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
+import { loadWorking, readDocBlob, saveWorking } from "../../desk/storage";
 import { convertStructured, decodeTextBytes, markdownHtml, markdownTypst, transformText, validateText } from "../../desk/textCoreWasm";
 import { addGeneratedDoc } from "../../desk/state";
 import { openFile } from "../../desk/fileActions";
@@ -43,11 +43,13 @@ export function createWebTextHost(doc: Doc): TextHost {
   const isEdited = (text: string) => original === null || text !== original || !!format.lineEnding || !!format.utf8;
   const host: TextHost = {
     async readText() {
-      const bytes = await readDocBytes(doc);
-      if (bytes.length > 8 * 1024 * 1024) {
-        const { tooLargeAtOpen } = await import("../../limits");
-        throw new Error(tooLargeAtOpen({ kind: "text", size: bytes.length, host: "web" }));
+      const blob = await readDocBlob(doc);
+      if (!blob) throw new Error("This file could not be read.");
+      const { openLimit, tooLargeAtOpen } = await import("../../limits");
+      if (blob.size > (openLimit("text", "web") ?? 8 * 1024 * 1024)) {
+        throw new Error(tooLargeAtOpen({ kind: "text", size: blob.size, host: "web" }));
       }
+      const bytes = new Uint8Array(await blob.arrayBuffer());
       description = describeTextBytes(bytes);
       original = (await decodeTextBytes(bytes)).replace(/\r\n?/g, "\n");
       return original;

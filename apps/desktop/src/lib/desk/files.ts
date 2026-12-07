@@ -1,5 +1,6 @@
 import { get } from "svelte/store";
-import { deskMetrics, importFiles, importSummary } from "./state";
+import { deskMetrics, importFiles, importSummary, type ImportResult } from "./state";
+import type { JobOptions } from "../workspaces/jobs";
 import { showToast } from "./ui";
 import { editedDocs } from "./edited";
 import { ACCEPT_ATTRIBUTE } from "./fileTypes";
@@ -22,12 +23,23 @@ export function selectFiles(accept: string, multiple = false): Promise<File[]> {
   });
 }
 
-export async function pickFiles(mode: "open" | "desktop", point?: { x: number; y: number } | null) {
+/** Import files into the desk and say what happened. Progress and Cancel come from `job`. */
+export async function importAndReport(
+  files: File[],
+  mode: "open" | "desktop",
+  point?: { x: number; y: number } | null,
+  job: JobOptions = {},
+): Promise<ImportResult> {
+  const metrics = get(deskMetrics);
+  const result = await importFiles(files, { mode, point, deskW: metrics.w, deskH: metrics.h, ...job });
+  showToast(importSummary(result, mode));
+  return result;
+}
+
+export async function pickFiles(mode: "open" | "desktop", point?: { x: number; y: number } | null, job: JobOptions = {}) {
   const files = await selectFiles(ACCEPT_ATTRIBUTE, true);
   if (!files.length) return;
-  const metrics = get(deskMetrics);
-  const result = await importFiles(files, { mode, point, deskW: metrics.w, deskH: metrics.h });
-  showToast(importSummary(result, mode));
+  await importAndReport(files, mode, point, job);
 }
 
 export async function downloadOriginal(doc: import("./types").Doc): Promise<void> {

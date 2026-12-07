@@ -16,10 +16,14 @@ function kindFor(name: string): { kind: "pdf" | "text" | "image"; ext: string } 
   return { kind: "pdf", ext: ext || "pdf" };
 }
 
-async function addAndOpen(name: string, bytes: Uint8Array): Promise<string> {
+async function addOnly(name: string, bytes: Uint8Array): Promise<Doc> {
   const { kind, ext } = kindFor(name);
   const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: kind === "text" ? "text/plain" : kind === "image" ? "image/png" : "application/pdf" });
-  const next = await addGeneratedDoc(name, blob, kind, ext);
+  return addGeneratedDoc(name, blob, kind, ext);
+}
+
+async function addAndOpen(name: string, bytes: Uint8Array): Promise<string> {
+  const next = await addOnly(name, bytes);
   const { w, h } = get(deskMetrics);
   openDoc(next.id, w, h);
   return next.name;
@@ -106,12 +110,15 @@ export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
     },
 
     async saveFiles(files: PdfSource[]) {
-      let first = "";
+      let first: Doc | null = null;
       for (const file of files) {
-        const saved = await addAndOpen(file.name, file.bytes);
-        if (!first) first = saved;
+        const added = await addOnly(file.name, file.bytes);
+        first ??= added;
       }
-      return first;
+      if (!first) return "";
+      const { w, h } = get(deskMetrics);
+      openDoc(first.id, w, h);
+      return first.name;
     },
 
     async savePageImage(name, bytes) {

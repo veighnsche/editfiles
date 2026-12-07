@@ -13,7 +13,9 @@
   import { ACTIONS, APPEARANCE, APPEARANCE_MENU, PLACES, workspaceName } from "../vocabulary.ts";
   import { fileMenuItems, newMenuItems, removeFromDesktop, renameFile } from "./fileActions";
   import PromptDialog from "../PromptDialog.svelte";
-  import { pickFiles, selectFiles } from "./files";
+  import { selectFiles } from "./files";
+  import { ACCEPT_ATTRIBUTE } from "./fileTypes";
+  import JobStatus from "../workspaces/JobStatus.svelte";
   import { docIcon, formatBytes, pageIcon } from "./labels";
   import { isStandalone, requestInstall } from "./pwa";
   import {
@@ -49,6 +51,9 @@
   let dropCopy = "The file icon lands where you drop it.";
   let pendingBackup: WorkspaceBackup | null = null;
   let backupBusy = false;
+  /** The files being copied in: the drop and the Open dialog share one job. */
+  let importController: AbortController | null = null;
+  let importProgress: { label: string; done: number; total?: number } = { label: "", done: 0 };
   let storageText = "Checking this browser’s storage…";
   /** Selected desktop icons, by doc id. */
   let selected = new Set<string>();
@@ -144,8 +149,8 @@
   $: commandItems = [
     ...transformItems,
     { label: PLACES.files, icon: "folder", run: () => shortcut("files") },
-    { label: ACTIONS.open, icon: "open", hint: "⌘O", run: () => void pickFiles("open") },
-    { label: "Add Files to Desktop…", run: () => void pickFiles("desktop") },
+    { label: ACTIONS.open, icon: "open", hint: "⌘O", run: () => void addFiles("open") },
+    { label: "Add Files to Desktop…", run: () => void addFiles("desktop") },
     { label: ACTIONS.new, icon: "plus", hint: "Alt N", run: openNewChooser },
     { label: PLACES.templates, icon: "layout", run: () => shortcut("generator") },
     { label: ACTIONS.batch, icon: "stack", run: () => shortcut("batch") },
@@ -346,8 +351,8 @@
     openMenu(x, y, [
       ...(win.page === "files"
         ? [
-            { label: ACTIONS.open, icon: "open", action: () => void pickFiles("open") },
-            { label: "Add Files to Desktop…", action: () => void pickFiles("desktop") },
+            { label: ACTIONS.open, icon: "open", action: () => void addFiles("open") },
+            { label: "Add Files to Desktop…", action: () => void addFiles("desktop") },
             { separator: true },
           ]
         : []),
@@ -365,8 +370,8 @@
     if (page === "files") {
       openMenu(x, y, [
         { label: ACTIONS.openFile, action: () => openPage("files", w, h) },
-        { label: ACTIONS.open, icon: "open", action: () => void pickFiles("open") },
-        { label: "Add Files to Desktop…", action: () => void pickFiles("desktop") },
+        { label: ACTIONS.open, icon: "open", action: () => void addFiles("open") },
+        { label: "Add Files to Desktop…", action: () => void addFiles("desktop") },
       ]);
       return;
     }
@@ -399,8 +404,8 @@
     const { w, h } = metrics();
     openMenu(x, y, [
       ...newMenuItems().slice(0, 1),
-      { label: ACTIONS.open, icon: "open", shortcut: "⌘O", action: () => void pickFiles("open") },
-      { label: "Add Files to Desktop…", action: () => void pickFiles("desktop") },
+      { label: ACTIONS.open, icon: "open", shortcut: "⌘O", action: () => void addFiles("open") },
+      { label: "Add Files to Desktop…", action: () => void addFiles("desktop") },
       { separator: true },
       { label: "Clean Up", action: () => arrangeIcons("cleanup", w, h) },
       {
@@ -582,10 +587,42 @@
     const overWindow = event.target instanceof Element && !!event.target.closest(".desk-window");
     const rect = deskAreaEl?.getBoundingClientRect();
     const point = overWindow || !rect ? null : { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    await runImport(files, overWindow ? "open" : "desktop", point);
+  }
+
+  function cancelImportJob() {
+    importController?.abort();
+  }
+
+  async function runImport(files: File[], mode: "open" | "desktop", point: Point | null) {
+    if (importController) {
+      showToast("Files are still being added.");
+      return;
+    }
+    const controller = new AbortController();
+    importController = controller;
+    importProgress = { label: "Adding files…", done: 0, total: files.length };
     const { w, h } = metrics();
-    const mode = overWindow ? "open" : "desktop";
-    const result = await importFiles(files, { mode, point, deskW: w, deskH: h });
-    showToast(importSummary(result, mode));
+    try {
+      const result = await importFiles(files, {
+        mode,
+        point,
+        deskW: w,
+        deskH: h,
+        signal: controller.signal,
+        onProgress: (progress) => { importProgress = progress; },
+      });
+      showToast(importSummary(result, mode));
+    } finally {
+      importController = null;
+    }
+  }
+
+  /** Open… and Add Files to Desktop…: choose files, then copy them in. */
+  async function addFiles(mode: "open" | "desktop", point: Point | null = null) {
+    const files = await selectFiles(ACCEPT_ATTRIBUTE, true);
+    if (!files.length) return;
+    await runImport(files, mode, point);
   }
 
   async function exportBackup() {
@@ -673,6 +710,10 @@
 
   function onWindowKeydown(event: KeyboardEvent) {
     if (blocked) return;
+    if (event.key === "Escape" && importController) {
+      cancelImportJob();
+      return;
+    }
     if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
       const focused = document.activeElement;
       const target = focused instanceof HTMLElement && focused !== document.body ? focused : deskAreaEl;
@@ -708,7 +749,7 @@
     }
     if (mod && !event.shiftKey && event.key.toLowerCase() === "o") {
       event.preventDefault();
-      void pickFiles("open");
+      void addFiles("open");
       return;
     }
     if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
@@ -1208,6 +1249,18 @@
 
 {/if}
 
+{#if importController}
+  <div class="desk-job">
+    <JobStatus
+      active={importController !== null}
+      label={importProgress.label}
+      done={importProgress.done}
+      total={importProgress.total}
+      onCancel={cancelImportJob}
+    />
+  </div>
+{/if}
+
 {#if $toast}
   <div
     class="desk-toast"
@@ -1231,6 +1284,14 @@
 
 
 <style>
+  .desk-job {
+    position: fixed;
+    left: 50%;
+    bottom: 124px;
+    z-index: 400;
+    max-width: min(520px, calc(100vw - 32px));
+    transform: translateX(-50%);
+  }
   .desk-backup-actions {
     display: flex;
     flex-wrap: wrap;

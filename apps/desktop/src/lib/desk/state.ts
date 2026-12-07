@@ -3,9 +3,12 @@ import { browser } from "$app/environment";
 import type { Bounds, DeskWin, Doc, DocKind, PageKind, Point, Prefs } from "./types";
 import { WALLPAPERS, DEFAULT_WALLPAPER } from "./sponsors";
 import {
-  listDocs, listWorking, saveDoc, saveDocBlob, loadWorkspace, saveWorkspace, removeDoc, removeWorking,
-  setStorageWritable, isStorageWritable, NOT_WRITER_MESSAGE,
+  listDocs, listWorking, saveDoc, saveDocBlob, saveDocBlobStreamed, loadWorkspace, saveWorkspace, removeDoc, removeWorking,
+  setStorageWritable, isStorageWritable, NOT_WRITER_MESSAGE, requestPersistentStorage, storageEstimate,
 } from "./storage";
+import { cancelledMessage, storageMessage } from "../limits";
+import { formatCount } from "../format";
+import { isJobCancelled, reportProgress, type JobOptions } from "../workspaces/jobs";
 import { kindForExtension } from "./fileTypes";
 import { initEdited, setEdited } from "./edited";
 import { deskModeFor, REF_DESK } from "./layout";
@@ -621,18 +624,62 @@ export interface ImportResult {
   skipped: number;
   /** Why the first failure happened, when there was one. */
   error?: string;
+  /** True when the import was refused up front, before any file was copied. */
+  refused?: boolean;
+  /** True when the user cancelled: later files were not added. */
+  cancelled?: boolean;
+  /** Supported files in the import, so a cancelled import can say "N of M". */
+  total?: number;
 }
+
+/** Imports over this size ask the browser to keep the storage first. */
+const BIG_IMPORT_BYTES = 100 * 1024 * 1024;
+/** Leave this share of the free storage unused. */
+const STORAGE_MARGIN = 0.9;
+let persistAsked = false;
 
 export async function importFiles(
   files: File[],
-  options: { mode: "open" | "desktop"; point?: Point | null; deskW: number; deskH: number },
+  options: { mode: "open" | "desktop"; point?: Point | null; deskW: number; deskH: number } & JobOptions,
 ): Promise<ImportResult> {
   const result: ImportResult = { count: 0, failed: 0, skipped: 0 };
   if (!isStorageWritable()) {
     return { ...result, failed: files.length, error: NOT_WRITER_MESSAGE };
   }
-  for (const file of files) {
-    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  const supported = files.filter((file) => kindForExtension(extensionOf(file.name)));
+  result.total = supported.length;
+  const known = get(docs);
+  const incoming = supported.filter((file) => !known.some((doc) => doc.name === file.name && doc.size === file.size));
+  const incomingBytes = incoming.reduce((sum, file) => sum + file.size, 0);
+
+  if (incoming.length) {
+    const estimate = await storageEstimate();
+    if (estimate && estimate.quota > 0) {
+      const free = Math.max(0, estimate.quota - estimate.usage);
+      const usable = free * STORAGE_MARGIN;
+      if (incomingBytes > usable) {
+        let running = 0;
+        const overflow = incoming.find((file) => (running += file.size) > usable) ?? incoming[0];
+        return {
+          ...result,
+          failed: files.length,
+          refused: true,
+          error: storageMessage({ name: overflow.name, size: overflow.size, free }),
+        };
+      }
+    }
+    if (incomingBytes > BIG_IMPORT_BYTES && !persistAsked) {
+      persistAsked = true;
+      await requestPersistentStorage();
+    }
+  }
+
+  for (const [index, file] of files.entries()) {
+    if (options.signal?.aborted) {
+      result.cancelled = true;
+      break;
+    }
+    const ext = extensionOf(file.name);
     const kind = kindForExtension(ext);
     if (!kind) {
       result.skipped += 1;
@@ -652,12 +699,24 @@ export async function importFiles(
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
+      const label = `Adding ${formatCount(index + 1)} of ${formatCount(files.length)}…`;
+      reportProgress(options, { done: index, total: files.length, label });
       try {
-        await saveDocBlob(fresh.id, file);
+        await saveDocBlobStreamed(fresh.id, file, {
+          signal: options.signal,
+          onProgress: (bytes) => {
+            const share = bytes.total ? Math.min(1, bytes.done / bytes.total) : 0;
+            reportProgress(options, { done: index + share, total: files.length, label });
+          },
+        });
         await saveDoc(fresh);
       } catch (error) {
         // Only list a file once both its bytes and its record are stored.
         await removeDoc(fresh.id).catch(() => undefined);
+        if (isJobCancelled(error) || options.signal?.aborted) {
+          result.cancelled = true;
+          break;
+        }
         result.failed += 1;
         result.error ??= error instanceof Error ? error.message : "Browser storage refused this file.";
         continue;
@@ -675,16 +734,27 @@ export async function importFiles(
   return result;
 }
 
+function extensionOf(name: string): string {
+  return name.split(".").pop()?.toLowerCase() ?? "";
+}
+
 /** One toast line describing an import, including what was skipped or failed. */
 export function importSummary(result: ImportResult, mode: "open" | "desktop"): string {
+  if (result.refused && result.error) return result.error;
   const parts: string[] = [];
-  if (result.count) {
+  if (result.cancelled) {
+    parts.push(cancelledMessage(
+      result.count
+        ? `${formatCount(result.count)} of ${formatCount(result.total ?? result.count)} files ${result.count === 1 && result.total === 1 ? "was" : "were"} added.`
+        : undefined,
+    ));
+  } else if (result.count) {
     parts.push(`${result.count} file${result.count === 1 ? "" : "s"} ${mode === "desktop" ? "added to the desktop" : "opened"}.`);
   }
   if (result.failed) {
     parts.push(`${result.failed} could not be saved: ${result.error ?? "browser storage refused them."}`);
   }
-  if (result.skipped) {
+  if (result.skipped && !result.cancelled) {
     parts.push(result.skipped === 1 && !result.count && !result.failed
       ? "This file type is not supported yet."
       : `${result.skipped} skipped (type not supported yet).`);
