@@ -17,6 +17,20 @@ let opfsUnavailable = false;
 // refuses until the desk has claimed that lock, so a blocked second tab can never
 // overwrite the live tab's files or layout.
 let writable = false;
+// Safari and Firefox: a file too large to copy is kept as a File for this tab only.
+const sessionFiles = new Map<string, File>();
+
+export function keepSessionFile(id: string, file: File) {
+  sessionFiles.set(id, file);
+}
+
+export function forgetSessionFile(id: string) {
+  sessionFiles.delete(id);
+}
+
+export function hasSessionFile(id: string): boolean {
+  return sessionFiles.has(id);
+}
 
 export class StorageWriteError extends Error {}
 
@@ -193,9 +207,10 @@ export async function saveDoc(doc: Doc): Promise<void> {
   await writeStores(DOCS, (tx) => tx.objectStore(DOCS).put(meta));
 }
 
-export async function removeDoc(id: string): Promise<void> {
+export async function removeDoc(id: string, blobKey?: string): Promise<void> {
   await writeStores(DOCS, (tx) => tx.objectStore(DOCS).delete(id));
-  await deleteBlob(id);
+  forgetSessionFile(id);
+  await deleteBlob(blobKey ?? id);
 }
 
 /** Store a document's bytes. Throws a StorageWriteError when nothing could be stored. */
@@ -306,6 +321,26 @@ export async function saveDocBlobStreamed(id: string, blob: Blob, options: JobOp
   }
 }
 
+type PermissionHandle = FileSystemFileHandle & {
+  queryPermission?: (descriptor: { mode: "read" }) => Promise<PermissionState>;
+  requestPermission?: (descriptor: { mode: "read" }) => Promise<PermissionState>;
+};
+
+async function linkedFile(doc: Doc): Promise<Blob> {
+  const handle = doc.link as PermissionHandle | undefined;
+  if (!handle) throw new Error("This linked file is no longer available.");
+  // OPFS handles and some test handles have no permission API; they are already readable.
+  if (!handle.queryPermission) return handle.getFile();
+  let permission: PermissionState = await handle.queryPermission({ mode: "read" }).catch(() => "prompt");
+  if (permission !== "granted") {
+    permission = await handle.requestPermission?.({ mode: "read" }).catch(() => "denied") ?? "denied";
+  }
+  if (permission !== "granted") {
+    throw new Error("EditFiles needs permission to read this linked file again. Choose it from Files to reconnect.");
+  }
+  return handle.getFile();
+}
+
 export async function readDocBlob(doc: Doc): Promise<Blob | null> {
   if (doc.source === "sample") {
     if (!doc.src) return null;
@@ -317,9 +352,20 @@ export async function readDocBlob(doc: Doc): Promise<Blob | null> {
       return null;
     }
   }
-  const opfs = await readBlobOpfs(doc.id, doc.size);
+  if (doc.link) {
+    try {
+      return await linkedFile(doc);
+    } catch (error) {
+      throw error instanceof Error ? error : new Error("This linked file could not be read.");
+    }
+  }
+  if (doc.sessionOnly) {
+    return sessionFiles.get(doc.id) ?? null;
+  }
+  const key = doc.blobKey ?? doc.id;
+  const opfs = await readBlobOpfs(key, doc.size);
   if (opfs) return opfs;
-  return readStore<Blob>(BLOBS, (store) => store.get(doc.id));
+  return readStore<Blob>(BLOBS, (store) => store.get(key));
 }
 
 export async function readDocBytes(doc: Doc): Promise<Uint8Array> {
@@ -364,8 +410,10 @@ export interface WorkingCopy {
   docId: string;
   kind: "text" | "table" | "pdf";
   text?: string;
-  /** A PDF with page edits, as base64 (kept as text so backups stay plain JSON). */
+  /** A PDF with page edits, as base64, for a v1 backup or an older record. */
   data?: string;
+  /** A PDF with page edits, stored as an OPFS blob (N7). */
+  blobKey?: string;
   rows?: string[][];
   delimiter?: string;
   sheets?: { name: string; rows: string[][]; truncated: boolean; base?: string | null }[];
@@ -387,7 +435,37 @@ export async function saveWorking(copy: WorkingCopy): Promise<void> {
 }
 
 export async function removeWorking(docId: string): Promise<void> {
+  const copy = await loadWorking(docId);
   await writeStores(WORKING, (tx) => tx.objectStore(WORKING).delete(docId));
+  if (copy?.blobKey) await deleteBlob(copy.blobKey).catch(() => undefined);
+}
+
+/** Keep a PDF working copy as an OPFS blob, so it is not base64 in IndexedDB (N7). */
+export async function saveWorkingBlob(
+  docId: string,
+  blob: Blob,
+  options: JobOptions = {},
+  key = `working-${docId}`,
+): Promise<void> {
+  await saveDocBlobStreamed(key, blob, options);
+  await saveWorking({ docId, kind: "pdf", blobKey: key, edited: true, updatedAt: Date.now() });
+}
+
+/** Read a PDF working copy, from OPFS or an older base64 record. */
+export async function readWorkingBlob(docId: string): Promise<Blob | null> {
+  const copy = await loadWorking(docId);
+  if (copy?.kind !== "pdf") return null;
+  if (copy.blobKey) {
+    const key = copy.blobKey;
+    const opfs = await readBlobOpfs(key);
+    if (opfs) return opfs;
+    return readStore<Blob>(BLOBS, (store) => store.get(key));
+  }
+  if (!copy.data) return null;
+  const binary = atob(copy.data);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return new Blob([bytes as unknown as BlobPart], { type: "application/pdf" });
 }
 
 export async function listWorking(): Promise<WorkingCopy[]> {
@@ -430,6 +508,64 @@ export async function replaceAllStored(next: {
   }
   // A restored id may still have an old OPFS file; remove it so the new IndexedDB blob wins.
   for (const id of kept) await deleteBlobOpfs(id);
+}
+
+/**
+ * Swap docs, working records and the layout in one transaction, leaving OPFS blobs alone.
+ * A v2 restore writes its files to fresh `restore-…` keys first, then points the records at
+ * them here; a crash before this transaction leaves the old desk whole.
+ */
+export async function replaceMetadataStored(next: {
+  docs: Doc[];
+  working: WorkingCopy[];
+  workspace: Workspace;
+  clearIndexedBlobs?: boolean;
+}): Promise<void> {
+  const previousDocs = await listDocs();
+  const previousWorking = await listWorking();
+  const stores = next.clearIndexedBlobs ? [DOCS, BLOBS, WORKING, WORKSPACE] : [DOCS, WORKING, WORKSPACE];
+  await writeStores(stores, (tx) => {
+    const docsStore = tx.objectStore(DOCS);
+    const workingStore = tx.objectStore(WORKING);
+    docsStore.clear();
+    workingStore.clear();
+    if (next.clearIndexedBlobs) tx.objectStore(BLOBS).clear();
+    for (const doc of next.docs) docsStore.put(doc);
+    for (const copy of next.working) workingStore.put(copy);
+    tx.objectStore(WORKSPACE).put({ key: "main", value: next.workspace });
+  });
+  const kept = new Set(next.docs.flatMap((doc) => [doc.blobKey, doc.link ? undefined : doc.id]).filter(Boolean));
+  for (const doc of previousDocs) {
+    const key = doc.blobKey ?? doc.id;
+    if (!kept.has(key)) await deleteBlobOpfs(key);
+  }
+  for (const copy of previousWorking) {
+    if (copy.blobKey && !next.working.some((item) => item.blobKey === copy.blobKey)) {
+      await deleteBlobOpfs(copy.blobKey);
+    }
+  }
+}
+
+/** Remove files a restore staged but never committed. Called once at boot. */
+export async function cleanStaging(): Promise<void> {
+  const directory = await opfsDirectory();
+  if (!directory) return;
+  try {
+    const docs = await listDocs();
+    const working = await listWorking();
+    const keep = new Set(
+      [...docs.map((doc) => doc.blobKey), ...working.map((copy) => copy.blobKey)].filter(
+        (key): key is string => typeof key === "string",
+      ),
+    );
+    const names: string[] = [];
+    for await (const [name] of directory.entries()) {
+      if (name.startsWith("restore-") && !keep.has(name)) names.push(name);
+    }
+    for (const name of names) await directory.removeEntry(name).catch(() => undefined);
+  } catch {
+    // A staging cleanup is best effort.
+  }
 }
 
 export async function requestPersistentStorage(): Promise<boolean> {

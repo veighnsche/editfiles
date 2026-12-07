@@ -33,6 +33,8 @@ function metrics() {
 /** Where a file came from, for its tag in Files. */
 export function originTag(doc: Doc): string {
   if (doc.source === "sample") return "Example";
+  if (doc.link) return "Linked";
+  if (doc.sessionOnly) return "This session";
   if (doc.origin === "created") return "Created";
   if (doc.origin === "batch") return "Batch output";
   return "Imported";

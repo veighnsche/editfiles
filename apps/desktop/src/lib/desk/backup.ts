@@ -1,26 +1,60 @@
 import { get } from "svelte/store";
 import type { Doc, Workspace } from "./types";
 import { activeId, docs, icons, prefs, setPrefs, windows } from "./state";
-import { listWorking, readDocBlob, replaceAllStored } from "./storage";
+import {
+  deleteBlob,
+  listWorking,
+  readDocBlob,
+  readWorkingBlob,
+  replaceAllStored,
+  replaceMetadataStored,
+  saveDocBlobStreamed,
+  type WorkingCopy,
+} from "./storage";
+import { storedZip, readStoredZip } from "./backupZip";
 import {
   backupFileName,
   base64ToBytes,
-  bytesToBase64,
   mimeFor,
+  parseWorkspaceBackup,
   type BackupDoc,
+  type BackupManifest,
   type WorkspaceBackup,
 } from "./backupCodec";
+import { checkJob, reportProgress, type JobOptions } from "../workspaces/jobs";
 
 export { backupFileName, parseWorkspaceBackup, type WorkspaceBackup } from "./backupCodec";
 
-export async function createWorkspaceBackup(): Promise<WorkspaceBackup> {
-  const exported: BackupDoc[] = [];
-  for (const doc of get(docs).filter((item) => item.source === "imported")) {
+function cleanDoc(doc: Doc): Doc {
+  const { link: _link, blobKey: _blobKey, sessionOnly: _sessionOnly, ...meta } = doc;
+  return meta;
+}
+
+/** Build a v2 stored ZIP. Payloads stay as Blob parts; nothing is base64 or one JSON string. */
+export async function createWorkspaceBackup(options: JobOptions = {}): Promise<Blob> {
+  const imported = get(docs).filter((item) => item.source === "imported");
+  const working = await listWorking();
+  const manifestWorking: WorkingCopy[] = working
+    .filter((copy) => copy.kind !== "pdf")
+    .map(({ blobKey: _blobKey, ...copy }) => copy);
+
+  const parts: { name: string; blob: Blob }[] = [];
+  let manifestSize = 0;
+  for (const doc of imported) {
+    checkJob(options.signal);
     const blob = await readDocBlob(doc);
     if (!blob) throw new Error(`${doc.name} could not be read for the backup.`);
-    const bytes = new Uint8Array(await blob.arrayBuffer());
-    exported.push({ meta: doc, data: bytesToBase64(bytes) });
+    parts.push({ name: `files/${doc.id}`, blob });
+    manifestSize += blob.size;
   }
+  for (const copy of working.filter((item) => item.kind === "pdf")) {
+    checkJob(options.signal);
+    const blob = await readWorkingBlob(copy.docId);
+    if (!blob) continue;
+    parts.push({ name: `working/${copy.docId}.pdf`, blob });
+    manifestSize += blob.size;
+  }
+
   const workspace: Workspace = {
     version: 1,
     windows: get(windows),
@@ -28,20 +62,25 @@ export async function createWorkspaceBackup(): Promise<WorkspaceBackup> {
     activeId: get(activeId),
     savedAt: Date.now(),
   };
-  return {
-    format: "editfiles-workspace",
-    version: 1,
+  const manifest: BackupManifest = {
+    format: "editfiles-backup",
+    version: 2,
     exportedAt: new Date().toISOString(),
     prefs: get(prefs),
     workspace,
-    docs: exported,
-    working: await listWorking(),
+    docs: imported.map(cleanDoc),
+    working: manifestWorking,
   };
+  const manifestBlob = new Blob([JSON.stringify(manifest)], { type: "application/json" });
+  parts.unshift({ name: "manifest.json", blob: manifestBlob });
+
+  reportProgress(options, { done: 0, total: manifestSize + manifestBlob.size, label: "Making the backup…" });
+  return storedZip(parts, options);
 }
 
-export async function downloadWorkspaceBackup(): Promise<void> {
-  const backup = await createWorkspaceBackup();
-  const blob = new Blob([JSON.stringify(backup)], { type: "application/json" });
+export async function downloadWorkspaceBackup(options: JobOptions = {}): Promise<void> {
+  const blob = await createWorkspaceBackup(options);
+  checkJob(options.signal);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -49,15 +88,25 @@ export async function downloadWorkspaceBackup(): Promise<void> {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 3000);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
-export async function restoreWorkspaceBackup(backup: WorkspaceBackup): Promise<void> {
+function applyWorkspace(backup: WorkspaceBackup) {
+  const workspace = backup.workspace;
+  windows.set(workspace.windows);
+  icons.set(workspace.icons);
+  activeId.set(workspace.activeId);
+  const backupPrefs = backup.format === "editfiles-workspace" ? backup.prefs : backup.manifest.prefs;
+  // Backups from before Appearance kept only the theme, which was an explicit choice.
+  setPrefs({ ...backupPrefs, appearance: backupPrefs.appearance ?? backupPrefs.theme });
+}
+
+async function restoreV1(backup: Extract<WorkspaceBackup, { format: "editfiles-workspace" }>): Promise<void> {
   // Decode and check everything before touching storage, so a damaged backup leaves the
   // current desk exactly as it was.
   const restoredDocs: Doc[] = [];
   const blobs = new Map<string, Blob>();
-  for (const entry of backup.docs) {
+  for (const entry of backup.docs as BackupDoc[]) {
     let bytes: Uint8Array;
     try {
       bytes = base64ToBytes(entry.data);
@@ -68,7 +117,6 @@ export async function restoreWorkspaceBackup(backup: WorkspaceBackup): Promise<v
     restoredDocs.push(meta);
     blobs.set(meta.id, new Blob([bytes as unknown as BlobPart], { type: mimeFor(meta) }));
   }
-  // One transaction: it either commits completely or fails and changes nothing.
   await replaceAllStored({
     docs: restoredDocs,
     blobs,
@@ -77,9 +125,86 @@ export async function restoreWorkspaceBackup(backup: WorkspaceBackup): Promise<v
   });
   const samples = get(docs).filter((doc) => doc.source === "sample");
   docs.set([...samples, ...restoredDocs]);
-  windows.set(backup.workspace.windows);
-  icons.set(backup.workspace.icons);
-  activeId.set(backup.workspace.activeId);
-  // Backups from before Appearance kept only the theme, which was an explicit choice.
-  setPrefs({ ...backup.prefs, appearance: backup.prefs.appearance ?? backup.prefs.theme });
+  applyWorkspace(backup);
+}
+
+async function restoreV2(backup: Extract<WorkspaceBackup, { format: "editfiles-backup" }>, options: JobOptions): Promise<void> {
+  const manifest = backup.manifest;
+  const wanted = [
+    ...manifest.docs.map((doc) => `files/${doc.id}`),
+    ...manifest.working.filter((copy) => copy.kind === "pdf").map((copy) => `working/${copy.docId}.pdf`),
+  ];
+  const entries = await readStoredZip(backup.file, wanted, options);
+  for (const name of wanted) {
+    if (!entries.has(name)) throw new Error(`That backup is incomplete: ${name} is missing.`);
+  }
+
+  const stamp = Date.now();
+  const stagedDocs: Doc[] = [];
+  const stagedWorking: WorkingCopy[] = manifest.working.filter((copy) => copy.kind !== "pdf");
+  const stagedKeys: string[] = [];
+  let done = 0;
+  const total = [...entries.values()].reduce((sum, entry) => sum + entry.size, 0);
+  try {
+    for (const doc of manifest.docs) {
+      checkJob(options.signal);
+      const entry = entries.get(`files/${doc.id}`)!;
+      const key = `restore-${stamp}-${doc.id}`;
+      await saveDocBlobStreamed(key, entry.blob, {
+        signal: options.signal,
+        onProgress: (progress) => {
+          reportProgress(options, {
+            done: done + progress.done,
+            total,
+            label: "Restoring files…",
+          });
+        },
+      });
+      stagedKeys.push(key);
+      stagedDocs.push({
+        ...doc,
+        source: "imported",
+        size: entry.size,
+        blobKey: key,
+        link: undefined,
+        sessionOnly: undefined,
+      });
+      done += entry.size;
+    }
+    for (const copy of manifest.working.filter((item) => item.kind === "pdf")) {
+      checkJob(options.signal);
+      const entry = entries.get(`working/${copy.docId}.pdf`);
+      if (!entry) continue;
+      const key = `restore-${stamp}-working-${copy.docId}`;
+      await saveDocBlobStreamed(key, entry.blob, { signal: options.signal });
+      stagedKeys.push(key);
+      stagedWorking.push({
+        ...copy,
+        blobKey: key,
+        data: undefined,
+        edited: copy.edited !== false,
+        updatedAt: Date.now(),
+      });
+      done += entry.size;
+    }
+    checkJob(options.signal);
+    await replaceMetadataStored({
+      docs: stagedDocs,
+      working: stagedWorking,
+      workspace: manifest.workspace,
+      clearIndexedBlobs: false,
+    });
+    const samples = get(docs).filter((doc) => doc.source === "sample");
+    docs.set([...samples, ...stagedDocs]);
+    applyWorkspace(backup);
+    reportProgress(options, { done: total, total, label: "Restored." });
+  } catch (error) {
+    for (const key of stagedKeys) await deleteBlob(key).catch(() => undefined);
+    throw error;
+  }
+}
+
+export async function restoreWorkspaceBackup(backup: WorkspaceBackup, options: JobOptions = {}): Promise<void> {
+  if (backup.format === "editfiles-backup") await restoreV2(backup, options);
+  else await restoreV1(backup);
 }

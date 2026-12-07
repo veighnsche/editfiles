@@ -123,19 +123,21 @@ async function copyWithWritable(handle: WritableHandle, file: Blob) {
 }
 
 async function write(id: string, file: Blob) {
-  const prototype = (typeof FileSystemFileHandle !== "undefined" ? FileSystemFileHandle.prototype : {}) as WritableHandle;
-  const sync = typeof prototype.createSyncAccessHandle === "function";
-  const stream = typeof prototype.createWritable === "function";
-  if (!sync && !stream) {
-    post({ type: "error", message: "This browser cannot write files from a worker.", unsupported: true });
-    return;
-  }
   let directory: FileSystemDirectoryHandle | null = null;
   try {
     const root = await navigator.storage.getDirectory();
     directory = await root.getDirectoryHandle(DIRECTORY, { create: true });
     if (aborted) throw abortError();
     const handle = (await directory.getFileHandle(id, { create: true })) as unknown as WritableHandle;
+    // Ask the handle, not the prototype: WebKit exposes OPFS in a worker without
+    // defining FileSystemFileHandle as a global there.
+    const sync = typeof handle.createSyncAccessHandle === "function";
+    const stream = typeof handle.createWritable === "function";
+    if (!sync && !stream) {
+      await directory.removeEntry(id).catch(() => undefined);
+      post({ type: "error", message: "This browser cannot write files from a worker.", unsupported: true });
+      return;
+    }
     if (sync) await copyWithSyncHandle(handle, file);
     else await copyWithWritable(handle, file);
     post({ type: "done" });

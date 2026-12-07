@@ -1,6 +1,6 @@
 import { get } from "svelte/store";
 import type { Doc, DeskWin } from "../../desk/types";
-import { loadWorking, readDocBytes, removeWorking, saveWorking } from "../../desk/storage";
+import { readDocBlob, readDocBytes, readWorkingBlob, removeWorking, saveWorkingBlob } from "../../desk/storage";
 import { setEdited } from "../../desk/edited";
 import { ACTIONS } from "../../vocabulary.ts";
 import { activeId, addGeneratedDoc, deskMetrics, openDoc, updateDocMeta, updateWindowView } from "../../desk/state";
@@ -41,50 +41,43 @@ function downloadBytes(bytes: Uint8Array, name: string, mime: string) {
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
-function toBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let index = 0; index < bytes.length; index += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-  }
-  return btoa(binary);
-}
-
-function fromBase64(data: string): Uint8Array {
-  const binary = atob(data);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-  return bytes;
-}
-
 export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
-  // The browser keeps page edits as a working copy; Save keeps the current version there.
-  let saved: Uint8Array | null = null;
-  async function keep(bytes: Uint8Array | null) {
-    if (!bytes) {
+  // The browser keeps page edits as an OPFS blob; Save keeps the current version there.
+  let current: Blob | null = null;
+  async function keep(blob: Blob | null) {
+    current = blob;
+    if (!blob) {
       await removeWorking(doc.id);
       setEdited(doc.id, false);
       return;
     }
-    await saveWorking({ docId: doc.id, kind: "pdf", data: toBase64(bytes), edited: true, updatedAt: Date.now() });
+    await saveWorkingBlob(doc.id, blob);
     setEdited(doc.id, true);
   }
   return {
+    async openSource() {
+      const blob = current ?? await readWorkingBlob(doc.id) ?? await readDocBlob(doc);
+      if (!blob) throw new Error("This PDF could not be read.");
+      current = blob;
+      return { blob };
+    },
+
     async loadWorking() {
-      const working = await loadWorking(doc.id);
-      if (working?.kind !== "pdf" || !working.data) return null;
-      saved = fromBase64(working.data);
-      return saved.slice();
+      const blob = await readWorkingBlob(doc.id);
+      if (!blob) return null;
+      current = blob;
+      return new Uint8Array(await blob.arrayBuffer());
     },
 
     async saveWorking(bytes) {
       // No unsaved edits: keep what Save last kept, or nothing when the file is as imported.
-      await keep(bytes ?? saved);
+      if (bytes) await keep(new Blob([bytes as unknown as BlobPart], { type: "application/pdf" }));
+      else if (!current) await keep(null);
     },
 
     async save(bytes) {
-      saved = bytes.slice();
-      await keep(saved);
+      const blob = new Blob([bytes as unknown as BlobPart], { type: "application/pdf" });
+      await keep(blob);
       showToast("Saved in this browser.", [
         { label: ACTIONS.download, run: () => downloadBytes(bytes, doc.name, "application/pdf") },
       ]);
@@ -92,7 +85,7 @@ export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
     },
 
     async revert() {
-      saved = null;
+      current = null;
       await keep(null);
     },
 
@@ -149,8 +142,9 @@ export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
     },
 
     limits: {
-      maxBytes: 256 * 1024 * 1024,
-      maxPages: 50,
+      maxBytes: 2 * 1024 * 1024 * 1024,
+      maxEditBytes: 512 * 1024 * 1024,
+      maxPages: 500,
       printPages: 50,
     },
 

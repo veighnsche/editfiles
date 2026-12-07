@@ -14,6 +14,12 @@ export interface Doc {
   /** When the file was last opened in a window, for "Last opened" sorting. */
   openedAt?: number;
   src?: string;
+  /** Chromium: the file on disk, kept as a handle so no copy is made. */
+  link?: FileSystemFileHandle;
+  /** Where the stored bytes live when it is not `id` (a staged restore). */
+  blobKey?: string;
+  /** Safari/Firefox: too big to copy, available until this tab is reloaded. */
+  sessionOnly?: boolean;
   pages?: number;
   width?: number;
   height?: number;

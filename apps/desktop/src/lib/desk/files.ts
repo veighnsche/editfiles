@@ -5,6 +5,55 @@ import { showToast } from "./ui";
 import { editedDocs } from "./edited";
 import { ACCEPT_ATTRIBUTE } from "./fileTypes";
 
+export interface PickedFile {
+  file: File;
+  handle: FileSystemFileHandle | null;
+}
+
+/** Chromium can hand back a handle, so a big file never has to be copied into storage. */
+export async function selectFilesWithHandles(multiple = true): Promise<PickedFile[]> {
+  const picker = (window as unknown as {
+    showOpenFilePicker?: (options: { multiple: boolean }) => Promise<FileSystemFileHandle[]>;
+  }).showOpenFilePicker;
+  if (picker && !navigator.webdriver) {
+    try {
+      const handles = await picker({ multiple });
+      return await Promise.all(
+        handles.map(async (handle) => ({ file: await handle.getFile(), handle })),
+      );
+    } catch (error) {
+      if ((error as { name?: string } | null)?.name === "AbortError") return [];
+      // Fall back to the input if the picker is blocked by a policy.
+    }
+  }
+  const files = await selectFiles(ACCEPT_ATTRIBUTE, multiple);
+  return files.map((file) => ({ file, handle: null }));
+}
+
+/** Files from a drop, with Chromium handles when the browser offers them. */
+export async function dropFiles(dataTransfer: DataTransfer): Promise<PickedFile[]> {
+  const items = [...dataTransfer.items].filter((item) => item.kind === "file");
+  const withHandles = items.some(
+    (item) => typeof (item as DataTransferItem & { getAsFileSystemHandle?: unknown }).getAsFileSystemHandle === "function",
+  );
+  if (withHandles) {
+    const picked: PickedFile[] = [];
+    for (const item of items) {
+      const handle = await (item as DataTransferItem & {
+        getAsFileSystemHandle?: () => Promise<FileSystemHandle | null>;
+      }).getAsFileSystemHandle?.().catch(() => null);
+      if (handle?.kind === "file") {
+        picked.push({ file: await (handle as FileSystemFileHandle).getFile(), handle: handle as FileSystemFileHandle });
+      } else {
+        const file = item.getAsFile();
+        if (file) picked.push({ file, handle: null });
+      }
+    }
+    return picked;
+  }
+  return [...dataTransfer.files].map((file) => ({ file, handle: null }));
+}
+
 export function selectFiles(accept: string, multiple = false): Promise<File[]> {
   return new Promise((resolve) => {
     const input = document.createElement("input");
@@ -48,6 +97,7 @@ export async function runImport(
   files: File[],
   mode: "open" | "desktop",
   point?: { x: number; y: number } | null,
+  links?: (FileSystemFileHandle | null)[],
 ): Promise<ImportResult | null> {
   if (controller) {
     showToast("Files are still being added.");
@@ -70,6 +120,7 @@ export async function runImport(
       deskW: metrics.w,
       deskH: metrics.h,
       ...options,
+      ...(links ? { links } : {}),
     });
     showToast(importSummary(result, mode));
     return result;
@@ -83,14 +134,25 @@ export async function runImport(
 }
 
 export async function pickFiles(mode: "open" | "desktop", point?: { x: number; y: number } | null) {
-  const files = await selectFiles(ACCEPT_ATTRIBUTE, true);
-  if (!files.length) return;
-  await runImport(files, mode, point);
+  const picked = await selectFilesWithHandles(true);
+  if (!picked.length) return;
+  await runImport(
+    picked.map((item) => item.file),
+    mode,
+    point,
+    picked.map((item) => item.handle),
+  );
 }
 
 export async function downloadOriginal(doc: import("./types").Doc): Promise<void> {
   const { readDocBlob } = await import("./storage");
-  const blob = await readDocBlob(doc);
+  let blob: Blob | null;
+  try {
+    blob = await readDocBlob(doc);
+  } catch (error) {
+    showToast(error instanceof Error ? error.message : "This file could not be read.");
+    return;
+  }
   if (!blob) {
     showToast("This file could not be read.");
     return;

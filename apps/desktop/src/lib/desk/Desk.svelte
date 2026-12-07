@@ -14,7 +14,7 @@
   import { sizesHelp } from "../limits.ts";
   import { fileMenuItems, newMenuItems, removeFromDesktop, renameFile } from "./fileActions";
   import PromptDialog from "../PromptDialog.svelte";
-  import { cancelImportJob, importJob, runImport, selectFiles } from "./files";
+  import { cancelImportJob, dropFiles, importJob, runImport, selectFiles } from "./files";
   import { ACCEPT_ATTRIBUTE } from "./fileTypes";
   import JobStatus from "../workspaces/JobStatus.svelte";
   import { docIcon, formatBytes, pageIcon } from "./labels";
@@ -52,6 +52,8 @@
   let dropCopy = "The file icon lands where you drop it.";
   let pendingBackup: WorkspaceBackup | null = null;
   let backupBusy = false;
+  let backupJob: { active: boolean; label: string; done: number; total?: number } = { active: false, label: "", done: 0 };
+  let backupController: AbortController | null = null;
   let storageText = "Checking this browser’s storage…";
   /** Selected desktop icons, by doc id. */
   let selected = new Set<string>();
@@ -581,12 +583,17 @@
     event.preventDefault();
     dropActive = false;
     if (blocked) return;
-    const files = [...(event.dataTransfer?.files ?? [])];
-    if (!files.length) return;
+    const picked = event.dataTransfer ? await dropFiles(event.dataTransfer) : [];
+    if (!picked.length) return;
     const overWindow = event.target instanceof Element && !!event.target.closest(".desk-window");
     const rect = deskAreaEl?.getBoundingClientRect();
     const point = overWindow || !rect ? null : { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    await runImport(files, overWindow ? "open" : "desktop", point);
+    await runImport(
+      picked.map((item) => item.file),
+      overWindow ? "open" : "desktop",
+      point,
+      picked.map((item) => item.handle),
+    );
   }
 
   /** Open… and Add Files to Desktop…: choose files, then copy them in. */
@@ -599,21 +606,29 @@
   async function exportBackup() {
     if (backupBusy) return;
     backupBusy = true;
-    showToast("Making a backup…");
+    const controller = new AbortController();
+    backupController = controller;
+    backupJob = { active: true, label: "Making the backup…", done: 0 };
     try {
-      await downloadWorkspaceBackup();
+      await downloadWorkspaceBackup({
+        signal: controller.signal,
+        onProgress: (progress) => { backupJob = { active: true, ...progress }; },
+      });
       showToast("Backup saved. Keep it somewhere safe.");
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "The workspace backup could not be saved.");
+      if ((err as { name?: string } | null)?.name === "AbortError") showToast("Cancelled. Nothing was written.");
+      else showToast(err instanceof Error ? err.message : "The workspace backup could not be saved.");
     } finally {
       backupBusy = false;
+      backupController = null;
+      backupJob = { active: false, label: "", done: 0 };
     }
   }
 
   async function chooseBackup() {
     if (backupBusy) return;
     closeHelp();
-    const files = await selectFiles(".json,application/json", false);
+    const files = await selectFiles(".json,.editfiles-backup,application/json,application/zip", false);
     if (!files.length) return;
     backupBusy = true;
     try {
@@ -628,13 +643,26 @@
   async function restoreBackup() {
     if (!pendingBackup || backupBusy || blocked) return;
     backupBusy = true;
+    const controller = new AbortController();
+    backupController = controller;
+    backupJob = { active: true, label: "Restoring the workspace…", done: 0 };
     try {
-      await restoreWorkspaceBackup(pendingBackup);
+      await restoreWorkspaceBackup(pendingBackup, {
+        signal: controller.signal,
+        onProgress: (progress) => { backupJob = { active: true, ...progress }; },
+      });
       location.reload();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "The workspace could not be restored.");
+      if ((err as { name?: string } | null)?.name === "AbortError") showToast("Cancelled. The workspace was not changed.");
+      else showToast(err instanceof Error ? err.message : "The workspace could not be restored.");
       backupBusy = false;
+      backupController = null;
+      backupJob = { active: false, label: "", done: 0 };
     }
+  }
+
+  function cancelBackupJob() {
+    backupController?.abort();
   }
 
   function cancelImport() {
@@ -1095,6 +1123,7 @@
   {:else if helpSection === "storage"}
     <h3>Where files are kept</h3>
     <p>Your files are stored in this browser on this device. Nothing is uploaded. Clearing site data or a browser storage cleanup can remove them, so download anything important or keep a backup.</p>
+    <p>In Chrome, a file you open from disk stays linked to it and is not copied into storage; Chrome asks for permission again after a reload. In Safari and Firefox, a file over 1 GB opens for this session only.</p>
     <p class="desk-note">{storageText}</p>
     <div class="desk-backup-actions">
       <button type="button" class="btn-outline" onclick={keepStorage}>Ask this browser to keep my files</button>
@@ -1231,6 +1260,16 @@
       done={$importJob.done}
       total={$importJob.total}
       onCancel={cancelImportJob}
+    />
+  </div>
+{:else if backupJob.active}
+  <div class="desk-job">
+    <JobStatus
+      active={backupJob.active}
+      label={backupJob.label}
+      done={backupJob.done}
+      total={backupJob.total}
+      onCancel={cancelBackupJob}
     />
   </div>
 {/if}

@@ -5,6 +5,7 @@ import { WALLPAPERS, DEFAULT_WALLPAPER } from "./sponsors";
 import {
   listDocs, listWorking, saveDoc, saveDocBlob, saveDocBlobStreamed, loadWorkspace, saveWorkspace, removeDoc, removeWorking,
   setStorageWritable, isStorageWritable, NOT_WRITER_MESSAGE, requestPersistentStorage, storageEstimate,
+  keepSessionFile, forgetSessionFile, cleanStaging,
 } from "./storage";
 import { cancelledMessage, storageMessage } from "../limits";
 import { formatCount } from "../format";
@@ -571,7 +572,7 @@ export async function deleteDoc(id: string): Promise<void> {
   if (!isStorageWritable()) throw new Error(NOT_WRITER_MESSAGE);
   for (const win of get(windows).filter((item) => item.kind === "doc" && item.docId === id)) closeWindow(win.id);
   removeIcon(id);
-  await removeDoc(id);
+  await removeDoc(id, doc.blobKey);
   await removeWorking(id).catch(() => undefined);
   setEdited(id, false);
   docs.update((list) => list.filter((item) => item.id !== id));
@@ -638,18 +639,39 @@ const BIG_IMPORT_BYTES = 100 * 1024 * 1024;
 const STORAGE_MARGIN = 0.9;
 let persistAsked = false;
 
+/** Safari and Firefox keep a file over this size for the current tab only. */
+const SESSION_ONLY_BYTES = 1024 * 1024 * 1024;
+
+function chromiumHandles(): boolean {
+  return typeof window !== "undefined" && typeof (window as { showOpenFilePicker?: unknown }).showOpenFilePicker === "function";
+}
+
 export async function importFiles(
   files: File[],
-  options: { mode: "open" | "desktop"; point?: Point | null; deskW: number; deskH: number } & JobOptions,
+  options: {
+    mode: "open" | "desktop";
+    point?: Point | null;
+    deskW: number;
+    deskH: number;
+    /** Chromium handles from showOpenFilePicker or a drop, parallel to `files`. */
+    links?: (FileSystemFileHandle | null)[];
+  } & JobOptions,
 ): Promise<ImportResult> {
   const result: ImportResult = { count: 0, failed: 0, skipped: 0 };
   if (!isStorageWritable()) {
     return { ...result, failed: files.length, error: NOT_WRITER_MESSAGE };
   }
+  const linked = chromiumHandles() && !!options.links;
   const supported = files.filter((file) => kindForExtension(extensionOf(file.name)));
   result.total = supported.length;
   const known = get(docs);
-  const incoming = supported.filter((file) => !known.some((doc) => doc.name === file.name && doc.size === file.size));
+  const incoming = supported.filter((file) => {
+    if (known.some((doc) => doc.name === file.name && doc.size === file.size)) return false;
+    const index = files.indexOf(file);
+    if (linked && options.links?.[index]) return false;
+    if (!linked && file.size > SESSION_ONLY_BYTES) return false;
+    return true;
+  });
   const incomingBytes = incoming.reduce((sum, file) => sum + file.size, 0);
 
   if (incoming.length) {
@@ -688,6 +710,8 @@ export async function importFiles(
     const duplicate = get(docs).find((doc) => doc.name === file.name && doc.size === file.size);
     let doc = duplicate;
     if (!doc) {
+      const handle = linked ? options.links?.[index] ?? null : null;
+      const sessionOnly = !handle && file.size > SESSION_ONLY_BYTES;
       const fresh: Doc = {
         id: createId("doc"),
         name: file.name,
@@ -698,20 +722,27 @@ export async function importFiles(
         origin: "imported",
         createdAt: Date.now(),
         updatedAt: Date.now(),
+        ...(handle ? { link: handle } : {}),
+        ...(sessionOnly ? { sessionOnly: true } : {}),
       };
       const label = `Adding ${formatCount(index + 1)} of ${formatCount(files.length)}…`;
       reportProgress(options, { done: index, total: files.length, label });
       try {
-        await saveDocBlobStreamed(fresh.id, file, {
-          signal: options.signal,
-          onProgress: (bytes) => {
-            const share = bytes.total ? Math.min(1, bytes.done / bytes.total) : 0;
-            reportProgress(options, { done: index + share, total: files.length, label });
-          },
-        });
+        if (sessionOnly) {
+          keepSessionFile(fresh.id, file);
+        } else if (!handle) {
+          await saveDocBlobStreamed(fresh.id, file, {
+            signal: options.signal,
+            onProgress: (bytes) => {
+              const share = bytes.total ? Math.min(1, bytes.done / bytes.total) : 0;
+              reportProgress(options, { done: index + share, total: files.length, label });
+            },
+          });
+        }
         await saveDoc(fresh);
       } catch (error) {
         // Only list a file once both its bytes and its record are stored.
+        forgetSessionFile(fresh.id);
         await removeDoc(fresh.id).catch(() => undefined);
         if (isJobCancelled(error) || options.signal?.aborted) {
           result.cancelled = true;
@@ -878,12 +909,17 @@ export function claimDeskWriter(): Promise<boolean> {
 
 export async function initDesk(deskW: number, deskH: number) {
   if (!browser) return;
+  await cleanStaging().catch(() => undefined);
   const currentPrefs = defaultPrefs();
   prefs.set(currentPrefs);
   applyTheme(currentPrefs.theme);
 
   const stored = await listDocs();
-  const all = [...SAMPLE_DOCS, ...stored.filter((doc) => !SAMPLE_DOCS.some((sample) => sample.id === doc.id))];
+  // Session-only files (Safari/Firefox over 1 GB) cannot survive a reload.
+  for (const doc of stored.filter((item) => item.sessionOnly)) {
+    await removeDoc(doc.id, doc.blobKey).catch(() => undefined);
+  }
+  const all = [...SAMPLE_DOCS, ...stored.filter((doc) => !doc.sessionOnly && !SAMPLE_DOCS.some((sample) => sample.id === doc.id))];
   docs.set(all);
 
   initEdited(await listWorking().catch(() => []));

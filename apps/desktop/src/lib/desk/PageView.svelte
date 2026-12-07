@@ -2,7 +2,7 @@
   import { get } from "svelte/store";
   import type { DeskWin, Doc } from "./types";
   import { COPY } from "./copy";
-  import { pickFiles, runImport } from "./files";
+  import { dropFiles, pickFiles, runImport } from "./files";
   import { docs, deskMetrics, openPage, closeWindow, markWelcomeSeen } from "./state";
     import { openHelp, showToast } from "./ui";
   import { openMenu } from "./menu";
@@ -50,9 +50,14 @@
   async function handleDrop(event: DragEvent) {
     event.preventDefault();
     event.stopPropagation();
-    const files = [...(event.dataTransfer?.files ?? [])];
-    if (!files.length) return;
-    await runImport(files, "open");
+    const picked = event.dataTransfer ? await dropFiles(event.dataTransfer) : [];
+    if (!picked.length) return;
+    await runImport(
+      picked.map((item) => item.file),
+      "open",
+      null,
+      picked.map((item) => item.handle),
+    );
   }
 
   // ---- Files: search, sort, filter, select ----

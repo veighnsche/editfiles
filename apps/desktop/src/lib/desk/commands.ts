@@ -5,7 +5,7 @@
 import { get } from "svelte/store";
 import type { Doc } from "./types";
 import { editedDocs, setEdited } from "./edited";
-import { loadWorking, removeWorking } from "./storage";
+import { readWorkingBlob, removeWorking } from "./storage";
 import { downloadOriginal } from "./files";
 import { showToast } from "./ui";
 import { ACTIONS } from "../vocabulary.ts";
@@ -86,12 +86,9 @@ export async function runDocCommand(doc: Doc, command: DocCommand): Promise<void
   if (sendDocCommand(doc.id, command)) return;
   if (command === "download" && doc.kind === "pdf") {
     // A PDF's page edits are kept as a working copy; Download gives that version.
-    const working = await loadWorking(doc.id);
-    if (working?.kind === "pdf" && working.data) {
-      const binary = atob(working.data);
-      const bytes = new Uint8Array(binary.length);
-      for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
-      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+    const working = await readWorkingBlob(doc.id);
+    if (working) {
+      const url = URL.createObjectURL(working);
       const link = document.createElement("a");
       link.href = url;
       link.download = doc.name;

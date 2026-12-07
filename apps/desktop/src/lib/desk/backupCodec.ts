@@ -6,7 +6,7 @@ export interface BackupDoc {
   data: string;
 }
 
-export interface WorkspaceBackup {
+export interface WorkspaceBackupV1 {
   format: "editfiles-workspace";
   version: 1;
   exportedAt: string;
@@ -15,6 +15,28 @@ export interface WorkspaceBackup {
   docs: BackupDoc[];
   working: WorkingCopy[];
 }
+
+export interface BackupManifest {
+  format: "editfiles-backup";
+  version: 2;
+  exportedAt: string;
+  prefs: Prefs;
+  workspace: Workspace;
+  docs: Doc[];
+  working: WorkingCopy[];
+}
+
+export interface WorkspaceBackupV2 {
+  format: "editfiles-backup";
+  version: 2;
+  file: File;
+  manifest: BackupManifest;
+  /** Mirrors the v1 fields so the restore dialog can describe both formats. */
+  docs: Doc[];
+  workspace: Workspace;
+}
+
+export type WorkspaceBackup = WorkspaceBackupV1 | WorkspaceBackupV2;
 
 export function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
@@ -85,12 +107,12 @@ export function mimeFor(doc: Doc): string {
 
 export function backupFileName(): string {
   const date = new Date().toISOString().slice(0, 10);
-  return `editfiles-workspace-${date}.json`;
+  return `editfiles-workspace-${date}.editfiles-backup`;
 }
 
-export function parseWorkspaceBackupData(value: unknown): WorkspaceBackup {
+export function parseWorkspaceBackupData(value: unknown): WorkspaceBackupV1 {
   if (!value || typeof value !== "object") throw new Error("That file is not an EditFiles workspace backup.");
-  const backup = value as Partial<WorkspaceBackup>;
+  const backup = value as Partial<WorkspaceBackupV1>;
   if (backup.format !== "editfiles-workspace" || backup.version !== 1) {
     throw new Error("That backup was made by a different EditFiles version.");
   }
@@ -117,10 +139,69 @@ export function parseWorkspaceBackupData(value: unknown): WorkspaceBackup {
       throw new Error("That backup contains an invalid edit entry.");
     }
   }
-  return backup as WorkspaceBackup;
+  return backup as WorkspaceBackupV1;
+}
+
+/** A v2 backup starts with a stored ZIP's local file header. */
+export async function isZipBackup(file: File): Promise<boolean> {
+  const head = new Uint8Array(await file.slice(0, 4).arrayBuffer());
+  return head.length >= 2 && head[0] === 0x50 && head[1] === 0x4b;
+}
+
+export function parseManifestData(value: unknown): BackupManifest {
+  if (!value || typeof value !== "object") throw new Error("That file is not an EditFiles backup.");
+  const manifest = value as Partial<BackupManifest>;
+  if (manifest.format !== "editfiles-backup" || manifest.version !== 2) {
+    throw new Error("That backup was made by a different EditFiles version.");
+  }
+  if (
+    !Array.isArray(manifest.docs)
+    || !Array.isArray(manifest.working)
+    || !manifest.workspace
+    || !Array.isArray(manifest.workspace.windows)
+    || typeof manifest.workspace.icons !== "object"
+    || !manifest.prefs
+  ) {
+    throw new Error("That backup is incomplete.");
+  }
+  for (const doc of manifest.docs) {
+    if (!doc || typeof doc.id !== "string" || typeof doc.name !== "string" || typeof doc.size !== "number") {
+      throw new Error("That backup contains an invalid file entry.");
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(doc.id)) {
+      throw new Error("That backup contains an unsafe file identifier.");
+    }
+  }
+  for (const copy of manifest.working) {
+    if (!copy || typeof copy.docId !== "string" || (copy.kind !== "text" && copy.kind !== "table" && copy.kind !== "pdf")) {
+      throw new Error("That backup contains an invalid edit entry.");
+    }
+  }
+  return manifest as BackupManifest;
 }
 
 export async function parseWorkspaceBackup(file: File): Promise<WorkspaceBackup> {
+  if (await isZipBackup(file)) {
+    const { readStoredZip } = await import("./backupZip.ts");
+    const entries = await readStoredZip(file, ["manifest.json"]);
+    const entry = entries.get("manifest.json");
+    if (!entry) throw new Error("That backup has no manifest.");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(await entry.blob.text());
+    } catch {
+      throw new Error("That file is not an EditFiles backup.");
+    }
+    const manifest = parseManifestData(parsed);
+    return {
+      format: "editfiles-backup",
+      version: 2,
+      file,
+      manifest,
+      docs: manifest.docs,
+      workspace: manifest.workspace,
+    };
+  }
   if (file.size > 512 * 1024 * 1024) throw new Error("That backup is larger than 512 MB.");
   let parsed: unknown;
   try {
