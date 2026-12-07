@@ -1,6 +1,18 @@
 import type { Doc } from "../../desk/types";
 import { loadWorking, readDocBlob, saveWorking } from "../../desk/storage";
-import { convertStructured, decodeTextBytes, markdownHtml, markdownTypst, transformText, validateText } from "../../desk/textCoreWasm";
+import {
+  closeLargeTextSession,
+  convertStructured,
+  decodeTextBytes,
+  largeTextLines,
+  markdownHtml,
+  markdownTypst,
+  openLargeTextSession,
+  searchLargeText,
+  transformText,
+  validateText,
+  type LargeTextInfo,
+} from "../../desk/textCoreWasm";
 import { addGeneratedDoc } from "../../desk/state";
 import { openFile } from "../../desk/fileActions";
 import type { DocKind } from "../../desk/types";
@@ -38,6 +50,8 @@ import { describeTextBytes, withLineEnding, type TextDescription } from "../../w
 export function createWebTextHost(doc: Doc): TextHost {
   let original: string | null = null;
   let description: TextDescription | null = null;
+  // A read-only large-text session in the text worker, when the file is too big to edit.
+  let large: LargeTextInfo | null = null;
   // Line endings chosen with the Transform menu; the browser always writes UTF-8.
   let format: TextSaveFormat = {};
   const isEdited = (text: string) => original === null || text !== original || !!format.lineEnding || !!format.utf8;
@@ -45,10 +59,10 @@ export function createWebTextHost(doc: Doc): TextHost {
     async readText() {
       const blob = await readDocBlob(doc);
       if (!blob) throw new Error("This file could not be read.");
-      const { openLimit, tooLargeAtOpen } = await import("../../limits");
-      if (blob.size > (openLimit("text", "web") ?? 8 * 1024 * 1024)) {
-        throw new Error(tooLargeAtOpen({ kind: "text", size: blob.size, host: "web" }));
-      }
+      const { editLimit, readOnlyMessage } = await import("../../limits");
+      const cap = editLimit("text") ?? 64 * 1024 * 1024;
+      // Check the size before reading a byte: above the edit cap the file opens read-only.
+      if (blob.size > cap) throw new Error(readOnlyMessage(blob.size, cap));
       const bytes = new Uint8Array(await blob.arrayBuffer());
       description = describeTextBytes(bytes);
       original = (await decodeTextBytes(bytes)).replace(/\r\n?/g, "\n");
@@ -120,6 +134,24 @@ export function createWebTextHost(doc: Doc): TextHost {
     },
     notify(message) {
       showToast(message);
+    },
+    async openLarge(options) {
+      const blob = await readDocBlob(doc);
+      if (!blob) throw new Error("This file could not be read.");
+      large = await openLargeTextSession(blob, options);
+      return large;
+    },
+    async closeLarge() {
+      large = null;
+      await closeLargeTextSession().catch(() => undefined);
+    },
+    async lines(from, count) {
+      if (!large) throw new Error("Open the file before reading its lines.");
+      return largeTextLines(from, count);
+    },
+    async search(query, options) {
+      if (!large) throw new Error("Open the file before searching it.");
+      return searchLargeText(query, 5000, options);
     },
     async describeText() {
       if (!description) await host.readText();

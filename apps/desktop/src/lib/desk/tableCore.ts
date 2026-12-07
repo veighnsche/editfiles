@@ -1,5 +1,6 @@
 import type { CombineOther, SheetTransformResult, TableData } from "./tableCoreWasm";
 import type { ColumnStats, CombineOp, CombinePreview, TableFormat, TableOp, WriteOptions } from "../workspaces/transforms";
+import { JobCancelledError, reportProgress, type JobOptions, type JobProgress } from "../workspaces/jobs";
 
 type WorkerRequest = { id: number } & RequestBody;
 
@@ -8,34 +9,74 @@ interface WorkerResponse {
   ok: boolean;
   result?: unknown;
   error?: string;
+  cancelled?: boolean;
+}
+
+interface WorkerProgress extends JobProgress {
+  type: "progress";
+  id: number;
 }
 
 interface Pending {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
+  signal?: AbortSignal;
+  onAbort?: () => void;
+  options?: JobOptions;
+  timer?: ReturnType<typeof setTimeout>;
+}
+
+function isProgress(message: WorkerResponse | WorkerProgress): message is WorkerProgress {
+  return (message as WorkerProgress).type === "progress";
 }
 
 let worker: Worker | null = null;
 let sequence = 0;
 const pending = new Map<number, Pending>();
+/** The open large-file session, so a hard worker stop can rebuild it. */
+let lastSession: { file: Blob; extension: string } | null = null;
+/** Whether the worker currently holds the index for `lastSession`. */
+let sessionActive = false;
+
+/** How long a cancelled job gets to stop between chunks before its worker is terminated. */
+const CANCEL_GRACE_MS = 3000;
+
+function settle(request: Pending) {
+  if (request.timer) clearTimeout(request.timer);
+  if (request.signal && request.onAbort) request.signal.removeEventListener("abort", request.onAbort);
+}
+
+function stopWorker(error: Error) {
+  worker?.terminate();
+  worker = null;
+  sessionActive = false;
+  const requests = [...pending.values()];
+  pending.clear();
+  for (const request of requests) {
+    settle(request);
+    request.reject(error);
+  }
+}
 
 function ensureWorker(): Worker {
   if (worker) return worker;
   worker = new Worker(new URL("./table-worker.ts", import.meta.url), { type: "module" });
-  worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-    const response = event.data;
-    const request = pending.get(response.id);
+  worker.onmessage = (event: MessageEvent<WorkerResponse | WorkerProgress>) => {
+    const message = event.data;
+    const request = pending.get(message.id);
     if (!request) return;
-    pending.delete(response.id);
-    if (response.ok && response.result) request.resolve(response.result);
-    else request.reject(new Error(response.error || "The table could not be read."));
+    if (isProgress(message)) {
+      if (request.options) reportProgress(request.options, { done: message.done, total: message.total, label: message.label });
+      return;
+    }
+    pending.delete(message.id);
+    settle(request);
+    if (message.ok) request.resolve(message.result);
+    else if (message.cancelled) request.reject(new JobCancelledError());
+    else request.reject(new Error(message.error || "The table could not be read."));
   };
   worker.onerror = () => {
-    const error = new Error("The table engine stopped unexpectedly. Try again.");
-    for (const request of pending.values()) request.reject(error);
-    pending.clear();
-    worker?.terminate();
-    worker = null;
+    stopWorker(new Error("The table engine stopped unexpectedly. Try again."));
   };
   return worker;
 }
@@ -59,13 +100,42 @@ type RequestBody =
       base: string[][] | null;
       edited: string[][];
       transform: TableOp;
-    };
+    }
+  | { op: "session-open"; file: Blob; extension: string }
+  | { op: "session-rows"; from: number; count: number }
+  | { op: "session-save-patch"; patch: Record<string, string> }
+  | { op: "session-close" }
+  | { op: "abort"; target: number };
 
-function send<T>(body: RequestBody): Promise<T> {
+function send<T>(body: RequestBody, options?: JobOptions): Promise<T> {
+  if (options?.signal?.aborted) return Promise.reject(new JobCancelledError());
   const instance = ensureWorker();
   const id = ++sequence;
   return new Promise<T>((resolve, reject) => {
-    pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+    const request: Pending = {
+      resolve: resolve as (value: unknown) => void,
+      reject,
+      signal: options?.signal,
+      options,
+    };
+    if (options?.signal) {
+      // 3.7: cancel really stops the work. The worker checks between chunks, so the record
+      // index survives a cancelled job; a worker that does not stop in time is terminated.
+      const onAbort = () => {
+        try {
+          instance.postMessage({ id: ++sequence, op: "abort", target: id });
+        } catch {
+          stopWorker(new JobCancelledError());
+          return;
+        }
+        request.timer = setTimeout(() => {
+          if (pending.has(id)) stopWorker(new JobCancelledError());
+        }, CANCEL_GRACE_MS);
+      };
+      request.onAbort = onAbort;
+      options.signal.addEventListener("abort", onAbort, { once: true });
+    }
+    pending.set(id, request);
     instance.postMessage({ id, ...body } satisfies WorkerRequest, "bytes" in body ? [body.bytes.buffer as ArrayBuffer] : []);
   });
 }
@@ -145,4 +215,61 @@ export function combinePreview(rows: string[][], name: string, header: boolean, 
 /** A Combine job's outputs: file name and every row. */
 export function combineOutputs(rows: string[][], name: string, header: boolean, others: CombineOther[], job: CombineOp): Promise<[string, string[][]][]> {
   return send<[string, string[][]][]>({ op: "combine", rows, name, header, others, job, previewRows: 0 });
+}
+
+// ---------- large-file sessions (docs/LARGE_FILES_PLAN.md 3.4, Phase 3 lane 3C) ----------
+
+export interface TableSessionSheet {
+  name: string;
+  rows: string[][];
+  truncated: boolean;
+  rowCount?: number;
+  columnCount?: number;
+}
+
+export interface TableSessionData {
+  format: string;
+  sheets: TableSessionSheet[];
+}
+
+/**
+ * Index a stored CSV/TSV in the table worker and return the first 200 × 30 rows, the row
+ * count and the widest record's column count. `options.onProgress` reports the indexing,
+ * and `options.signal` stops it between chunks (terminating the worker if it does not).
+ */
+export async function openTableSession(file: Blob, extension: string, options?: JobOptions): Promise<TableSessionData> {
+  const data = await send<TableSessionData>({ op: "session-open", file, extension }, options);
+  lastSession = { file, extension };
+  sessionActive = true;
+  return data;
+}
+
+/** Re-open the last file after a worker was terminated or its session was replaced. */
+async function ensureTableSession(): Promise<void> {
+  if (sessionActive || !lastSession) return;
+  await send<TableSessionData>({ op: "session-open", file: lastSession.file, extension: lastSession.extension });
+  sessionActive = true;
+}
+
+/** `count` rows from row `from` (0-based) of the open session, including the header row. */
+export async function tableSessionRows(from: number, count: number): Promise<string[][]> {
+  await ensureTableSession();
+  return send<string[][]>({ op: "session-rows", from, count });
+}
+
+/**
+ * Apply a patch ("row:column" to its new value) while streaming the source, and resolve
+ * the patched file as a Blob. `options.signal` stops it between chunks, which throws a
+ * JobCancelledError; nothing is written.
+ */
+export async function saveTablePatch(patch: Record<string, string>, options?: JobOptions): Promise<Blob> {
+  await ensureTableSession();
+  return send<Blob>({ op: "session-save-patch", patch }, options);
+}
+
+/** Release the session's file and index. */
+export async function closeTableSession(): Promise<boolean> {
+  lastSession = null;
+  sessionActive = false;
+  return send<boolean>({ op: "session-close" });
 }

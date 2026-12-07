@@ -1,16 +1,33 @@
 import { get } from "svelte/store";
 import type { Doc } from "../../desk/types";
-import { addGeneratedDoc, deskMetrics, openPage } from "../../desk/state";
-import { loadWorking, readDocBlob, readDocBytes, saveWorking } from "../../desk/storage";
+import { addGeneratedDoc, deskMetrics, openPage, updateDocMeta } from "../../desk/state";
+import { loadWorking, readDocBlob, readDocBytes, saveDocBlobStreamed, saveWorking } from "../../desk/storage";
 import { openMenu } from "../../desk/menu";
 import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
-import { columnStats, combineOutputs, combinePreview, currentRows, readFirstSheet, readTable, transformRows, transformSheet, typstTableData, writeRows, writeWorkbook } from "../../desk/tableCore";
+import {
+  closeTableSession,
+  columnStats,
+  combineOutputs,
+  combinePreview,
+  currentRows,
+  openTableSession,
+  readFirstSheet,
+  readTable,
+  saveTablePatch,
+  tableSessionRows,
+  transformRows,
+  transformSheet,
+  typstTableData,
+  writeRows,
+  writeWorkbook,
+} from "../../desk/tableCore";
+import { checkJob, isJobCancelled, reportProgress, type JobOptions } from "../../workspaces/jobs";
 import { typesetTable } from "../../desk/typstCore";
 import { openFile } from "../../desk/fileActions";
 import { selectFiles } from "../../desk/files";
 import type { DocKind } from "../../desk/types";
-import type { ConvertFormat } from "../../workspaces/transforms";
+import type { ConvertFormat, TableOp } from "../../workspaces/transforms";
 import type {
   TableData,
   TableHost,
@@ -116,6 +133,38 @@ export function createWebTableHost(doc: Doc): TableHost {
     if (!rows) throw new Error("The transformed sheet is no longer available. Use Revert to Original and try again.");
     return rows;
   };
+  // A large-file session in the table worker: CSV/TSV only, indexed once on open.
+  let sessionOpen = false;
+  // The bytes the session indexes: the opened file, a saved patch, or a DuckDB result.
+  let sessionFile: Blob | null = null;
+  // The rows the preview showed, so a workbook can answer a paging request inside them.
+  let previewRows: string[][] = [];
+  const delimited = () => doc.ext === "csv" || doc.ext === "tsv";
+  /**
+   * The whole-table operation cap. The in-memory fallback holds the whole sheet, so a file
+   * past it is never read into memory; the DuckDB engine is the only path above it.
+   */
+  const transformCap = async (): Promise<{ cap: number | null; message: string }> => {
+    const { operationLimit, tooLargeForOperation } = await import("../../limits");
+    return {
+      cap: operationLimit("table.transform", "web"),
+      message: tooLargeForOperation({ operation: "table.transform", host: "web" }),
+    };
+  };
+  /** The existing in-memory whole-table transform, used when the DuckDB engine is absent. */
+  const fallbackTransform = async (op: TableOp, options?: JobOptions) => {
+    checkJob(options?.signal);
+    const source = sessionFile ?? (await readDocBlob(doc));
+    if (!source) throw new Error("This file could not be read.");
+    const { cap, message } = await transformCap();
+    if (cap !== null && source.size > cap) throw new Error(message);
+    const bytes = new Uint8Array(await source.arrayBuffer());
+    reportProgress(options, { done: 0, total: bytes.length, label: "Transforming…" });
+    const data = await readTable(bytes, doc.ext);
+    const result = await transformSheet(bytes, doc.ext, 0, null, data.sheets[0]?.rows ?? [], op);
+    reportProgress(options, { done: bytes.length, total: bytes.length, label: "Transformed" });
+    return { rows: result.rows, totalRows: result.full?.length ?? result.rows.length, summary: result.summary };
+  };
   /** The whole sheet as it stands: the edited preview merged with its base or the source. */
   const fullRows = async (rows: string[][], sheet: number | undefined, base?: string | null) =>
     sheet === undefined && !base ? rows : currentRows(await readDocBytes(doc), doc.ext, sheet ?? 0, baseRows(base), rows);
@@ -125,6 +174,128 @@ export function createWebTableHost(doc: Doc): TableHost {
       const data = await readTable(await readPreviewBytes(doc), doc.ext);
       original = signature(data.sheets);
       return data;
+    },
+
+    async open(options?: JobOptions): Promise<TableData> {
+      if (delimited()) {
+        const blob = await readDocBlob(doc);
+        if (!blob) throw new Error("This file could not be read.");
+        if (sessionOpen) {
+          sessionOpen = false;
+          await closeTableSession().catch(() => undefined);
+        }
+        const data = await openTableSession(blob, doc.ext, options);
+        sessionOpen = true;
+        sessionFile = blob;
+        previewRows = data.sheets[0]?.rows ?? [];
+        original = signature(data.sheets);
+        return data;
+      }
+      // A workbook keeps the bounded whole-file read: the core has no streaming reader yet.
+      if (sessionOpen) {
+        sessionOpen = false;
+        sessionFile = null;
+        await closeTableSession().catch(() => undefined);
+      }
+      const data = await readTable(await readPreviewBytes(doc), doc.ext);
+      previewRows = data.sheets[0]?.rows ?? [];
+      original = signature(data.sheets);
+      return data;
+    },
+
+    async rows(from: number, count: number): Promise<string[][]> {
+      if (sessionOpen) return tableSessionRows(from, count);
+      const start = Math.max(0, Math.floor(from));
+      return previewRows.slice(start, start + Math.max(0, Math.min(200, Math.floor(count))));
+    },
+
+    async savePatch(patch: Record<string, string>, options?: JobOptions): Promise<boolean> {
+      if (!sessionOpen || !delimited()) throw new Error("Saving edits needs a CSV or TSV file.");
+      let blob: Blob;
+      try {
+        blob = await saveTablePatch(patch, options);
+      } catch (error) {
+        if (isJobCancelled(error)) return false;
+        throw error;
+      }
+      const canWriteInPlace = doc.source !== "sample" && !doc.link && !doc.sessionOnly;
+      if (canWriteInPlace) {
+        try {
+          // `readDocBlob` prefers `blobKey` (a staged restore), so write where reads look.
+          await saveDocBlobStreamed(doc.blobKey ?? doc.id, blob, options);
+        } catch (error) {
+          if (isJobCancelled(error)) return false;
+          throw error;
+        }
+        updateDocMeta(doc.id, { size: blob.size, updatedAt: Date.now() });
+        // The open index still describes the old bytes; point it at the saved file.
+        try {
+          await openTableSession(blob, doc.ext);
+          sessionFile = blob;
+        } catch {
+          sessionOpen = false;
+        }
+        return true;
+      }
+      const added = await addGeneratedDoc(exportName(doc.name, doc.ext), blob, "table", doc.ext);
+      showToast(`Added ${added.name} to Files.`, [
+        { label: ACTIONS.openFile, run: () => openFile(added) },
+        { label: ACTIONS.download, run: () => downloadBlob(blob, added.name) },
+      ]);
+      return true;
+    },
+
+    async close() {
+      sessionOpen = false;
+      sessionFile = null;
+      previewRows = [];
+      await closeTableSession().catch(() => undefined);
+    },
+
+    async duckdbTransform(op: TableOp, options?: JobOptions) {
+      if (delimited()) {
+        const blob = await readDocBlob(doc);
+        if (!blob) throw new Error("This file could not be read.");
+        let engineError: unknown = null;
+        const header = "header" in op ? op.header : true;
+        try {
+          // Lane 3E's out-of-core engine, loaded only when a whole-table op runs.
+          const { duckdbTransform } = await import("../../desk/duckdbCore");
+          const result = await duckdbTransform(sessionFile ?? blob, op, {
+            ...options,
+            header,
+            delimiter: doc.ext === "tsv" ? "\t" : ",",
+          });
+          // SQL always writes a header line into a CSV result; without a header it names the
+          // columns "column0…", so drop that line before the session indexes the result.
+          let resultCsv = result.csv;
+          if (!header) {
+            const head = new Uint8Array(await result.csv.slice(0, Math.min(64 * 1024, result.csv.size)).arrayBuffer());
+            const newline = head.indexOf(0x0a);
+            if (newline >= 0) resultCsv = result.csv.slice(newline + 1);
+          }
+          // The result becomes the open session, so `rows` pages the transformed sheet and
+          // Save writes it. DuckDB reports data rows; a header row counts as row 0 here.
+          await openTableSession(resultCsv, "csv");
+          sessionOpen = true;
+          sessionFile = resultCsv;
+          previewRows = result.rows;
+          return {
+            rows: result.rows,
+            totalRows: result.totalRows + (header ? 1 : 0),
+            summary: result.summary,
+          };
+        } catch (error) {
+          if (isJobCancelled(error)) throw error;
+          engineError = error;
+        }
+        // Above the in-memory cap only the engine can run the op; never load the file whole.
+        const { cap, message } = await transformCap();
+        if (cap !== null && blob.size > cap) {
+          throw engineError ?? new Error(message);
+        }
+      }
+      return fallbackTransform(op, options);
     },
 
     async loadWorking(): Promise<TableWorking | null> {

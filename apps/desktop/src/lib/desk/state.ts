@@ -5,7 +5,7 @@ import { WALLPAPERS, DEFAULT_WALLPAPER } from "./sponsors";
 import {
   listDocs, listWorking, saveDoc, saveDocBlob, saveDocBlobStreamed, loadWorkspace, saveWorkspace, removeDoc, removeWorking,
   setStorageWritable, isStorageWritable, NOT_WRITER_MESSAGE, requestPersistentStorage, storageEstimate,
-  keepSessionFile, forgetSessionFile, cleanStaging,
+  keepSessionFile, forgetSessionFile, cleanStaging, StorageWriteError,
 } from "./storage";
 import { cancelledMessage, storageMessage } from "../limits";
 import { formatCount } from "../format";
@@ -631,6 +631,8 @@ export interface ImportResult {
   cancelled?: boolean;
   /** Supported files in the import, so a cancelled import can say "N of M". */
   total?: number;
+  /** Files too large for browser storage that opened for this session only. */
+  sessionOnly?: number;
 }
 
 /** Imports over this size ask the browser to keep the storage first. */
@@ -727,6 +729,7 @@ export async function importFiles(
       };
       const label = `Adding ${formatCount(index + 1)} of ${formatCount(files.length)}…`;
       reportProgress(options, { done: index, total: files.length, label });
+      let listed = false;
       try {
         if (sessionOnly) {
           keepSessionFile(fresh.id, file);
@@ -741,20 +744,47 @@ export async function importFiles(
         }
         await saveDoc(fresh);
       } catch (error) {
-        // Only list a file once both its bytes and its record are stored.
-        forgetSessionFile(fresh.id);
-        await removeDoc(fresh.id).catch(() => undefined);
         if (isJobCancelled(error) || options.signal?.aborted) {
+          // Only list a file once both its bytes and its record are stored.
+          forgetSessionFile(fresh.id);
+          await removeDoc(fresh.id).catch(() => undefined);
           result.cancelled = true;
           break;
         }
-        result.failed += 1;
-        result.error ??= error instanceof Error ? error.message : "Browser storage refused this file.";
-        continue;
+        // A file can be too large for browser storage even under the session-only
+        // threshold. Keep it in memory for this tab instead of refusing it.
+        if (error instanceof StorageWriteError && file.size > 256 * 1024 * 1024) {
+          forgetSessionFile(fresh.id);
+          await removeDoc(fresh.id).catch(() => undefined);
+          fresh.sessionOnly = true;
+          keepSessionFile(fresh.id, file);
+          try {
+            await saveDoc(fresh);
+            doc = fresh;
+            docs.update((list) => [...list, fresh]);
+            result.sessionOnly = (result.sessionOnly ?? 0) + 1;
+            listed = true;
+          } catch {
+            forgetSessionFile(fresh.id);
+            await removeDoc(fresh.id).catch(() => undefined);
+            result.failed += 1;
+            result.error ??= error instanceof Error ? error.message : "Browser storage refused this file.";
+            continue;
+          }
+        } else {
+          forgetSessionFile(fresh.id);
+          await removeDoc(fresh.id).catch(() => undefined);
+          result.failed += 1;
+          result.error ??= error instanceof Error ? error.message : "Browser storage refused this file.";
+          continue;
+        }
       }
-      doc = fresh;
-      docs.update((list) => [...list, fresh]);
+      if (!listed) {
+        doc = fresh;
+        docs.update((list) => [...list, fresh]);
+      }
     }
+    if (!doc) continue;
     if (options.mode === "desktop") {
       placeIcon(doc.id, options.point ?? null, options.deskW, options.deskH);
     } else {
@@ -781,6 +811,11 @@ export function importSummary(result: ImportResult, mode: "open" | "desktop"): s
     ));
   } else if (result.count) {
     parts.push(`${result.count} file${result.count === 1 ? "" : "s"} ${mode === "desktop" ? "added to the desktop" : "opened"}.`);
+  }
+  if (result.sessionOnly) {
+    parts.push(result.sessionOnly === 1
+      ? "It is too large for browser storage, so it lasts this session."
+      : `${result.sessionOnly} are too large for browser storage, so they last this session.`);
   }
   if (result.failed) {
     parts.push(`${result.failed} could not be saved: ${result.error ?? "browser storage refused them."}`);
