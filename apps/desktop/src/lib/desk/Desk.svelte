@@ -11,6 +11,7 @@
     tileWindows, cascadeWindows, claimDeskWriter, takeOverDeskWriter, LOST_WRITER_EVENT,
   } from "./state";
   import { ACTIONS, APPEARANCE, APPEARANCE_MENU, PLACES, workspaceName } from "../vocabulary.ts";
+  import { sizesHelp } from "../limits.ts";
   import { fileMenuItems, newMenuItems, removeFromDesktop, renameFile } from "./fileActions";
   import PromptDialog from "../PromptDialog.svelte";
   import { cancelImportJob, importJob, runImport, selectFiles } from "./files";
@@ -180,6 +181,7 @@
     { id: "windows", label: "Windows" },
     { id: "batch", label: "Batch" },
     { id: "storage", label: "Storage" },
+    { id: "sizes", label: "File sizes" },
     { id: "keys", label: "Keyboard" },
   ];
   let helpSection = "start";
@@ -1100,6 +1102,9 @@
       <button type="button" class="btn-outline" disabled={backupBusy} onclick={chooseBackup}>{ACTIONS.restore}</button>
     </div>
     <p class="desk-note">A backup keeps your files, edits, windows and desktop icons in one file you can restore in another browser. The Mac app keeps files in a real folder instead.</p>
+  {:else if helpSection === "sizes"}
+    <h3>File sizes</h3>
+    <p>{sizesHelp("web")}</p>
   {:else if helpSection === "windows"}
     <h3>Working in a window</h3>
     <ul>
