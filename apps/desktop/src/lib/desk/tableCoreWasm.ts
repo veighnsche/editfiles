@@ -1,4 +1,5 @@
 import init, {
+  batchTable as wasmBatchTable,
   currentRows as wasmCurrentRows,
   readTable as wasmReadTable,
   rowsForExport as wasmRowsForExport,
@@ -12,7 +13,7 @@ import init, {
   writeWorkbook as wasmWriteWorkbook,
 } from "./table-core/core_table.js";
 import type { ColumnStats, CombineOp, CombinePreview, TableFormat, TableOp, TransformSummary, WriteOptions } from "../workspaces/transforms";
-import { createWasmLoader } from "./wasm";
+import { createWasmLoader, type BatchFileResult } from "./wasm";
 
 export interface TableSheet {
   name: string;
@@ -128,4 +129,15 @@ export async function combinePreview(current: string[][], name: string, header: 
 export async function combineOutputs(current: string[][], name: string, header: boolean, others: CombineOther[], op: CombineOp): Promise<[string, string[][]][]> {
   await load();
   return JSON.parse(wasmCombineTables(JSON.stringify(current), name, header, JSON.stringify(others), JSON.stringify(op), 0)) as [string, string[][]][];
+}
+
+/** One Batch output from the shared table engine; `changed` 0 means nothing to write. */
+export async function batchTable(bytes: Uint8Array, extension: string, operation: string): Promise<BatchFileResult> {
+  await load();
+  const file = wasmBatchTable(bytes, extension, operation);
+  try {
+    return { bytes: file.bytes, ...(JSON.parse(file.meta) as Omit<BatchFileResult, "bytes">) };
+  } finally {
+    file.free();
+  }
 }

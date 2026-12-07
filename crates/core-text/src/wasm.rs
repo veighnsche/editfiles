@@ -51,3 +51,31 @@ pub fn markdown_html_js(text: &str) -> String {
 pub fn markdown_typst_js(text: &str) -> String {
     crate::markdown::typst(text)
 }
+
+/// One Batch output: `bytes` and `meta` (JSON: extension, changed, message).
+#[wasm_bindgen]
+pub struct BatchFile {
+    bytes: Vec<u8>,
+    meta: String,
+}
+
+#[wasm_bindgen]
+impl BatchFile {
+    #[wasm_bindgen(getter)]
+    pub fn bytes(&self) -> Vec<u8> {
+        self.bytes.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn meta(&self) -> String {
+        self.meta.clone()
+    }
+}
+
+#[wasm_bindgen(js_name = batchText)]
+pub fn batch_text_js(bytes: &[u8], extension: &str, op: &str) -> Result<BatchFile, JsValue> {
+    let op: crate::batch::TextBatchOp = serde_json::from_value(serde_json::Value::String(op.to_string()))
+        .map_err(|_| error("That batch change is not supported.".into()))?;
+    let output = crate::batch::batch_text(bytes, extension, op).map_err(error)?;
+    let meta = serde_json::to_string(&output).map_err(|err| error(err.to_string()))?;
+    Ok(BatchFile { bytes: output.bytes, meta })
+}

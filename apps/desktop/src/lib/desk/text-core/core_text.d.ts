@@ -2,6 +2,19 @@
 /* eslint-disable */
 
 /**
+ * One Batch output: `bytes` and `meta` (JSON: extension, changed, message).
+ */
+export class BatchFile {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    readonly bytes: Uint8Array;
+    readonly meta: string;
+}
+
+export function batchText(bytes: Uint8Array, extension: string, op: string): BatchFile;
+
+/**
  * Convert JSON, NDJSON, YAML or Markdown to another format (see structured::convert).
  */
 export function convertStructured(text: string, from: string, to: string, title: string): string;
@@ -34,6 +47,10 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly __wbg_batchfile_free: (a: number, b: number) => void;
+    readonly batchText: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number];
+    readonly batchfile_bytes: (a: number) => [number, number];
+    readonly batchfile_meta: (a: number) => [number, number];
     readonly convertStructured: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly decodeTextBytes: (a: number, b: number) => [number, number, number, number];
     readonly markdownHtml: (a: number, b: number) => [number, number];

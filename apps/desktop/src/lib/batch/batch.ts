@@ -1,17 +1,17 @@
-export type BatchKind = "images" | "media";
+export type BatchKind = "images" | "media" | "data";
 
 export type BatchEntry = {
   path: string;
   name: string;
   bytes: number;
-  kind: "image" | "media";
+  kind: "image" | "media" | "data";
 };
 
 export type BatchFileInfo = {
   path: string;
   name: string;
   bytes: number;
-  kind: "image" | "media";
+  kind: "image" | "media" | "data";
 };
 
 export type BatchScan = {
@@ -82,6 +82,13 @@ export const MEDIA_EXTENSIONS = [
   "wma",
 ] as const;
 
+/** Text and spreadsheets, as the Mac app reads them (src-tauri/src/files.rs). */
+export const DATA_EXTENSIONS = [
+  "txt", "md", "markdown", "log", "json", "xml", "yaml", "yml", "html", "htm", "css", "js",
+  "mjs", "ts", "tsx", "jsx", "py", "rs", "go", "java", "c", "h", "cpp", "hpp", "swift", "kt",
+  "sql", "toml", "ini", "cfg", "conf", "sh", "zsh", "bash", "env", "csv", "tsv", "xlsx", "xls", "ods",
+] as const;
+
 const IMAGE_SET = new Set<string>(IMAGE_EXTENSIONS);
 const MEDIA_SET = new Set<string>(MEDIA_EXTENSIONS);
 
@@ -108,5 +115,5 @@ export function batchEntryFromInfo(info: BatchFileInfo): BatchEntry {
 }
 
 export function kindLabel(kind: BatchKind): string {
-  return kind === "images" ? "images" : "media";
+  return kind === "images" ? "images" : kind === "data" ? "text and spreadsheets" : "media";
 }

@@ -4,7 +4,10 @@ import { readDocBlob, readDocBytes } from "../../desk/storage";
 import { downloadOriginal } from "../../desk/files";
 import { batchOutputName } from "../../workspaces/batch/naming";
 import { showToast } from "../../desk/ui";
-import { IMAGE_EXTENSIONS, MEDIA_EXTENSIONS } from "../../desk/fileTypes";
+import { IMAGE_EXTENSIONS, MEDIA_EXTENSIONS, TABLE_EXTENSIONS, TEXT_EXTENSIONS } from "../../desk/fileTypes";
+import { batchText } from "../../desk/textCoreWasm";
+import { batchTable } from "../../desk/tableCoreWasm";
+import { dataEngine } from "../../workspaces/batch/dataBatch";
 import { inspectImage, stripImageMetadata, transformImage } from "../../desk/imageCore";
 import { canStripMetadata, STRIP_UNSUPPORTED } from "../../workspaces/image/metadata";
 import {
@@ -25,6 +28,7 @@ import type {
 
 const AUDIO = new Set(["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma"]);
 const MEDIA_LIMIT = 2000;
+const DATA_EXTENSIONS = [...TEXT_EXTENSIONS, ...TABLE_EXTENSIONS];
 
 function extOf(name: string): string {
   const dot = name.lastIndexOf(".");
@@ -66,7 +70,9 @@ function pickInput(kind: BatchKind | null, folder = false): Promise<File[]> {
           ? [...MEDIA_EXTENSIONS]
           : kind === "images"
             ? [...IMAGE_EXTENSIONS]
-            : [...IMAGE_EXTENSIONS, ...MEDIA_EXTENSIONS];
+            : kind === "data"
+              ? DATA_EXTENSIONS
+              : [...IMAGE_EXTENSIONS, ...MEDIA_EXTENSIONS, ...DATA_EXTENSIONS];
       input.accept = extensions.map((extension) => `.${extension}`).join(",");
     }
     document.body.appendChild(input);
@@ -80,10 +86,11 @@ function pickInput(kind: BatchKind | null, folder = false): Promise<File[]> {
   });
 }
 
-function kindOf(file: File): "image" | "media" | null {
+function kindOf(file: File): "image" | "media" | "data" | null {
   const ext = extOf(file.name);
   if ((IMAGE_EXTENSIONS as readonly string[]).includes(ext)) return "image";
   if ((MEDIA_EXTENSIONS as readonly string[]).includes(ext)) return "media";
+  if (DATA_EXTENSIONS.includes(ext)) return "data";
   return null;
 }
 
@@ -142,7 +149,7 @@ export function createWebBatchHost(): BatchHost {
     name: string,
     bytes: Uint8Array,
     mime: string,
-    kind: "image" | "media",
+    kind: "image" | "media" | "text" | "table",
     ext: string,
   ): Promise<{ name: string; output: string | null }> {
     const directory = destinations.get(settings.destinationRef);
@@ -250,6 +257,23 @@ export function createWebBatchHost(): BatchHost {
     return { bytes: output.length, destination: written.name, output: written.output };
   }
 
+  /** Text & spreadsheets: the shared engines; nothing is written when nothing changes. */
+  async function processData(item: BatchItem, file: File, settings: BatchSettings): Promise<{ bytes: number; destination: string | null; output: string | null; skipped: boolean; message: string }> {
+    const ext = extOf(item.name);
+    const engine = dataEngine(settings.data.operation, ext);
+    if (typeof engine !== "string") return { bytes: 0, destination: null, output: null, skipped: true, message: engine.skip };
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // The engines throw their message as a string.
+    const result = await (engine === "table" ? batchTable(bytes, ext, settings.data.operation) : batchText(bytes, ext, settings.data.operation)).catch((error: unknown) => {
+      throw error instanceof Error ? error : new Error(String(error));
+    });
+    if (!result.changed) return { bytes: 0, destination: null, output: null, skipped: true, message: result.message };
+    const kind = TABLE_EXTENSIONS.includes(result.extension) ? "table" : "text";
+    const mime = result.extension === "xlsx" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : result.extension === "json" ? "application/json" : "text/plain";
+    const written = await writeOutput(settings, batchOutputName(settings, item.name, result.extension), result.bytes, mime, kind, result.extension);
+    return { bytes: result.bytes.length, destination: written.name, output: written.output, skipped: false, message: result.message };
+  }
+
   async function processMedia(item: BatchItem, file: File, settings: BatchSettings): Promise<{ bytes: number; destination: string; output: string | null }> {
     const media = settings.media;
     const sourceExt = extOf(item.name);
@@ -329,7 +353,7 @@ export function createWebBatchHost(): BatchHost {
       const supported = files.filter((file) => kindOf(file));
       const filtered = supported.filter((file) => {
         const fileKind = kindOf(file);
-        return kind === "images" ? fileKind === "image" : kind === "media" ? fileKind === "media" : true;
+        return kind === "images" ? fileKind === "image" : kind === "media" ? fileKind === "media" : kind === "data" ? fileKind === "data" : true;
       });
       return {
         items: addFiles(filtered.slice(0, MEDIA_LIMIT)),
@@ -344,8 +368,11 @@ export function createWebBatchHost(): BatchHost {
 
     async listStored(kind) {
       return get(docs)
-        .filter((doc) => (kind === "images" ? doc.kind === "image" : kind === "media" ? doc.kind === "media" : doc.kind === "image" || doc.kind === "media"))
-        .map((doc) => ({ ref: `doc:${doc.id}`, name: doc.name, bytes: doc.size, kind: doc.kind as "image" | "media" }));
+        .filter((doc) => {
+          const data = doc.kind === "text" || doc.kind === "table";
+          return kind === "images" ? doc.kind === "image" : kind === "media" ? doc.kind === "media" : kind === "data" ? data : doc.kind === "image" || doc.kind === "media" || data;
+        })
+        .map((doc) => ({ ref: `doc:${doc.id}`, name: doc.name, bytes: doc.size, kind: doc.kind === "image" ? "image" : doc.kind === "media" ? "media" : "data" }));
     },
 
     revealLabel: "Show in Files",
@@ -430,6 +457,12 @@ export function createWebBatchHost(): BatchHost {
           continue;
         }
         try {
+          if (settings.kind === "data") {
+            const outcome = await processData(item, file, settings);
+            results.push({ ref: item.ref, source: item.name, destination: outcome.destination, output: outcome.output, bytes: outcome.bytes, width: 0, height: 0, duration: 0, error: null, skipped: outcome.skipped, message: outcome.message });
+            options.onProgress(100, item.name, index, list.length);
+            continue;
+          }
           const outcome = await (settings.kind === "images"
             ? processImage(item, file, settings)
             : processMedia(item, file, settings));

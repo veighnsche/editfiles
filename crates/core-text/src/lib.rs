@@ -2,6 +2,8 @@
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+pub mod batch;
+pub mod encoding;
 pub mod markdown;
 pub mod structured;
 

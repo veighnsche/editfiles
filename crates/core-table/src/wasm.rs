@@ -155,3 +155,31 @@ pub fn combine_tables_js(
     };
     json.map_err(|_| error("The result could not be prepared.".into()))
 }
+
+/// One Batch output: `bytes` and `meta` (JSON: extension, changed, message).
+#[wasm_bindgen]
+pub struct BatchFile {
+    bytes: Vec<u8>,
+    meta: String,
+}
+
+#[wasm_bindgen]
+impl BatchFile {
+    #[wasm_bindgen(getter)]
+    pub fn bytes(&self) -> Vec<u8> {
+        self.bytes.clone()
+    }
+    #[wasm_bindgen(getter)]
+    pub fn meta(&self) -> String {
+        self.meta.clone()
+    }
+}
+
+#[wasm_bindgen(js_name = batchTable)]
+pub fn batch_table_js(bytes: &[u8], extension: &str, op: &str) -> Result<BatchFile, JsValue> {
+    let op: crate::batch::TableBatchOp = serde_json::from_value(serde_json::Value::String(op.to_string()))
+        .map_err(|_| error("That batch change is not supported.".into()))?;
+    let output = crate::batch::batch_table(bytes, extension, op).map_err(error)?;
+    let meta = serde_json::to_string(&output).map_err(|err| error(err.to_string()))?;
+    Ok(BatchFile { bytes: output.bytes, meta })
+}

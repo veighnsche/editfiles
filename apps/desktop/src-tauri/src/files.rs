@@ -123,6 +123,11 @@ pub(crate) fn is_image_extension(extension: &str) -> bool {
     IMAGE_EXTENSIONS.contains(&extension)
 }
 
+/// Text and spreadsheet files: what the Text & spreadsheets batch takes.
+pub(crate) fn is_data_extension(extension: &str) -> bool {
+    TEXT_EXTENSIONS.contains(&extension) || SPREADSHEET_EXTENSIONS.contains(&extension)
+}
+
 pub(crate) fn is_media_extension(extension: &str) -> bool {
     AUDIO_EXTENSIONS.contains(&extension) || VIDEO_EXTENSIONS.contains(&extension)
 }

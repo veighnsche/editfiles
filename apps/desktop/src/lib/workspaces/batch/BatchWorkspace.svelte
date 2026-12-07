@@ -16,8 +16,22 @@
     BatchMediaQuality,
     BatchSettings,
     BatchOutcome,
+    DataBatchOperation,
   } from "./contracts";
   import { batchJobLabel, batchNameExample, isAudioName } from "./naming";
+  import { dataOperation as dataOperationInfo } from "./dataBatch";
+
+  /** The item kind a batch kind takes. */
+  const ITEM_KIND = { images: "image", media: "media", data: "data" } as const;
+  const KIND_FOR_ITEM = { image: "images", media: "media", data: "data" } as const;
+  /** "images", "video and audio", "text and spreadsheets", for sentences. */
+  const KIND_WORDS = { images: "images", media: "video and audio", data: "text and spreadsheets" } as const;
+  const KIND_TITLES = { images: "Images", media: "Video & audio", data: "Text & spreadsheets" } as const;
+  const DATA_GROUPS: [string, DataBatchOperation[]][] = [
+    ["Encoding and line endings", ["utf8", "lf", "crlf"]],
+    ["Clean up", ["trim", "remove-empty", "pretty-json"]],
+    ["Convert", ["csv-tsv", "to-json", "to-xlsx"]],
+  ];
 
   const DESTINATION_KEY = "editfiles.batch.destination";
 
@@ -78,14 +92,12 @@
   let rotateFlipV = false;
   let speedFactor = 2;
   let convertFormat = "mp4";
+  let dataOperation: DataBatchOperation = "utf8";
 
   $: imageCount = files.filter((file) => file.kind === "image").length;
   $: mediaCount = files.filter((file) => file.kind === "media").length;
-  $: visibleFiles = activeKind
-    ? files.filter((file) =>
-        activeKind === "images" ? file.kind === "image" : file.kind === "media",
-      )
-    : files;
+  $: dataCount = files.filter((file) => file.kind === "data").length;
+  $: visibleFiles = activeKind ? files.filter((file) => file.kind === ITEM_KIND[activeKind!]) : files;
   $: sourceBytes = visibleFiles.reduce((total, file) => total + file.bytes, 0);
   $: imageValid =
     imageOperation === "resize"
@@ -103,14 +115,14 @@
       : mediaOperation === "speed"
         ? speedFactor > 0
         : true;
-  $: validOperation = activeKind === "images" ? imageValid : mediaValid;
+  $: validOperation = activeKind === "images" ? imageValid : activeKind === "data" ? true : mediaValid;
   $: allAudio = activeKind === "media" && visibleFiles.length > 0 && visibleFiles.every((file) => isAudioName(file.name));
   // An all-audio queue converts to an audio format by default.
   $: if (allAudio && (convertFormat === "mp4" || convertFormat === "webm")) convertFormat = "mp3";
   // The listed values make this recompute when the operation or format changes.
-  $: currentSettings = activeKind ? settingsFor(activeKind, imageOperation, imageFormat, mediaOperation, convertFormat, imageQuarterTurns) : null;
+  $: currentSettings = activeKind ? settingsFor(activeKind, imageOperation, imageFormat, mediaOperation, convertFormat, imageQuarterTurns, dataOperation) : null;
   $: jobLabel = currentSettings && visibleFiles.length ? batchJobLabel(currentSettings, visibleFiles) : "Start batch";
-  $: nameExample = currentSettings ? batchNameExample(currentSettings, visibleFiles[0]?.name ?? (activeKind === "images" ? "photo.jpg" : "clip.mp4")) : "";
+  $: nameExample = currentSettings ? batchNameExample(currentSettings, visibleFiles[0]?.name ?? (activeKind === "images" ? "photo.jpg" : activeKind === "data" ? "notes.txt" : "clip.mp4")) : "";
   $: isDefaultDestination = destinationRef === host.defaultDestination().ref;
   $: startEnabled =
     !busy &&
@@ -122,7 +134,7 @@
   $: startReason = busy
     ? "A batch is running."
     : !activeKind
-      ? "Choose images or media."
+      ? "Choose what to batch."
       : !visibleFiles.length
         ? "Add at least one file."
         : !destinationRef
@@ -135,9 +147,10 @@
     : progressLabel
       ? `${progressIndex + 1} of ${progressTotal} · ${progressLabel}`
       : `${progressIndex + 1} of ${progressTotal}`;
-  $: written = results.filter((item) => !item.error).length;
-  $: failed = results.length - written;
-  $: writtenResults = results.filter((item) => !item.error);
+  $: written = results.filter((item) => !item.error && !item.skipped).length;
+  $: skippedCount = results.filter((item) => item.skipped).length;
+  $: failed = results.filter((item) => item.error).length;
+  $: writtenResults = results.filter((item) => !item.error && !item.skipped);
   $: beforeBytes = writtenResults.reduce((total, item) => total + (sourceSizes.get(item.ref) ?? 0), 0);
   $: afterBytes = writtenResults.reduce((total, item) => total + item.bytes, 0);
   $: grewCount = writtenResults.filter((item) => item.bytes > (sourceSizes.get(item.ref) ?? Infinity)).length;
@@ -151,7 +164,7 @@
     : failed
       ? "Batch finished with errors"
       : "Batch complete";
-  $: resultSummary = `${written} of ${results.length} files written${failed ? ` · ${failed} failed` : ""}${canceled ? " · canceled" : ""}.`;
+  $: resultSummary = `${written} of ${results.length} files written${skippedCount ? ` · ${skippedCount} skipped` : ""}${failed ? ` · ${failed} failed` : ""}${canceled ? " · canceled" : ""}.`;
 
   let destroyed = false;
   let unguardClose: (() => void) | undefined;
@@ -174,7 +187,7 @@
     if (!activeKind && files.length) {
       const kinds = new Set(files.map((file) => file.kind));
       if (kinds.size === 1) {
-        activeKind = kinds.has("image") ? "images" : "media";
+        activeKind = KIND_FOR_ITEM[[...kinds][0]];
       }
     }
   }
@@ -233,17 +246,13 @@
   function addItems(items: BatchItem[]) {
     const existing = new Set(files.map((file) => file.ref));
     const incoming = items.filter((file) => !existing.has(file.ref));
-    const accepted = activeKind
-      ? incoming.filter((file) =>
-          activeKind === "images" ? file.kind === "image" : file.kind === "media",
-        )
-      : incoming;
+    const accepted = activeKind ? incoming.filter((file) => file.kind === ITEM_KIND[activeKind!]) : incoming;
     const skipped = incoming.length - accepted.length;
     files = [...files, ...accepted];
     for (const file of accepted) sourceSizes.set(file.ref, file.bytes);
     if (skipped > 0) {
       host.notify(
-        `${skipped} file${skipped === 1 ? "" : "s"} skipped because it is not ${activeKind === "images" ? "an image" : "media"}.`,
+        `${skipped} file${skipped === 1 ? "" : "s"} skipped: this batch takes ${activeKind ? KIND_WORDS[activeKind] : "other files"}.`,
       );
     }
   }
@@ -264,7 +273,7 @@
       if (!activeKind) {
         const kinds = new Set(files.map((file) => file.kind));
         if (kinds.size === 1) {
-          activeKind = kinds.has("image") ? "images" : "media";
+          activeKind = KIND_FOR_ITEM[[...kinds][0]];
         }
       }
     } catch {
@@ -287,7 +296,7 @@
     try {
       const scan = await host.scanFolder(activeKind);
       if (!scan.items.length) {
-        host.notify("No images or media were found in that folder.");
+        host.notify(`No ${activeKind ? KIND_WORDS[activeKind] : "supported files"} were found in that folder.`);
         return;
       }
       addItems(scan.items);
@@ -302,7 +311,7 @@
       if (!activeKind) {
         const kinds = new Set(files.map((file) => file.kind));
         if (kinds.size === 1) {
-          activeKind = kinds.has("image") ? "images" : "media";
+          activeKind = KIND_FOR_ITEM[[...kinds][0]];
         }
       }
     } catch {
@@ -313,14 +322,12 @@
   function chooseKind(next: BatchKind) {
     if (busy) return;
     if (files.length && activeKind && next !== activeKind) {
-      host.notify("Clear the queue before switching between images and media.");
+      host.notify("Clear the queue before switching to another kind of batch.");
       return;
     }
     activeKind = next;
     if (files.length) {
-      const filtered = files.filter((file) =>
-        next === "images" ? file.kind === "image" : file.kind === "media",
-      );
+      const filtered = files.filter((file) => file.kind === ITEM_KIND[next]);
       if (filtered.length !== files.length) {
         host.notify(
           `${files.length - filtered.length} file${files.length - filtered.length === 1 ? "" : "s"} removed for this batch type.`,
@@ -393,6 +400,7 @@
         speed: speedFactor,
         format: convertFormat,
       },
+      data: { operation: dataOperation },
     };
   }
 
@@ -516,6 +524,16 @@
       >
         Video & audio <span>{mediaCount}</span>
       </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={activeKind === "data"}
+        class:active={activeKind === "data"}
+        disabled={busy}
+        onclick={() => chooseKind("data")}
+      >
+        Text & spreadsheets <span>{dataCount}</span>
+      </button>
     </div>
   </header>
 
@@ -523,7 +541,7 @@
     <div class="batchchooser">
       <div class="batchchooser-head">
         <h2>What do you want to batch?</h2>
-        <p>Batch takes images, or video and audio. Choose one, then add files or a folder.</p>
+        <p>Batch takes images, video and audio, or text and spreadsheets. Choose one, then add files or a folder.</p>
       </div>
       <div class="batchchoices">
         <button class="batchchoice" type="button" onclick={() => chooseKind("images")}>
@@ -539,6 +557,14 @@
           <span class="batchchoice-main">
             <b>Video & audio</b>
             <span>Compress, resize, rotate, change speed or convert audio and video. {mediaCount ? `${mediaCount} in the queue.` : "Nothing added yet."}</span>
+          </span>
+          <svg class="ico" viewBox="0 0 24 24"><use href="#i-arrow-right" /></svg>
+        </button>
+        <button class="batchchoice" type="button" onclick={() => chooseKind("data")}>
+          <span class="batchchoice-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-table" /></svg></span>
+          <span class="batchchoice-main">
+            <b>Text & spreadsheets</b>
+            <span>Convert to UTF-8, change line endings, trim spaces, pretty-print JSON or convert CSV to TSV, JSON or XLSX. {dataCount ? `${dataCount} in the queue.` : "Nothing added yet."}</span>
           </span>
           <svg class="ico" viewBox="0 0 24 24"><use href="#i-arrow-right" /></svg>
         </button>
@@ -588,8 +614,8 @@
                 <tr class:failed={!!item.error}>
                   <td class="batchfilecell" title={item.source}>{item.source}</td>
                   <td>
-                    <span class="batchstatus" class:ok={!item.error} class:bad={!!item.error}>
-                      {item.error ? "Failed" : "Written"}
+                    <span class="batchstatus" class:ok={!item.error && !item.skipped} class:bad={!!item.error}>
+                      {item.error ? "Failed" : item.skipped ? "Skipped" : "Written"}
                     </span>
                   </td>
                   <td class="batchoutput" title={item.error ? "" : item.output ?? item.destination ?? ""}>
@@ -598,8 +624,10 @@
                   <td class="batchdetail">
                     {#if item.error}
                       {item.error}
+                    {:else if item.skipped}
+                      {item.message ? `${item.message}.` : "Nothing to change."}
                     {:else}
-                      {before ? `${formatBytes(before)} → ` : ""}{formatBytes(item.bytes)}
+                      {item.message ? `${item.message} · ` : ""}{before ? `${formatBytes(before)} → ` : ""}{formatBytes(item.bytes)}
                       {#if before && item.bytes > before}<span class="batchgrew"> · larger</span>{/if}
                       {#if item.width && item.height} · {item.width} × {item.height}{/if}
                       {#if item.duration > 0} · {formatTimecode(item.duration)}{/if}
@@ -637,7 +665,7 @@
         <div class="batchdrop">
           <span class="batchdrop-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-plus" /></svg></span>
           <div class="batchdrop-copy">
-            <b>Add {activeKind === "images" ? "images" : "video and audio"} to this batch</b>
+            <b>Add {activeKind ? KIND_WORDS[activeKind] : "files"} to this batch</b>
             <span>Drop files or a folder on the window, or choose them here.</span>
           </div>
           <div class="batchdrop-actions">
@@ -664,7 +692,7 @@
                 {/each}
               </ul>
             {:else}
-              <p class="batchempty">Files has no {activeKind === "images" ? "images" : "video or audio"} yet.</p>
+              <p class="batchempty">Files has no {activeKind ? KIND_WORDS[activeKind] : "supported files"} yet.</p>
             {/if}
             <div class="batchstored-actions">
               <button class="batchbtn" type="button" onclick={() => (storedOpen = false)}>Cancel</button>
@@ -675,7 +703,7 @@
 
         <div class="batchqueuehead">
           <div>
-            <h2>{activeKind === "images" ? "Images" : "Video & audio"}</h2>
+            <h2>{activeKind ? KIND_TITLES[activeKind] : "Files"}</h2>
             <span>{visibleFiles.length} file{visibleFiles.length === 1 ? "" : "s"}{sourceBytes ? ` · ${formatBytes(sourceBytes)}` : ""}</span>
           </div>
           <button class="batchlink" type="button" onclick={clearFiles} disabled={busy || !visibleFiles.length}>Clear</button>
@@ -687,7 +715,7 @@
               <li>
                 <span class="batchfile-icon">
                   <svg class="ico" viewBox="0 0 24 24">
-                    <use href={file.kind === "image" ? "#i-file-image" : "#i-file-audio"} />
+                    <use href={file.kind === "image" ? "#i-file-image" : file.kind === "data" ? "#i-file-text" : "#i-file-audio"} />
                   </svg>
                 </span>
                 <span class="batchfile-name" title={file.ref}>{file.name}</span>
@@ -712,7 +740,18 @@
       <aside class="batchright" aria-label="Batch settings">
         <section class="batchsection">
           <h2>Operation</h2>
-          {#if activeKind === "images"}
+          {#if activeKind === "data"}
+            <label class="bfield"><span>Change</span>
+              <select bind:value={dataOperation} disabled={busy} aria-label="Change">
+                {#each DATA_GROUPS as [group, values]}
+                  <optgroup label={group}>
+                    {#each values as value}<option {value}>{dataOperationInfo(value).label}</option>{/each}
+                  </optgroup>
+                {/each}
+              </select>
+            </label>
+            <p class="batchhint">{dataOperationInfo(dataOperation).hint}</p>
+          {:else if activeKind === "images"}
             <div class="batchops" role="group" aria-label="Image operation">
               {#each [
                 ["resize", "Resize"],
@@ -1015,7 +1054,7 @@
   .batchchooser-head { width: min(760px, 100%); text-align: center; }
   .batchchooser-head h2 { margin: 0 0 6px; font-size: var(--text-lg); font-weight: 500; }
   .batchchooser-head p { margin: 0; color: var(--text-secondary); font-size: var(--text-sm); }
-  .batchchoices { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; width: min(760px, 100%); }
+  .batchchoices { display: grid; grid-template-columns: 1fr; gap: 10px; width: min(640px, 100%); }
   .batchchoice {
     display: flex;
     align-items: center;

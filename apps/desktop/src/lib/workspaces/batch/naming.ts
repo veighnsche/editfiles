@@ -2,6 +2,7 @@
 // write "photo-resized.jpg" for the same settings (docs/REDESIGN.md 5, Batch).
 
 import type { BatchItem, BatchKind, BatchSettings } from "./contracts";
+import { dataOperation, dataOutputExtension } from "./dataBatch.ts";
 
 const AUDIO_EXTENSIONS = new Set(["mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "aiff", "aif", "wma"]);
 
@@ -21,6 +22,7 @@ function sameFormat(a: string, b: string): boolean {
 
 /** The word added to every output's name: "resized", "compressed", "converted"… */
 export function batchSuffix(settings: BatchSettings, sourceName: string): string {
+  if (settings.kind === "data") return dataOperation(settings.data.operation).suffix;
   if (settings.kind === "images") {
     const image = settings.images;
     if (image.operation === "resize") return "resized";
@@ -45,6 +47,7 @@ export function batchSuffix(settings: BatchSettings, sourceName: string): string
 /** The extension an output gets, before the engine settles anything format-specific. */
 export function batchOutputExtension(settings: BatchSettings, sourceName: string): string {
   const source = extensionOf(sourceName);
+  if (settings.kind === "data") return dataOutputExtension(settings.data.operation, source);
   if (settings.kind === "images") {
     const keep = settings.images.operation === "strip" || settings.images.operation === "rotate";
     const format = settings.images.format;
@@ -75,6 +78,7 @@ function plural(count: number, one: string, many: string): string {
 export function batchNoun(kind: BatchKind, items: BatchItem[]): string {
   const count = items.length;
   if (kind === "images") return plural(count, "image", "images");
+  if (kind === "data") return plural(count, "file", "files");
   const audio = items.filter((item) => isAudioName(item.name)).length;
   if (count && audio === count) return plural(count, "audio file", "audio files");
   if (!audio) return plural(count, "video", "videos");
@@ -84,6 +88,7 @@ export function batchNoun(kind: BatchKind, items: BatchItem[]): string {
 /** The start button: "Resize 24 images", "Convert 3 audio files". */
 export function batchJobLabel(settings: BatchSettings, items: BatchItem[]): string {
   const noun = batchNoun(settings.kind, items);
+  if (settings.kind === "data") return dataOperation(settings.data.operation).job.replace("{n}", noun);
   if (settings.kind === "images") {
     if (settings.images.operation === "resize") return `Resize ${noun}`;
     if (settings.images.operation === "rotate") return `Rotate ${noun}`;

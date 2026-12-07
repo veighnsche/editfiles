@@ -25,3 +25,11 @@ export function createWasmLoader(
     return loading;
   };
 }
+
+/** A Batch output from core-text or core-table: the new file and what changed. */
+export interface BatchFileResult {
+  bytes: Uint8Array;
+  extension: string;
+  changed: number;
+  message: string;
+}

@@ -34,5 +34,6 @@ export const CAPABILITIES: Capability[] = [
   { id: "media.batch", label: "Batch media compress, resize, rotate, speed and convert", native: "ready", web: "ready", engine: "ffmpeg.wasm" },
   { id: "typst.generate", label: "Generate invoices, receipts, quotes and resumes", native: "ready", web: "ready", engine: "typst.ts (WASM)" },
   { id: "qr.generate", label: "Generate QR codes as PNG or SVG", native: "ready", web: "ready", engine: "core-qr (Rust + WASM)" },
-  { id: "batch.files", label: "Queue files and folders and batch-process images and media", native: "ready", web: "ready", engine: "File System Access API + shared engines" },
+  { id: "data.batch", label: "Batch text and spreadsheets: UTF-8, line endings, trim, empty lines, pretty JSON, CSV to TSV, JSON and XLSX", native: "ready", web: "ready", engine: "core-text + core-table" },
+  { id: "batch.files", label: "Queue files and folders and batch-process images, media, text and spreadsheets", native: "ready", web: "ready", engine: "File System Access API + shared engines" },
 ];

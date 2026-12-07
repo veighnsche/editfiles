@@ -7,6 +7,7 @@ use calamine::{Reader, open_workbook_auto_from_rs};
 use serde::Serialize;
 use std::io::Cursor;
 
+pub mod batch;
 mod combine;
 mod stats;
 pub use combine::{

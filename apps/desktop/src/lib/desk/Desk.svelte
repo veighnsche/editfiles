@@ -932,7 +932,7 @@
     </ul>
   {:else if helpSection === "batch"}
     <h3>Batch</h3>
-    <p>Batch converts, resizes or compresses many images, or many video and audio files, at once. Select files in Files and choose <b>{ACTIONS.batch}</b>, or use <b>Add from Files…</b> in the Batch window. New files are added to Files tagged “Batch output” with a suffix such as “photo-resized.jpg”, unless you choose a folder. The originals are unchanged.</p>
+    <p>Batch converts, resizes or compresses many images, or many video and audio files, at once. It also converts many text and spreadsheet files: to UTF-8, to other line endings, CSV to TSV, JSON or XLSX, with spaces trimmed or empty lines removed. Select files in Files and choose <b>{ACTIONS.batch}</b>, or use <b>Add from Files…</b> in the Batch window. New files are added to Files tagged “Batch output” with a suffix such as “photo-resized.jpg”, unless you choose a folder. The originals are unchanged.</p>
   {:else}
     <h3>Keyboard</h3>
     <p><kbd>⌘K</kbd> search · <kbd>⌘O</kbd> open · <kbd>⌘S</kbd> save · <kbd>⌘F</kbd> find · <kbd>⌘Z</kbd> undo · <kbd>⌘P</kbd> print PDF · <kbd>Alt N</kbd> new · <kbd>Alt W</kbd> close window · <kbd>Alt M</kbd> minimize · <kbd>?</kbd> help · <kbd>Shift F10</kbd> menu for the focused control</p>

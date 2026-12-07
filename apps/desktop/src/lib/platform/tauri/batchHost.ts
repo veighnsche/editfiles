@@ -2,6 +2,7 @@ import { addCloseGuard } from "./closeGuard";
 import { folderOf, openInEditFiles, revealPath } from "./paths";
 import { revealLabel } from "../../vocabulary";
 import {
+  DATA_EXTENSIONS,
   IMAGE_EXTENSIONS,
   MEDIA_EXTENSIONS,
   type BatchFileInfo,
@@ -17,6 +18,11 @@ import type {
   BatchOutcome,
   BatchSettings,
 } from "../../workspaces/batch/contracts";
+
+interface DataBatchOutcome {
+  items: { source: string; path: string | null; error: string | null; skipped: boolean; bytes: number; message: string }[];
+  canceled: boolean;
+}
 
 /** The default destination: each output goes into its original's folder. */
 export const BESIDE_ORIGINALS = "beside-originals";
@@ -130,16 +136,11 @@ export function createTauriBatchHost(notify: (message: string) => void): BatchHo
           ? [...MEDIA_EXTENSIONS]
           : kind === "images"
             ? [...IMAGE_EXTENSIONS]
-            : [...IMAGE_EXTENSIONS, ...MEDIA_EXTENSIONS];
-      const selected = await open({
-        multiple: true,
-        filters: [
-          {
-            name: kind === "media" ? "Media" : kind === "images" ? "Images" : "Images and media",
-            extensions,
-          },
-        ],
-      });
+            : kind === "data"
+              ? [...DATA_EXTENSIONS]
+              : [...IMAGE_EXTENSIONS, ...MEDIA_EXTENSIONS, ...DATA_EXTENSIONS];
+      const name = kind === "media" ? "Media" : kind === "images" ? "Images" : kind === "data" ? "Text and spreadsheets" : "Supported files";
+      const selected = await open({ multiple: true, filters: [{ name, extensions }] });
       if (!selected) return [];
       const paths = Array.isArray(selected) ? selected : [selected];
       return this.resolveRefs(paths);
@@ -156,7 +157,7 @@ export function createTauriBatchHost(notify: (message: string) => void): BatchHo
       const items = scan.files
         .map(toItem)
         .filter((item) =>
-          kind === "images" ? item.kind === "image" : kind === "media" ? item.kind === "media" : true,
+          kind === "images" ? item.kind === "image" : kind === "media" ? item.kind === "media" : kind === "data" ? item.kind === "data" : true,
         );
       return { items, truncated: scan.truncated, skipped: scan.skipped };
     },
@@ -228,7 +229,26 @@ export function createTauriBatchHost(notify: (message: string) => void): BatchHo
         offset = 0;
         for (const [folder, group] of groups) {
           if (canceled) break;
-          if (settings.kind === "images") {
+          if (settings.kind === "data") {
+            const outcome = await invoke<DataBatchOutcome>("batch_data", {
+              job,
+              request: { sources: group.map((item) => item.ref), destinationDirectory: folder, operation: settings.data.operation },
+            });
+            canceled = canceled || outcome.canceled;
+            results.push(...outcome.items.map((item) => ({
+              ref: item.source,
+              source: basename(item.source),
+              destination: item.path ? basename(item.path) : null,
+              output: item.path ?? null,
+              bytes: item.bytes,
+              width: 0,
+              height: 0,
+              duration: 0,
+              error: item.error,
+              skipped: item.skipped,
+              message: item.message,
+            })));
+          } else if (settings.kind === "images") {
             const outcome = await invoke<ImageBatchOutcome>("batch_images", {
               job,
               request: imageRequest(group, settings, folder),

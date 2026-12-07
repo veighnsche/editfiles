@@ -222,11 +222,12 @@ export async function compressFiles(list: Doc[]) {
   }
 }
 
-/** Batch…: opens Batch with the selected images, videos and audio files. */
+/** Batch…: opens Batch with the selected images, video, audio, text and spreadsheet files. */
 export function startBatch(list: Doc[] = []) {
   const { w, h } = metrics();
-  const seed = list.filter((doc) => doc.kind === "image" || doc.kind === "media").map((doc) => `doc:${doc.id}`);
-  if (list.length && !seed.length) showToast("Batch works on images, video and audio.");
+  const batchable = new Set(["image", "media", "text", "table"]);
+  const seed = list.filter((doc) => batchable.has(doc.kind)).map((doc) => `doc:${doc.id}`);
+  if (list.length && !seed.length) showToast("Batch works on images, video and audio, text and spreadsheets.");
   openPage("batch", w, h, { seed });
 }
 

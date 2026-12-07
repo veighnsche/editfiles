@@ -1,11 +1,12 @@
-export type BatchKind = "images" | "media";
+/** Images, Video & audio, or Text & spreadsheets ("data"). */
+export type BatchKind = "images" | "media" | "data";
 
 export interface BatchItem {
   /** Opaque platform handle (native path or web item id). */
   ref: string;
   name: string;
   bytes: number;
-  kind: "image" | "media";
+  kind: "image" | "media" | "data";
 }
 
 export interface BatchDestination {
@@ -15,6 +16,13 @@ export interface BatchDestination {
 
 export type BatchImageOperation = "resize" | "convert" | "rotate" | "strip";
 export type BatchMediaOperation = "compress" | "resize" | "rotate" | "speed" | "convert";
+/** Text & spreadsheets: one change for every file (docs/REDESIGN.md 9.5). */
+export type DataBatchOperation = "utf8" | "lf" | "crlf" | "trim" | "remove-empty" | "pretty-json" | "csv-tsv" | "to-json" | "to-xlsx";
+
+export interface DataBatchSettings {
+  operation: DataBatchOperation;
+}
+
 export type BatchMediaQuality = "smaller" | "balanced" | "better";
 
 export interface ImageBatchSettings {
@@ -56,6 +64,7 @@ export interface BatchSettings {
   destinationRef: string;
   images: ImageBatchSettings;
   media: MediaBatchSettings;
+  data: DataBatchSettings;
 }
 
 export interface BatchOutcome {
@@ -70,6 +79,10 @@ export interface BatchOutcome {
   error: string | null;
   /** Where the output is: a native path, or "doc:<id>" for a file added to Files. */
   output?: string | null;
+  /** Nothing to change (already UTF-8, no empty rows): no file was written. */
+  skipped?: boolean;
+  /** What changed, such as "14 line endings to LF". */
+  message?: string;
 }
 
 export interface BatchHost {

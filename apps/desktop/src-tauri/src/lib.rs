@@ -1,4 +1,5 @@
 mod archives;
+mod batch_data;
 mod batch_files;
 mod documents;
 mod files;
@@ -1068,6 +1069,7 @@ pub fn run() {
             images::strip_image_metadata,
             images::batch_images,
             images::batch_resize_images,
+            batch_data::batch_data,
             batch_files::batch_files_info,
             batch_files::scan_batch_folder,
             open_generator,

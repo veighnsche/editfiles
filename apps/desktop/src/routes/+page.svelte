@@ -357,7 +357,7 @@
       ? [{ id: "close", label: ACTIONS.closeWindow, shortcut: isMac ? "⌘W" : "Ctrl+W", run: closeFile }]
       : []),
     { id: "combine", label: ACTIONS.combinePdfs, detail: "Pick PDFs and put them in order", run: () => openCombine() },
-    { id: "batch", label: ACTIONS.batch, detail: "Resize, convert or compress many images, videos or audio files", run: startBatch },
+    { id: "batch", label: ACTIONS.batch, detail: "Resize, convert or clean up many images, videos, audio, text or spreadsheet files", run: startBatch },
     { id: "compress-files", label: ACTIONS.compressFiles, detail: "Put files into one ZIP archive", run: compressFiles },
     { id: "home", label: PLACES.home, shortcut: isMac ? "⇧⌘H" : undefined, run: goHome },
     { id: "settings", label: `${PLACES.settings}…`, detail: APPEARANCE.label, shortcut: isMac ? "⌘," : undefined, run: openSettings },

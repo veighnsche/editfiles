@@ -1,4 +1,5 @@
 import init, {
+  batchText as wasmBatchText,
   convertStructured as wasmConvert,
   decodeTextBytes as wasmDecodeText,
   markdownHtml as wasmMarkdownHtml,
@@ -7,7 +8,7 @@ import init, {
   validateText as wasmValidate,
 } from "./text-core/core_text.js";
 import type { TextFormatId, TextOp, TextProblem, TransformSummary } from "../workspaces/transforms";
-import { createWasmLoader } from "./wasm";
+import { createWasmLoader, type BatchFileResult } from "./wasm";
 
 const load = createWasmLoader("desk-assets/text-core/core_text_bg.wasm", (url) =>
   init({ module_or_path: url }),
@@ -45,4 +46,15 @@ export async function markdownHtml(text: string): Promise<string> {
 export async function markdownTypst(text: string): Promise<string> {
   await load();
   return wasmMarkdownTypst(text);
+}
+
+/** One Batch output from the shared text engine; `changed` 0 means nothing to write. */
+export async function batchText(bytes: Uint8Array, extension: string, operation: string): Promise<BatchFileResult> {
+  await load();
+  const file = wasmBatchText(bytes, extension, operation);
+  try {
+    return { bytes: file.bytes, ...(JSON.parse(file.meta) as Omit<BatchFileResult, "bytes">) };
+  } finally {
+    file.free();
+  }
 }

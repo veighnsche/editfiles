@@ -1,6 +1,73 @@
 /* @ts-self-types="./core_table.d.ts" */
 
 /**
+ * One Batch output: `bytes` and `meta` (JSON: extension, changed, message).
+ */
+export class BatchFile {
+    static __wrap(ptr) {
+        const obj = Object.create(BatchFile.prototype);
+        obj.__wbg_ptr = ptr;
+        BatchFileFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        BatchFileFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_batchfile_free(ptr, 0);
+    }
+    /**
+     * @returns {Uint8Array}
+     */
+    get bytes() {
+        const ret = wasm.batchfile_bytes(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * @returns {string}
+     */
+    get meta() {
+        let deferred1_0;
+        let deferred1_1;
+        try {
+            const ret = wasm.batchfile_meta(this.__wbg_ptr);
+            deferred1_0 = ret[0];
+            deferred1_1 = ret[1];
+            return getStringFromWasm0(ret[0], ret[1]);
+        } finally {
+            wasm.__wbindgen_free(deferred1_0, deferred1_1, 1);
+        }
+    }
+}
+if (Symbol.dispose) BatchFile.prototype[Symbol.dispose] = BatchFile.prototype.free;
+
+/**
+ * @param {Uint8Array} bytes
+ * @param {string} extension
+ * @param {string} op
+ * @returns {BatchFile}
+ */
+export function batchTable(bytes, extension, op) {
+    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(extension, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ptr2 = passStringToWasm0(op, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len2 = WASM_VECTOR_LEN;
+    const ret = wasm.batchTable(ptr0, len0, ptr1, len1, ptr2, len2);
+    if (ret[2]) {
+        throw takeFromExternrefTable0(ret[1]);
+    }
+    return BatchFile.__wrap(ret[0]);
+}
+
+/**
  * Stats for each column of a whole sheet, as JSON.
  * @param {string} rows_json
  * @param {boolean} header
@@ -392,6 +459,10 @@ function __wbg_get_imports() {
         "./core_table_bg.js": import0,
     };
 }
+
+const BatchFileFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_batchfile_free(ptr, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();

@@ -13,7 +13,7 @@ pub struct BatchFileInfo {
     pub path: String,
     pub name: String,
     pub bytes: u64,
-    /// `image` or `media`. Unsupported files are not returned.
+    /// `image`, `media` or `data` (text and spreadsheets). Unsupported files are not returned.
     pub kind: String,
 }
 
@@ -35,6 +35,8 @@ fn file_info(path: &Path) -> Option<BatchFileInfo> {
         "image"
     } else if crate::files::is_media_extension(&extension) {
         "media"
+    } else if crate::files::is_data_extension(&extension) {
+        "data"
     } else {
         return None;
     };
@@ -167,11 +169,13 @@ mod tests {
         fs::write(root.join("photo.png"), b"png").expect("png");
         fs::write(root.join("clip.mp4"), b"mp4").expect("mp4");
         fs::write(root.join("notes.txt"), b"text").expect("text");
+        fs::write(root.join("model.blend"), b"blend").expect("other");
         fs::write(nested.join("sound.mp3"), b"mp3").expect("mp3");
         fs::write(root.join(".hidden.png"), b"hidden").expect("hidden");
 
         let scan = scan_batch_folder(root.to_string_lossy().to_string()).expect("scan");
-        assert_eq!(scan.files.len(), 3);
+        assert_eq!(scan.files.len(), 4);
+        assert_eq!(scan.files.iter().filter(|file| file.kind == "data").count(), 1);
         assert_eq!(scan.skipped, 1);
         assert!(!scan.truncated);
 

@@ -35,7 +35,7 @@
     },
     {
       name: WORKSPACE_NAMES.batch,
-      summary: "Add images, or video and audio files, choose one operation and start. New files go next to the originals unless you choose a folder, and each gets a suffix such as “photo-resized.jpg”. The originals are unchanged.",
+      summary: "Add images, video and audio, or text and spreadsheet files, choose one operation and start. Text and spreadsheets can be converted to UTF-8 or other line endings, trimmed, pretty-printed, or turned from CSV into TSV, JSON or XLSX; files with nothing to change are skipped. New files go next to the originals unless you choose a folder, and each gets a suffix such as “photo-resized.jpg”. The originals are unchanged.",
     },
     {
       name: WORKSPACE_NAMES.archive,
