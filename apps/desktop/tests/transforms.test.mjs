@@ -28,6 +28,7 @@ test("items with settings open the panel, and labels say so with an ellipsis", (
     assert.equal(needsPanel(def), def.label.endsWith("…"), def.id);
     if (def.mode === "convert") assert.equal(typeof def.convert(initialSettings(def)).format, "string");
     else if (def.mode === "combine") assert.equal(typeof def.combine(initialSettings(def)).kind, "string");
+    else if (def.mode === "format") assert.ok(def.saveFormat, def.id);
     else if (def.mode !== "inspect") assert.equal(typeof def.op(initialSettings(def)).kind, "string");
   }
 });
@@ -61,6 +62,19 @@ test("Combine items build their jobs from the panel", () => {
   const split = byId("split-file");
   assert.deepEqual(split.combine(initialSettings(split, { by: "rows", every: "1,500" })), { kind: "split", by: "rows", column: 0, every: 1500 });
   assert.equal(split.button({ changed: 4, message: "" }), "Split into 4 files");
+});
+
+test("text items: line ops, case on the selection, and save formats", () => {
+  const byId = (id) => TRANSFORMS.find((def) => def.id === id);
+  assert.deepEqual(transformMenu("text", (def) => def.group, () => "—").filter((item, index, list) => item !== "—" && list.indexOf(item) === index), [
+    "Lines", "Case and characters", "Encode", "Encoding and line endings",
+  ]);
+  const number = byId("number-lines");
+  assert.deepEqual(number.op(initialSettings(number, { style: "padded", start: "10" })), { kind: "number-lines", style: "padded", start: 10 });
+  assert.equal(byId("upper-case").range, "selection");
+  assert.equal(byId("sort-lines").range, undefined);
+  assert.equal(typeof byId("shuffle-lines").op({}).seed, "number");
+  assert.deepEqual(byId("line-endings-crlf").saveFormat, { lineEnding: "CRLF" });
 });
 
 test("table ops carry the header choice and the panel's columns", () => {

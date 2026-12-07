@@ -4,13 +4,14 @@
   import { onMount, tick } from "svelte";
   import type { TextDoc, TextHost, WorkspaceMenuItem } from "../contracts";
   import { copyName } from "../../vocabulary";
-  import { findAll, isCodeExt, type TextDescription } from "./textFormat";
+  import { countText, findAll, findPattern, isCodeExt, type TextDescription } from "./textFormat";
   import TransformPanel from "../TransformPanel.svelte";
   import {
     initialSettings,
     needsPanel,
     transformById,
     type TextOp,
+    type TextSaveFormat,
     type TransformDef,
     type TransformSettings,
     type TransformSummary,
@@ -41,9 +42,12 @@
   let query = "";
   let replacement = "";
   let matchCase = false;
+  let useRegex = false;
   let current = -1;
 
-  $: matches = findOpen ? findAll(text, query, matchCase) : [];
+  $: pattern = findOpen && useRegex ? findPattern(query, matchCase) : null;
+  $: patternError = pattern instanceof Error ? pattern.message : "";
+  $: matches = !findOpen ? [] : useRegex ? (pattern instanceof RegExp ? findAll(text, pattern, matchCase) : []) : findAll(text, query, matchCase);
   $: if (current >= matches.length) current = matches.length ? 0 : -1;
   $: lineCount = text ? text.split("\n").length : 1;
   $: showGutter = lineNumbers && !wrap;
@@ -123,11 +127,18 @@
     }
   }
 
+  /** What a match is replaced with: with a pattern, `$1` and the like refer to its groups. */
+  function replacementFor(start: number, end: number): string {
+    if (!(pattern instanceof RegExp)) return replacement;
+    const one = new RegExp(pattern.source, pattern.flags.replace("g", ""));
+    return text.slice(start, end).replace(one, replacement);
+  }
+
   async function replaceOne() {
     if (!matches.length) return;
     const index = current < 0 ? 0 : current;
     const [start, end] = matches[index];
-    insertAt(start, end, replacement);
+    insertAt(start, end, replacementFor(start, end));
     await tick();
     current = Math.min(index, matches.length - 1);
     if (matches.length) {
@@ -143,7 +154,7 @@
     let next = "";
     let at = 0;
     for (const [start, end] of matches) {
-      next += text.slice(at, start) + replacement;
+      next += text.slice(at, start) + replacementFor(start, end);
       at = end;
     }
     next += text.slice(at);
@@ -193,7 +204,11 @@
     try {
       const saved = await host.save(text);
       // A save can change the encoding (to UTF-8): read the status again from the file.
-      if (saved && host.describeText) description = (await host.describeText().catch(() => null)) ?? description;
+      if (saved && host.describeText) {
+        description = (await host.describeText().catch(() => null)) ?? description;
+        saveFormat = {};
+        host.setSaveFormat?.(saveFormat);
+      }
       return saved;
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The file could not be saved."));
@@ -258,6 +273,37 @@
     return range[1] > range[0] ? range : whole;
   }
 
+  /** Exactly what is selected, or the whole text without a final newline. */
+  function selectionRange(): [number, number] {
+    if (editor && editor.selectionStart !== editor.selectionEnd) return [editor.selectionStart, editor.selectionEnd];
+    return [0, text.endsWith("\n") ? text.length - 1 : text.length];
+  }
+
+  // ---- Encoding and line endings: how Save writes the file from now on ----
+  let saveFormat: TextSaveFormat = {};
+  $: shownDescription = description
+    ? {
+        encoding: saveFormat.utf8 ? "UTF-8" : description.encoding,
+        lineEnding: saveFormat.lineEnding ?? description.lineEnding,
+      }
+    : null;
+
+  function applySaveFormat(def: TransformDef) {
+    if (!description || !def.saveFormat) return;
+    const wanted = def.saveFormat;
+    const now = shownDescription!;
+    if ((wanted.utf8 && now.encoding === "UTF-8") || (wanted.lineEnding && now.lineEnding === wanted.lineEnding)) {
+      host.notify(wanted.utf8 ? "This file is already UTF-8." : `This file already uses ${wanted.lineEnding} line endings.`);
+      return;
+    }
+    saveFormat = { ...saveFormat, ...wanted };
+    // Back to what the file has on disk: nothing left to change there.
+    if (saveFormat.lineEnding === description.lineEnding) delete saveFormat.lineEnding;
+    if (saveFormat.utf8 && description.encoding === "UTF-8") delete saveFormat.utf8;
+    host.setSaveFormat?.(saveFormat);
+    host.notify(wanted.utf8 ? "Save will write this file as UTF-8." : `Save will write ${wanted.lineEnding} line endings.`);
+  }
+
   $: panelLines = panelDef ? text.slice(panelRange[0], panelRange[1]).split("\n").map((line) => [line]) : [];
   $: panelScope = panelDef ? (panelRange[0] === 0 && panelRange[1] >= text.length - 1 ? "the whole file" : "the selected lines") : "";
 
@@ -269,7 +315,11 @@
       host.notify("Transforms are not available here yet.");
       return;
     }
-    panelRange = lineRange();
+    if (def.mode === "format") {
+      applySaveFormat(def);
+      return;
+    }
+    panelRange = def.range === "selection" ? selectionRange() : lineRange();
     if (needsPanel(def)) {
       panelDef = def;
       panelSettings = initialSettings(def);
@@ -369,6 +419,14 @@
       { label: "Find…", icon: "search", action: () => void find() },
       { label: "Find and Replace…", icon: "search", action: () => void find(true) },
     ];
+    if (hasSelection && host.transformText) {
+      // The selected text: change its case, sort its lines, encode or decode it.
+      items.push({ separator: true });
+      for (const id of ["upper-case", "lower-case", "title-case", "sort-lines", "base64-encode", "base64-decode", "url-encode", "url-decode"]) {
+        const def = transformById(id);
+        if (def) items.push({ label: def.label, icon: "wand", action: () => runTransform(id) });
+      }
+    }
     host.showMenu(x, y, items);
   }
 
@@ -407,8 +465,14 @@
     openEditorMenu(rect.left + 32, rect.top + 44);
   }
 
+  let selected = "";
+  $: counts = countText(text);
+  $: selectedCounts = selected ? countText(selected) : null;
+  const format = (value: number) => value.toLocaleString("en-US");
+
   function updateCaret() {
     if (!editor) return;
+    selected = editor.selectionStart === editor.selectionEnd ? "" : text.slice(editor.selectionStart, editor.selectionEnd);
     const before = text.slice(0, editor.selectionStart);
     const lines = before.split("\n");
     caret = { line: lines.length, column: lines[lines.length - 1].length + 1 };
@@ -477,11 +541,12 @@
           oninput={() => (current = -1)}
         />
         <span class="count" aria-live="polite">
-          {#if query}{matches.length ? `${current < 0 ? 0 : current + 1} of ${matches.length}` : "No matches"}{/if}
+          {#if patternError}<span class="pattern-error" title={patternError}>Not a valid pattern</span>{:else if query}{matches.length ? `${current < 0 ? 0 : current + 1} of ${matches.length}` : "No matches"}{/if}
         </span>
         <button type="button" class="tool" aria-label="Previous match" disabled={!matches.length} onclick={() => stepFind(-1)}>‹</button>
         <button type="button" class="tool" aria-label="Next match" disabled={!matches.length} onclick={() => stepFind(1)}>›</button>
         <label class="toggle"><input type="checkbox" bind:checked={matchCase} /> Match case</label>
+        <label class="toggle" title="Use a regular expression. Replace with $1, $2… for its groups."><input type="checkbox" bind:checked={useRegex} aria-label="Regular expression" oninput={() => (current = -1)} /> <code>.*</code></label>
         <button type="button" class="tool" onclick={() => (replaceOpen = !replaceOpen)}>{replaceOpen ? "Hide Replace" : "Replace…"}</button>
         <button type="button" class="tool" aria-label="Close Find" onclick={closeFind}>Done</button>
       </div>
@@ -531,6 +596,7 @@
           oninput={() => { queueSave(); updateCaret(); }}
           onkeyup={updateCaret}
           onclick={updateCaret}
+          onselect={updateCaret}
           onscroll={syncScroll}
           oncontextmenu={editorMenu}
           onkeydown={editorKeydown}
@@ -559,9 +625,10 @@
 {#if showFooter}
 <footer class="desk-window-footer">
   <span>Line {caret.line}, column {caret.column}</span>
-  <span>{lineCount} lines</span>
-  <span>{text.length} characters</span>
-  {#if description}<span title="Save keeps this encoding and these line endings">{description.encoding} · {description.lineEnding}</span>{/if}
+  <span>{format(lineCount)} {lineCount === 1 ? "line" : "lines"}</span>
+  <span>{format(counts.words)} {counts.words === 1 ? "word" : "words"} · {format(counts.characters)} {counts.characters === 1 ? "character" : "characters"}</span>
+  {#if selectedCounts}<span>Selected: {format(selectedCounts.words)} {selectedCounts.words === 1 ? "word" : "words"} · {format(selectedCounts.characters)} {selectedCounts.characters === 1 ? "character" : "characters"}</span>{/if}
+  {#if shownDescription}<span title={Object.keys(saveFormat).length ? "Save changes the file to this encoding and these line endings" : "Save keeps this encoding and these line endings"}>{shownDescription.encoding} · {shownDescription.lineEnding}{Object.keys(saveFormat).length ? " (on Save)" : ""}</span>{/if}
 </footer>
 {/if}
 
@@ -622,6 +689,8 @@
     font-size: 13px;
   }
   .count { min-width: 74px; font-variant-numeric: tabular-nums; }
+  .pattern-error { color: var(--color-red-600); }
+  .toggle code { font-size: 11px; }
   .editor-frame {
     flex: 1;
     min-height: 0;

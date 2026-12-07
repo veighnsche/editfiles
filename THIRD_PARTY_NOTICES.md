@@ -42,7 +42,7 @@ patents in some jurisdictions.
 | PDF.js (`pdfjs-dist`) | `Apache-2.0` |
 | `avif-decode`, `rav1d`, `avif-parse` | `BSD-3-Clause`, `BSD-2-Clause`, `MPL-2.0` |
 | `sevenz-rust2` | `Apache-2.0` |
-| `image`, `webp` (`libwebp`), `resvg`, `img-parts`, `lopdf`, `calamine`, `csv`, `rust_xlsxwriter`, `zip`, `zopfli`, `tar`, `flate2`, `quick-xml`, `qrcode`, `rusqlite` (SQLite public domain), `encoding_rs`, `chardetng`, `serde`, `sha2`, `base64` | `MIT` / `Apache-2.0` / `BSD-family` / `Unlicense`, per crate metadata |
+| `image`, `webp` (`libwebp`), `resvg`, `img-parts`, `lopdf`, `calamine`, `csv`, `rust_xlsxwriter`, `zip`, `zopfli`, `tar`, `flate2`, `quick-xml`, `qrcode`, `rusqlite` (SQLite public domain), `encoding_rs`, `chardetng`, `serde`, `sha2`, `base64`, `percent-encoding`, `deunicode` | `MIT` / `Apache-2.0` / `BSD-family` / `Unlicense`, per crate metadata |
 | Transitive `MPL-2.0` Rust crates (`avif-parse`, `cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext`, `selectors`) | `MPL-2.0` (combined under MPL-2.0 §3.3; source recorded in `Cargo.lock`) |
 | Phosphor icons | `MIT` |
 | Source Sans 3, Source Serif 4 | `OFL-1.1` (SIL Open Font License 1.1) |

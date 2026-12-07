@@ -123,9 +123,24 @@ fn uses_crlf(bytes: &[u8]) -> bool {
 /// endings. Returns the bytes and whether the encoding had to change to UTF-8 because a
 /// character could not be represented.
 fn encode_like(original: &[u8], text: &str) -> (Vec<u8>, bool) {
+    encode_with(original, text, false, None)
+}
+
+/// Like `encode_like`, but `utf8` writes UTF-8 (keeping a UTF-8 BOM) and `line_ending`
+/// ("LF" or "CRLF") replaces the file's own: Convert to UTF-8 and the line-ending items.
+fn encode_with(original: &[u8], text: &str, utf8: bool, line_ending: Option<&str>) -> (Vec<u8>, bool) {
     let normalized = text.replace("\r\n", "\n");
-    let text = if uses_crlf(original) { normalized.replace('\n', "\r\n") } else { normalized };
-    match detect_encoding(original) {
+    let crlf = match line_ending {
+        Some(ending) => ending.eq_ignore_ascii_case("CRLF"),
+        None => uses_crlf(original),
+    };
+    let text = if crlf { normalized.replace('\n', "\r\n") } else { normalized };
+    let encoding = match detect_encoding(original) {
+        TextEncoding::Utf8 { bom } => TextEncoding::Utf8 { bom },
+        _ if utf8 => TextEncoding::Utf8 { bom: false },
+        other => other,
+    };
+    match encoding {
         TextEncoding::Utf8 { bom } => {
             let mut out = if bom { vec![0xEF, 0xBB, 0xBF] } else { Vec::new() };
             out.extend_from_slice(text.as_bytes());
@@ -186,10 +201,16 @@ pub fn describe_text_file(path: String) -> Result<TextDescription, String> {
 }
 
 #[tauri::command]
-pub fn save_text_in_place(app: tauri::AppHandle, path: String, text: String) -> Result<SaveResult, String> {
+pub fn save_text_in_place(
+    app: tauri::AppHandle,
+    path: String,
+    text: String,
+    utf8: Option<bool>,
+    line_ending: Option<String>,
+) -> Result<SaveResult, String> {
     let path = canonical_file(Path::new(&path))?;
     let original = fs::read(&path).map_err(|_| "This file could not be read.".to_string())?;
-    let (bytes, converted) = encode_like(&original, &text);
+    let (bytes, converted) = encode_with(&original, &text, utf8.unwrap_or(false), line_ending.as_deref());
     let written = write_replacing(&kept_root(&app)?, &path, &bytes)?;
     Ok(SaveResult { bytes: written, converted_to_utf8: converted })
 }
@@ -388,6 +409,11 @@ mod tests {
         let (bytes, converted) = encode_like(&latin, "日本");
         assert!(converted);
         assert_eq!(bytes, "日本".as_bytes());
+
+        // Convert to UTF-8 and the line-ending items replace what the file had.
+        assert_eq!(encode_with(&latin, "café\n", true, Some("CRLF")).0, "café\r\n".as_bytes());
+        assert_eq!(encode_with(&utf16, "a\nb", true, Some("LF")).0, b"a\nb");
+        assert_eq!(encode_with(b"\xEF\xBB\xBFa\r\n", "a\n", true, Some("LF")).0, b"\xEF\xBB\xBFa\n");
     }
 
     #[test]

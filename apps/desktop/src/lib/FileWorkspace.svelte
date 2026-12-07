@@ -544,26 +544,37 @@
 
   let textBaseline = "";
   let textDescription: TextDescription | null = null;
+  // UTF-8, LF or CRLF chosen with the Transform menu: how the next Save writes the file.
+  let textFormat: { utf8?: boolean; lineEnding?: "LF" | "CRLF" } = {};
+  let textCurrent = "";
+  const textUnsaved = () => textCurrent !== textBaseline || !!textFormat.utf8 || !!textFormat.lineEnding;
 
   const textHost: TextHost = {
     async readText() {
       const { invoke } = await import("@tauri-apps/api/core");
       const text = (await invoke<string>("read_text_file", { path: doc.path })).replace(/\r\n?/g, "\n");
       textBaseline = text;
+      textCurrent = text;
       return text;
     },
     async loadWorking() {
       return null;
     },
     async saveWorking(text) {
-      setUnsaved("text", text !== textBaseline);
+      textCurrent = text;
+      setUnsaved("text", textUnsaved());
+    },
+    setSaveFormat(format) {
+      textFormat = { ...format };
+      setUnsaved("text", textUnsaved());
     },
     async transformText(text, op) {
       const { invoke } = await import("@tauri-apps/api/core");
       return invoke("transform_text", { text, op });
     },
     noteChange(text) {
-      setUnsaved("text", text !== textBaseline);
+      textCurrent = text;
+      setUnsaved("text", textUnsaved());
     },
     async saveCopy(text, suggestedName) {
       const { save } = await import("@tauri-apps/plugin-dialog");
@@ -572,7 +583,7 @@
       const { invoke } = await import("@tauri-apps/api/core");
       const written = await invoke<number>("write_base64_file", {
         destination,
-        data: utf8Base64(withLineEnding(text, textDescription?.lineEnding)),
+        data: utf8Base64(withLineEnding(text, textFormat.lineEnding ?? textDescription?.lineEnding)),
         source: doc.path,
       });
       textBaseline = text;
@@ -592,7 +603,7 @@
       }
       let result: { bytes: number; convertedToUtf8: boolean } | undefined;
       try {
-        result = await invokeSave("save_text_in_place", { path: doc.path, text });
+        result = await invokeSave("save_text_in_place", { path: doc.path, text, utf8: !!textFormat.utf8, lineEnding: textFormat.lineEnding ?? null });
       } catch (error) {
         saveError(error, "The file could not be saved.");
       }

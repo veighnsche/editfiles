@@ -26,7 +26,27 @@ export type TableOp =
 
 export type TextOp =
   | { kind: "sort-lines"; descending?: boolean; ignore_case?: boolean }
-  | { kind: "remove-trailing-spaces" };
+  | { kind: "remove-trailing-spaces" }
+  | { kind: "remove-duplicate-lines"; ignore_case: boolean }
+  | { kind: "remove-empty-lines" }
+  | { kind: "reverse-lines" }
+  | { kind: "shuffle-lines"; seed: number }
+  | { kind: "number-lines"; style: "dot" | "paren" | "colon" | "tab" | "padded"; start: number }
+  | { kind: "change-case"; case: "upper" | "lower" | "title" | "slug" }
+  | { kind: "tabs-to-spaces"; width: number }
+  | { kind: "spaces-to-tabs"; width: number }
+  | { kind: "remove-invisible"; zero_width: boolean; non_breaking: boolean; soft_hyphens: boolean }
+  | { kind: "base64-encode" }
+  | { kind: "base64-decode" }
+  | { kind: "url-encode" }
+  | { kind: "url-decode" };
+
+/** How Save writes a text file: its encoding and line endings. */
+export interface TextSaveFormat {
+  /** Write UTF-8 whatever the file used before. */
+  utf8?: boolean;
+  lineEnding?: "LF" | "CRLF";
+}
 
 /** Formats a sheet converts to (core-table TableFormat), plus PDF, which Typst typesets. */
 export type TableFormat = "csv" | "tsv" | "csv-semicolon" | "json" | "markdown" | "html" | "sql" | "xlsx";
@@ -157,7 +177,14 @@ export interface TransformDef {
    * inspect only reads it (the column stats panel); combine reads other files and writes
    * new ones (Append, Merge, Split).
    */
-  mode?: "edit" | "convert" | "inspect" | "combine";
+  mode?: "edit" | "convert" | "inspect" | "combine" | "format";
+  /**
+   * Text edits: "lines" (the default) works on the whole lines the selection touches;
+   * "selection" on exactly what is selected. Both use the whole file when nothing is.
+   */
+  range?: "lines" | "selection";
+  /** For "format": how Save writes the file from now on (Convert to UTF-8, LF or CRLF). */
+  saveFormat?: TextSaveFormat;
   /** For edits: the spec sent to the crates. */
   op?(settings: TransformSettings, context?: TransformContext): TableOp | TextOp;
   /** For conversions: the format and the writer's options. */
@@ -182,6 +209,8 @@ const sortKeysOf = (value: TransformSettingValue | undefined): SortKey[] =>
           : [],
       )
     : [];
+
+const TAB_WIDTHS = ["2", "4", "8"].map((value) => ({ value, label: value }));
 
 /** "Trim 1,204 cells", "Trim 1 cell", or "Trim cells" before the count is known. */
 function counted(verb: string, summary: TransformSummary | null, one: string, many: string): string {
@@ -512,6 +541,63 @@ export const TRANSFORMS: TransformDef[] = [
     button: (summary) => (summary?.changed === 0 ? "Already in order" : "Sort lines"),
   },
   {
+    id: "remove-duplicate-lines",
+    kind: "text",
+    group: "Lines",
+    label: "Remove Duplicate Lines…",
+    undo: "Remove Duplicate Lines",
+    settings: [{ key: "ignoreCase", label: "Ignore upper and lower case", type: "checkbox", initial: false }],
+    op: (settings) => ({ kind: "remove-duplicate-lines", ignore_case: settings.ignoreCase === true }),
+    button: (summary) => (summary?.changed === 0 ? "No duplicate lines" : counted("Remove", summary, "duplicate line", "duplicate lines")),
+  },
+  {
+    id: "reverse-lines",
+    kind: "text",
+    group: "Lines",
+    label: "Reverse Lines",
+    undo: "Reverse Lines",
+    op: () => ({ kind: "reverse-lines" }),
+    button: () => "Reverse lines",
+  },
+  {
+    id: "shuffle-lines",
+    kind: "text",
+    group: "Lines",
+    label: "Shuffle Lines",
+    undo: "Shuffle Lines",
+    op: () => ({ kind: "shuffle-lines", seed: Math.floor(Math.random() * 2 ** 32) }),
+    button: () => "Shuffle lines",
+  },
+  {
+    id: "number-lines",
+    kind: "text",
+    group: "Lines",
+    label: "Number Lines…",
+    undo: "Number Lines",
+    settings: [
+      {
+        key: "style",
+        label: "Format",
+        type: "choice",
+        options: [
+          { value: "dot", label: "1. " },
+          { value: "paren", label: "1) " },
+          { value: "colon", label: "1: " },
+          { value: "padded", label: "001 " },
+          { value: "tab", label: "1 and a tab" },
+        ],
+        initial: "dot",
+      },
+      { key: "start", label: "Start at", type: "text", placeholder: "1", initial: "1" },
+    ],
+    op: (settings) => ({
+      kind: "number-lines",
+      style: (["dot", "paren", "colon", "tab", "padded"].includes(String(settings.style)) ? settings.style : "dot") as "dot",
+      start: Math.max(0, Math.floor(Number(String(settings.start ?? "1").replace(/[,\s]/g, "")) || 0)),
+    }),
+    button: (summary) => counted("Number", summary, "line", "lines"),
+  },
+  {
     id: "remove-trailing-spaces",
     kind: "text",
     group: "Lines",
@@ -519,6 +605,119 @@ export const TRANSFORMS: TransformDef[] = [
     undo: "Remove Trailing Spaces",
     op: () => ({ kind: "remove-trailing-spaces" }),
     button: (summary) => (summary?.changed === 0 ? "No trailing spaces" : "Remove trailing spaces"),
+  },
+  {
+    id: "remove-empty-lines",
+    kind: "text",
+    group: "Lines",
+    label: "Remove Empty Lines",
+    undo: "Remove Empty Lines",
+    op: () => ({ kind: "remove-empty-lines" }),
+    button: (summary) => (summary?.changed === 0 ? "No empty lines" : "Remove empty lines"),
+  },
+  ...(
+    [
+      ["upper-case", "UPPERCASE", "upper"],
+      ["lower-case", "lowercase", "lower"],
+      ["title-case", "Title Case", "title"],
+      ["slug-case", "Make Slug", "slug"],
+    ] as const
+  ).map(([id, label, value]): TransformDef => ({
+    id,
+    kind: "text",
+    group: "Case and characters",
+    label,
+    undo: label === "Make Slug" ? "Make Slug" : `Change to ${label}`,
+    range: "selection",
+    op: () => ({ kind: "change-case", case: value }),
+    button: () => label,
+  })),
+  {
+    id: "tabs-to-spaces",
+    kind: "text",
+    group: "Case and characters",
+    label: "Tabs to Spaces…",
+    undo: "Tabs to Spaces",
+    settings: [{ key: "width", label: "Tab width", type: "choice", options: TAB_WIDTHS, initial: "4" }],
+    op: (settings) => ({ kind: "tabs-to-spaces", width: Number(settings.width) || 4 }),
+    button: (summary) => (summary?.changed === 0 ? "No tabs" : "Replace tabs"),
+  },
+  {
+    id: "spaces-to-tabs",
+    kind: "text",
+    group: "Case and characters",
+    label: "Spaces to Tabs…",
+    undo: "Spaces to Tabs",
+    settings: [{ key: "width", label: "Spaces per tab", type: "choice", options: TAB_WIDTHS, initial: "4" }],
+    op: (settings) => ({ kind: "spaces-to-tabs", width: Number(settings.width) || 4 }),
+    button: (summary) => (summary?.changed === 0 ? "No indents to change" : "Indent with tabs"),
+  },
+  {
+    id: "remove-invisible",
+    kind: "text",
+    group: "Case and characters",
+    label: "Remove Invisible Characters…",
+    undo: "Remove Invisible Characters",
+    range: "selection",
+    settings: [
+      { key: "zeroWidth", label: "Zero-width characters and the byte order mark", type: "checkbox", initial: true },
+      { key: "nonBreaking", label: "Non-breaking spaces (become spaces)", type: "checkbox", initial: true },
+      { key: "softHyphens", label: "Soft hyphens", type: "checkbox", initial: true },
+    ],
+    op: (settings) => ({
+      kind: "remove-invisible",
+      zero_width: settings.zeroWidth !== false,
+      non_breaking: settings.nonBreaking !== false,
+      soft_hyphens: settings.softHyphens !== false,
+    }),
+    button: (summary) => (summary?.changed === 0 ? "No invisible characters" : counted("Fix", summary, "character", "characters")),
+  },
+  ...(
+    [
+      ["base64-encode", "Encode as Base64", "Encode as Base64"],
+      ["base64-decode", "Decode Base64", "Decode Base64"],
+      ["url-encode", "URL-Encode", "URL-Encode"],
+      ["url-decode", "URL-Decode", "URL-Decode"],
+    ] as const
+  ).map(([id, label, undo]): TransformDef => ({
+    id,
+    kind: "text",
+    group: "Encode",
+    label,
+    undo,
+    range: "selection",
+    op: () => ({ kind: id }),
+    button: () => label,
+  })),
+  {
+    id: "convert-utf8",
+    kind: "text",
+    group: "Encoding and line endings",
+    label: "Convert to UTF-8",
+    undo: "Convert to UTF-8",
+    mode: "format",
+    saveFormat: { utf8: true },
+    button: () => "Convert to UTF-8",
+  },
+  {
+    id: "line-endings-lf",
+    kind: "text",
+    group: "Encoding and line endings",
+    label: "Use LF Line Endings",
+    undo: "Use LF Line Endings",
+    mode: "format",
+    saveFormat: { lineEnding: "LF" },
+    button: () => "Use LF",
+  },
+  {
+    id: "line-endings-crlf",
+    kind: "text",
+    group: "Encoding and line endings",
+    label: "Use CRLF Line Endings",
+    undo: "Use CRLF Line Endings",
+    mode: "format",
+    saveFormat: { lineEnding: "CRLF" },
+    button: () => "Use CRLF",
   },
 ];
 

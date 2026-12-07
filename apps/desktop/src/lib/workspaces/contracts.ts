@@ -1,4 +1,4 @@
-import type { ColumnStats, CombineOp, CombinePreview, ConvertFormat, PickedTable, TableFormat, TableOp, TextOp, TransformSummary, WriteOptions } from "./transforms";
+import type { ColumnStats, CombineOp, CombinePreview, ConvertFormat, PickedTable, TableFormat, TableOp, TextOp, TextSaveFormat, TransformSummary, WriteOptions } from "./transforms";
 
 export interface TableDoc {
   id: string;
@@ -175,6 +175,8 @@ export interface TextHost {
   describeText?(): Promise<{ encoding: string; lineEnding: "LF" | "CRLF" }>;
   /** Run a Transform menu item on `text` (the whole file or the selected lines). */
   transformText?(text: string, op: TextOp): Promise<{ text: string; summary: TransformSummary }>;
+  /** How Save and Save a Copy write the file from now on: UTF-8, LF or CRLF. Empty keeps the file's own. */
+  setSaveFormat?(format: TextSaveFormat): void;
 }
 
 export interface FontDoc {

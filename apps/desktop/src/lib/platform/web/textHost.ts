@@ -5,13 +5,16 @@ import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
 import type { TextHost, WorkspaceMenuItem } from "../../workspaces/contracts";
+import type { TextSaveFormat } from "../../workspaces/transforms";
 import { ACTIONS } from "../../vocabulary.ts";
 import { describeTextBytes, withLineEnding, type TextDescription } from "../../workspaces/text/textFormat";
 
 export function createWebTextHost(doc: Doc): TextHost {
   let original: string | null = null;
   let description: TextDescription | null = null;
-  const isEdited = (text: string) => original === null || text !== original;
+  // Line endings chosen with the Transform menu; the browser always writes UTF-8.
+  let format: TextSaveFormat = {};
+  const isEdited = (text: string) => original === null || text !== original || !!format.lineEnding || !!format.utf8;
   const host: TextHost = {
     async readText() {
       const bytes = await readDocBytes(doc);
@@ -35,8 +38,12 @@ export function createWebTextHost(doc: Doc): TextHost {
     transformText(text, op) {
       return transformText(text, op);
     },
+    setSaveFormat(next) {
+      format = { ...next };
+      if (original !== null) setEdited(doc.id, true);
+    },
     async saveCopy(text, suggestedName) {
-      const blob = new Blob([withLineEnding(text, description?.lineEnding)], { type: "text/plain" });
+      const blob = new Blob([withLineEnding(text, format.lineEnding ?? description?.lineEnding)], { type: "text/plain" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;

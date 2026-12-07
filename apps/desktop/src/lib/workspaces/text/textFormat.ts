@@ -52,12 +52,35 @@ export function withLineEnding(text: string, ending: LineEnding | undefined): st
   return ending === "CRLF" ? lf.replace(/\n/g, "\r\n") : lf;
 }
 
-/** Every place `query` occurs in `text`, as [start, end) offsets. */
-export function findAll(text: string, query: string, matchCase: boolean, limit = 5000): Array<[number, number]> {
+/** A Find pattern, or the error that says why it isn't one. */
+export function findPattern(query: string, matchCase: boolean): RegExp | Error | null {
+  if (!query) return null;
+  try {
+    return new RegExp(query, matchCase ? "gu" : "giu");
+  } catch (err) {
+    return err instanceof Error ? err : new Error(String(err));
+  }
+}
+
+/**
+ * Every place `query` occurs in `text`, as [start, end) offsets. A RegExp finds its
+ * matches; empty matches are skipped so the editor always has something to select.
+ */
+export function findAll(text: string, query: string | RegExp, matchCase: boolean, limit = 5000): Array<[number, number]> {
   if (!query) return [];
+  const found: Array<[number, number]> = [];
+  if (query instanceof RegExp) {
+    const pattern = query.global ? query : new RegExp(query.source, query.flags + "g");
+    pattern.lastIndex = 0;
+    for (const match of text.matchAll(pattern)) {
+      if (found.length >= limit) break;
+      if (match[0].length === 0) continue;
+      found.push([match.index, match.index + match[0].length]);
+    }
+    return found;
+  }
   const haystack = matchCase ? text : text.toLowerCase();
   const needle = matchCase ? query : query.toLowerCase();
-  const found: Array<[number, number]> = [];
   let from = 0;
   while (found.length < limit) {
     const at = haystack.indexOf(needle, from);
@@ -66,4 +89,11 @@ export function findAll(text: string, query: string, matchCase: boolean, limit =
     from = at + Math.max(1, needle.length);
   }
   return found;
+}
+
+/** Words (runs of non-space characters) and characters as people count them (not UTF-16 units). */
+export function countText(text: string): { words: number; characters: number } {
+  const words = text.match(/\S+/gu)?.length ?? 0;
+  const pairs = text.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g)?.length ?? 0;
+  return { words, characters: text.length - pairs };
 }

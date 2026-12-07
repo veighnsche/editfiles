@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { describeTextBytes, findAll, isCodeExt, withLineEnding } from "../src/lib/workspaces/text/textFormat.ts";
+import { describeTextBytes, findAll, isCodeExt, withLineEnding, countText, findPattern } from "../src/lib/workspaces/text/textFormat.ts";
 
 const bytes = (text) => new TextEncoder().encode(text);
 
@@ -29,4 +29,16 @@ test("code and data files are monospace; prose is not", () => {
   assert.equal(isCodeExt("JSON"), true);
   assert.equal(isCodeExt("md"), false);
   assert.equal(isCodeExt("txt"), false);
+});
+
+test("Find with a pattern skips empty matches and reports bad patterns", () => {
+  const pattern = findPattern("(\\d+)-(\\w)", false);
+  assert.deepEqual(findAll("a 12-b 3-C x", pattern, false), [[2, 6], [7, 10]]);
+  assert.deepEqual(findAll("abc", findPattern("x*", false), false), []);
+  assert.ok(findPattern("(", false) instanceof Error);
+});
+
+test("counts words and characters as people do", () => {
+  assert.deepEqual(countText("  Hello  wide\nworld 👋 "), { words: 4, characters: 22 });
+  assert.deepEqual(countText(""), { words: 0, characters: 0 });
 });
