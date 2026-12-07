@@ -20,7 +20,7 @@
     TableData,
   } from "./workspaces/contracts";
   import { setUnsaved } from "./platform/tauri/closeGuard";
-  import { besideSource, describeWrite, folderOf, inDefaultFolder, revealPath, writtenFileActions } from "./platform/tauri/paths";
+  import { besideSource, describeWrite, folderOf, inDefaultFolder, openInEditFiles, revealPath, writtenFileActions } from "./platform/tauri/paths";
   import { withLineEnding, type TextDescription } from "./workspaces/text/textFormat";
   import { copyName, exportName, revealLabel, workspaceName } from "./vocabulary";
   import type { ToastAction } from "./workspaces/capabilities";
@@ -509,62 +509,34 @@
       const { invoke } = await import("@tauri-apps/api/core");
       return invoke("list_archive", { path: doc.path });
     },
-    async extract() {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const destination = await open({ directory: true, defaultPath: folderOf(doc.path) || undefined });
-      if (typeof destination !== "string") {
-        throw new DOMException("Cancelled", "AbortError");
+    async extract(options = {}) {
+      let destination: string | null = null;
+      if (options.ask) {
+        const { open } = await import("@tauri-apps/plugin-dialog");
+        const chosen = await open({ directory: true, defaultPath: folderOf(doc.path) || undefined });
+        if (typeof chosen !== "string") throw new DOMException("Cancelled", "AbortError");
+        destination = chosen;
       }
       const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ files: number; bytes: number }>(
-        "extract_archive",
-        { path: doc.path, destination },
-      );
-      const summary = `Extracted ${result.files} file${result.files === 1 ? "" : "s"} (${formatBytes(result.bytes)}) to ${describeWrite(destination)}.`;
+      const result = await invoke<{ destination: string; files: number; bytes: number }>("extract_archive", {
+        path: doc.path,
+        destination,
+        only: options.only?.length ? options.only : null,
+      });
+      const summary = `Extracted ${result.files} file${result.files === 1 ? "" : "s"} (${formatBytes(result.bytes)}) to ${describeWrite(result.destination)}.`;
       const reveal: ToastAction = {
         label: revealLabel(document.documentElement.dataset.os ?? "macos"),
-        run: () => void revealPath(destination, (message) => onNotify(message)),
+        run: () => void revealPath(result.destination, (message) => onNotify(message)),
       };
       onNotify(summary, [reveal]);
       return summary;
     },
-    async create(format: ArchiveCreateFormat, folder: boolean) {
-      const { open, save } = await import("@tauri-apps/plugin-dialog");
-      const selected = folder
-        ? await open({ directory: true })
-        : await open({ multiple: format !== "gz" });
-      if (!selected) return null;
-      const sources = Array.isArray(selected) ? selected : [selected];
-      if (!sources.length) return null;
-      if (format === "gz" && sources.length !== 1) {
-        throw new Error("GZ compresses one file. Choose TAR.GZ for several files.");
-      }
-      const extension = format === "tgz" ? "tar.gz" : format;
-      const stem = doc.name.replace(/\.[^.]+$/, "") || "archive";
-      const destination = await save({
-        defaultPath: besideSource(sources[0], `${stem}-archive.${extension}`),
-      });
-      if (typeof destination !== "string") return null;
+    async openEntry(name) {
+      const { appCacheDir, join } = await import("@tauri-apps/api/path");
+      const destination = await join(await appCacheDir(), "archive-open", `${Date.now()}`);
       const { invoke } = await import("@tauri-apps/api/core");
-      let bytes = 0;
-      if (format === "zip") {
-        bytes = await invoke<number>("create_zip", { sources, destination });
-      } else if (format === "7z") {
-        bytes = await invoke<number>("create_7z", { sources, destination });
-      } else if (format === "tar" || format === "tgz") {
-        bytes = await invoke<number>("create_tar", {
-          sources,
-          destination,
-          gzip: format === "tgz",
-        });
-      } else {
-        bytes = await invoke<number>("compress_gz", {
-          source: sources[0],
-          destination,
-        });
-      }
-      onNotify(`Created ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
-      return `Created a ${format.toUpperCase()} archive (${formatBytes(bytes)}). The originals are untouched.`;
+      await invoke("extract_archive", { path: doc.path, destination, only: [name] });
+      await openInEditFiles(await join(destination, name), (message) => onNotify(message));
     },
     async saveCopy() {
       await copyFile();

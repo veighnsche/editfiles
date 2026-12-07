@@ -243,10 +243,43 @@ fn move_verified_staging(
     Ok(())
 }
 
+/// Extract's default place: a folder named after the archive, next to it ("Photos" for
+/// Photos.zip, "Photos 2" when that exists).
+pub fn default_extract_folder(path: &Path) -> Result<PathBuf, String> {
+    let canonical = canonical_file(path)?;
+    let parent = canonical.parent().ok_or_else(|| "The archive's folder could not be found.".to_string())?;
+    let name = canonical.file_name().and_then(|value| value.to_str()).unwrap_or("Archive");
+    let lower = name.to_ascii_lowercase();
+    let stem = [".tar.gz", ".tar.bz2", ".tar.xz", ".tgz"]
+        .iter()
+        .find(|suffix| lower.ends_with(*suffix))
+        .map(|suffix| &name[..name.len() - suffix.len()])
+        .unwrap_or_else(|| name.rsplit_once('.').map(|(stem, _)| stem).unwrap_or(name));
+    let stem = if stem.is_empty() { "Archive" } else { stem };
+    let mut candidate = parent.join(stem);
+    let mut number = 2;
+    while candidate.exists() {
+        candidate = parent.join(format!("{stem} {number}"));
+        number += 1;
+    }
+    Ok(candidate)
+}
+
+/// True when `name` is one of the selected entries or inside a selected folder.
+fn is_selected(name: &str, only: Option<&[String]>) -> bool {
+    let Some(only) = only else { return true };
+    let name = name.trim_end_matches('/');
+    only.iter().any(|selected| {
+        let selected = selected.trim_end_matches('/');
+        name == selected || name.starts_with(&format!("{selected}/"))
+    })
+}
+
 fn extract_rar_with(
     app: Option<&AppHandle>,
     path: &Path,
     destination: &Path,
+    only: Option<&[String]>,
 ) -> Result<ExtractResult, String> {
     let listed = inspect_rar_entries(app, path)?;
     let mut has_unsafe = false;
@@ -255,6 +288,11 @@ fn extract_rar_with(
     let mut safe_total_bytes = 0u64;
 
     for entry in listed {
+        if !is_selected(&entry.name, only) {
+            // Not chosen: leave it out, through the same list as unsafe entries.
+            has_unsafe = true;
+            continue;
+        }
         if entry.is_unsafe_type || safe_relative(Path::new(&entry.name)).is_none() {
             has_unsafe = true;
             continue;
@@ -373,20 +411,29 @@ pub fn list_archive_with(app: Option<&AppHandle>, path: &Path) -> Result<Archive
 
 #[cfg(test)]
 pub fn extract_archive(path: &Path, destination: &Path) -> Result<ExtractResult, String> {
-    extract_archive_with(None, path, destination)
+    extract_archive_with(None, path, destination, None)
 }
 
-struct NativeSink {
+struct NativeSink<'a> {
     root: PathBuf,
+    only: Option<&'a [String]>,
+    files: usize,
+    bytes: u64,
 }
 
-impl ExtractSink for NativeSink {
+impl ExtractSink for NativeSink<'_> {
     fn directory(&mut self, name: &str) -> Result<(), String> {
+        if !is_selected(name, self.only) {
+            return Ok(());
+        }
         fs::create_dir_all(self.root.join(name))
             .map_err(|_| "An archive folder could not be created.".to_string())
     }
 
     fn file(&mut self, name: &str, reader: &mut dyn Read, limit: u64) -> Result<u64, String> {
+        if !is_selected(name, self.only) {
+            return Ok(0);
+        }
         let target = self.root.join(name);
         if let Some(parent) = target.parent() {
             fs::create_dir_all(parent)
@@ -395,7 +442,11 @@ impl ExtractSink for NativeSink {
         let mut output =
             File::create(&target).map_err(|_| "An archive file could not be written.".to_string())?;
         match copy_bounded(reader, &mut output, limit) {
-            Ok(bytes) => Ok(bytes),
+            Ok(bytes) => {
+                self.files += 1;
+                self.bytes += bytes;
+                Ok(bytes)
+            }
             Err(error) => {
                 drop(output);
                 let _ = fs::remove_file(&target);
@@ -409,12 +460,13 @@ pub fn extract_archive_with(
     app: Option<&AppHandle>,
     path: &Path,
     destination: &Path,
+    only: Option<&[String]>,
 ) -> Result<ExtractResult, String> {
     let canonical = canonical_file(path)?;
     let extension = extension(&canonical);
 
     if extension == "rar" {
-        return extract_rar_with(app, &canonical, destination);
+        return extract_rar_with(app, &canonical, destination, only);
     }
 
     fs::create_dir_all(destination)
@@ -427,8 +479,11 @@ pub fn extract_archive_with(
         .unwrap_or("archive");
     let mut sink = NativeSink {
         root: destination.to_path_buf(),
+        only,
+        files: 0,
+        bytes: 0,
     };
-    let summary = editfiles_core_archive::extract_archive(
+    editfiles_core_archive::extract_archive(
         file,
         name,
         ExtractLimits::default(),
@@ -436,8 +491,8 @@ pub fn extract_archive_with(
     )?;
     Ok(ExtractResult {
         destination: destination.to_string_lossy().to_string(),
-        files: summary.files,
-        bytes: summary.bytes,
+        files: sink.files,
+        bytes: sink.bytes,
     })
 }
 
@@ -683,6 +738,27 @@ mod tests {
         assert!(result.files >= 3);
         assert!(destination.join("sample.md").exists());
         let _ = fs::remove_dir_all(destination);
+    }
+
+    #[test]
+    fn extracts_only_the_selection_into_a_named_folder() {
+        let destination = temp_dir();
+        let only = vec!["sample.md".to_string()];
+        let result = extract_archive_with(None, &fixture(), &destination, Some(&only)).expect("extract");
+        assert_eq!(result.files, 1);
+        assert!(destination.join("sample.md").exists());
+        assert_eq!(fs::read_dir(&destination).unwrap().count(), 1);
+        assert!(is_selected("docs/a.txt", Some(&["docs".to_string()])));
+        assert!(!is_selected("docsx/a.txt", Some(&["docs".to_string()])));
+        let _ = fs::remove_dir_all(destination);
+
+        let directory = temp_dir();
+        let archive = directory.join("Photos.zip");
+        fs::copy(fixture(), &archive).unwrap();
+        assert_eq!(default_extract_folder(&archive).unwrap().file_name().unwrap(), "Photos");
+        fs::create_dir_all(directory.join("Photos")).unwrap();
+        assert_eq!(default_extract_folder(&archive).unwrap().file_name().unwrap(), "Photos 2");
+        let _ = fs::remove_dir_all(directory);
     }
 
     #[test]

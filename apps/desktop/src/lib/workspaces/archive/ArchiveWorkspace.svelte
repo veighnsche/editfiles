@@ -1,25 +1,11 @@
 <script lang="ts">
   import { ACTIONS } from "../../vocabulary.ts";
   import { onMount } from "svelte";
-  import type {
-    ArchiveCreateFormat,
-    ArchiveDoc,
-    ArchiveEntry,
-    ArchiveHost,
-  } from "../contracts";
+  import type { ArchiveDoc, ArchiveEntry, ArchiveHost } from "../contracts";
 
   export let doc: ArchiveDoc;
   export let host: ArchiveHost;
   export let showFooter = true;
-
-  const IS_RAR = doc.ext === "rar";
-  const CREATE_FORMATS = [
-    { id: "zip", label: "ZIP" },
-    { id: "7z", label: "7Z" },
-    { id: "tar", label: "TAR" },
-    { id: "tgz", label: "TAR.GZ" },
-    { id: "gz", label: "GZ" },
-  ] as const;
 
   let entries: ArchiveEntry[] = [];
   let format = doc.ext.toUpperCase();
@@ -28,7 +14,12 @@
   let error = "";
   let busy = "";
   let status = "";
-  let createFormat: ArchiveCreateFormat = "zip";
+  /** Selected entry names; the last clicked one anchors Shift-click ranges. */
+  let selected = new Set<string>();
+  let anchor = -1;
+
+  $: count = selected.size;
+  $: extractLabel = count ? `Extract ${count} selected` : "Extract all";
 
   function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
@@ -49,33 +40,60 @@
     }
   });
 
-  async function extractAll() {
+  function select(event: MouseEvent, index: number) {
+    const name = entries[index].name;
+    const next = new Set(event.metaKey || event.ctrlKey || event.shiftKey ? selected : []);
+    if (event.shiftKey && anchor >= 0) {
+      const [from, to] = anchor < index ? [anchor, index] : [index, anchor];
+      for (let i = from; i <= to; i += 1) next.add(entries[i].name);
+    } else if ((event.metaKey || event.ctrlKey) && next.has(name)) {
+      next.delete(name);
+      anchor = index;
+    } else {
+      next.add(name);
+      anchor = index;
+    }
+    selected = next;
+  }
+
+  function listKeydown(event: KeyboardEvent) {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "a") {
+      event.preventDefault();
+      selected = new Set(entries.map((entry) => entry.name));
+    } else if (event.key === "Escape") {
+      selected = new Set();
+    } else if (event.key === "Enter" && count === 1) {
+      const entry = entries.find((item) => selected.has(item.name));
+      if (entry && !entry.is_dir) void openEntry(entry);
+    }
+  }
+
+  async function extract(ask: boolean) {
     if (busy) return;
     busy = "extract";
     status = "";
     try {
-      status = await host.extract();
+      status = await host.extract({ only: count ? [...selected] : undefined, ask });
     } catch (err) {
-      const message = err instanceof Error ? err.message : "The archive could not be extracted.";
       if ((err as { name?: string } | null)?.name === "AbortError") {
         status = "Extraction cancelled.";
       } else {
-        error = message;
+        status = err instanceof Error ? err.message : "The archive could not be extracted.";
       }
     } finally {
       busy = "";
     }
   }
 
-  async function create(folder: boolean) {
-    if (busy) return;
-    busy = "create";
-    status = "";
+  async function openEntry(entry: ArchiveEntry) {
+    if (busy || entry.is_dir || !host.openEntry) return;
+    busy = "open";
+    status = `Opening ${entry.name.split("/").pop()}…`;
     try {
-      const message = await host.create(createFormat, folder);
-      if (message) status = message;
+      await host.openEntry(entry.name);
+      status = "";
     } catch (err) {
-      error = err instanceof Error ? err.message : "The archive could not be created.";
+      status = err instanceof Error ? err.message : "That file could not be opened.";
     } finally {
       busy = "";
     }
@@ -85,7 +103,7 @@
     try {
       await host.saveCopy();
     } catch (err) {
-      error = err instanceof Error ? err.message : "The copy could not be saved.";
+      status = err instanceof Error ? err.message : "The copy could not be saved.";
     }
   }
 </script>
@@ -93,11 +111,14 @@
 <div class="desk-archive">
   <div class="desk-workspace-tools archive-tools">
     <span>{format}</span>
-    <span>{entries.length}{truncated ? "+" : ""} entries</span>
+    <span>{entries.length}{truncated ? "+" : ""} entries{count ? ` · ${count} selected` : ""}</span>
     <span class="archive-actions">
-      <button type="button" class="btn-outline" onclick={extractAll} disabled={!!busy || loading}>
+      <button type="button" class="btn-primary" onclick={() => void extract(false)} disabled={!!busy || loading || !!error}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
-        {busy === "extract" ? "Extracting…" : "Extract all"}
+        {busy === "extract" ? "Extracting…" : extractLabel}
+      </button>
+      <button type="button" class="btn-outline" onclick={() => void extract(true)} disabled={!!busy || loading || !!error}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>Extract to…
       </button>
       <button type="button" class="btn-outline" onclick={() => void saveCopy()}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>{ACTIONS.saveCopy}
@@ -110,12 +131,26 @@
   {:else if error}
     <p class="desk-empty">{error}</p>
   {:else}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="archive-scroll" role="region" aria-label="Archive contents" tabindex="0">
+    <div
+      class="archive-scroll"
+      role="listbox"
+      aria-label="Archive contents"
+      aria-multiselectable="true"
+      tabindex="0"
+      onkeydown={listKeydown}
+    >
       {#if entries.length}
         <ul class="archive-list">
-          {#each entries as entry}
-            <li>
+          {#each entries as entry, index}
+            <!-- svelte-ignore a11y_click_events_have_key_events -->
+            <li
+              role="option"
+              aria-selected={selected.has(entry.name)}
+              class:selected={selected.has(entry.name)}
+              title={entry.is_dir ? entry.name : `${entry.name} · double-click to open`}
+              onclick={(event) => select(event, index)}
+              ondblclick={() => void openEntry(entry)}
+            >
               <svg aria-hidden="true" class="ico" viewBox="0 0 256 256">
                 <use href={entry.is_dir ? "#i-folder" : "#i-file-archive"}></use>
               </svg>
@@ -133,24 +168,8 @@
       <p class="archive-note">Showing the first 1,000 entries.</p>
     {/if}
 
-    <div class="archive-create">
-      <label>
-        Create archive
-        <select bind:value={createFormat}>
-          {#each CREATE_FORMATS as item}<option value={item.id}>{item.label}</option>{/each}
-        </select>
-      </label>
-      <button type="button" class="btn-outline" onclick={() => void create(false)} disabled={!!busy}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>Choose files…
-      </button>
-      <button type="button" class="btn-outline" onclick={() => void create(true)} disabled={!!busy}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>Choose folder…
-      </button>
-      <span class="archive-note">Files stay on this device.</span>
-    </div>
-
     <p class="archive-status" role="status" aria-live="polite">
-      {status || (IS_RAR ? "RAR is read and extracted here; create ZIP, 7Z, TAR, TAR.GZ or GZ copies." : "")}
+      {status || "Double-click a file to open it. Click, Shift-click or ⌘-click to choose what to extract."}
     </p>
   {/if}
 </div>
@@ -185,7 +204,7 @@
   .archive-tools { flex-wrap: wrap; }
   .archive-actions { display: flex; gap: 6px; margin-left: auto; }
   .archive-actions .btn-outline,
-  .archive-create .btn-outline {
+  .archive-actions .btn-primary {
     height: 30px;
     font-size: 12px;
   }
@@ -207,33 +226,13 @@
     border-radius: 4px;
     font-size: 12px;
   }
+  .archive-list li { cursor: default; user-select: none; }
   .archive-list li:hover { background: var(--bg-subtle); }
+  .archive-list li.selected { background: var(--accent-subtle, color-mix(in srgb, var(--focus-ring) 18%, transparent)); }
   .archive-list .ico { width: 16px; height: 16px; color: var(--text-secondary); }
   .entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .entry-size { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .archive-note { margin: 6px 0 0; color: var(--text-secondary); font-size: 11px; }
-  .archive-create {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    flex-wrap: wrap;
-    margin: 10px 0 0;
-    padding: 8px 0 0;
-    border-top: 1px solid var(--border-subtle);
-    font-size: 12px;
-    color: var(--text-secondary);
-  }
-  .archive-create label { display: flex; align-items: center; gap: 6px; }
-  .archive-create select {
-    height: 30px;
-    padding: 0 7px;
-    border: 1px solid var(--control-border);
-    border-radius: 4px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: 12px;
-  }
   .archive-status { margin: 8px 0 12px; min-height: 16px; font-size: 12px; color: var(--text-secondary); }
   .desk-empty { color: var(--text-secondary); font-size: 13px; }
   .desk-footer-right { margin-left: auto; }

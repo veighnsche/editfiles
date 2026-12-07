@@ -671,9 +671,15 @@ fn list_archive(app: tauri::AppHandle, path: String) -> Result<archives::Archive
 fn extract_archive(
     app: tauri::AppHandle,
     path: String,
-    destination: String,
+    destination: Option<String>,
+    only: Option<Vec<String>>,
 ) -> Result<archives::ExtractResult, String> {
-    archives::extract_archive_with(Some(&app), Path::new(&path), Path::new(&destination))
+    // No destination: a folder named after the archive, next to it.
+    let destination = match destination {
+        Some(destination) => std::path::PathBuf::from(destination),
+        None => archives::default_extract_folder(Path::new(&path))?,
+    };
+    archives::extract_archive_with(Some(&app), Path::new(&path), &destination, only.as_deref())
 }
 
 #[tauri::command]

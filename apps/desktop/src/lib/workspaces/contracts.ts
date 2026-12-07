@@ -127,8 +127,14 @@ export type ArchiveCreateFormat = "zip" | "7z" | "tar" | "tgz" | "gz";
 
 export interface ArchiveHost {
   list(): Promise<ArchiveData>;
-  extract(): Promise<string>;
-  create(format: ArchiveCreateFormat, folder: boolean): Promise<string | null>;
+  /**
+   * Extract `only` these entries (folders include what's inside), or everything. Without
+   * `ask`, native writes a folder named after the archive next to it and the web adds the
+   * files to Files; with `ask`, the user chooses where. Returns a status line.
+   */
+  extract(options?: { only?: string[]; ask?: boolean }): Promise<string>;
+  /** Double-click: extract one entry to a temporary place and open it. */
+  openEntry?(name: string): Promise<void>;
   saveCopy(): Promise<void>;
 }
 
