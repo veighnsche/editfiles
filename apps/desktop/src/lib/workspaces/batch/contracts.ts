@@ -64,6 +64,8 @@ export interface BatchOutcome {
   height: number;
   duration: number;
   error: string | null;
+  /** Where the output is: a native path, or "doc:<id>" for a file added to Files. */
+  output?: string | null;
 }
 
 export interface BatchHost {
@@ -74,7 +76,18 @@ export interface BatchHost {
     truncated: boolean;
     skipped: number;
   }>;
+  /** Where outputs go until another folder is chosen: next to the originals, or Files. */
+  defaultDestination(): BatchDestination;
   chooseDestination(): Promise<BatchDestination | null>;
+  /** Web: files already in EditFiles that can join the queue ("doc:<id>" refs). */
+  listStored?(kind: BatchKind | null): Promise<BatchItem[]>;
+  /** Next steps for written files. */
+  revealLabel?: string;
+  openOutput?(outcome: BatchOutcome): Promise<void>;
+  revealOutput?(outcome: BatchOutcome): Promise<void>;
+  revealAll?(outcomes: BatchOutcome[]): Promise<void>;
+  downloadOutput?(outcome: BatchOutcome): Promise<void>;
+  downloadAll?(outcomes: BatchOutcome[]): Promise<void>;
   run(
     items: BatchItem[],
     settings: BatchSettings,

@@ -1,6 +1,8 @@
 import { get } from "svelte/store";
-import { addGeneratedDoc, docs } from "../../desk/state";
-import { readDocBlob } from "../../desk/storage";
+import { addGeneratedDoc, deskMetrics, docs, openDoc, openPage } from "../../desk/state";
+import { readDocBlob, readDocBytes } from "../../desk/storage";
+import { downloadOriginal } from "../../desk/files";
+import { batchOutputName } from "../../workspaces/batch/naming";
 import { showToast } from "../../desk/ui";
 import { IMAGE_EXTENSIONS, MEDIA_EXTENSIONS } from "../../desk/fileTypes";
 import { inspectImage, transformImage } from "../../desk/imageCore";
@@ -114,6 +116,11 @@ function imageTarget(
 
 export function createWebBatchHost(): BatchHost {
   const items = new Map<string, File>();
+
+  function storedOutput(outcome: BatchOutcome) {
+    if (!outcome.output?.startsWith("doc:")) return undefined;
+    return get(docs).find((doc) => doc.id === outcome.output!.slice(4));
+  }
   const destinations = new Map<string, FileSystemDirectoryHandle>();
   let sequence = 0;
 
@@ -136,16 +143,17 @@ export function createWebBatchHost(): BatchHost {
     mime: string,
     kind: "image" | "media",
     ext: string,
-  ) {
+  ): Promise<{ name: string; output: string | null }> {
     const directory = destinations.get(settings.destinationRef);
     if (directory) {
       const handle = await directory.getFileHandle(name, { create: true });
       const writable = await handle.createWritable();
       await writable.write(new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime }));
       await writable.close();
-      return;
+      return { name, output: null };
     }
-    await addGeneratedDoc(name, new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime }), kind, ext, "batch");
+    const doc = await addGeneratedDoc(name, new Blob([bytes.slice().buffer as ArrayBuffer], { type: mime }), kind, ext, "batch");
+    return { name: doc.name, output: `doc:${doc.id}` };
   }
 
   async function prepareImage(file: File): Promise<{ bytes: Uint8Array; ext: string }> {
@@ -200,7 +208,7 @@ export function createWebBatchHost(): BatchHost {
     });
   }
 
-  async function processImage(item: BatchItem, file: File, settings: BatchSettings): Promise<{ bytes: number; destination: string }> {
+  async function processImage(item: BatchItem, file: File, settings: BatchSettings): Promise<{ bytes: number; destination: string; output: string | null }> {
     const source = await prepareImage(file);
     const image = settings.images;
     let outputExt = image.operation === "convert" && image.format !== "source" ? image.format : source.ext;
@@ -219,13 +227,13 @@ export function createWebBatchHost(): BatchHost {
       outputExt === source.ext ? null : outputExt,
       image.quality,
     );
-    const stem = item.name.replace(/\.[^.]+$/, "");
-    const name = `${stem}-batch.${outputExt}`;
-    await writeOutput(settings, name, output, mimeFor(outputExt), "image", outputExt);
-    return { bytes: output.length, destination: name };
+    // Named like the Mac app's outputs: .jpg and .tiff.
+    const nameExt = outputExt === "jpeg" ? "jpg" : outputExt === "tif" ? "tiff" : outputExt;
+    const written = await writeOutput(settings, batchOutputName(settings, item.name, nameExt), output, mimeFor(outputExt), "image", nameExt);
+    return { bytes: output.length, destination: written.name, output: written.output };
   }
 
-  async function processMedia(item: BatchItem, file: File, settings: BatchSettings): Promise<{ bytes: number; destination: string }> {
+  async function processMedia(item: BatchItem, file: File, settings: BatchSettings): Promise<{ bytes: number; destination: string; output: string | null }> {
     const media = settings.media;
     const sourceExt = extOf(item.name);
     const audioOnly = AUDIO.has(sourceExt);
@@ -275,11 +283,9 @@ export function createWebBatchHost(): BatchHost {
         audioOnly,
       });
     }
-    const stem = item.name.replace(/\.[^.]+$/, "");
     const kind = outputExt === "gif" ? "image" : "media";
-    const name = `${stem}-batch.${outputExt}`;
-    await writeOutput(settings, name, output, mimeFor(outputExt), kind, outputExt);
-    return { bytes: output.length, destination: name };
+    const written = await writeOutput(settings, batchOutputName(settings, item.name, outputExt), output, mimeFor(outputExt), kind, outputExt);
+    return { bytes: output.length, destination: written.name, output: written.output };
   }
 
   return {
@@ -315,12 +321,61 @@ export function createWebBatchHost(): BatchHost {
       };
     },
 
+    defaultDestination() {
+      return { label: "Add to Files", ref: "files" };
+    },
+
+    async listStored(kind) {
+      return get(docs)
+        .filter((doc) => (kind === "images" ? doc.kind === "image" : kind === "media" ? doc.kind === "media" : doc.kind === "image" || doc.kind === "media"))
+        .map((doc) => ({ ref: `doc:${doc.id}`, name: doc.name, bytes: doc.size, kind: doc.kind as "image" | "media" }));
+    },
+
+    revealLabel: "Show in Files",
+
+    async openOutput(outcome) {
+      const doc = storedOutput(outcome);
+      if (!doc) return;
+      const { w, h } = get(deskMetrics);
+      openDoc(doc.id, w, h);
+    },
+
+    async revealOutput(outcome) {
+      if (!storedOutput(outcome)) return;
+      const { w, h } = get(deskMetrics);
+      openPage("files", w, h);
+    },
+
+    async downloadOutput(outcome) {
+      const doc = storedOutput(outcome);
+      if (doc) await downloadOriginal(doc);
+    },
+
+    async downloadAll(outcomes) {
+      const stored = outcomes.map(storedOutput).filter((doc): doc is NonNullable<typeof doc> => !!doc);
+      if (!stored.length) return;
+      const { createArchive } = await import("../../desk/archiveCore");
+      const zip = await createArchive(
+        "zip",
+        await Promise.all(stored.map(async (doc) => ({ name: doc.name, bytes: await readDocBytes(doc), dir: false }))),
+      );
+      const url = URL.createObjectURL(new Blob([zip.slice().buffer as ArrayBuffer], { type: "application/zip" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "Batch outputs.zip";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+    },
+
     async chooseDestination(): Promise<BatchDestination | null> {
       const picker = (window as unknown as {
         showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle>;
       }).showDirectoryPicker;
       if (!picker) {
-        return { label: "Saved copies on the desk", ref: "desk" };
+        showToast("This browser can't write to a folder. Outputs are added to Files.");
+        return { label: "Add to Files", ref: "files" };
       }
       try {
         const handle = await picker();
@@ -365,6 +420,7 @@ export function createWebBatchHost(): BatchHost {
             ref: item.ref,
             source: item.name,
             destination: outcome.destination,
+            output: outcome.output,
             bytes: outcome.bytes,
             width: 0,
             height: 0,

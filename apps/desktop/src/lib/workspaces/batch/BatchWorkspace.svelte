@@ -15,7 +15,11 @@
     BatchMediaOperation,
     BatchMediaQuality,
     BatchSettings,
+    BatchOutcome,
   } from "./contracts";
+  import { batchJobLabel, batchNameExample, isAudioName } from "./naming";
+
+  const DESTINATION_KEY = "editfiles.batch.destination";
 
   export let kind: BatchKind | null = null;
   export let seedPaths: string[] = [];
@@ -38,7 +42,12 @@
   let progressIndex = 0;
   let progressTotal = 0;
   let error = "";
-  let results: import("./contracts").BatchOutcome[] = [];
+  let results: BatchOutcome[] = [];
+  let storedOpen = false;
+  let stored: BatchItem[] = [];
+  let storedChosen = new Set<string>();
+  /** Bytes of each queued source, kept for the before → after summary. */
+  let sourceSizes = new Map<string, number>();
   let canceled = false;
 
   let imageOperation: BatchImageOperation = "resize";
@@ -90,6 +99,14 @@
         ? speedFactor > 0
         : true;
   $: validOperation = activeKind === "images" ? imageValid : mediaValid;
+  $: allAudio = activeKind === "media" && visibleFiles.length > 0 && visibleFiles.every((file) => isAudioName(file.name));
+  // An all-audio queue converts to an audio format by default.
+  $: if (allAudio && (convertFormat === "mp4" || convertFormat === "webm")) convertFormat = "mp3";
+  // The listed values make this recompute when the operation or format changes.
+  $: currentSettings = activeKind ? settingsFor(activeKind, imageOperation, imageFormat, mediaOperation, convertFormat) : null;
+  $: jobLabel = currentSettings && visibleFiles.length ? batchJobLabel(currentSettings, visibleFiles) : "Start batch";
+  $: nameExample = currentSettings ? batchNameExample(currentSettings, visibleFiles[0]?.name ?? (activeKind === "images" ? "photo.jpg" : "clip.mp4")) : "";
+  $: isDefaultDestination = destinationRef === host.defaultDestination().ref;
   $: startEnabled =
     !busy &&
     stage === "setup" &&
@@ -104,7 +121,7 @@
       : !visibleFiles.length
         ? "Add at least one file."
         : !destinationRef
-          ? "Choose an output folder."
+          ? "Choose where the new files go."
           : !validOperation
             ? "Finish the operation settings."
             : "";
@@ -115,6 +132,15 @@
       : `${progressIndex + 1} of ${progressTotal}`;
   $: written = results.filter((item) => !item.error).length;
   $: failed = results.length - written;
+  $: writtenResults = results.filter((item) => !item.error);
+  $: beforeBytes = writtenResults.reduce((total, item) => total + (sourceSizes.get(item.ref) ?? 0), 0);
+  $: afterBytes = writtenResults.reduce((total, item) => total + item.bytes, 0);
+  $: grewCount = writtenResults.filter((item) => item.bytes > (sourceSizes.get(item.ref) ?? Infinity)).length;
+  $: sizeSummary = !writtenResults.length || !beforeBytes
+    ? ""
+    : afterBytes <= beforeBytes
+      ? `${formatBytes(beforeBytes)} → ${formatBytes(afterBytes)} · saved ${formatBytes(beforeBytes - afterBytes)}`
+      : `${formatBytes(beforeBytes)} → ${formatBytes(afterBytes)} · ${formatBytes(afterBytes - beforeBytes)} larger`;
   $: resultTitle = canceled
     ? "Batch canceled"
     : failed
@@ -126,6 +152,7 @@
   let unguardClose: (() => void) | undefined;
 
   onMount(() => {
+    restoreDestination();
     void initialize();
     unguardClose = host.guardClose?.(() => busy, host.notify);
   });
@@ -147,6 +174,57 @@
     }
   }
 
+  function restoreDestination() {
+    const fallback = host.defaultDestination();
+    destination = fallback.label;
+    destinationRef = fallback.ref;
+    try {
+      const saved = JSON.parse(localStorage.getItem(DESTINATION_KEY) ?? "null") as BatchDestination | null;
+      if (saved?.ref && saved.label) {
+        destination = saved.label;
+        destinationRef = saved.ref;
+      }
+    } catch {
+      // A damaged saved choice falls back to the default.
+    }
+  }
+
+  function rememberDestination(choice: BatchDestination) {
+    destination = choice.label;
+    destinationRef = choice.ref;
+    try {
+      // A browser folder can't be reopened later, so only the default is remembered there.
+      const lasting = !choice.ref.startsWith("web-destination");
+      localStorage.setItem(DESTINATION_KEY, JSON.stringify(lasting ? choice : host.defaultDestination()));
+    } catch {
+      // Private browsing: the choice lasts for this window only.
+    }
+  }
+
+  function useDefaultDestination() {
+    rememberDestination(host.defaultDestination());
+  }
+
+  async function openStored() {
+    if (!host.listStored) return;
+    stored = await host.listStored(activeKind);
+    storedChosen = new Set();
+    storedOpen = true;
+  }
+
+  async function addStored() {
+    const refs = [...storedChosen];
+    storedOpen = false;
+    if (refs.length) await addPaths(refs);
+  }
+
+  function toggleStored(ref: string) {
+    const next = new Set(storedChosen);
+    if (next.has(ref)) next.delete(ref);
+    else next.add(ref);
+    storedChosen = next;
+  }
+
   function addItems(items: BatchItem[]) {
     const existing = new Set(files.map((file) => file.ref));
     const incoming = items.filter((file) => !existing.has(file.ref));
@@ -157,6 +235,7 @@
       : incoming;
     const skipped = incoming.length - accepted.length;
     files = [...files, ...accepted];
+    for (const file of accepted) sourceSizes.set(file.ref, file.bytes);
     if (skipped > 0) {
       host.notify(
         `${skipped} file${skipped === 1 ? "" : "s"} skipped because it is not ${activeKind === "images" ? "an image" : "media"}.`,
@@ -264,18 +343,19 @@
     if (busy) return;
     try {
       const selected: BatchDestination | null = await host.chooseDestination();
-      if (selected) {
-        destination = selected.label;
-        destinationRef = selected.ref;
-      }
+      if (selected) rememberDestination(selected);
     } catch {
       host.notify("The folder dialog could not open.");
     }
   }
 
   function settings(): BatchSettings {
+    return settingsFor(activeKind as BatchKind);
+  }
+
+  function settingsFor(kind: BatchKind, ..._watched: unknown[]): BatchSettings {
     return {
-      kind: activeKind as BatchKind,
+      kind,
       destinationRef,
       images: {
         operation: imageOperation,
@@ -368,6 +448,20 @@
     stage = "setup";
   }
 
+  function newBatch() {
+    clearFiles();
+    sourceSizes = new Map();
+  }
+
+  async function act(action: (() => Promise<void>) | undefined) {
+    if (!action) return;
+    try {
+      await action();
+    } catch (err) {
+      host.notify(typeof err === "string" ? err : err instanceof Error ? err.message : "That didn't work.");
+    }
+  }
+
   function startAnother() {
     results = [];
     canceled = false;
@@ -412,7 +506,7 @@
         disabled={busy}
         onclick={() => chooseKind("media")}
       >
-        Media <span>{mediaCount}</span>
+        Video & audio <span>{mediaCount}</span>
       </button>
     </div>
   </header>
@@ -421,21 +515,21 @@
     <div class="batchchooser">
       <div class="batchchooser-head">
         <h2>What do you want to batch?</h2>
-        <p>Choose a type, then add files or a folder. No file needs to be open first.</p>
+        <p>Batch takes images, or video and audio. Choose one, then add files or a folder.</p>
       </div>
       <div class="batchchoices">
         <button class="batchchoice" type="button" onclick={() => chooseKind("images")}>
           <span class="batchchoice-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg></span>
           <span class="batchchoice-main">
             <b>Images</b>
-            <span>Resize or convert photos and graphics. {imageCount ? `${imageCount} in the queue.` : "Nothing added yet."}</span>
+            <span>Resize, compress or convert photos and graphics. {imageCount ? `${imageCount} in the queue.` : "Nothing added yet."}</span>
           </span>
           <svg class="ico" viewBox="0 0 24 24"><use href="#i-arrow-right" /></svg>
         </button>
         <button class="batchchoice" type="button" onclick={() => chooseKind("media")}>
           <span class="batchchoice-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-waveform" /></svg></span>
           <span class="batchchoice-main">
-            <b>Media</b>
+            <b>Video & audio</b>
             <span>Compress, resize, rotate, change speed or convert audio and video. {mediaCount ? `${mediaCount} in the queue.` : "Nothing added yet."}</span>
           </span>
           <svg class="ico" viewBox="0 0 24 24"><use href="#i-arrow-right" /></svg>
@@ -451,14 +545,21 @@
       <div class="batchresults-head">
         <div>
           <h2>{resultTitle}</h2>
-          <p>{resultSummary}</p>
+          <p>{resultSummary}{sizeSummary ? ` ${sizeSummary}.` : ""}</p>
+          {#if grewCount}
+            <p class="batchgrew">{grewCount} file{grewCount === 1 ? " is" : "s are"} larger than the original.</p>
+          {/if}
         </div>
         <div class="batchresults-actions">
+          {#if writtenResults.length && host.revealAll}
+            <button class="batchbtn" type="button" onclick={() => void act(() => host.revealAll!(writtenResults))}>{host.revealLabel === "Show in Finder" ? "Show All in Finder" : `${host.revealLabel ?? "Show"} (all)`}</button>
+          {/if}
+          {#if writtenResults.some((item) => item.output) && host.downloadAll}
+            <button class="batchbtn" type="button" onclick={() => void act(() => host.downloadAll!(writtenResults))}>Download All (.zip)</button>
+          {/if}
           {#if failed}
             <button class="batchbtn" type="button" onclick={retryFailed}>Retry failed</button>
           {/if}
-          <button class="batchbtn" type="button" onclick={startAnother}>Back to setup</button>
-          <button class="batchbtn primary" type="button" onclick={onHome}>Home</button>
         </div>
       </div>
       {#if results.length}
@@ -470,10 +571,12 @@
                 <th>Status</th>
                 <th>Output</th>
                 <th>Details</th>
+                <th><span class="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
               {#each results as item}
+                {@const before = sourceSizes.get(item.ref) ?? 0}
                 <tr class:failed={!!item.error}>
                   <td class="batchfilecell" title={item.source}>{item.source}</td>
                   <td>
@@ -481,16 +584,24 @@
                       {item.error ? "Failed" : "Written"}
                     </span>
                   </td>
-                  <td class="batchoutput" title={item.error ? "" : item.destination ?? ""}>
+                  <td class="batchoutput" title={item.error ? "" : item.output ?? item.destination ?? ""}>
                     {item.destination && !item.error ? item.destination : "—"}
                   </td>
                   <td class="batchdetail">
                     {#if item.error}
                       {item.error}
                     {:else}
-                      {formatBytes(item.bytes)}
+                      {before ? `${formatBytes(before)} → ` : ""}{formatBytes(item.bytes)}
+                      {#if before && item.bytes > before}<span class="batchgrew"> · larger</span>{/if}
                       {#if item.width && item.height} · {item.width} × {item.height}{/if}
                       {#if item.duration > 0} · {formatTimecode(item.duration)}{/if}
+                    {/if}
+                  </td>
+                  <td class="batchrowactions">
+                    {#if !item.error && item.output}
+                      {#if host.openOutput}<button class="batchlink" type="button" onclick={() => void act(() => host.openOutput!(item))}>Open</button>{/if}
+                      {#if host.revealOutput}<button class="batchlink" type="button" onclick={() => void act(() => host.revealOutput!(item))}>{host.revealLabel ?? "Show"}</button>{/if}
+                      {#if host.downloadOutput}<button class="batchlink" type="button" onclick={() => void act(() => host.downloadOutput!(item))}>Download</button>{/if}
                     {/if}
                   </td>
                 </tr>
@@ -501,6 +612,16 @@
       {:else}
         <p class="batchempty">No files were written.</p>
       {/if}
+      <footer class="batchaction">
+        <div class="batchaction-summary">
+          <span>{isDefaultDestination ? destination : `Saved in ${destination}`}</span>
+        </div>
+        <div class="batchaction-buttons">
+          <button class="batchbtn" type="button" onclick={startAnother} title="Keeps this queue. Running again writes new copies; it doesn't replace these.">Change settings and run again</button>
+          <button class="batchbtn" type="button" onclick={newBatch}>New batch</button>
+          <button class="batchbtn primary" type="button" onclick={onHome}>Done</button>
+        </div>
+      </footer>
     </div>
   {:else}
     <div class="batchbody">
@@ -508,18 +629,45 @@
         <div class="batchdrop">
           <span class="batchdrop-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-plus" /></svg></span>
           <div class="batchdrop-copy">
-            <b>Add {activeKind === "images" ? "images" : "media"} to this batch</b>
+            <b>Add {activeKind === "images" ? "images" : "video and audio"} to this batch</b>
             <span>Drop files or a folder on the window, or choose them here.</span>
           </div>
           <div class="batchdrop-actions">
             <button class="batchbtn" type="button" onclick={addFiles} disabled={busy}>Add files…</button>
             <button class="batchbtn" type="button" onclick={addFolder} disabled={busy}>Add folder…</button>
+            {#if host.listStored}
+              <button class="batchbtn" type="button" onclick={() => void openStored()} disabled={busy}>Add from Files…</button>
+            {/if}
           </div>
         </div>
 
+        {#if storedOpen}
+          <div class="batchstored" role="dialog" aria-label="Add from Files">
+            {#if stored.length}
+              <ul>
+                {#each stored as item}
+                  <li>
+                    <label class="bcheck">
+                      <input type="checkbox" checked={storedChosen.has(item.ref)} onchange={() => toggleStored(item.ref)} />
+                      <span class="batchfile-name">{item.name}</span>
+                      <span class="batchfile-size">{formatBytes(item.bytes)}</span>
+                    </label>
+                  </li>
+                {/each}
+              </ul>
+            {:else}
+              <p class="batchempty">Files has no {activeKind === "images" ? "images" : "video or audio"} yet.</p>
+            {/if}
+            <div class="batchstored-actions">
+              <button class="batchbtn" type="button" onclick={() => (storedOpen = false)}>Cancel</button>
+              <button class="batchbtn primary" type="button" onclick={() => void addStored()} disabled={!storedChosen.size}>Add {storedChosen.size || ""}</button>
+            </div>
+          </div>
+        {/if}
+
         <div class="batchqueuehead">
           <div>
-            <h2>{activeKind === "images" ? "Images" : "Media"}</h2>
+            <h2>{activeKind === "images" ? "Images" : "Video & audio"}</h2>
             <span>{visibleFiles.length} file{visibleFiles.length === 1 ? "" : "s"}{sourceBytes ? ` · ${formatBytes(sourceBytes)}` : ""}</span>
           </div>
           <button class="batchlink" type="button" onclick={clearFiles} disabled={busy || !visibleFiles.length}>Clear</button>
@@ -569,7 +717,7 @@
                 class:active={imageOperation === "convert"}
                 disabled={busy}
                 onclick={() => (imageOperation = "convert")}
-              >Convert / compress</button>
+              >Convert</button>
             </div>
 
             {#if imageOperation === "resize"}
@@ -605,7 +753,7 @@
                   <input type="range" min="1" max="100" bind:value={imageQuality} disabled={busy} />
                 </label>
               {/if}
-              <p class="batchhint">Every image is re-encoded to the chosen format. Quality applies to JPEG, WebP and AVIF; PNG, TIFF and BMP stay lossless. HEIC and SVG fall back to PNG when keeping the original. The original stays untouched.</p>
+              <p class="batchhint">{["png", "bmp", "tiff"].includes(imageFormat) ? "PNG, TIFF and BMP are lossless, so files can get larger. Choose JPEG, WebP or AVIF to make them smaller." : "Lower quality makes smaller files. HEIC and SVG become PNG when keeping the original."}</p>
             {/if}
           {:else}
             <div class="batchops" role="group" aria-label="Media operation">
@@ -707,10 +855,13 @@
         <section class="batchsection">
           <h2>Output</h2>
           <div class="batchfolder">
-            <span title={destination}>{destination || "Choose a folder for the new files"}</span>
-            <button class="batchlink" type="button" onclick={chooseDestination} disabled={busy}>Choose…</button>
+            <span title={destination}>{destination}</span>
+            <button class="batchlink" type="button" onclick={chooseDestination} disabled={busy}>Choose a folder…</button>
           </div>
-          <p class="batchhint">Originals are never overwritten. New files get a suffix and collision-safe names.</p>
+          {#if !isDefaultDestination}
+            <button class="batchlink" type="button" onclick={useDefaultDestination} disabled={busy}>Use {host.defaultDestination().label.toLowerCase()} instead</button>
+          {/if}
+          <p class="batchhint">New files get a suffix: {nameExample}. Originals are never changed.</p>
         </section>
       </aside>
     </div>
@@ -739,7 +890,7 @@
       <div class="batchaction-buttons">
         <button class="batchbtn" type="button" onclick={onHome} disabled={busy}>Home</button>
         <button class="batchbtn primary" type="button" onclick={startBatch} disabled={!startEnabled}>
-          {busy ? "Working…" : "Start batch"}
+          {busy ? "Working…" : jobLabel}
         </button>
       </div>
     </footer>
@@ -747,6 +898,20 @@
 </section>
 
 <style>
+  .batchgrew { color: var(--warning, #c98a1b); }
+  .batchrowactions { white-space: nowrap; text-align: right; }
+  .batchrowactions .batchlink + .batchlink { margin-left: 10px; }
+  .batchstored {
+    margin: 10px 0;
+    padding: 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: var(--bg-surface);
+  }
+  .batchstored ul { list-style: none; margin: 0 0 8px; padding: 0; max-height: 220px; overflow: auto; }
+  .batchstored li .bcheck { display: flex; gap: 8px; align-items: center; }
+  .batchstored-actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .batchworkspace {
     flex: 1;
     min-height: 0;

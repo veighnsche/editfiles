@@ -1,4 +1,6 @@
 import { addCloseGuard } from "./closeGuard";
+import { folderOf, openInEditFiles, revealPath } from "./paths";
+import { revealLabel } from "../../vocabulary";
 import {
   IMAGE_EXTENSIONS,
   MEDIA_EXTENSIONS,
@@ -16,6 +18,9 @@ import type {
   BatchSettings,
 } from "../../workspaces/batch/contracts";
 
+/** The default destination: each output goes into its original's folder. */
+export const BESIDE_ORIGINALS = "beside-originals";
+
 function basename(path: string): string {
   return path.split(/[\\/]/).pop() ?? path;
 }
@@ -29,7 +34,7 @@ function toItem(info: BatchFileInfo): BatchItem {
   };
 }
 
-function imageRequest(items: BatchItem[], settings: BatchSettings) {
+function imageRequest(items: BatchItem[], settings: BatchSettings, destination: string) {
   const image = settings.images;
   const quality = ["source", "jpg", "jpeg", "webp", "avif"].includes(image.format)
     ? image.quality
@@ -37,7 +42,7 @@ function imageRequest(items: BatchItem[], settings: BatchSettings) {
   if (image.operation === "convert") {
     return {
       sources: items.map((item) => item.ref),
-      destinationDirectory: settings.destinationRef,
+      destinationDirectory: destination,
       width: null,
       height: null,
       percent: null,
@@ -49,7 +54,7 @@ function imageRequest(items: BatchItem[], settings: BatchSettings) {
   }
   return {
     sources: items.map((item) => item.ref),
-    destinationDirectory: settings.destinationRef,
+    destinationDirectory: destination,
     width: image.resizeMode === "pixels" && image.width > 0 ? image.width : null,
     height: image.resizeMode === "pixels" && image.height > 0 ? image.height : null,
     percent: image.resizeMode === "percent" ? image.percent : null,
@@ -139,6 +144,31 @@ export function createTauriBatchHost(notify: (message: string) => void): BatchHo
       return { items, truncated: scan.truncated, skipped: scan.skipped };
     },
 
+    defaultDestination() {
+      return { label: "Next to the originals", ref: BESIDE_ORIGINALS };
+    },
+
+    revealLabel: revealLabel(document.documentElement.dataset.os ?? "macos"),
+
+    async openOutput(outcome) {
+      if (outcome.output) await openInEditFiles(outcome.output, notify);
+    },
+
+    async revealOutput(outcome) {
+      if (outcome.output) await revealPath(outcome.output, notify);
+    },
+
+    async revealAll(outcomes) {
+      // One window per folder the outputs landed in.
+      const firstPerFolder = new Map<string, string>();
+      for (const outcome of outcomes) {
+        if (outcome.output && !firstPerFolder.has(folderOf(outcome.output))) {
+          firstPerFolder.set(folderOf(outcome.output), outcome.output);
+        }
+      }
+      for (const path of firstPerFolder.values()) await revealPath(path, notify);
+    },
+
     async chooseDestination(): Promise<BatchDestination | null> {
       const { open } = await import("@tauri-apps/plugin-dialog");
       const directory = await open({ directory: true });
@@ -151,13 +181,14 @@ export function createTauriBatchHost(notify: (message: string) => void): BatchHo
         globalThis.crypto?.randomUUID?.() ??
         `batch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
       const { listen } = await import("@tauri-apps/api/event");
+      let offset = 0;
       const unlisten = await listen<MediaProgress>("media-progress", (event) => {
         if (event.payload.job !== job) return;
         options.onProgress(
           event.payload.percent,
           event.payload.label ?? "",
-          event.payload.index ?? 0,
-          event.payload.total ?? 0,
+          offset + (event.payload.index ?? 0),
+          items.length,
         );
       });
       let canceled = false;
@@ -170,43 +201,56 @@ export function createTauriBatchHost(notify: (message: string) => void): BatchHo
       options.signal.addEventListener("abort", abort, { once: true });
       try {
         const { invoke } = await import("@tauri-apps/api/core");
-        let results: BatchOutcome[] = [];
-        if (settings.kind === "images") {
-          const outcome = await invoke<ImageBatchOutcome>("batch_images", {
-            job,
-            request: imageRequest(items, settings),
-          });
-          canceled = outcome.canceled;
-          results = outcome.items.map((item) => ({
-            ref: item.source,
-            source: basename(item.source),
-            destination: item.path ? basename(item.path) : null,
-            bytes: item.bytes,
-            width: item.width,
-            height: item.height,
-            duration: 0,
-            error: item.error,
-          }));
-        } else {
-          const outcome = await invoke<BatchResult>("batch_media", {
-            job,
-            request: {
-              sources: items.map((item) => item.ref),
-              destination: settings.destinationRef,
-              operation: mediaOperation(settings),
-            },
-          });
-          canceled = outcome.canceled;
-          results = outcome.items.map((item) => ({
-            ref: item.source,
-            source: basename(item.source),
-            destination: item.destination ? basename(item.destination) : null,
-            bytes: item.bytes,
-            width: item.width,
-            height: item.height,
-            duration: item.duration,
-            error: item.error,
-          }));
+        // Next to the originals: one engine run per source folder, progress counted across all.
+        const groups = new Map<string, BatchItem[]>();
+        for (const item of items) {
+          const folder = settings.destinationRef === BESIDE_ORIGINALS ? folderOf(item.ref) : settings.destinationRef;
+          groups.set(folder, [...(groups.get(folder) ?? []), item]);
+        }
+        const results: BatchOutcome[] = [];
+        offset = 0;
+        for (const [folder, group] of groups) {
+          if (canceled) break;
+          if (settings.kind === "images") {
+            const outcome = await invoke<ImageBatchOutcome>("batch_images", {
+              job,
+              request: imageRequest(group, settings, folder),
+            });
+            canceled = canceled || outcome.canceled;
+            results.push(...outcome.items.map((item) => ({
+              ref: item.source,
+              source: basename(item.source),
+              destination: item.path ? basename(item.path) : null,
+              output: item.path ?? null,
+              bytes: item.bytes,
+              width: item.width,
+              height: item.height,
+              duration: 0,
+              error: item.error,
+            })));
+          } else {
+            const outcome = await invoke<BatchResult>("batch_media", {
+              job,
+              request: {
+                sources: group.map((item) => item.ref),
+                destination: folder,
+                operation: mediaOperation(settings),
+              },
+            });
+            canceled = canceled || outcome.canceled;
+            results.push(...outcome.items.map((item) => ({
+              ref: item.source,
+              source: basename(item.source),
+              destination: item.destination ? basename(item.destination) : null,
+              output: item.destination ?? null,
+              bytes: item.bytes,
+              width: item.width,
+              height: item.height,
+              duration: item.duration,
+              error: item.error,
+            })));
+          }
+          offset += group.length;
         }
         return { results, canceled };
       } finally {
