@@ -7,13 +7,13 @@
     docs, windows, icons, activeId, prefs, deskMode,
     initDesk, setDeskMetrics, openDoc, openPage, closeWindow, minimizeWindow,
     placeIcon, showDesktop, clearDesktop, arrangeIcons,
-    setWallpaper, setAppearance, followSystemTheme, focusWindow, importFiles, importSummary, persistWorkspace,
+    setWallpaper, setAppearance, followSystemTheme, focusWindow, persistWorkspace,
     tileWindows, cascadeWindows, claimDeskWriter, takeOverDeskWriter, LOST_WRITER_EVENT,
   } from "./state";
   import { ACTIONS, APPEARANCE, APPEARANCE_MENU, PLACES, workspaceName } from "../vocabulary.ts";
   import { fileMenuItems, newMenuItems, removeFromDesktop, renameFile } from "./fileActions";
   import PromptDialog from "../PromptDialog.svelte";
-  import { selectFiles } from "./files";
+  import { cancelImportJob, importJob, runImport, selectFiles } from "./files";
   import { ACCEPT_ATTRIBUTE } from "./fileTypes";
   import JobStatus from "../workspaces/JobStatus.svelte";
   import { docIcon, formatBytes, pageIcon } from "./labels";
@@ -51,9 +51,6 @@
   let dropCopy = "The file icon lands where you drop it.";
   let pendingBackup: WorkspaceBackup | null = null;
   let backupBusy = false;
-  /** The files being copied in: the drop and the Open dialog share one job. */
-  let importController: AbortController | null = null;
-  let importProgress: { label: string; done: number; total?: number } = { label: "", done: 0 };
   let storageText = "Checking this browser’s storage…";
   /** Selected desktop icons, by doc id. */
   let selected = new Set<string>();
@@ -590,34 +587,6 @@
     await runImport(files, overWindow ? "open" : "desktop", point);
   }
 
-  function cancelImportJob() {
-    importController?.abort();
-  }
-
-  async function runImport(files: File[], mode: "open" | "desktop", point: Point | null) {
-    if (importController) {
-      showToast("Files are still being added.");
-      return;
-    }
-    const controller = new AbortController();
-    importController = controller;
-    importProgress = { label: "Adding files…", done: 0, total: files.length };
-    const { w, h } = metrics();
-    try {
-      const result = await importFiles(files, {
-        mode,
-        point,
-        deskW: w,
-        deskH: h,
-        signal: controller.signal,
-        onProgress: (progress) => { importProgress = progress; },
-      });
-      showToast(importSummary(result, mode));
-    } finally {
-      importController = null;
-    }
-  }
-
   /** Open… and Add Files to Desktop…: choose files, then copy them in. */
   async function addFiles(mode: "open" | "desktop", point: Point | null = null) {
     const files = await selectFiles(ACCEPT_ATTRIBUTE, true);
@@ -710,7 +679,7 @@
 
   function onWindowKeydown(event: KeyboardEvent) {
     if (blocked) return;
-    if (event.key === "Escape" && importController) {
+    if (event.key === "Escape" && get(importJob).active) {
       cancelImportJob();
       return;
     }
@@ -1249,13 +1218,13 @@
 
 {/if}
 
-{#if importController}
+{#if $importJob.active}
   <div class="desk-job">
     <JobStatus
-      active={importController !== null}
-      label={importProgress.label}
-      done={importProgress.done}
-      total={importProgress.total}
+      active={$importJob.active}
+      label={$importJob.label}
+      done={$importJob.done}
+      total={$importJob.total}
       onCancel={cancelImportJob}
     />
   </div>

@@ -18,12 +18,29 @@ fn copy_bounded(
     reader: &mut (impl Read + ?Sized),
     writer: &mut (impl Write + ?Sized),
     remaining: u64,
+    job: Option<&Job>,
 ) -> Result<u64, String> {
+    // Copy in chunks so Cancel stops a single large entry, not only between entries.
     let mut limited = reader.take(remaining.saturating_add(1));
-    let copied = std::io::copy(&mut limited, writer)
-        .map_err(|_| "An archive file could not be written.".to_string())?;
-    if copied > remaining {
-        return Err("This archive exceeds the 4 GB extraction limit.".into());
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    let mut copied = 0_u64;
+    loop {
+        if let Some(job) = job {
+            job.check()?;
+        }
+        let read = limited
+            .read(&mut buffer)
+            .map_err(|_| "An archive file could not be written.".to_string())?;
+        if read == 0 {
+            break;
+        }
+        copied += read as u64;
+        if copied > remaining {
+            return Err("This archive exceeds the 4 GB extraction limit.".into());
+        }
+        writer
+            .write_all(&buffer[..read])
+            .map_err(|_| "An archive file could not be written.".to_string())?;
     }
     Ok(copied)
 }
@@ -476,7 +493,7 @@ impl ExtractSink for NativeSink<'_> {
         }
         let mut output =
             File::create(&target).map_err(|_| "An archive file could not be written.".to_string())?;
-        match copy_bounded(reader, &mut output, limit) {
+        match copy_bounded(reader, &mut output, limit, self.job) {
             Ok(bytes) => {
                 self.files += 1;
                 self.bytes += bytes;

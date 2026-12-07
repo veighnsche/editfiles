@@ -2,10 +2,9 @@
   import { get } from "svelte/store";
   import type { DeskWin, Doc } from "./types";
   import { COPY } from "./copy";
-  import { pickFiles } from "./files";
+  import { pickFiles, runImport } from "./files";
   import { docs, deskMetrics, openPage, closeWindow, markWelcomeSeen } from "./state";
-  import { importFiles, importSummary } from "./state";
-  import { openHelp, showToast } from "./ui";
+    import { openHelp, showToast } from "./ui";
   import { openMenu } from "./menu";
   import DownloadContent from "./DownloadContent.svelte";
   import GeneratorView from "./GeneratorView.svelte";
@@ -53,9 +52,7 @@
     event.stopPropagation();
     const files = [...(event.dataTransfer?.files ?? [])];
     if (!files.length) return;
-    const { w, h } = metrics();
-    const result = await importFiles(files, { mode: "open", deskW: w, deskH: h });
-    showToast(importSummary(result, "open"));
+    await runImport(files, "open");
   }
 
   // ---- Files: search, sort, filter, select ----
