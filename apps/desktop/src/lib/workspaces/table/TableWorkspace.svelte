@@ -179,23 +179,6 @@
     void grid?.focusCell(header ? 0 : 0, at);
   }
 
-  function sortBy(column: number, direction: 1 | -1) {
-    change(direction === 1 ? "Sort A to Z" : "Sort Z to A", () => {
-      const head = header ? rows.slice(0, 1) : [];
-      const body = header ? rows.slice(1) : [...rows];
-      const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
-      body.sort((a, b) => {
-        const left = String(a[column] ?? "");
-        const right = String(b[column] ?? "");
-        // Empty cells stay at the bottom in both directions.
-        if (!left && right) return 1;
-        if (left && !right) return -1;
-        return collator.compare(left, right) * direction;
-      });
-      rows = [...head, ...body];
-    });
-  }
-
   function gridKeydown(event: KeyboardEvent) {
     const mod = event.metaKey || event.ctrlKey;
     if (!mod) return;
@@ -284,10 +267,15 @@
       }
     };
     const dataRow = rowIndex >= (header ? 1 : 0);
+    const sort = (descending: boolean) => runTransform("sort-rows", { keys: [{ column, descending }] }, true);
     const items: WorkspaceMenuItem[] = [
       ...(cell ? [{ label: "Copy", icon: "copy", action: () => void copyCell() }, { separator: true }] : []),
-      { label: "Sort A to Z", icon: "list", action: () => sortBy(column, 1) },
-      { label: "Sort Z to A", icon: "list", action: () => sortBy(column, -1) },
+      { label: "Sort A to Z", icon: "list", action: () => sort(false) },
+      { label: "Sort Z to A", icon: "list", action: () => sort(true) },
+      { label: "Filter Rows…", icon: "funnel", action: () => runTransform("filter-rows", { column, value: rowIndex >= (header ? 1 : 0) ? (rows[rowIndex]?.[column] ?? "") : "" }) },
+      { label: "Split Column…", icon: "split", action: () => runTransform("split-column", { column }) },
+      { label: "Change Case…", icon: "wand", action: () => runTransform("change-case", { column }) },
+      ...(header ? [{ label: "Rename Column", icon: "tag", action: () => void grid?.focusCell(0, column) }] : []),
       { separator: true },
       ...(dataRow
         ? [
@@ -332,13 +320,33 @@
   let panelError = "";
   let previewRun = 0;
 
+  /** Names for the panel's column pickers: the header row, or "Column A" without one. */
+  function columnNames(data: string[][], hasHeader: boolean): string[] {
+    return Array.from({ length: Math.max(1, ...data.map((row) => row.length)) }, (_, index) => {
+      const name = hasHeader ? String(data[0]?.[index] ?? "").trim() : "";
+      return name || `Column ${letter(index)}`;
+    });
+  }
+
+  function letter(index: number): string {
+    let name = "";
+    for (let n = index + 1; n > 0; n = Math.floor((n - 1) / 26)) name = String.fromCharCode(65 + ((n - 1) % 26)) + name;
+    return name;
+  }
+
+  const opFor = (def: TransformDef, settings: TransformSettings) => def.op(settings, { header }) as TableOp;
+
   function transformRequest(op: TableOp, dryRun: boolean) {
     const sheet = sheets[activeSheet];
     return { sheet: activeSheet, rows: snapshot(), truncated: sheet?.truncated ?? false, base: sheet?.base ?? null, op, dryRun };
   }
 
-  /** Run a Transform menu item: at once, or after its panel when it has settings. */
-  export function runTransform(id: string) {
+  /**
+   * Run a Transform menu item: at once, or after its panel when it has settings. `preset`
+   * fills settings from where it was asked for (the column right-clicked); `direct` skips
+   * the panel, as Sort A to Z does.
+   */
+  export function runTransform(id: string, preset: TransformSettings = {}, direct = false) {
     const def = transformById(id);
     if (!def || def.kind !== "table" || loading || error) return;
     if (!host.transform) {
@@ -346,12 +354,13 @@
       return;
     }
     commitActiveCell();
-    if (needsPanel(def)) {
+    if (needsPanel(def) && !direct) {
       panelDef = def;
-      panelSettings = initialSettings(def);
+      panelSettings = initialSettings(def, preset);
+      panelAfter = null;
       void refreshPreview();
     } else {
-      void applyTransform(def, initialSettings(def));
+      void applyTransform(def, initialSettings(def, preset));
     }
   }
 
@@ -362,7 +371,7 @@
     panelError = "";
     panelSummary = null;
     try {
-      const result = await host.transform(transformRequest(panelDef.op(panelSettings) as TableOp, true));
+      const result = await host.transform(transformRequest(opFor(panelDef, panelSettings), true));
       if (run !== previewRun) return;
       panelAfter = result.rows;
       panelSummary = result.summary;
@@ -374,25 +383,38 @@
   }
 
   async function applyTransform(def: TransformDef, settings: TransformSettings) {
-    if (!host.transform) return;
+    if (await applyOp(opFor(def, settings), def.undo)) panelDef = null;
+  }
+
+  /** Run one op on the whole sheet as one Undo step named `label`. True when it changed something. */
+  async function applyOp(op: TableOp, label: string): Promise<boolean> {
+    if (!host.transform) return false;
     panelBusy = true;
     try {
-      const result = await host.transform(transformRequest(def.op(settings) as TableOp, false));
+      const result = await host.transform(transformRequest(op, false));
       if (result.summary.changed === 0) {
         host.notify(`${result.summary.message}.`);
-        return;
+        return false;
       }
-      change(def.undo, () => {
+      change(label, () => {
         rows = result.rows;
         sheets[activeSheet] = { ...sheets[activeSheet], rows, truncated: result.truncated, base: result.base };
       });
-      panelDef = null;
-      host.notify(`${result.summary.message}.`);
+      if (op.kind !== "move-column") host.notify(`${result.summary.message}.`);
+      return true;
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The transform could not run."));
+      return false;
     } finally {
       panelBusy = false;
     }
+  }
+
+  /** Dragging a header moves its column, through every row of the sheet. */
+  function moveColumn(from: number, to: number) {
+    if (from === to || loading || error || !host.transform) return;
+    commitActiveCell();
+    void applyOp({ kind: "move-column", from, to }, "Move Column");
   }
 
   /** Save: the host writes CSV and TSV back into the file; workbooks it can't write go to Export as CSV. */
@@ -556,6 +578,7 @@
       {activeMatch}
       onAddRow={() => addRow()}
       onAddColumn={() => addColumn()}
+      onMoveColumn={host.transform ? moveColumn : null}
       onCellCommit={(rowIndex, column, before) => commitCell(rowIndex, column, before)}
       onCellInput={updateCellValue}
       onCellContextMenu={(event, rowIndex, column) =>
@@ -572,6 +595,7 @@
     settings={panelSettings}
     before={rows}
     after={panelAfter}
+    columns={columnNames(rows, header)}
     summary={panelSummary}
     busy={panelBusy}
     error={panelError}

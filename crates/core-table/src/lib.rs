@@ -4,8 +4,11 @@
 //! this crate knows about files, paths, Tauri or the browser.
 
 use calamine::{Reader, open_workbook_auto_from_rs};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::io::Cursor;
+
+mod transform;
+pub use transform::{SortKey, Summary, TableOp, TextCase, TextTest, transform_rows};
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
@@ -307,97 +310,7 @@ pub fn current_rows(
     }
 }
 
-// ---------- transforms (docs/REDESIGN.md 9) ----------
-
-/// One spreadsheet transform, as the native commands and the WASM wrapper receive it.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "kebab-case")]
-pub enum TableOp {
-    /// Remove spaces at the start and end of every cell; `collapse` also turns inner runs
-    /// of spaces into one.
-    TrimSpaces {
-        #[serde(default)]
-        collapse: bool,
-    },
-    /// Remove rows whose cells are all empty or spaces.
-    RemoveEmptyRows,
-}
-
-/// What a transform did, for the panel's button and the toast.
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
-pub struct Summary {
-    /// How many cells, rows or columns it changed.
-    pub changed: usize,
-    /// "Trimmed 14 cells", or "Nothing to change" when `changed` is 0.
-    pub message: String,
-}
-
-fn plural(count: usize, one: &str, many: &str) -> String {
-    format!("{} {}", group_digits(count), if count == 1 { one } else { many })
-}
-
-fn group_digits(value: usize) -> String {
-    let digits = value.to_string();
-    let mut out = String::new();
-    for (index, ch) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
-}
-
-fn collapse_spaces(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    let mut last_space = false;
-    for ch in value.chars() {
-        if ch == ' ' || ch == '\t' {
-            if !last_space {
-                out.push(' ');
-            }
-            last_space = true;
-        } else {
-            out.push(ch);
-            last_space = false;
-        }
-    }
-    out
-}
-
-/// Apply `op` to every row of a sheet. The rows are the whole sheet, never just a preview.
-pub fn transform_rows(rows: Vec<Vec<String>>, op: &TableOp) -> Result<(Vec<Vec<String>>, Summary), String> {
-    match op {
-        TableOp::TrimSpaces { collapse } => {
-            let mut changed = 0;
-            let rows = rows
-                .into_iter()
-                .map(|row| {
-                    row.into_iter()
-                        .map(|cell| {
-                            let trimmed = cell.trim();
-                            let next = if *collapse { collapse_spaces(trimmed) } else { trimmed.to_string() };
-                            if next != cell {
-                                changed += 1;
-                            }
-                            next
-                        })
-                        .collect()
-                })
-                .collect();
-            let message = if changed == 0 { "No spaces to trim".into() } else { format!("Trimmed {}", plural(changed, "cell", "cells")) };
-            Ok((rows, Summary { changed, message }))
-        }
-        TableOp::RemoveEmptyRows => {
-            let before = rows.len();
-            let rows: Vec<Vec<String>> =
-                rows.into_iter().filter(|row| row.iter().any(|cell| !cell.trim().is_empty())).collect();
-            let changed = before - rows.len();
-            let message = if changed == 0 { "No empty rows".into() } else { format!("Removed {}", plural(changed, "empty row", "empty rows")) };
-            Ok((rows, Summary { changed, message }))
-        }
-    }
-}
+// ---------- transforms (docs/REDESIGN.md 9): see transform.rs ----------
 
 /// Every row of a sheet.
 pub type Rows = Vec<Vec<String>>;

@@ -23,6 +23,8 @@
     | null = null;
   export let onAddRow: (() => void) | null = null;
   export let onAddColumn: (() => void) | null = null;
+  /** Dragging a header's grip onto another header moves the column there. */
+  export let onMoveColumn: ((from: number, to: number) => void) | null = null;
 
   let scrollEl: HTMLDivElement | undefined;
   let editStart = "";
@@ -120,6 +122,37 @@
     if (target) void focusCell(target[0], target[1]);
   }
 
+  // ---- Moving a column by dragging its header ----
+  let dragFrom: number | null = null;
+  let dropAt: number | null = null;
+
+  function dragStart(event: DragEvent, column: number) {
+    dragFrom = column;
+    event.dataTransfer?.setData("application/x-editfiles-column", String(column));
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
+  }
+
+  function dragOver(event: DragEvent, column: number) {
+    if (dragFrom === null) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = "move";
+    dropAt = column;
+  }
+
+  function drop(event: DragEvent, column: number) {
+    if (dragFrom === null) return;
+    event.preventDefault();
+    const from = dragFrom;
+    dragFrom = null;
+    dropAt = null;
+    if (from !== column) onMoveColumn?.(from, column);
+  }
+
+  function dragEnd() {
+    dragFrom = null;
+    dropAt = null;
+  }
+
   function contextMenu(event: MouseEvent, rowIndex: number, column: number) {
     if (!onCellContextMenu) return;
     event.preventDefault();
@@ -144,17 +177,35 @@
                 data-c={column}
                 class:match={matches.has(`0:${column}`)}
                 class:active-match={activeMatch === `0:${column}`}
+                class:drop-target={dropAt === column && dragFrom !== column}
+                ondragover={(event) => dragOver(event, column)}
+                ondrop={(event) => drop(event, column)}
                 oninput={(event) => input(event, 0, column)}
                 onfocusin={focusIn}
                 onfocusout={(event) => focusOut(event, 0, column)}
                 oncontextmenu={(event) => contextMenu(event, 0, column)}
                 onkeydown={(event) => keydown(event, 0, column)}
-              >{cell}</th>
+              >{#if onMoveColumn}<span
+                  class="grip"
+                  contenteditable="false"
+                  draggable="true"
+                  role="presentation"
+                  title="Drag to move this column"
+                  ondragstart={(event) => dragStart(event, column)}
+                  ondragend={dragEnd}
+                ></span>{/if}{cell}</th>
             {/each}
           {:else}
             {#each Array.from({ length: columns }, (_, index) => index) as column}
               <th
                 class="letter"
+                class:drop-target={dropAt === column && dragFrom !== column}
+                draggable={onMoveColumn ? "true" : undefined}
+                title={onMoveColumn ? "Drag to move this column" : undefined}
+                ondragstart={(event) => dragStart(event, column)}
+                ondragend={dragEnd}
+                ondragover={(event) => dragOver(event, column)}
+                ondrop={(event) => drop(event, column)}
                 oncontextmenu={(event) => contextMenu(event, -1, column)}
               >{letter(column)}</th>
             {/each}
@@ -262,6 +313,20 @@
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
   }
+  th .grip {
+    float: left;
+    width: 8px;
+    height: 1.2em;
+    margin: 0 6px 0 -4px;
+    cursor: grab;
+    opacity: 0;
+    background-image: radial-gradient(circle, var(--text-secondary) 1px, transparent 1.5px);
+    background-size: 4px 4px;
+    user-select: none;
+  }
+  th:hover .grip,
+  th:focus .grip { opacity: 0.8; }
+  th.drop-target { box-shadow: inset 3px 0 0 var(--action-primary); }
   .match { background: color-mix(in srgb, #f1b33d 26%, transparent) !important; }
   .active-match { background: color-mix(in srgb, #f1b33d 60%, transparent) !important; }
   th:focus-visible,

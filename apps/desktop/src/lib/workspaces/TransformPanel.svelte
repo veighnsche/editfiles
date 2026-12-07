@@ -2,7 +2,7 @@
   // The Transform panel (docs/REDESIGN.md 9.1): a transform's settings, a before → after
   // preview of the first 20 rows or lines, and one button named after the job. Spreadsheet
   // and Text share it; each passes its preview as rows (a text line is a one-cell row).
-  import type { TransformDef, TransformSettings, TransformSummary } from "./transforms";
+  import type { SortKey, TransformDef, TransformSettingValue, TransformSettings, TransformSummary } from "./transforms";
 
   export let def: TransformDef;
   export let settings: TransformSettings;
@@ -11,6 +11,8 @@
   export let summary: TransformSummary | null = null;
   export let busy = false;
   export let error = "";
+  /** The sheet's column names, for settings that pick columns. */
+  export let columns: string[] = [];
   /** Says what the preview and the job cover: "the whole sheet", "the selected lines". */
   export let scope = "";
   export let onChange: (settings: TransformSettings) => void = () => {};
@@ -21,12 +23,45 @@
   const PREVIEW_COLUMNS = 4;
 
   $: title = def.label.replace(/…$/, "");
-  $: shownBefore = before.slice(0, PREVIEW_ROWS).map((row) => row.slice(0, PREVIEW_COLUMNS));
-  $: shownAfter = (after ?? []).slice(0, PREVIEW_ROWS).map((row) => row.slice(0, PREVIEW_COLUMNS));
+  // The preview starts at the column the settings point at, so a change there is in view.
+  $: focus = typeof settings.column === "number" ? settings.column : Array.isArray(settings.keys) ? ((settings.keys as SortKey[])[0]?.column ?? 0) : Array.isArray(settings.columns) ? ((settings.columns as number[])[0] ?? 0) : 0;
+  $: first = Math.max(0, Math.min(focus, columns.length - PREVIEW_COLUMNS));
+  $: shownBefore = before.slice(0, PREVIEW_ROWS).map((row) => row.slice(first, first + PREVIEW_COLUMNS));
+  $: shownAfter = (after ?? []).slice(0, PREVIEW_ROWS).map((row) => row.slice(first, first + PREVIEW_COLUMNS));
   $: nothing = summary?.changed === 0;
 
-  function set(key: string, value: boolean | string) {
+  function set(key: string, value: TransformSettingValue) {
     onChange({ ...settings, [key]: value });
+  }
+
+  const listOf = (value: TransformSettingValue | undefined): number[] => (Array.isArray(value) ? (value as number[]) : []);
+  const keysOf = (value: TransformSettingValue | undefined): SortKey[] => (Array.isArray(value) ? (value as SortKey[]) : []);
+
+  function toggleColumn(key: string, column: number, on: boolean) {
+    const list = listOf(settings[key]).filter((item) => item !== column);
+    set(key, on ? [...list, column].sort((a, b) => a - b) : list);
+  }
+
+  function setKey(key: string, index: number, change: Partial<SortKey>) {
+    set(key, keysOf(settings[key]).map((item, at) => (at === index ? { ...item, ...change } : item)));
+  }
+
+  function addKey(key: string) {
+    const keys = keysOf(settings[key]);
+    const used = new Set(keys.map((item) => item.column));
+    const column = columns.findIndex((_, index) => !used.has(index));
+    set(key, [...keys, { column: Math.max(0, column), descending: false }]);
+  }
+
+  function removeKey(key: string, index: number) {
+    set(key, keysOf(settings[key]).filter((_, at) => at !== index));
+  }
+
+  let textTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Typing in a text setting waits a moment before the preview runs again. */
+  function setText(key: string, value: string) {
+    clearTimeout(textTimer);
+    textTimer = setTimeout(() => set(key, value), 250);
   }
 
   function keydown(event: KeyboardEvent) {
@@ -46,7 +81,7 @@
 
   {#if def.settings?.length}
     <div class="settings">
-      {#each def.settings as setting (setting.key)}
+      {#each def.settings.filter((setting) => !setting.when || setting.when(settings)) as setting (setting.key)}
         {#if setting.type === "checkbox"}
           <label class="check">
             <input
@@ -55,6 +90,61 @@
               onchange={(event) => set(setting.key, event.currentTarget.checked)}
             />
             {setting.label}
+          </label>
+        {:else if setting.type === "column"}
+          <label class="field">
+            <span>{setting.label}</span>
+            <select value={String(settings[setting.key] ?? 0)} onchange={(event) => set(setting.key, Number(event.currentTarget.value))}>
+              {#each columns as name, index (index)}<option value={String(index)}>{name}</option>{/each}
+            </select>
+          </label>
+        {:else if setting.type === "columns"}
+          <fieldset class="list">
+            <legend>{setting.label}{#if setting.emptyLabel && !listOf(settings[setting.key]).length}: {setting.emptyLabel.toLowerCase()}{/if}</legend>
+            <div class="column-list">
+              {#each columns as name, index (index)}
+                <label class="check">
+                  <input
+                    type="checkbox"
+                    checked={listOf(settings[setting.key]).includes(index)}
+                    onchange={(event) => toggleColumn(setting.key, index, event.currentTarget.checked)}
+                  />
+                  {name}
+                </label>
+              {/each}
+            </div>
+          </fieldset>
+        {:else if setting.type === "sort-keys"}
+          <fieldset class="list">
+            <legend>{setting.label}</legend>
+            {#each keysOf(settings[setting.key]) as key, index (index)}
+              <div class="sort-key">
+                <span class="then">{index === 0 ? "" : "then"}</span>
+                <select aria-label={`Column ${index + 1}`} value={String(key.column)} onchange={(event) => setKey(setting.key, index, { column: Number(event.currentTarget.value) })}>
+                  {#each columns as name, column (column)}<option value={String(column)}>{name}</option>{/each}
+                </select>
+                <select aria-label={`Order ${index + 1}`} value={key.descending ? "desc" : "asc"} onchange={(event) => setKey(setting.key, index, { descending: event.currentTarget.value === "desc" })}>
+                  <option value="asc">A to Z</option>
+                  <option value="desc">Z to A</option>
+                </select>
+                {#if index > 0}
+                  <button type="button" class="remove" aria-label={`Remove sort column ${index + 1}`} onclick={() => removeKey(setting.key, index)}>×</button>
+                {/if}
+              </div>
+            {/each}
+            {#if keysOf(settings[setting.key]).length < Math.min(4, columns.length)}
+              <button type="button" class="add" onclick={() => addKey(setting.key)}>+ Add a column</button>
+            {/if}
+          </fieldset>
+        {:else if setting.type === "text"}
+          <label class="field">
+            <span>{setting.label}</span>
+            <input
+              type="text"
+              value={String(settings[setting.key] ?? "")}
+              placeholder={setting.placeholder}
+              oninput={(event) => setText(setting.key, event.currentTarget.value)}
+            />
           </label>
         {:else}
           <fieldset>
@@ -100,7 +190,7 @@
         </tbody>
       </table>
     </div>
-    <p class="note">First {PREVIEW_ROWS} {def.kind === "table" ? "rows" : "lines"}{scope ? `. Runs on ${scope}.` : "."}</p>
+    <p class="note">First {PREVIEW_ROWS} {def.kind === "table" ? "rows" : "lines"}{first > 0 ? `, from ${columns[first] ?? "that column"}` : ""}{scope ? `. Runs on ${scope}.` : "."}</p>
   </section>
 
   <footer>
@@ -143,7 +233,37 @@
   fieldset { margin: 0; padding: 0; border: 0; display: flex; gap: 12px; flex-wrap: wrap; }
   legend { padding: 0 0 4px; color: var(--text-secondary); }
   .check { display: inline-flex; align-items: flex-start; gap: 6px; line-height: 1.35; }
-  .preview { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
+  .field { display: flex; flex-direction: column; gap: 4px; }
+  .field span { color: var(--text-secondary); }
+  select,
+  input[type="text"] {
+    height: 26px;
+    padding: 0 6px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: var(--bg-canvas);
+    color: var(--text-primary);
+    font: inherit;
+    min-width: 0;
+  }
+  fieldset.list { flex-direction: column; gap: 6px; flex-wrap: nowrap; }
+  .column-list { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow: auto; }
+  .sort-key { display: grid; grid-template-columns: 30px 1fr 76px 22px; gap: 4px; align-items: center; }
+  .then { color: var(--text-secondary); font-size: 11px; }
+  .sort-key .remove,
+  .add {
+    border: 0;
+    background: transparent;
+    color: var(--text-secondary);
+    font: inherit;
+    cursor: pointer;
+    padding: 2px 0;
+    text-align: left;
+  }
+  .sort-key .remove { font-size: 15px; text-align: center; }
+  .sort-key .remove:hover,
+  .add:hover { color: var(--text-primary); }
+  .preview { display: flex; flex-direction: column; gap: 4px; flex: none; }
   .preview-head { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; color: var(--text-secondary); }
   .preview-body { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   table {
@@ -165,7 +285,17 @@
   }
   td.changed { background: color-mix(in srgb, var(--action-primary) 16%, transparent); }
   .note { margin: 0; color: var(--text-secondary); font-size: 11px; }
-  footer { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+  footer {
+    position: sticky;
+    bottom: -12px;
+    margin: auto -14px -12px;
+    padding: 10px 14px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border-top: 1px solid var(--border-subtle);
+    background: var(--bg-surface);
+  }
   .summary { margin: 0; min-height: 16px; color: var(--text-secondary); }
   .error { color: var(--color-red-600); }
   .run {

@@ -50,13 +50,22 @@ pub const TOOL_ITEMS: &[(&str, &str, Option<&str>)] = &[
     ("extract-to", "Extract to…", None),
 ];
 
-/// Transform menu items (docs/REDESIGN.md 9): (id, label, group). The same ids and labels
-/// as src/lib/workspaces/transforms.ts; a separator goes between groups.
-pub const TRANSFORM_ITEMS: &[(&str, &str, &str)] = &[
-    ("trim-spaces", "Trim Spaces…", "table"),
-    ("remove-empty-rows", "Remove Empty Rows", "table"),
-    ("sort-lines", "Sort Lines…", "text"),
-    ("remove-trailing-spaces", "Remove Trailing Spaces", "text"),
+/// Transform menu items (docs/REDESIGN.md 9): (id, label, kind, group). The same ids and
+/// labels as src/lib/workspaces/transforms.ts; a separator goes between groups.
+pub const TRANSFORM_ITEMS: &[(&str, &str, &str, &str)] = &[
+    ("trim-spaces", "Trim Spaces…", "table", "Clean up"),
+    ("remove-empty-rows", "Remove Empty Rows", "table", "Clean up"),
+    ("remove-duplicate-rows", "Remove Duplicate Rows…", "table", "Clean up"),
+    ("remove-empty-columns", "Remove Empty Columns", "table", "Clean up"),
+    ("even-out-rows", "Even Out Rows", "table", "Clean up"),
+    ("change-case", "Change Case…", "table", "Clean up"),
+    ("sort-rows", "Sort…", "table", "Reshape"),
+    ("filter-rows", "Filter Rows…", "table", "Reshape"),
+    ("split-column", "Split Column…", "table", "Reshape"),
+    ("join-columns", "Join Columns…", "table", "Reshape"),
+    ("transpose", "Transpose", "table", "Reshape"),
+    ("sort-lines", "Sort Lines…", "text", "Lines"),
+    ("remove-trailing-spaces", "Remove Trailing Spaces", "text", "Lines"),
 ];
 
 /// Ids sent to the focused window as a "shell-menu" event.
@@ -259,7 +268,7 @@ mod native {
 
         let mut transform_builder = SubmenuBuilder::new(app, "Transform");
         let mut group = "";
-        for (id, label, item_group) in TRANSFORM_ITEMS {
+        for (id, label, _, item_group) in TRANSFORM_ITEMS {
             if !group.is_empty() && group != *item_group {
                 transform_builder = transform_builder.separator();
             }
@@ -352,7 +361,7 @@ mod native {
             set(&format!("tool:{id}"), state.tools.iter().any(|tool| tool == id));
         }
         let _ = handles.tools_menu.set_enabled(!state.home && !state.tools.is_empty());
-        for (id, _, _) in TRANSFORM_ITEMS {
+        for (id, _, _, _) in TRANSFORM_ITEMS {
             set(&format!("transform:{id}"), state.transforms.iter().any(|transform| transform == id));
         }
         let _ = handles.transform_menu.set_enabled(!state.home && !state.transforms.is_empty());
