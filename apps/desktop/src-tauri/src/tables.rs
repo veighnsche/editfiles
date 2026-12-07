@@ -1,4 +1,5 @@
 use crate::files::{available_path, canonical_file, finish_atomic, refuse_same_path, temp_sibling, write_atomic};
+use crate::limits;
 use editfiles_core_table::{
     CombineOp, CombineResult, MAX_DELIMITED_READ_BYTES, OtherTable, combine, read_first_sheet as read_first_sheet_bytes,
     write_combine_outputs, MAX_EXPORT_DELIMITED_BYTES, MAX_WORKBOOK_BYTES, Summary, TableOp,
@@ -34,9 +35,7 @@ pub fn read_table(path: &Path) -> Result<TableData, String> {
             .map_err(|_| "The table could not be read.".to_string())?;
         bytes
     } else {
-        if metadata.len() > MAX_WORKBOOK_BYTES as u64 {
-            return Err("This workbook is larger than the 64 MB preview limit.".into());
-        }
+        limits::check_operation("table.workbook", "native", metadata.len())?;
         fs::read(&canonical).map_err(|_| "The workbook could not be read.".to_string())?
     };
 
@@ -264,6 +263,24 @@ pub fn write_table_csv(destination: &Path, rows: &[Vec<String>]) -> Result<u64, 
     }
 
     finish_atomic(&temp, destination)
+}
+
+
+// ---------- Phase 3 stubs (owned here, registered now) ----------
+
+#[tauri::command]
+pub async fn table_open() -> Result<(), String> {
+    Err("Not available yet.".into())
+}
+
+#[tauri::command]
+pub async fn table_rows() -> Result<(), String> {
+    Err("Not available yet.".into())
+}
+
+#[tauri::command]
+pub async fn table_save_patch() -> Result<(), String> {
+    Err("Not available yet.".into())
 }
 
 #[cfg(test)]

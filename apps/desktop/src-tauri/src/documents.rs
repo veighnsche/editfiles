@@ -1,5 +1,7 @@
+use crate::limits;
 use editfiles_core_pdf as pdf_core;
 use serde::Serialize;
+use tauri::ipc::Response;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -28,9 +30,7 @@ pub fn canonical_pdf(path: &Path) -> Result<PathBuf, String> {
     if !is_pdf {
         return Err("This operation requires a PDF file.".into());
     }
-    if metadata.len() > 512 * 1024 * 1024 {
-        return Err("This PDF is larger than the 512 MB limit.".into());
-    }
+    limits::check_open("pdf", "native", metadata.len())?;
     Ok(canonical)
 }
 
@@ -39,7 +39,8 @@ pub fn inspect_pdf(path: &Path) -> Result<PdfInfo, String> {
     let metadata = fs::metadata(&canonical)
         .map_err(|_| "This file could not be read.".to_string())?;
 
-    let mut document = lopdf::Document::load(&canonical).map_err(|error| {
+    // Metadata only: reads the page tree without building the whole document (N3).
+    let pdf_metadata = lopdf::Document::load_metadata(&canonical).map_err(|error| {
         let message = error.to_string().to_lowercase();
         if message.contains("encrypt") || message.contains("password") {
             "This PDF is password-protected. Unlock it first.".to_string()
@@ -48,11 +49,11 @@ pub fn inspect_pdf(path: &Path) -> Result<PdfInfo, String> {
         }
     })?;
 
-    if document.is_encrypted() && document.decrypt("").is_err() {
+    if pdf_metadata.encrypted {
         return Err("This PDF is password-protected. Unlock it first.".into());
     }
 
-    let pages = document.get_pages().len();
+    let pages = pdf_metadata.page_count as usize;
     if pages == 0 {
         return Err("This PDF has no pages.".into());
     }
@@ -108,7 +109,7 @@ mod tests {
     }
 }
 
-fn read_pdf_bytes(source: &Path) -> Result<Vec<u8>, String> {
+fn read_pdf_bytes_at(source: &Path) -> Result<Vec<u8>, String> {
     let canonical = canonical_pdf(source)?;
     fs::read(&canonical).map_err(|_| "This PDF could not be read from disk.".to_string())
 }
@@ -122,39 +123,39 @@ fn write_pdf_bytes(destination: &Path, bytes: &[u8]) -> Result<u64, String> {
     crate::files::finish_atomic(&temp, destination)
 }
 
-pub fn extract_pdf_pages(
+pub fn extract_pdf_pages_to(
     source: &Path,
     destination: &Path,
     pages: &[u32],
 ) -> Result<u64, String> {
-    let bytes = read_pdf_bytes(source)?;
+    let bytes = read_pdf_bytes_at(source)?;
     let output = pdf_core::extract_pdf_pages(&bytes, pages)?;
     write_pdf_bytes(destination, &output)
 }
 
-pub fn merge_pdfs<P: AsRef<Path>>(sources: &[P], destination: &Path) -> Result<(usize, u64), String> {
+pub fn merge_pdfs_to<P: AsRef<Path>>(sources: &[P], destination: &Path) -> Result<(usize, u64), String> {
     let mut documents = Vec::with_capacity(sources.len());
     for source in sources {
-        documents.push(read_pdf_bytes(source.as_ref())?);
+        documents.push(read_pdf_bytes_at(source.as_ref())?);
     }
     let (output, pages) = pdf_core::merge_pdfs(&documents)?;
     let bytes = write_pdf_bytes(destination, &output)?;
     Ok((pages, bytes))
 }
 
-pub fn rotate_pdf_pages(
+pub fn rotate_pdf_pages_to(
     source: &Path,
     destination: &Path,
     pages: &[u32],
     degrees: i64,
 ) -> Result<u64, String> {
-    let bytes = read_pdf_bytes(source)?;
+    let bytes = read_pdf_bytes_at(source)?;
     let output = pdf_core::rotate_pdf_pages(&bytes, pages, degrees)?;
     write_pdf_bytes(destination, &output)
 }
 
-pub fn split_pdf(source: &Path, destination: &Path) -> Result<(usize, u64), String> {
-    let bytes = read_pdf_bytes(source)?;
+pub fn split_pdf_to(source: &Path, destination: &Path) -> Result<(usize, u64), String> {
+    let bytes = read_pdf_bytes_at(source)?;
     let pages = pdf_core::split_pdf(&bytes)?;
     if pages.is_empty() {
         return Err("This PDF has no pages.".into());
@@ -179,6 +180,153 @@ pub fn split_pdf(source: &Path, destination: &Path) -> Result<(usize, u64), Stri
         written += write_pdf_bytes(&path, page)?;
     }
     Ok((pages.len(), written))
+}
+
+// ---------- commands ----------
+//
+// Every command that touches file contents runs off the main thread, so a long PDF
+// operation never freezes the other windows (docs/LARGE_FILES_PLAN.md 3.1).
+
+pub(crate) fn copy_pdf_blocking(source: &Path, destination: &Path) -> Result<u64, String> {
+    let source_path = canonical_pdf(source)?;
+    crate::files::refuse_same_path(&source_path, destination)?;
+    let temp = crate::files::temp_sibling(destination)?;
+    if std::fs::copy(&source_path, &temp).is_err() {
+        let _ = std::fs::remove_file(&temp);
+        return Err("The PDF copy could not be written.".into());
+    }
+    crate::files::finish_atomic(&temp, destination)
+}
+
+pub(crate) fn compress_pdf_blocking(source: &Path, destination: &Path) -> Result<(u64, u64), String> {
+    let source_path = canonical_pdf(source)?;
+    crate::files::refuse_same_path(&source_path, destination)?;
+
+    let before = fs::metadata(&source_path)
+        .map_err(|_| "The source size could not be read.".to_string())?
+        .len();
+    limits::check_operation("pdf.compress", "native", before)?;
+
+    let bytes = fs::read(&source_path)
+        .map_err(|_| "This PDF could not be read for compression.".to_string())?;
+    let compressed = pdf_core::compress_pdf(&bytes)?;
+    let temp = crate::files::temp_sibling(destination)?;
+    if fs::write(&temp, &compressed).is_err() {
+        let _ = fs::remove_file(&temp);
+        return Err("The compressed copy could not be written.".into());
+    }
+    let after = crate::files::finish_atomic(&temp, destination)?;
+    Ok((before, after))
+}
+
+#[tauri::command]
+pub async fn copy_pdf(source: String, destination: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        copy_pdf_blocking(Path::new(&source), Path::new(&destination))
+    })
+    .await
+    .map_err(|_| "The PDF copy stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        compress_pdf_blocking(Path::new(&source), Path::new(&destination))
+    })
+    .await
+    .map_err(|_| "The compression stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn merge_pdfs(sources: Vec<String>, destination: String) -> Result<(usize, u64), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let destination_path = Path::new(&destination);
+        let mut canonical_sources = Vec::with_capacity(sources.len());
+        for source in &sources {
+            let canonical = canonical_pdf(Path::new(source))?;
+            crate::files::refuse_same_path(&canonical, destination_path)?;
+            canonical_sources.push(canonical);
+        }
+        merge_pdfs_to(&canonical_sources, destination_path)
+    })
+    .await
+    .map_err(|_| "Combine PDFs stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn extract_pdf_pages(
+    source: String,
+    destination: String,
+    pages: Vec<u32>,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source_path = canonical_pdf(Path::new(&source))?;
+        let destination_path = Path::new(&destination);
+        crate::files::refuse_same_path(&source_path, destination_path)?;
+        extract_pdf_pages_to(&source_path, destination_path, &pages)
+    })
+    .await
+    .map_err(|_| "The page extraction stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn rotate_pdf(
+    source: String,
+    destination: String,
+    pages: Vec<u32>,
+    degrees: i64,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source_path = canonical_pdf(Path::new(&source))?;
+        let destination_path = Path::new(&destination);
+        crate::files::refuse_same_path(&source_path, destination_path)?;
+        rotate_pdf_pages_to(&source_path, destination_path, &pages, degrees)
+    })
+    .await
+    .map_err(|_| "The page rotation stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn split_pdf(source: String, destination: String) -> Result<(usize, u64), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let source_path = canonical_pdf(Path::new(&source))?;
+        split_pdf_to(&source_path, Path::new(&destination))
+    })
+    .await
+    .map_err(|_| "Splitting the PDF stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn read_pdf_bytes(path: String) -> Result<Response, String> {
+    let bytes = tauri::async_runtime::spawn_blocking(move || {
+        let canonical = canonical_pdf(Path::new(&path))?;
+        fs::read(&canonical).map_err(|_| "This PDF could not be read from disk.".to_string())
+    })
+    .await
+    .map_err(|_| "Reading the PDF stopped unexpectedly.".to_string())??;
+    Ok(Response::new(bytes))
+}
+
+// ---------- Phase 2 stubs (owned here, registered now) ----------
+
+#[tauri::command]
+pub async fn pdf_apply_op() -> Result<(), String> {
+    Err("Not available yet.".into())
+}
+
+#[tauri::command]
+pub async fn pdf_versions_clear() -> Result<(), String> {
+    Err("Not available yet.".into())
+}
+
+#[tauri::command]
+pub async fn print_pdf_file() -> Result<(), String> {
+    Err("Not available yet.".into())
+}
+
+#[tauri::command]
+pub async fn write_file() -> Result<(), String> {
+    Err("Not available yet.".into())
 }
 
 #[cfg(test)]
@@ -211,7 +359,7 @@ mod page_operation_tests {
     fn extracts_pages_in_requested_order() {
         let directory = temp_dir();
         let destination = directory.join("two-pages.pdf");
-        let bytes = extract_pdf_pages(&fixture(), &destination, &[2, 1]).expect("extract");
+        let bytes = extract_pdf_pages_to(&fixture(), &destination, &[2, 1]).expect("extract");
         assert!(bytes > 0);
         let info = inspect_pdf(&destination).expect("inspect extracted");
         assert_eq!(info.pages, 2);
@@ -228,7 +376,7 @@ mod page_operation_tests {
             fixture().to_string_lossy().to_string(),
             fixture().to_string_lossy().to_string(),
         ];
-        let (pages, bytes) = merge_pdfs(&sources, &destination).expect("merge");
+        let (pages, bytes) = merge_pdfs_to(&sources, &destination).expect("merge");
         assert_eq!(pages, 6);
         assert!(bytes > 0);
         assert_eq!(inspect_pdf(&destination).expect("inspect merged").pages, 6);
@@ -239,7 +387,7 @@ mod page_operation_tests {
     fn rotates_one_page() {
         let directory = temp_dir();
         let destination = directory.join("rotated.pdf");
-        let bytes = rotate_pdf_pages(&fixture(), &destination, &[1], 90).expect("rotate");
+        let bytes = rotate_pdf_pages_to(&fixture(), &destination, &[1], 90).expect("rotate");
         assert!(bytes > 0);
         let document = lopdf::Document::load(&destination).expect("load rotated");
         let page_id = *document.get_pages().get(&1).expect("page 1");
@@ -256,7 +404,7 @@ mod page_operation_tests {
     #[test]
     fn splits_every_page() {
         let directory = temp_dir();
-        let (count, bytes) = split_pdf(&fixture(), &directory).expect("split");
+        let (count, bytes) = split_pdf_to(&fixture(), &directory).expect("split");
         assert_eq!(count, 3);
         assert!(bytes > 0);
         for number in 1..=3 {
@@ -311,7 +459,7 @@ mod page_operation_tests {
         doc.trailer.set("Root", catalog_id);
         doc.save(&source_path).expect("save source");
 
-        extract_pdf_pages(&source_path, &extracted_path, &[1]).expect("extract page 1");
+        extract_pdf_pages_to(&source_path, &extracted_path, &[1]).expect("extract page 1");
 
         let extracted = lopdf::Document::load(&extracted_path).expect("load extracted");
         assert_eq!(extracted.get_pages().len(), 1);
@@ -369,7 +517,7 @@ mod page_operation_tests {
             .set("Rotate", 90);
         doc.save(&source_path).expect("save inherited");
 
-        rotate_pdf_pages(&source_path, &rotated_path, &[1, 1], 90).expect("rotate");
+        rotate_pdf_pages_to(&source_path, &rotated_path, &[1, 1], 90).expect("rotate");
         let rotated = lopdf::Document::load(&rotated_path).expect("load rotated");
         let page_id = *rotated.get_pages().get(&1).expect("page 1");
         let angle = rotated

@@ -1,4 +1,5 @@
 use crate::files::{canonical_file, finish_atomic, refuse_same_path, temp_sibling};
+use crate::jobs::{Job, CANCELLED};
 use editfiles_core_archive::{ExtractLimits, ExtractSink};
 pub use editfiles_core_archive::{ArchiveData, ArchiveEntry};
 use serde::Serialize;
@@ -280,7 +281,11 @@ fn extract_rar_with(
     path: &Path,
     destination: &Path,
     only: Option<&[String]>,
+    job: Option<&Job>,
 ) -> Result<ExtractResult, String> {
+    if let Some(job) = job {
+        job.check()?;
+    }
     let listed = inspect_rar_entries(app, path)?;
     let mut has_unsafe = false;
     let mut safe_entries = Vec::new();
@@ -356,6 +361,9 @@ fn extract_rar_with(
 
     let output = cmd.output();
     let result = (|| -> Result<ExtractResult, String> {
+        if let Some(job) = job {
+            job.check()?;
+        }
         let output = output
             .map_err(|_| "The libarchive engine is not available on this computer.".to_string())?;
         if !output.status.success() {
@@ -383,7 +391,7 @@ fn extract_rar_with(
 }
 
 #[cfg(test)]
-pub fn list_archive(path: &Path) -> Result<ArchiveData, String> {
+pub fn list_archive_at(path: &Path) -> Result<ArchiveData, String> {
     list_archive_with(None, path)
 }
 
@@ -410,7 +418,7 @@ pub fn list_archive_with(app: Option<&AppHandle>, path: &Path) -> Result<Archive
 }
 
 #[cfg(test)]
-pub fn extract_archive(path: &Path, destination: &Path) -> Result<ExtractResult, String> {
+pub fn extract_archive_to(path: &Path, destination: &Path) -> Result<ExtractResult, String> {
     extract_archive_with(None, path, destination, None)
 }
 
@@ -419,10 +427,34 @@ struct NativeSink<'a> {
     only: Option<&'a [String]>,
     files: usize,
     bytes: u64,
+    job: Option<&'a Job>,
+    created: Vec<PathBuf>,
+}
+
+impl NativeSink<'_> {
+    /// Cancel and failure leave the folder as it was: every file this job wrote is removed.
+    fn cleanup(&mut self) {
+        for path in self.created.drain(..).rev() {
+            let _ = fs::remove_file(&path);
+            let mut parent = path.parent();
+            while let Some(folder) = parent {
+                if folder == self.root || !folder.starts_with(&self.root) {
+                    break;
+                }
+                if fs::remove_dir(folder).is_err() {
+                    break;
+                }
+                parent = folder.parent();
+            }
+        }
+    }
 }
 
 impl ExtractSink for NativeSink<'_> {
     fn directory(&mut self, name: &str) -> Result<(), String> {
+        if let Some(job) = self.job {
+            job.check()?;
+        }
         if !is_selected(name, self.only) {
             return Ok(());
         }
@@ -431,6 +463,9 @@ impl ExtractSink for NativeSink<'_> {
     }
 
     fn file(&mut self, name: &str, reader: &mut dyn Read, limit: u64) -> Result<u64, String> {
+        if let Some(job) = self.job {
+            job.check()?;
+        }
         if !is_selected(name, self.only) {
             return Ok(0);
         }
@@ -445,6 +480,14 @@ impl ExtractSink for NativeSink<'_> {
             Ok(bytes) => {
                 self.files += 1;
                 self.bytes += bytes;
+                self.created.push(target);
+                if let Some(job) = self.job {
+                    job.progress(
+                        self.files as u64,
+                        None,
+                        format!("Extracting {} file{}…", self.files, if self.files == 1 { "" } else { "s" }),
+                    );
+                }
                 Ok(bytes)
             }
             Err(error) => {
@@ -456,17 +499,28 @@ impl ExtractSink for NativeSink<'_> {
     }
 }
 
+#[allow(dead_code)]
 pub fn extract_archive_with(
     app: Option<&AppHandle>,
     path: &Path,
     destination: &Path,
     only: Option<&[String]>,
 ) -> Result<ExtractResult, String> {
+    extract_archive_with_job(app, path, destination, only, None)
+}
+
+pub fn extract_archive_with_job(
+    app: Option<&AppHandle>,
+    path: &Path,
+    destination: &Path,
+    only: Option<&[String]>,
+    job: Option<&Job>,
+) -> Result<ExtractResult, String> {
     let canonical = canonical_file(path)?;
     let extension = extension(&canonical);
 
     if extension == "rar" {
-        return extract_rar_with(app, &canonical, destination, only);
+        return extract_rar_with(app, &canonical, destination, only, job);
     }
 
     fs::create_dir_all(destination)
@@ -482,13 +536,25 @@ pub fn extract_archive_with(
         only,
         files: 0,
         bytes: 0,
+        job,
+        created: Vec::new(),
     };
-    editfiles_core_archive::extract_archive(
+    let result = editfiles_core_archive::extract_archive(
         file,
         name,
         ExtractLimits::default(),
         &mut sink,
-    )?;
+    );
+    if let Err(error) = result {
+        sink.cleanup();
+        return Err(error);
+    }
+    if let Some(job) = job {
+        if job.check().is_err() {
+            sink.cleanup();
+            return Err(CANCELLED.into());
+        }
+    }
     Ok(ExtractResult {
         destination: destination.to_string_lossy().to_string(),
         files: sink.files,
@@ -552,7 +618,7 @@ fn add_7z_path(
     Ok(())
 }
 
-pub fn create_7z(sources: &[String], destination: &Path) -> Result<u64, String> {
+pub fn create_7z_at(sources: &[String], destination: &Path) -> Result<u64, String> {
     for source in sources {
         refuse_same_path(Path::new(source), destination)?;
     }
@@ -582,7 +648,7 @@ pub fn create_7z(sources: &[String], destination: &Path) -> Result<u64, String> 
     finish_atomic(&temp, destination)
 }
 
-pub fn create_tar(
+pub fn create_tar_at(
     sources: &[String],
     destination: &Path,
     gzip: bool,
@@ -643,7 +709,7 @@ fn add_tar_sources<W: Write>(
     Ok(())
 }
 
-pub fn compress_gz(source: &Path, destination: &Path) -> Result<u64, String> {
+pub fn compress_gz_at(source: &Path, destination: &Path) -> Result<u64, String> {
     let source_path = canonical_file(source)?;
     refuse_same_path(&source_path, destination)?;
     let temp = temp_sibling(destination)?;
@@ -667,7 +733,7 @@ pub fn compress_gz(source: &Path, destination: &Path) -> Result<u64, String> {
     finish_atomic(&temp, destination)
 }
 
-pub fn create_zip(sources: &[String], destination: &Path) -> Result<u64, String> {
+pub fn create_zip_at(sources: &[String], destination: &Path) -> Result<u64, String> {
     for source in sources {
         refuse_same_path(Path::new(source), destination)?;
     }
@@ -702,6 +768,85 @@ pub fn create_zip(sources: &[String], destination: &Path) -> Result<u64, String>
     finish_atomic(&temp, destination)
 }
 
+// ---------- commands ----------
+//
+// All of these run off the main thread. Extraction is a real job: it reports how many
+// files it has written and Cancel removes every file it wrote (docs/LARGE_FILES_PLAN.md 4.2).
+
+#[tauri::command]
+pub async fn list_archive(app: AppHandle, path: String) -> Result<ArchiveData, String> {
+    tauri::async_runtime::spawn_blocking(move || list_archive_with(Some(&app), Path::new(&path)))
+        .await
+        .map_err(|_| "Reading the archive stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn extract_archive(
+    app: AppHandle,
+    path: String,
+    destination: Option<String>,
+    only: Option<Vec<String>>,
+    job: Option<String>,
+    on_event: tauri::ipc::Channel<crate::jobs::JobEvent>,
+) -> Result<ExtractResult, String> {
+    let job = Job::start(&app, job, Some(on_event))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        job.run(|job| {
+            job.started(None);
+            // No destination: a folder named after the archive, next to it.
+            let destination = match destination {
+                Some(destination) => PathBuf::from(destination),
+                None => default_extract_folder(Path::new(&path))?,
+            };
+            extract_archive_with_job(Some(&app), Path::new(&path), &destination, only.as_deref(), Some(job))
+        })
+    })
+    .await
+    .map_err(|_| "Extracting the archive stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn create_zip(sources: Vec<String>, destination: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || create_zip_at(&sources, Path::new(&destination)))
+        .await
+        .map_err(|_| "Creating the ZIP stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn create_7z(sources: Vec<String>, destination: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || create_7z_at(&sources, Path::new(&destination)))
+        .await
+        .map_err(|_| "Creating the 7Z stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn create_tar(
+    sources: Vec<String>,
+    destination: String,
+    gzip: bool,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        create_tar_at(&sources, Path::new(&destination), gzip)
+    })
+    .await
+    .map_err(|_| "Creating the TAR stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn compress_gz(source: String, destination: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        compress_gz_at(Path::new(&source), Path::new(&destination))
+    })
+    .await
+    .map_err(|_| "Compressing the file stopped unexpectedly.".to_string())?
+}
+
+// Phase 4 stub, registered now so later lanes never edit the registration list.
+#[tauri::command]
+pub async fn archive_list_page() -> Result<(), String> {
+    Err("Not available yet.".into())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -730,11 +875,11 @@ mod tests {
 
     #[test]
     fn lists_and_extracts_zip() {
-        let data = list_archive(&fixture()).expect("list");
+        let data = list_archive_at(&fixture()).expect("list");
         assert_eq!(data.format, "ZIP");
         assert!(data.entries.len() >= 3);
         let destination = temp_dir();
-        let result = extract_archive(&fixture(), &destination).expect("extract");
+        let result = extract_archive_to(&fixture(), &destination).expect("extract");
         assert!(result.files >= 3);
         assert!(destination.join("sample.md").exists());
         let _ = fs::remove_dir_all(destination);
@@ -769,12 +914,12 @@ mod tests {
             .join("../../../fixtures/sample.md")
             .to_string_lossy()
             .to_string();
-        let bytes = create_7z(&[source], &destination).expect("create 7z");
+        let bytes = create_7z_at(&[source], &destination).expect("create 7z");
         assert!(bytes > 0);
-        let data = list_archive(&destination).expect("list 7z");
+        let data = list_archive_at(&destination).expect("list 7z");
         assert!(data.entries.iter().any(|entry| entry.name.ends_with("sample.md")));
         let extracted = directory.join("extracted");
-        let result = extract_archive(&destination, &extracted).expect("extract 7z");
+        let result = extract_archive_to(&destination, &extracted).expect("extract 7z");
         assert_eq!(result.files, 1);
         assert!(extracted.join("sample.md").is_file());
         let _ = fs::remove_dir_all(directory);
@@ -789,27 +934,27 @@ mod tests {
             .to_string();
 
         let tar_path = directory.join("created.tar");
-        assert!(create_tar(&[source.clone()], &tar_path, false).expect("tar") > 0);
-        assert!(list_archive(&tar_path).expect("list tar").entries.len() == 1);
+        assert!(create_tar_at(&[source.clone()], &tar_path, false).expect("tar") > 0);
+        assert!(list_archive_at(&tar_path).expect("list tar").entries.len() == 1);
 
         let tgz_path = directory.join("created.tgz");
-        assert!(create_tar(&[source.clone()], &tgz_path, true).expect("tgz") > 0);
-        assert!(list_archive(&tgz_path).expect("list tgz").entries.len() == 1);
+        assert!(create_tar_at(&[source.clone()], &tgz_path, true).expect("tgz") > 0);
+        assert!(list_archive_at(&tgz_path).expect("list tgz").entries.len() == 1);
 
         let gz_path = directory.join("sample.md.gz");
-        assert!(compress_gz(Path::new(&source), &gz_path).expect("gz") > 0);
+        assert!(compress_gz_at(Path::new(&source), &gz_path).expect("gz") > 0);
         let extracted = directory.join("gz-out");
-        let result = extract_archive(&gz_path, &extracted).expect("extract gz");
+        let result = extract_archive_to(&gz_path, &extracted).expect("extract gz");
         assert_eq!(result.files, 1);
         assert!(extracted.join("sample.md").is_file());
 
         let tar_gz_path = directory.join("created.tar.gz");
-        assert!(create_tar(std::slice::from_ref(&source), &tar_gz_path, true).expect("tar.gz") > 0);
-        let listed = list_archive(&tar_gz_path).expect("list tar.gz");
+        assert!(create_tar_at(std::slice::from_ref(&source), &tar_gz_path, true).expect("tar.gz") > 0);
+        let listed = list_archive_at(&tar_gz_path).expect("list tar.gz");
         assert_eq!(listed.format, "TAR.GZ");
         assert_eq!(listed.entries.len(), 1);
         let tar_gz_out = directory.join("tar-gz-out");
-        let tar_gz_res = extract_archive(&tar_gz_path, &tar_gz_out).expect("extract tar.gz");
+        let tar_gz_res = extract_archive_to(&tar_gz_path, &tar_gz_out).expect("extract tar.gz");
         assert_eq!(tar_gz_res.files, 1);
         assert!(tar_gz_out.join("sample.md").is_file());
         assert!(safe_relative(Path::new("..\\escape.txt")).is_none());
@@ -824,9 +969,9 @@ mod tests {
             .join("../../../fixtures/sample.md")
             .to_string_lossy()
             .to_string();
-        let bytes = create_zip(&[source], &destination).expect("create");
+        let bytes = create_zip_at(&[source], &destination).expect("create");
         assert!(bytes > 0);
-        let data = list_archive(&destination).expect("list created");
+        let data = list_archive_at(&destination).expect("list created");
         assert!(data.entries.iter().any(|entry| entry.name.ends_with("sample.md")));
         let _ = fs::remove_file(destination);
     }
@@ -836,10 +981,10 @@ mod tests {
         let source = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../../fixtures/sample.md");
         let source_str = source.to_string_lossy().to_string();
-        assert!(create_zip(&[source_str.clone()], &source).is_err());
-        assert!(create_7z(&[source_str.clone()], &source).is_err());
-        assert!(create_tar(&[source_str], &source, false).is_err());
-        assert!(compress_gz(&source, &source).is_err());
+        assert!(create_zip_at(&[source_str.clone()], &source).is_err());
+        assert!(create_7z_at(&[source_str.clone()], &source).is_err());
+        assert!(create_tar_at(&[source_str], &source, false).is_err());
+        assert!(compress_gz_at(&source, &source).is_err());
     }
 
     #[test]
@@ -932,13 +1077,13 @@ lrwxr-xr-x  0 0 0   0 Jan  1 00:00 evil-link -> /etc/passwd\n\
     #[test]
     fn rar4_fixture_lists_and_extracts_via_bundled_bsdtar() {
         let rar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/sample-v4.rar");
-        let data = list_archive(&rar).expect("list rar4 fixture");
+        let data = list_archive_at(&rar).expect("list rar4 fixture");
         assert_eq!(data.format, "RAR");
         assert!(data.entries.iter().any(|e| e.name == "sample.md"));
         assert!(data.entries.iter().any(|e| e.name == "nested/note.txt"));
 
         let destination = temp_dir();
-        let extracted = extract_archive(&rar, &destination).expect("extract rar4 fixture");
+        let extracted = extract_archive_to(&rar, &destination).expect("extract rar4 fixture");
         assert_eq!(extracted.files, 2);
         assert!(extracted.bytes > 0);
         assert!(destination.join("sample.md").is_file());
@@ -952,13 +1097,13 @@ lrwxr-xr-x  0 0 0   0 Jan  1 00:00 evil-link -> /etc/passwd\n\
     #[test]
     fn rar5_fixture_lists_and_extracts_via_bundled_bsdtar() {
         let rar = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/sample-v5.rar");
-        let data = list_archive(&rar).expect("list rar5 fixture");
+        let data = list_archive_at(&rar).expect("list rar5 fixture");
         assert_eq!(data.format, "RAR");
         assert!(data.entries.iter().any(|e| e.name == "sample.md"));
         assert!(data.entries.iter().any(|e| e.name == "nested/note.txt"));
 
         let destination = temp_dir();
-        let extracted = extract_archive(&rar, &destination).expect("extract rar5 fixture");
+        let extracted = extract_archive_to(&rar, &destination).expect("extract rar5 fixture");
         assert_eq!(extracted.files, 2);
         assert!(extracted.bytes > 0);
         assert!(destination.join("sample.md").is_file());
@@ -984,7 +1129,7 @@ lrwxr-xr-x  0 0 0   0 Jan  1 00:00 evil-link -> /etc/passwd\n\
         );
         fs::write(&rar_path, bytes).expect("write unsafe rar");
 
-        let extracted = extract_archive(&rar_path, &destination).expect("extract safe subset");
+        let extracted = extract_archive_to(&rar_path, &destination).expect("extract safe subset");
         assert_eq!(extracted.files, 1);
         assert_eq!(
             fs::read_to_string(destination.join("safe.txt")).expect("read safe.txt"),
@@ -1004,7 +1149,7 @@ lrwxr-xr-x  0 0 0   0 Jan  1 00:00 evil-link -> /etc/passwd\n\
             build_rar4(0x0080, &[("secret.txt", b"ciphertext", 0o100644)]),
         )
         .expect("write encrypted rar4");
-        let err4 = list_archive(&rar4_enc).expect_err("encrypted rar4 should fail");
+        let err4 = list_archive_at(&rar4_enc).expect_err("encrypted rar4 should fail");
         assert!(
             err4.to_lowercase().contains("password"),
             "expected password error for rar4, got: {err4}"
@@ -1012,7 +1157,7 @@ lrwxr-xr-x  0 0 0   0 Jan  1 00:00 evil-link -> /etc/passwd\n\
 
         let rar5_enc = workspace.join("encrypted-v5.rar");
         fs::write(&rar5_enc, build_encrypted_rar5()).expect("write encrypted rar5");
-        let err5 = list_archive(&rar5_enc).expect_err("encrypted rar5 should fail");
+        let err5 = list_archive_at(&rar5_enc).expect_err("encrypted rar5 should fail");
         assert!(
             err5.to_lowercase().contains("password"),
             "expected password error for rar5, got: {err5}"
@@ -1030,10 +1175,10 @@ lrwxr-xr-x  0 0 0   0 Jan  1 00:00 evil-link -> /etc/passwd\n\
         ] {
             let corrupt = workspace.join(name);
             fs::write(&corrupt, payload).expect("write corrupt");
-            assert!(list_archive(&corrupt).is_err(), "{name} should fail list");
+            assert!(list_archive_at(&corrupt).is_err(), "{name} should fail list");
             let dest = workspace.join(format!("out-{name}"));
             assert!(
-                extract_archive(&corrupt, &dest).is_err(),
+                extract_archive_to(&corrupt, &dest).is_err(),
                 "{name} should fail extract"
             );
         }

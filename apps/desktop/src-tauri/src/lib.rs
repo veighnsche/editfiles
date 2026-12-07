@@ -6,6 +6,8 @@ mod files;
 mod fonts;
 mod generator;
 mod images;
+mod jobs;
+mod limits;
 mod macos_window;
 mod media;
 mod media_batch;
@@ -18,6 +20,7 @@ mod recents;
 mod reveal;
 mod save_in_place;
 mod tables;
+mod text_view;
 
 use files::FileInfo;
 use documents::label_for_path;
@@ -35,13 +38,42 @@ static PENDING_OPEN_FILES: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new(
 fn open_paths(app: &tauri::AppHandle, paths: &[std::path::PathBuf]) {
     use tauri::Manager;
 
-    if let Some(state) = app.try_state::<AppState>() {
-        for path in paths {
-            let _ = open_file(app, state.inner(), path);
+    // Finder, the Dock and the command line report their errors in a native dialog (F5).
+    // Inspection happens off the main thread, so opening a large PDF never freezes Home.
+    if app.try_state::<AppState>().is_none() {
+        if let Ok(mut pending) = PENDING_OPEN_FILES.lock() {
+            pending.extend(paths.iter().cloned());
         }
-    } else if let Ok(mut pending) = PENDING_OPEN_FILES.lock() {
-        pending.extend(paths.iter().cloned());
+        return;
     }
+    for path in paths {
+        let app = app.clone();
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let Some(state) = app.try_state::<AppState>() else {
+                return;
+            };
+            if let Err(message) = open_file(&app, state.inner(), &path) {
+                report_open_error(&app, &path, &message);
+            }
+        });
+    }
+}
+
+/// A failed open from outside the app must say why, not fail in silence (NATIVE-SHELL-F5).
+fn report_open_error(app: &tauri::AppHandle, path: &Path, message: &str) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("This file");
+    let _ = app
+        .dialog()
+        .message(format!("{name}: {message}"))
+        .title("EditFiles")
+        .kind(MessageDialogKind::Error)
+        .blocking_show();
 }
 
 fn paths_from_arguments_in_cwd(
@@ -240,9 +272,13 @@ fn adopt_untitled(
 }
 
 fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<(), String> {
+    let info: FileInfo = files::inspect_file(path)?;
+    open_file_info(app, state, info)
+}
+
+fn open_file_info(app: &tauri::AppHandle, state: &AppState, info: FileInfo) -> Result<(), String> {
     use tauri::Manager;
 
-    let info: FileInfo = files::inspect_file(path)?;
     files::protect_original(Path::new(&info.path));
     let _ = app.asset_protocol_scope().allow_file(Path::new(&info.path));
     let label = label_for_path(&info.path);
@@ -282,12 +318,20 @@ fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<()
 }
 
 #[tauri::command]
-fn open_document(
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-    path: String,
-) -> Result<(), String> {
-    open_file(&app, state.inner(), Path::new(&path))
+async fn open_document(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    use tauri::Manager;
+
+    let inspect = {
+        let path = path.clone();
+        tauri::async_runtime::spawn_blocking(move || files::inspect_file(Path::new(&path)))
+            .await
+            .map_err(|_| "Opening the file stopped unexpectedly.".to_string())?
+    };
+    let info = inspect?;
+    let state = app
+        .try_state::<AppState>()
+        .ok_or_else(|| "The app is still starting. Try again.".to_string())?;
+    open_file_info(&app, state.inner(), info)
 }
 
 /// Tell every window, and File > Open Recent, that the recent files changed.
@@ -497,42 +541,6 @@ fn window_destroyed(app: &tauri::AppHandle, label: &str) {
 
 static QUITTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[tauri::command]
-fn copy_pdf(source: String, destination: String) -> Result<u64, String> {
-    let source_path = documents::canonical_pdf(Path::new(&source))?;
-    let destination_path = Path::new(&destination);
-    files::refuse_same_path(&source_path, destination_path)?;
-    let temp = files::temp_sibling(destination_path)?;
-    if let Err(_) = std::fs::copy(&source_path, &temp) {
-        let _ = std::fs::remove_file(&temp);
-        return Err("The PDF copy could not be written.".into());
-    }
-    files::finish_atomic(&temp, destination_path)
-}
-
-#[tauri::command]
-fn compress_pdf(source: String, destination: String) -> Result<(u64, u64), String> {
-    let source_path = documents::canonical_pdf(Path::new(&source))?;
-    let destination_path = Path::new(&destination);
-    files::refuse_same_path(&source_path, destination_path)?;
-
-    let bytes = std::fs::read(&source_path)
-        .map_err(|_| "This PDF could not be read for compression.".to_string())?;
-    let compressed = editfiles_core_pdf::compress_pdf(&bytes)?;
-    let temp = files::temp_sibling(destination_path)?;
-    if std::fs::write(&temp, &compressed).is_err() {
-        let _ = std::fs::remove_file(&temp);
-        return Err("The compressed copy could not be written.".into());
-    }
-
-    let before = std::fs::metadata(&source_path)
-        .map_err(|_| "The source size could not be read.".to_string())?
-        .len();
-    let after = files::finish_atomic(&temp, destination_path)?;
-
-    Ok((before, after))
-}
-
 const TEMPLATE_MODES: [(&str, &str); 7] = [
     ("invoice", "New invoice"),
     ("quote", "New quote"),
@@ -571,54 +579,23 @@ fn open_generator(app: tauri::AppHandle, mode: Option<String>) -> Result<(), Str
     )
 }
 
-#[tauri::command]
-fn merge_pdfs(sources: Vec<String>, destination: String) -> Result<(usize, u64), String> {
-    let destination_path = Path::new(&destination);
-    let mut canonical_sources = Vec::with_capacity(sources.len());
-    for source in &sources {
-        let canonical = documents::canonical_pdf(Path::new(source))?;
-        files::refuse_same_path(&canonical, destination_path)?;
-        canonical_sources.push(canonical);
-    }
-    documents::merge_pdfs(&canonical_sources, destination_path)
-}
-
-#[tauri::command]
-fn extract_pdf_pages(
-    source: String,
-    destination: String,
-    pages: Vec<u32>,
-) -> Result<u64, String> {
-    let source_path = documents::canonical_pdf(Path::new(&source))?;
-    let destination_path = Path::new(&destination);
-    files::refuse_same_path(&source_path, destination_path)?;
-    documents::extract_pdf_pages(&source_path, destination_path, &pages)
-}
-
-#[tauri::command]
-fn rotate_pdf(
-    source: String,
-    destination: String,
-    pages: Vec<u32>,
-    degrees: i64,
-) -> Result<u64, String> {
-    let source_path = documents::canonical_pdf(Path::new(&source))?;
-    let destination_path = Path::new(&destination);
-    files::refuse_same_path(&source_path, destination_path)?;
-    documents::rotate_pdf_pages(&source_path, destination_path, &pages, degrees)
-}
-
-#[tauri::command]
-fn split_pdf(source: String, destination: String) -> Result<(usize, u64), String> {
-    let source_path = documents::canonical_pdf(Path::new(&source))?;
-    documents::split_pdf(&source_path, Path::new(&destination))
-}
-
 const MAX_BASE64_EXPORT_BYTES: usize = 128 * 1024 * 1024;
 const MAX_BASE64_ENCODED_LEN: usize = 180 * 1024 * 1024;
 
 #[tauri::command]
-fn write_base64_file(
+async fn write_base64_file(
+    destination: String,
+    data: String,
+    source: Option<String>,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        write_base64_file_blocking(destination, data, source)
+    })
+    .await
+    .map_err(|_| "Writing the file stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn write_base64_file_blocking(
     destination: String,
     data: String,
     source: Option<String>,
@@ -647,70 +624,26 @@ fn write_base64_file(
 }
 
 #[tauri::command]
-fn read_text_file(path: String) -> Result<String, String> {
-    files::read_text_file(Path::new(&path))
+async fn read_text_file(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || files::read_text_file(Path::new(&path)))
+        .await
+        .map_err(|_| "Reading the text file stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]
-fn copy_file(source: String, destination: String) -> Result<u64, String> {
-    files::copy_file(Path::new(&source), Path::new(&destination))
+async fn copy_file(source: String, destination: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        files::copy_file(Path::new(&source), Path::new(&destination))
+    })
+    .await
+    .map_err(|_| "Copying the file stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]
-fn read_pdf_bytes(path: String) -> Result<tauri::ipc::Response, String> {
-    let canonical = documents::canonical_pdf(Path::new(&path))?;
-    let bytes = std::fs::read(&canonical)
-        .map_err(|_| "This PDF could not be read from disk.".to_string())?;
-    Ok(tauri::ipc::Response::new(bytes))
-}
-
-#[tauri::command]
-fn list_archive(app: tauri::AppHandle, path: String) -> Result<archives::ArchiveData, String> {
-    archives::list_archive_with(Some(&app), Path::new(&path))
-}
-
-#[tauri::command]
-fn extract_archive(
-    app: tauri::AppHandle,
-    path: String,
-    destination: Option<String>,
-    only: Option<Vec<String>>,
-) -> Result<archives::ExtractResult, String> {
-    // No destination: a folder named after the archive, next to it.
-    let destination = match destination {
-        Some(destination) => std::path::PathBuf::from(destination),
-        None => archives::default_extract_folder(Path::new(&path))?,
-    };
-    archives::extract_archive_with(Some(&app), Path::new(&path), &destination, only.as_deref())
-}
-
-#[tauri::command]
-fn create_zip(sources: Vec<String>, destination: String) -> Result<u64, String> {
-    archives::create_zip(&sources, Path::new(&destination))
-}
-
-#[tauri::command]
-fn create_7z(sources: Vec<String>, destination: String) -> Result<u64, String> {
-    archives::create_7z(&sources, Path::new(&destination))
-}
-
-#[tauri::command]
-fn create_tar(
-    sources: Vec<String>,
-    destination: String,
-    gzip: bool,
-) -> Result<u64, String> {
-    archives::create_tar(&sources, Path::new(&destination), gzip)
-}
-
-#[tauri::command]
-fn compress_gz(source: String, destination: String) -> Result<u64, String> {
-    archives::compress_gz(Path::new(&source), Path::new(&destination))
-}
-
-#[tauri::command]
-fn read_table(path: String) -> Result<tables::TableData, String> {
-    tables::read_table(Path::new(&path))
+async fn read_table(path: String) -> Result<tables::TableData, String> {
+    tauri::async_runtime::spawn_blocking(move || tables::read_table(Path::new(&path)))
+        .await
+        .map_err(|_| "Reading the spreadsheet stopped unexpectedly.".to_string())?
 }
 
 fn table_cache(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
@@ -965,7 +898,7 @@ async fn combine_tables_write(
 }
 
 #[tauri::command]
-fn write_table_csv(
+async fn write_table_csv(
     app: tauri::AppHandle,
     destination: String,
     rows: Vec<Vec<String>>,
@@ -973,7 +906,11 @@ fn write_table_csv(
     sheet: Option<usize>,
     base: Option<String>,
 ) -> Result<u64, String> {
-    write_table_csv_with(&table_cache(&app)?, destination, rows, source, sheet, base)
+    tauri::async_runtime::spawn_blocking(move || {
+        write_table_csv_with(&table_cache(&app)?, destination, rows, source, sheet, base)
+    })
+    .await
+    .map_err(|_| "Writing the spreadsheet stopped unexpectedly.".to_string())?
 }
 
 fn write_table_csv_with(
@@ -1000,8 +937,10 @@ fn write_table_csv_with(
 }
 
 #[tauri::command]
-fn read_document_text(path: String) -> Result<String, String> {
-    office::read_document_text(Path::new(&path))
+async fn read_document_text(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || office::read_document_text(Path::new(&path)))
+        .await
+        .map_err(|_| "Reading the document stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]
@@ -1018,6 +957,41 @@ fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window
         .print()
         .map_err(|_| "The system print dialog could not open.".to_string())
+}
+
+/// Debug only: if the main thread stops answering for over 100 ms, say so in the log.
+/// The acceptance checks use this instead of guessing from a spinning beach ball.
+#[cfg(debug_assertions)]
+fn start_main_thread_watchdog(app: &tauri::AppHandle) {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let (tx, rx) = mpsc::channel::<()>();
+        loop {
+            let sent = Instant::now();
+            let sender = tx.clone();
+            if app
+                .run_on_main_thread(move || {
+                    let _ = sender.send(());
+                })
+                .is_err()
+            {
+                break;
+            }
+            match rx.recv_timeout(Duration::from_millis(150)) {
+                Ok(()) => {
+                    let lag = sent.elapsed();
+                    if lag > Duration::from_millis(100) {
+                        eprintln!("[watchdog] main thread stalled for {} ms", lag.as_millis());
+                    }
+                }
+                Err(_) => eprintln!("[watchdog] main thread stalled for more than 150 ms"),
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1043,7 +1017,7 @@ pub fn run() {
             os_name,
             open_document,
             list_recents,
-            read_pdf_bytes,
+            documents::read_pdf_bytes,
             read_text_file,
             transform_table,
             transform_text,
@@ -1098,21 +1072,33 @@ pub fn run() {
             media_edit::media_apply_edit,
             media_edit::clear_media_session,
             media_batch::batch_media,
-            list_archive,
-            extract_archive,
-            create_zip,
-            create_7z,
-            create_tar,
-            compress_gz,
+            archives::list_archive,
+            archives::extract_archive,
+            archives::create_zip,
+            archives::create_7z,
+            archives::create_tar,
+            archives::compress_gz,
             read_table,
             write_table_csv,
             read_document_text,
-            copy_pdf,
-            compress_pdf,
-            merge_pdfs,
-            extract_pdf_pages,
-            rotate_pdf,
-            split_pdf,
+            documents::copy_pdf,
+            documents::compress_pdf,
+            documents::merge_pdfs,
+            documents::extract_pdf_pages,
+            documents::rotate_pdf,
+            documents::split_pdf,
+            documents::pdf_apply_op,
+            documents::pdf_versions_clear,
+            documents::print_pdf_file,
+            documents::write_file,
+            text_view::text_open,
+            text_view::text_lines,
+            text_view::text_search,
+            tables::table_open,
+            tables::table_rows,
+            tables::table_save_patch,
+            archives::archive_list_page,
+            jobs::cancel_job,
             write_base64_file,
             print_window,
             set_window_unsaved,
@@ -1171,6 +1157,9 @@ pub fn run() {
                 db: Mutex::new(connection),
             });
             app.manage(media_jobs::MediaJobs::default());
+            app.manage(jobs::Jobs::default());
+            #[cfg(debug_assertions)]
+            start_main_thread_watchdog(app.handle());
             let prune_handle = app.handle().clone();
             std::thread::spawn(move || {
                 media_edit::prune_working_cache(&prune_handle);
@@ -1260,7 +1249,7 @@ pub fn run() {
                 let handle = app.handle().clone();
                 let output = std::env::temp_dir().join("editfiles-media-test");
                 let _ = std::fs::create_dir_all(&output);
-                let info = media::inspect_media(handle.clone(), source.clone());
+                let info = tauri::async_runtime::block_on(media::inspect_media(handle.clone(), source.clone()));
                 eprintln!("EF_MEDIA_INFO: {:?}", info);
                 let _ = tauri::async_runtime::block_on(media::trim_media(
                     handle.clone(),
@@ -1471,7 +1460,7 @@ pub fn run() {
                 let cropped = output.join("cropped.png");
                 let rotated = output.join("rotated.png");
                 let encoded = output.join("encoded.jpg");
-                let _ = images::resize_image(
+                let _ = images::resize_image_blocking(
                     handle.clone(),
                     source.to_string_lossy().to_string(),
                     Some(resized.to_string_lossy().to_string()),
@@ -1482,7 +1471,7 @@ pub fn run() {
                     Some("png".into()),
                     None,
                 );
-                let _ = images::crop_image(
+                let _ = images::crop_image_blocking(
                     handle.clone(),
                     resized.to_string_lossy().to_string(),
                     Some(cropped.to_string_lossy().to_string()),
@@ -1493,7 +1482,7 @@ pub fn run() {
                     Some("png".into()),
                     None,
                 );
-                let _ = images::rotate_image(
+                let _ = images::rotate_image_blocking(
                     handle.clone(),
                     cropped.to_string_lossy().to_string(),
                     Some(rotated.to_string_lossy().to_string()),
@@ -1503,7 +1492,7 @@ pub fn run() {
                     Some("png".into()),
                     None,
                 );
-                let _ = images::encode_image(
+                let _ = images::encode_image_blocking(
                     handle.clone(),
                     rotated.to_string_lossy().to_string(),
                     Some(encoded.to_string_lossy().to_string()),
@@ -1511,7 +1500,7 @@ pub fn run() {
                     Some(70),
                 );
                 let batch_dir = output.join("batch");
-                let batch_results = images::batch_resize_images(
+                let batch_results = images::batch_resize_images_blocking(
                     handle.clone(),
                     vec![source.to_string_lossy().to_string()],
                     batch_dir.to_string_lossy().to_string(),
@@ -1531,10 +1520,8 @@ pub fn run() {
             if let Ok(paths) =
                 std::env::var("EF_OPEN_FILE").or_else(|_| std::env::var("EF_OPEN_PDF"))
             {
-                let state = app.state::<AppState>();
-                for path in std::env::split_paths(&paths) {
-                    let _ = open_file(app.handle(), state.inner(), &path);
-                }
+                let paths: Vec<std::path::PathBuf> = std::env::split_paths(&paths).collect();
+                open_paths(app.handle(), &paths);
             }
 
 
@@ -1661,19 +1648,13 @@ mod tests {
     fn copies_pdf_and_refuses_to_overwrite_the_source() {
         let source = fixture();
         let destination = temp_path("pdf");
-        let bytes = copy_pdf(
-            source.to_string_lossy().to_string(),
-            destination.to_string_lossy().to_string(),
-        )
-        .expect("copy should succeed");
+        let bytes = documents::copy_pdf_blocking(&source, &destination)
+            .expect("copy should succeed");
         assert!(bytes > 0);
         assert!(destination.exists());
         let _ = std::fs::remove_file(&destination);
 
-        let refused = copy_pdf(
-            source.to_string_lossy().to_string(),
-            source.to_string_lossy().to_string(),
-        );
+        let refused = documents::copy_pdf_blocking(&source, &source);
         assert!(refused.is_err());
     }
 
@@ -1681,11 +1662,8 @@ mod tests {
     fn compresses_a_copy() {
         let source = fixture();
         let destination = temp_path("pdf");
-        let (before, after) = compress_pdf(
-            source.to_string_lossy().to_string(),
-            destination.to_string_lossy().to_string(),
-        )
-        .expect("compression should produce a copy");
+        let (before, after) = documents::compress_pdf_blocking(&source, &destination)
+            .expect("compression should produce a copy");
         assert!(before > 0);
         assert!(after > 0);
         assert!(destination.exists());
@@ -1697,7 +1675,7 @@ mod tests {
         let destination = temp_path("txt");
         let data = base64::engine::general_purpose::STANDARD.encode(b"hello from editfiles");
         let bytes =
-            write_base64_file(destination.to_string_lossy().to_string(), data.clone(), None)
+            write_base64_file_blocking(destination.to_string_lossy().to_string(), data.clone(), None)
                 .expect("write should succeed");
         assert_eq!(bytes, 20);
         assert_eq!(
@@ -1705,7 +1683,7 @@ mod tests {
             "hello from editfiles"
         );
         let same_dest = destination.to_string_lossy().to_string();
-        assert!(write_base64_file(same_dest.clone(), data, Some(same_dest.clone())).is_err());
+        assert!(write_base64_file_blocking(same_dest.clone(), data, Some(same_dest.clone())).is_err());
         assert!(
             write_table_csv_with(
                 &std::env::temp_dir(),

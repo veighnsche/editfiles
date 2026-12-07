@@ -484,7 +484,7 @@ fn inspect_image_core(app: Option<&AppHandle>, path: &Path) -> Result<ImageInfo,
             .to_string(),
     };
 
-    let (image, renderable) = if extension == "svg" {
+    let (width, height, alpha, renderable) = if extension == "svg" {
         let image = rasterize_svg(&canonical)?;
         let renderable = match app {
             Some(app) => {
@@ -496,24 +496,35 @@ fn inspect_image_core(app: Option<&AppHandle>, path: &Path) -> Result<ImageInfo,
             }
             None => canonical.clone(),
         };
-        (image, renderable)
+        let (width, height) = image.dimensions();
+        (width, height, image.color().has_alpha(), renderable)
     } else if extension == "heic" || extension == "heif" {
         let app = app.ok_or_else(|| "HEIC preview needs the desktop app.".to_string())?;
         let converted = convert_heic(app, &canonical)?;
         let image = image::open(&converted)
             .map_err(|_| "The HEIC image could not be decoded.".to_string())?;
-        (image, converted)
+        let (width, height) = image.dimensions();
+        (width, height, image.color().has_alpha(), converted)
     } else if extension == "avif" {
         let image = decode_avif(&canonical)?;
-        (image, canonical.clone())
+        let (width, height) = image.dimensions();
+        (width, height, image.color().has_alpha(), canonical.clone())
     } else {
-        let image = image::open(&canonical).map_err(|_| {
-            "This image could not be decoded. The format may need an optional codec.".to_string()
-        })?;
-        (image, canonical.clone())
+        // Header only: dimensions and alpha come from the decoder without its pixels (N4).
+        use image::ImageDecoder as _;
+        let decoder = image::ImageReader::open(&canonical)
+            .map_err(|_| "This image could not be read.".to_string())?
+            .with_guessed_format()
+            .map_err(|_| "This image could not be read.".to_string())?
+            .into_decoder()
+            .map_err(|_| {
+                "This image could not be decoded. The format may need an optional codec."
+                    .to_string()
+            })?;
+        let (width, height) = decoder.dimensions();
+        (width, height, decoder.color_type().has_alpha(), canonical.clone())
     };
 
-    let (width, height) = image.dimensions();
     let bytes = fs::metadata(&canonical)
         .map_err(|_| "The image size could not be read.".to_string())?
         .len();
@@ -525,20 +536,44 @@ fn inspect_image_core(app: Option<&AppHandle>, path: &Path) -> Result<ImageInfo,
         width,
         height,
         bytes,
-        alpha: image.color().has_alpha(),
+        alpha,
     })
 }
 
-#[tauri::command]
-pub fn inspect_image(app: AppHandle, path: String) -> Result<ImageInfo, String> {
-    if let Ok(canonical) = canonical_file(Path::new(&path)) {
+fn inspect_image_blocking(app: &AppHandle, path: &Path) -> Result<ImageInfo, String> {
+    if let Ok(canonical) = canonical_file(path) {
         let _ = app.asset_protocol_scope().allow_file(&canonical);
     }
-    inspect_image_core(Some(&app), Path::new(&path))
+    inspect_image_core(Some(app), path)
 }
 
 #[tauri::command]
-pub fn resize_image(
+pub async fn inspect_image(app: AppHandle, path: String) -> Result<ImageInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || inspect_image_blocking(&app, Path::new(&path)))
+        .await
+        .map_err(|_| "Reading the image stopped unexpectedly.".to_string())?
+}
+
+#[tauri::command]
+pub async fn resize_image(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    percent: Option<f64>,
+    preserve_aspect: Option<bool>,
+    format: Option<String>,
+    quality: Option<u8>,
+) -> Result<ImageResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        resize_image_blocking(app, source, destination, width, height, percent, preserve_aspect, format, quality)
+    })
+    .await
+    .map_err(|_| "Resizing the image stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn resize_image_blocking(
     app: AppHandle,
     source: String,
     destination: Option<String>,
@@ -601,7 +636,25 @@ pub fn resize_image(
 }
 
 #[tauri::command]
-pub fn crop_image(
+pub async fn crop_image(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    format: Option<String>,
+    quality: Option<u8>,
+) -> Result<ImageResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        crop_image_blocking(app, source, destination, x, y, width, height, format, quality)
+    })
+    .await
+    .map_err(|_| "Cropping the image stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn crop_image_blocking(
     app: AppHandle,
     source: String,
     destination: Option<String>,
@@ -626,7 +679,24 @@ pub fn crop_image(
 }
 
 #[tauri::command]
-pub fn rotate_image(
+pub async fn rotate_image(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    quarter_turns: u8,
+    flip_horizontal: bool,
+    flip_vertical: bool,
+    format: Option<String>,
+    quality: Option<u8>,
+) -> Result<ImageResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        rotate_image_blocking(app, source, destination, quarter_turns, flip_horizontal, flip_vertical, format, quality)
+    })
+    .await
+    .map_err(|_| "Rotating the image stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn rotate_image_blocking(
     app: AppHandle,
     source: String,
     destination: Option<String>,
@@ -654,7 +724,21 @@ pub fn rotate_image(
 }
 
 #[tauri::command]
-pub fn encode_image(
+pub async fn encode_image(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    format: String,
+    quality: Option<u8>,
+) -> Result<ImageResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        encode_image_blocking(app, source, destination, format, quality)
+    })
+    .await
+    .map_err(|_| "Encoding the image stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn encode_image_blocking(
     app: AppHandle,
     source: String,
     destination: Option<String>,
@@ -676,7 +760,13 @@ pub fn encode_image(
 /// The Compress tool: the same format, smaller. PNG becomes a palette PNG; JPEG, WebP and
 /// AVIF are re-encoded at `quality`.
 #[tauri::command]
-pub fn compress_image(app: AppHandle, source: String, quality: u8) -> Result<ImageResult, String> {
+pub async fn compress_image(app: AppHandle, source: String, quality: u8) -> Result<ImageResult, String> {
+    tauri::async_runtime::spawn_blocking(move || compress_image_blocking(app, source, quality))
+        .await
+        .map_err(|_| "Compressing the image stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn compress_image_blocking(app: AppHandle, source: String, quality: u8) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
     let format = format_for(None, None, &source_path)?;
     match format {
@@ -1044,7 +1134,19 @@ pub fn strip_image_metadata_core(
 /// Strip metadata from the open image. Without a destination it writes a working copy, so the
 /// tool changes the open image like the others and Undo can bring the metadata back.
 #[tauri::command]
-pub fn strip_image_metadata(
+pub async fn strip_image_metadata(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+) -> Result<StripMetadataResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        strip_image_metadata_blocking(app, source, destination)
+    })
+    .await
+    .map_err(|_| "Removing metadata stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn strip_image_metadata_blocking(
     app: AppHandle,
     source: String,
     destination: Option<String>,
@@ -1064,7 +1166,24 @@ pub fn strip_image_metadata(
 }
 
 #[tauri::command]
-pub fn batch_resize_images(
+pub async fn batch_resize_images(
+    app: AppHandle,
+    sources: Vec<String>,
+    destination_directory: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    percent: Option<f64>,
+    format: String,
+    quality: Option<u8>,
+) -> Result<Vec<BatchResult>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        batch_resize_images_blocking(app, sources, destination_directory, width, height, percent, format, quality)
+    })
+    .await
+    .map_err(|_| "The image batch stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn batch_resize_images_blocking(
     app: AppHandle,
     sources: Vec<String>,
     destination_directory: String,

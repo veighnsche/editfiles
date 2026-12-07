@@ -443,11 +443,15 @@ pub(crate) fn media_info(app: &AppHandle, path: &Path) -> Result<MediaInfo, Stri
 }
 
 #[tauri::command]
-pub fn inspect_media(app: AppHandle, path: String) -> Result<MediaInfo, String> {
-    if let Ok(canonical) = canonical_file(Path::new(&path)) {
-        let _ = app.asset_protocol_scope().allow_file(&canonical);
-    }
-    media_info(&app, Path::new(&path))
+pub async fn inspect_media(app: AppHandle, path: String) -> Result<MediaInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(canonical) = canonical_file(Path::new(&path)) {
+            let _ = app.asset_protocol_scope().allow_file(&canonical);
+        }
+        media_info(&app, Path::new(&path))
+    })
+    .await
+    .map_err(|_| "Reading the media file stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]

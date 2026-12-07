@@ -1,4 +1,5 @@
 use crate::documents::inspect_pdf;
+use crate::limits;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -140,9 +141,6 @@ pub fn canonical_file(path: &Path) -> Result<PathBuf, String> {
     if !metadata.is_file() {
         return Err("That path is not a file.".into());
     }
-    if metadata.len() > 2 * 1024 * 1024 * 1024 {
-        return Err("This file is larger than the 2 GB import limit.".into());
-    }
     Ok(canonical)
 }
 
@@ -214,6 +212,9 @@ pub fn inspect_file(path: &Path) -> Result<FileInfo, String> {
         ("other", "Unsupported format".to_string())
     };
 
+    // Refuse before any read or decode, with the same words every host uses.
+    limits::check_open_file(kind, &extension, "native", metadata.len())?;
+
     let entries = if kind == "archive" && extension == "zip" {
         list_zip_entries(&canonical)
     } else {
@@ -240,9 +241,7 @@ pub fn read_text_file(path: &Path) -> Result<String, String> {
     let canonical = canonical_file(path)?;
     let metadata = fs::metadata(&canonical)
         .map_err(|_| "This file could not be read.".to_string())?;
-    if metadata.len() > 8 * 1024 * 1024 {
-        return Err("This text file is larger than the 8 MB preview limit.".into());
-    }
+    limits::check_open("text", "native", metadata.len())?;
     let bytes = fs::read(&canonical).map_err(|_| "This file could not be read.".to_string())?;
     decode_text_bytes(&bytes)
 }

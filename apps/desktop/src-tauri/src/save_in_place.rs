@@ -122,14 +122,32 @@ fn describe_text_bytes(bytes: &[u8]) -> TextDescription {
 }
 
 #[tauri::command]
-pub fn describe_text_file(path: String) -> Result<TextDescription, String> {
-    let path = canonical_file(Path::new(&path))?;
-    let bytes = fs::read(&path).map_err(|_| "This file could not be read.".to_string())?;
-    Ok(describe_text_bytes(&bytes))
+pub async fn describe_text_file(path: String) -> Result<TextDescription, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = canonical_file(Path::new(&path))?;
+        let bytes = fs::read(&path).map_err(|_| "This file could not be read.".to_string())?;
+        Ok(describe_text_bytes(&bytes))
+    })
+    .await
+    .map_err(|_| "Reading the text file stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]
-pub fn save_text_in_place(
+pub async fn save_text_in_place(
+    app: tauri::AppHandle,
+    path: String,
+    text: String,
+    utf8: Option<bool>,
+    line_ending: Option<String>,
+) -> Result<SaveResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        save_text_in_place_blocking(app, path, text, utf8, line_ending)
+    })
+    .await
+    .map_err(|_| "Saving the text file stopped unexpectedly.".to_string())?
+}
+
+fn save_text_in_place_blocking(
     app: tauri::AppHandle,
     path: String,
     text: String,
@@ -147,7 +165,13 @@ pub fn save_text_in_place(
 
 /// Save the page edits of an open PDF (rotate, delete, reorder, insert) back into it.
 #[tauri::command]
-pub fn save_pdf_in_place(app: tauri::AppHandle, path: String, data: String) -> Result<u64, String> {
+pub async fn save_pdf_in_place(app: tauri::AppHandle, path: String, data: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || save_pdf_in_place_blocking(app, path, data))
+        .await
+        .map_err(|_| "Saving the PDF stopped unexpectedly.".to_string())?
+}
+
+fn save_pdf_in_place_blocking(app: tauri::AppHandle, path: String, data: String) -> Result<u64, String> {
     use base64::Engine;
     let path = canonical_file(Path::new(&path))?;
     if crate::files::extension(&path) != "pdf" {
@@ -168,7 +192,21 @@ pub fn save_pdf_in_place(app: tauri::AppHandle, path: String, data: String) -> R
 // ---------- tables ----------
 
 #[tauri::command]
-pub fn save_table_in_place(
+pub async fn save_table_in_place(
+    app: tauri::AppHandle,
+    path: String,
+    rows: Vec<Vec<String>>,
+    sheet: Option<usize>,
+    base: Option<String>,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        save_table_in_place_blocking(app, path, rows, sheet, base)
+    })
+    .await
+    .map_err(|_| "Saving the spreadsheet stopped unexpectedly.".to_string())?
+}
+
+fn save_table_in_place_blocking(
     app: tauri::AppHandle,
     path: String,
     rows: Vec<Vec<String>>,
@@ -223,7 +261,20 @@ pub fn workbook_rows(app: &tauri::AppHandle, source: &Path, sheets: Vec<Workbook
 /// Save an opened XLSX in place as values-only XLSX (docs/REDESIGN.md 9.3). The opened
 /// version is kept, so Revert to Original still brings back formulas and formatting.
 #[tauri::command]
-pub fn save_workbook_in_place(
+pub async fn save_workbook_in_place(
+    app: tauri::AppHandle,
+    path: String,
+    sheets: Vec<WorkbookSheet>,
+    options: editfiles_core_table::WriteOptions,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        save_workbook_in_place_blocking(app, path, sheets, options)
+    })
+    .await
+    .map_err(|_| "Saving the workbook stopped unexpectedly.".to_string())?
+}
+
+fn save_workbook_in_place_blocking(
     app: tauri::AppHandle,
     path: String,
     sheets: Vec<WorkbookSheet>,
@@ -256,7 +307,13 @@ fn same_format(a: &str, b: &str) -> bool {
 
 /// Put the working file `source` (same format) in place of the opened file `path`.
 #[tauri::command]
-pub fn replace_with_working(app: tauri::AppHandle, path: String, source: String) -> Result<u64, String> {
+pub async fn replace_with_working(app: tauri::AppHandle, path: String, source: String) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || replace_with_working_blocking(app, path, source))
+        .await
+        .map_err(|_| "Saving the edited file stopped unexpectedly.".to_string())?
+}
+
+fn replace_with_working_blocking(app: tauri::AppHandle, path: String, source: String) -> Result<u64, String> {
     let path = canonical_file(Path::new(&path))?;
     let source = canonical_file(Path::new(&source))?;
     if source == path {
@@ -283,7 +340,13 @@ pub fn replace_with_working(app: tauri::AppHandle, path: String, source: String)
 /// Put the last-opened version back. Returns false when the file was never saved in place
 /// this session, so the file on disk already is the opened version.
 #[tauri::command]
-pub fn revert_to_original(path: String) -> Result<bool, String> {
+pub async fn revert_to_original(path: String) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || revert_to_original_blocking(path))
+        .await
+        .map_err(|_| "Reverting stopped unexpectedly.".to_string())?
+}
+
+pub(crate) fn revert_to_original_blocking(path: String) -> Result<bool, String> {
     let path = canonical_file(Path::new(&path))?;
     let kept_path = kept()
         .lock()
@@ -356,12 +419,12 @@ mod tests {
         write_replacing(&root, &file, b"third").unwrap();
         assert_eq!(fs::read_to_string(&file).unwrap(), "third");
 
-        assert!(revert_to_original(file.to_string_lossy().to_string()).unwrap());
+        assert!(revert_to_original_blocking(file.to_string_lossy().to_string()).unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), "first");
 
         let other = dir.join("never-saved.txt");
         fs::write(&other, "x").unwrap();
-        assert!(!revert_to_original(other.to_string_lossy().to_string()).unwrap());
+        assert!(!revert_to_original_blocking(other.to_string_lossy().to_string()).unwrap());
         let _ = fs::remove_dir_all(dir);
     }
 

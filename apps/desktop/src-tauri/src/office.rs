@@ -1,4 +1,5 @@
 use crate::files::canonical_file;
+use crate::limits;
 use std::fs;
 use std::path::Path;
 
@@ -23,11 +24,12 @@ pub fn read_document_text(path: &Path) -> Result<String, String> {
         MAX_DOCUMENT_BYTES
     };
     if metadata.len() > limit {
-        return Err(if extension == "rtf" {
-            "This RTF document is larger than the preview limit.".into()
-        } else {
-            "This document is larger than the 64 MB preview limit.".into()
-        });
+        limits::check_operation(
+            if extension == "rtf" { "document.rtf" } else { "document.text" },
+            "native",
+            metadata.len(),
+        )?;
+        return Err("This document is too large to read here.".into());
     }
     let bytes = fs::read(&canonical)
         .map_err(|_| "This document could not be read.".to_string())?;

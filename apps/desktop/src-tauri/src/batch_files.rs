@@ -63,7 +63,13 @@ fn hidden(path: &Path) -> bool {
 /// Return metadata for a hand-picked set of paths. Duplicate paths and files
 /// whose format is outside the batch engines are omitted.
 #[tauri::command]
-pub fn batch_files_info(paths: Vec<String>) -> Vec<BatchFileInfo> {
+pub async fn batch_files_info(paths: Vec<String>) -> Vec<BatchFileInfo> {
+    tauri::async_runtime::spawn_blocking(move || batch_files_info_blocking(paths))
+        .await
+        .unwrap_or_default()
+}
+
+fn batch_files_info_blocking(paths: Vec<String>) -> Vec<BatchFileInfo> {
     let mut seen = HashSet::new();
     let mut files = Vec::new();
     for raw in paths {
@@ -84,7 +90,13 @@ pub fn batch_files_info(paths: Vec<String>) -> Vec<BatchFileInfo> {
 /// Symlinks and hidden entries are skipped; the result is capped so a huge
 /// folder cannot stall the UI.
 #[tauri::command]
-pub fn scan_batch_folder(directory: String) -> Result<BatchScan, String> {
+pub async fn scan_batch_folder(directory: String) -> Result<BatchScan, String> {
+    tauri::async_runtime::spawn_blocking(move || scan_batch_folder_blocking(directory))
+        .await
+        .map_err(|_| "Scanning the folder stopped unexpectedly.".to_string())?
+}
+
+fn scan_batch_folder_blocking(directory: String) -> Result<BatchScan, String> {
     let root = fs::canonicalize(Path::new(&directory))
         .map_err(|_| "That folder could not be read.".to_string())?;
     if !root.is_dir() {
@@ -173,7 +185,7 @@ mod tests {
         fs::write(nested.join("sound.mp3"), b"mp3").expect("mp3");
         fs::write(root.join(".hidden.png"), b"hidden").expect("hidden");
 
-        let scan = scan_batch_folder(root.to_string_lossy().to_string()).expect("scan");
+        let scan = scan_batch_folder_blocking(root.to_string_lossy().to_string()).expect("scan");
         assert_eq!(scan.files.len(), 4);
         assert_eq!(scan.files.iter().filter(|file| file.kind == "data").count(), 1);
         assert_eq!(scan.skipped, 1);
@@ -188,7 +200,7 @@ mod tests {
         let photo = root.join("photo.jpg");
         fs::write(&photo, b"jpg").expect("photo");
 
-        let files = batch_files_info(vec![
+        let files = batch_files_info_blocking(vec![
             photo.to_string_lossy().to_string(),
             photo.to_string_lossy().to_string(),
             root.join("missing.png").to_string_lossy().to_string(),
