@@ -9,14 +9,14 @@ Pinned engines: <https://github.com/veighnsche/editfiles/releases/tag/engines-v1
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-1.1.0-unsigned-aarch64.dmg` | 41.92 MB | `c2003bfdd3a2acc60b3c22ef6c19872e56d1e4dca3557ffa2143e17e9668b8b4` |
-| `EditFiles-1.1.0-unsigned-aarch64.zip` | 38.32 MB | `0c7195d8a4a02016beec9a2ace8d999684f75d9412a9b80cf759ab7e38fe63a6` |
-| `EditFiles-Manual-Test-Kit.zip` | 2.92 MB | `9ba36eb5946bfec28b63c12bddaf0ab3ab1d2a161fa116ecc42bc45ae781c1a5` |
-| `EditFiles-1.1.0-unsigned-source.tar.xz` | 62.30 MB | `4ba220036836d5e56ed70b1f7f0d596b26c8b2bc30594c7f496f519825610cbf` |
+| `EditFiles-1.2.0-unsigned-aarch64.dmg` | 43.12 MB | `425b170373ec876baed87428832249e9ab630b32f201e7853bf8332b549a3d94` |
+| `EditFiles-1.2.0-unsigned-aarch64.zip` | 39.44 MB | `5c529b21e9849e8522acc74d3e5e6c4003e43deff7234e7ecb17a7487def8ba0` |
+| `EditFiles-Manual-Test-Kit.zip` | 2.92 MB | `8bd2a2c30c637da7aa2ef9325b1693997bda4f0a89d46d63de4890e44b7e8672` |
+| `EditFiles-1.2.0-unsigned-source.tar.xz` | 63.33 MB | `6e8cb71ff5e91d05dc94ad1e98203d754b11251627a13ab6c4719f911aa4fbbb` |
 
 `dist/SHA256SUMS` is generated alongside all four artifacts by `python3 scripts/package-macos-release.py`.
 
-The app bundle itself is **73.80 MiB** (down from the 103.11 MiB nonfree baseline) because it carries:
+The app bundle itself is **76.07 MiB** (1.1 was 73.80 MiB, down from the 103.11 MiB nonfree baseline) because it carries:
 - Minimal GPL-3.0-or-later **FFmpeg 7.1.6** (**11 MiB**, `--enable-gpl --enable-version3 --disable-nonfree --disable-network`; no `ffprobe`, no `ffplay`),
 - Official **Typst 0.15.1** (**43 MiB**, `Apache-2.0`, SHA-256 verified),
 - Minimal **libarchive `bsdtar 3.8.11`** (**768 KB**, `BSD-2-Clause`, RAR/RAR5 read-only),
