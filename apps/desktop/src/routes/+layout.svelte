@@ -12,6 +12,7 @@
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", document.documentElement.dataset.theme === "dark" ? "#1b2125" : "#f4f2ed");
     initPwa();
+    if (import.meta.env.DEV) void import("../lib/dev/hangMeter").then((m) => m.startHangMeter());
     if (import.meta.env.PROD && location.pathname === "/" && !isDesktopHost()) void goto("/desk");
   });
 </script>
