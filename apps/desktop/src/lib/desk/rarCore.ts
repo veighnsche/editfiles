@@ -1,3 +1,6 @@
+// RAR via libarchive.js. The browser has no streaming RAR reader, so this path takes the
+// whole archive and every extracted file in memory. The web host caps it at the shared
+// archive open limit (512 MB) and the extraction caps; it never pretends to stream.
 import { Archive } from "libarchive.js";
 import { wasmAssetUrl } from "./wasm";
 import type { ArchiveData, ExtractSummary, ExtractedFile } from "./archiveCoreWasm";
@@ -47,7 +50,7 @@ export async function listRar(bytes: Uint8Array, name: string): Promise<ArchiveD
       entries.push({ name: entryName.replace(/\/+/g, "/"), size: file.size, is_dir: false });
       if (entries.length >= 1000) break;
     }
-    return { format: "RAR", entries, truncated: items.length >= 1000 };
+    return { format: "RAR", entries, truncated: items.length > entries.length };
   } finally {
     await archive.close();
   }
