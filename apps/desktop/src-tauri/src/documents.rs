@@ -1,10 +1,15 @@
+use crate::jobs::{Job, JobEvent};
 use crate::limits;
 use editfiles_core_pdf as pdf_core;
-use serde::Serialize;
-use tauri::ipc::Response;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime};
+use tauri::ipc::{Channel, Response};
+use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PdfInfo {
@@ -307,26 +312,479 @@ pub async fn read_pdf_bytes(path: String) -> Result<Response, String> {
     Ok(Response::new(bytes))
 }
 
-// ---------- Phase 2 stubs (owned here, registered now) ----------
+// ---------- page edits by path ----------
+//
+// An edit never sends the PDF over IPC. The command takes the document's path and a small
+// page operation; the edited version is written under the app cache and the viewer reloads
+// it through the asset protocol (docs/LARGE_FILES_PLAN.md 3.2).
+//
+// Version 0 is the original file. Each edit writes <n>.pdf under
+// app_cache_dir/pdf-versions/<doc-hash>/, and Undo/Redo only move the version pointer. The
+// pointer lives for this session, so a reopened document always starts from its file on disk.
 
-#[tauri::command]
-pub async fn pdf_apply_op() -> Result<(), String> {
-    Err("Not available yet.".into())
+/// One page edit from `PdfPageOp` in contracts.ts. No bytes: the document stays on disk.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum PdfOp {
+    Rotate {
+        #[serde(default)]
+        pages: Vec<u32>,
+        #[serde(default)]
+        degrees: i64,
+    },
+    Delete {
+        pages: Vec<u32>,
+    },
+    Move {
+        from: u32,
+        to: u32,
+    },
+    Insert {
+        to: u32,
+        source: String,
+    },
+    Undo,
+    Redo,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PdfOpResult {
+    pub pages: usize,
+    pub version: u32,
+    /// The current version's file: the original at version 0, otherwise a cache copy.
+    pub path: String,
+}
+
+/// An `onEvent` channel that a caller may leave out. Tauri resolves `Channel` from the
+/// command payload, so a plain `Option<Channel>` cannot be deserialized; this checks the key
+/// first and only asks `Channel` for its id when it is present.
+pub struct OptionalChannel(pub Option<Channel<JobEvent>>);
+
+impl<'de, R: tauri::Runtime> tauri::ipc::CommandArg<'de, R> for OptionalChannel {
+    fn from_command(
+        command: tauri::ipc::CommandItem<'de, R>,
+    ) -> Result<Self, tauri::ipc::InvokeError> {
+        let present = matches!(
+            command.message.payload(),
+            tauri::ipc::InvokeBody::Json(value) if value.get(command.key).is_some()
+        );
+        if !present {
+            return Ok(Self(None));
+        }
+        <Channel<JobEvent> as tauri::ipc::CommandArg<'de, R>>::from_command(command)
+            .map(|channel| Self(Some(channel)))
+    }
+}
+
+#[derive(Debug, Clone)]
+struct VersionEntry {
+    version: u32,
+    /// Page count by version number. Index 0 describes the original.
+    pages: Vec<usize>,
+}
+
+const VERSION_RETENTION: Duration = Duration::from_secs(24 * 60 * 60);
+
+static VERSIONS: OnceLock<Mutex<HashMap<PathBuf, VersionEntry>>> = OnceLock::new();
+static VERSION_LOCK: Mutex<()> = Mutex::new(());
+
+fn versions() -> &'static Mutex<HashMap<PathBuf, VersionEntry>> {
+    VERSIONS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn versions_root(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path()
+        .app_cache_dir()
+        .map(|directory| directory.join("pdf-versions"))
+        .map_err(|_| "The PDF work folder is unavailable.".to_string())
+}
+
+fn versions_folder(root: &Path, document: &Path) -> PathBuf {
+    root.join(label_for_path(&document.to_string_lossy()))
+}
+
+fn version_file(folder: &Path, document: &Path, version: u32) -> PathBuf {
+    if version == 0 {
+        document.to_path_buf()
+    } else {
+        folder.join(format!("{version}.pdf"))
+    }
+}
+
+fn reset_versions_folder(folder: &Path) -> Result<(), String> {
+    if folder.exists() {
+        fs::remove_dir_all(folder)
+            .map_err(|_| "The old PDF versions could not be cleared.".to_string())?;
+    }
+    fs::create_dir_all(folder)
+        .map_err(|_| "The PDF versions folder could not be created.".to_string())
+}
+
+fn remove_versions_from(folder: &Path, first: u32) {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let is_pdf = path
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .map(|extension| extension.eq_ignore_ascii_case("pdf"))
+            .unwrap_or(false);
+        if !is_pdf {
+            continue;
+        }
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        let Ok(number) = stem.parse::<u32>() else {
+            continue;
+        };
+        if number >= first {
+            let _ = fs::remove_file(&path);
+        }
+    }
+}
+
+/// Remove version folders left by earlier sessions, like the media working cache.
+fn prune_version_folders(root: &Path, keep: Option<&Path>) {
+    let Ok(entries) = fs::read_dir(root) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if keep == Some(path.as_path()) {
+            continue;
+        }
+        let old = entry
+            .metadata()
+            .and_then(|metadata| metadata.modified())
+            .ok()
+            .and_then(|time| now.duration_since(time).ok())
+            .map(|age| age > VERSION_RETENTION)
+            .unwrap_or(false);
+        if old {
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+}
+
+fn page_count_file(path: &Path) -> Result<usize, String> {
+    let metadata = lopdf::Document::load_metadata(path).map_err(|error| {
+        let message = error.to_string().to_lowercase();
+        if message.contains("encrypt") || message.contains("password") {
+            "This PDF is password-protected. Unlock it first.".to_string()
+        } else {
+            "Could not read this PDF. It may be damaged or use an unsupported format.".to_string()
+        }
+    })?;
+    if metadata.encrypted {
+        return Err("This PDF is password-protected. Unlock it first.".into());
+    }
+    Ok(metadata.page_count as usize)
+}
+
+fn entry_for(folder: &Path, document: &Path) -> Result<VersionEntry, String> {
+    let mut map = versions()
+        .lock()
+        .map_err(|_| "The PDF versions are unavailable.".to_string())?;
+    if let Some(entry) = map.get(document) {
+        return Ok(entry.clone());
+    }
+    // A new session for this document starts at its file on disk, not at an old cache copy.
+    reset_versions_folder(folder)?;
+    let pages = page_count_file(document)?;
+    let entry = VersionEntry {
+        version: 0,
+        pages: vec![pages],
+    };
+    map.insert(document.to_path_buf(), entry.clone());
+    Ok(entry)
+}
+
+fn store_entry(document: &Path, entry: &VersionEntry) -> Result<(), String> {
+    versions()
+        .lock()
+        .map_err(|_| "The PDF versions are unavailable.".to_string())?
+        .insert(document.to_path_buf(), entry.clone());
+    Ok(())
+}
+
+fn pages_at(entry: &VersionEntry, folder: &Path, document: &Path, version: u32) -> Result<usize, String> {
+    if let Some(pages) = entry.pages.get(version as usize).copied() {
+        if pages > 0 {
+            return Ok(pages);
+        }
+    }
+    page_count_file(&version_file(folder, document, version))
+}
+
+fn apply_pdf_edit(
+    op: &PdfOp,
+    bytes: &[u8],
+    current_pages: usize,
+    job: Option<&Job>,
+) -> Result<(Vec<u8>, usize), String> {
+    let check = |done: usize, total: usize, label: &str| -> Result<(), String> {
+        if let Some(job) = job {
+            job.check()?;
+            job.progress(done as u64, Some(total as u64), label);
+        }
+        Ok(())
+    };
+    match op {
+        PdfOp::Rotate { pages, degrees } => {
+            let output = pdf_core::rotate_pdf_pages_checked(bytes, pages, *degrees, |done, total| {
+                check(done, total, "Rotating pages…")
+            })?;
+            Ok((output, current_pages))
+        }
+        PdfOp::Delete { pages } => {
+            let keep = pdf_core::pages_without(current_pages, pages)?;
+            let output = pdf_core::write_pages_checked(bytes, &keep, |done, total| {
+                check(done, total, "Deleting pages…")
+            })?;
+            Ok((output, keep.len()))
+        }
+        PdfOp::Move { from, to } => {
+            let order = pdf_core::pages_moved(current_pages, *from, *to)?;
+            let output = pdf_core::write_pages_checked(bytes, &order, |done, total| {
+                check(done, total, "Moving pages…")
+            })?;
+            Ok((output, order.len()))
+        }
+        PdfOp::Insert { to, source } => {
+            if let Some(job) = job {
+                job.check()?;
+            }
+            let source_bytes = read_pdf_bytes_at(Path::new(source))?;
+            let result = pdf_core::insert_pdf_pages(bytes, &source_bytes, *to);
+            if let Some(job) = job {
+                job.check()?;
+            }
+            result
+        }
+        PdfOp::Undo | PdfOp::Redo => unreachable!("Undo and Redo move the version pointer"),
+    }
+}
+
+pub(crate) fn apply_pdf_op_in(
+    root: &Path,
+    path: &Path,
+    op: &PdfOp,
+    job: Option<&Job>,
+) -> Result<PdfOpResult, String> {
+    let _guard = VERSION_LOCK
+        .lock()
+        .map_err(|_| "The PDF edit is unavailable.".to_string())?;
+    let document = canonical_pdf(path)?;
+    let folder = versions_folder(root, &document);
+    prune_version_folders(root, Some(&folder));
+    let mut entry = entry_for(&folder, &document)?;
+
+    match op {
+        PdfOp::Undo => {
+            if entry.version == 0 {
+                return Err("There is nothing to undo.".into());
+            }
+            let version = entry.version - 1;
+            let pages = pages_at(&entry, &folder, &document, version)?;
+            entry.version = version;
+            if entry.pages.len() <= version as usize {
+                entry.pages.resize(version as usize + 1, 0);
+            }
+            entry.pages[version as usize] = pages;
+            store_entry(&document, &entry)?;
+            let path = version_file(&folder, &document, version);
+            return Ok(PdfOpResult {
+                pages,
+                version,
+                path: path.to_string_lossy().to_string(),
+            });
+        }
+        PdfOp::Redo => {
+            let version = entry.version + 1;
+            let path = version_file(&folder, &document, version);
+            if !path.is_file() {
+                return Err("There is nothing to redo.".into());
+            }
+            let pages = pages_at(&entry, &folder, &document, version)?;
+            entry.version = version;
+            if entry.pages.len() <= version as usize {
+                entry.pages.resize(version as usize + 1, 0);
+            }
+            entry.pages[version as usize] = pages;
+            store_entry(&document, &entry)?;
+            return Ok(PdfOpResult {
+                pages,
+                version,
+                path: path.to_string_lossy().to_string(),
+            });
+        }
+        _ => {}
+    }
+
+    let current_file = version_file(&folder, &document, entry.version);
+    let bytes = fs::read(&current_file)
+        .map_err(|_| "This PDF could not be read for editing.".to_string())?;
+    let current_pages = pages_at(&entry, &folder, &document, entry.version)?;
+    let (output, pages) = apply_pdf_edit(op, &bytes, current_pages, job)?;
+
+    let version = entry.version + 1;
+    remove_versions_from(&folder, version);
+    let destination = version_file(&folder, &document, version);
+    write_pdf_bytes(&destination, &output)?;
+
+    entry.version = version;
+    entry.pages.truncate(version as usize);
+    entry.pages.push(pages);
+    store_entry(&document, &entry)?;
+
+    Ok(PdfOpResult {
+        pages,
+        version,
+        path: destination.to_string_lossy().to_string(),
+    })
+}
+
+pub(crate) fn pdf_versions_clear_in(root: &Path, path: &Path) -> Result<(), String> {
+    let _guard = VERSION_LOCK
+        .lock()
+        .map_err(|_| "The PDF versions are unavailable.".to_string())?;
+    let document = canonical_pdf(path)?;
+    let folder = versions_folder(root, &document);
+    versions()
+        .lock()
+        .map_err(|_| "The PDF versions are unavailable.".to_string())?
+        .remove(&document);
+    if folder.exists() {
+        fs::remove_dir_all(&folder)
+            .map_err(|_| "The PDF versions could not be cleared.".to_string())?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn pdf_versions_clear() -> Result<(), String> {
-    Err("Not available yet.".into())
+pub async fn pdf_apply_op(
+    app: AppHandle,
+    path: String,
+    op: PdfOp,
+    job: Option<String>,
+    on_event: OptionalChannel,
+) -> Result<PdfOpResult, String> {
+    let job = Job::start(&app, job, on_event.0)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        job.run(|job| {
+            job.started(None);
+            job.check()?;
+            let root = versions_root(&app)?;
+            let result = apply_pdf_op_in(&root, Path::new(&path), &op, Some(job))?;
+            let _ = app.asset_protocol_scope().allow_file(Path::new(&result.path));
+            job.progress(
+                result.pages as u64,
+                Some(result.pages as u64),
+                "Pages updated.",
+            );
+            Ok(result)
+        })
+    })
+    .await
+    .map_err(|_| "Changing the PDF stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]
-pub async fn print_pdf_file() -> Result<(), String> {
-    Err("Not available yet.".into())
+pub async fn pdf_versions_clear(app: AppHandle, path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = versions_root(&app)?;
+        pdf_versions_clear_in(&root, Path::new(&path))
+    })
+    .await
+    .map_err(|_| "Clearing the PDF versions stopped unexpectedly.".to_string())?
+}
+
+// ---------- raw file writes ----------
+//
+// Canvas output, generated files and PDF versions go back to Rust as a raw request body.
+// The path travels in a small ASCII header (percent-encoded so it can hold any name), so
+// no bytes are base64-encoded and nothing large is serialized (docs/LARGE_FILES_PLAN.md 3.2).
+
+const DESTINATION_HEADER: &str = "x-editfiles-destination";
+const SOURCE_HEADER: &str = "x-editfiles-source";
+
+fn percent_decode(value: &str) -> Result<String, String> {
+    let bytes = value.as_bytes();
+    let mut output = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if index + 2 >= bytes.len() {
+                return Err("The file path header is invalid.".into());
+            }
+            let hex = std::str::from_utf8(&bytes[index + 1..index + 3])
+                .map_err(|_| "The file path header is invalid.".to_string())?;
+            let byte = u8::from_str_radix(hex, 16)
+                .map_err(|_| "The file path header is invalid.".to_string())?;
+            output.push(byte);
+            index += 3;
+        } else {
+            output.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8(output).map_err(|_| "The file path header is invalid.".to_string())
+}
+
+fn header_path(headers: &tauri::http::HeaderMap, name: &str) -> Result<Option<PathBuf>, String> {
+    let Some(value) = headers.get(name) else {
+        return Ok(None);
+    };
+    let value = value
+        .to_str()
+        .map_err(|_| format!("The {name} header is invalid."))?;
+    let decoded = percent_decode(value)?;
+    if decoded.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(PathBuf::from(decoded)))
+}
+
+fn write_raw_file(
+    destination: PathBuf,
+    source: Option<PathBuf>,
+    bytes: Vec<u8>,
+) -> Result<u64, String> {
+    if destination.as_os_str().is_empty() {
+        return Err("Choose where to save this file.".into());
+    }
+    if let Some(parent) = destination.parent() {
+        if !parent.as_os_str().is_empty() && !parent.is_dir() {
+            fs::create_dir_all(parent)
+                .map_err(|_| "The output folder could not be created.".to_string())?;
+        }
+    }
+    if let Some(source) = source {
+        if let Ok(canonical) = fs::canonicalize(&source) {
+            crate::files::refuse_same_path(&canonical, &destination)?;
+        }
+    }
+    crate::files::write_atomic(&destination, &bytes)
 }
 
 #[tauri::command]
-pub async fn write_file() -> Result<(), String> {
-    Err("Not available yet.".into())
+pub async fn write_file(request: tauri::ipc::Request<'_>) -> Result<u64, String> {
+    let destination = header_path(request.headers(), DESTINATION_HEADER)?
+        .ok_or_else(|| "The destination is missing.".to_string())?;
+    let source = header_path(request.headers(), SOURCE_HEADER)?;
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(bytes) => bytes.clone(),
+        tauri::ipc::InvokeBody::Json(_) => {
+            return Err("This command takes raw file bytes.".into())
+        }
+    };
+    tauri::async_runtime::spawn_blocking(move || write_raw_file(destination, source, bytes))
+        .await
+        .map_err(|_| "Writing the file stopped unexpectedly.".to_string())?
 }
 
 #[cfg(test)]
@@ -528,5 +986,220 @@ mod page_operation_tests {
             .unwrap_or(0);
         assert_eq!(angle, 180);
         let _ = fs::remove_dir_all(directory);
+    }
+
+    fn version_fixture() -> (PathBuf, PathBuf, PathBuf) {
+        let root = temp_dir();
+        let document = root.join("document.pdf");
+        fs::copy(fixture(), &document).expect("copy fixture");
+        let document = fs::canonicalize(&document).expect("canonical fixture");
+        let cache = root.join("cache");
+        (root, document, cache)
+    }
+
+    fn folder_for(cache: &Path, document: &Path) -> PathBuf {
+        versions_folder(cache, document)
+    }
+
+    fn apply_test(root: &Path, path: &Path, op: &PdfOp) -> Result<PdfOpResult, String> {
+        apply_pdf_op_in(root, path, op, None)
+    }
+
+    #[test]
+    fn edits_write_version_files_and_undo_redo_move_the_pointer() {
+        let (root, document, cache) = version_fixture();
+        let folder = folder_for(&cache, &document);
+
+        let rotated = apply_test(
+            &cache,
+            &document,
+            &PdfOp::Rotate {
+                pages: vec![1, 2, 3],
+                degrees: 90,
+            },
+        )
+        .expect("rotate");
+        assert_eq!(rotated.version, 1);
+        assert_eq!(rotated.pages, 3);
+        assert_eq!(Path::new(&rotated.path), folder.join("1.pdf"));
+
+        let deleted = apply_test(&cache, &document, &PdfOp::Delete { pages: vec![2] })
+            .expect("delete");
+        assert_eq!(deleted.version, 2);
+        assert_eq!(deleted.pages, 2);
+        assert_eq!(Path::new(&deleted.path), folder.join("2.pdf"));
+        assert_eq!(page_count_file(Path::new(&deleted.path)).expect("pages"), 2);
+
+        let undone = apply_test(&cache, &document, &PdfOp::Undo).expect("undo");
+        assert_eq!(undone.version, 1);
+        assert_eq!(undone.pages, 3);
+        assert_eq!(Path::new(&undone.path), folder.join("1.pdf"));
+
+        let redone = apply_test(&cache, &document, &PdfOp::Redo).expect("redo");
+        assert_eq!(redone.version, 2);
+        assert_eq!(redone.pages, 2);
+
+        let undone_again = apply_test(&cache, &document, &PdfOp::Undo).expect("undo");
+        assert_eq!(undone_again.version, 1);
+        let original = apply_test(&cache, &document, &PdfOp::Undo).expect("undo to original");
+        assert_eq!(original.version, 0);
+        assert_eq!(original.pages, 3);
+        assert_eq!(Path::new(&original.path), document);
+        assert!(apply_test(&cache, &document, &PdfOp::Undo).is_err());
+
+        let redone_original = apply_test(&cache, &document, &PdfOp::Redo).expect("redo");
+        assert_eq!(redone_original.version, 1);
+        assert_eq!(Path::new(&redone_original.path), folder.join("1.pdf"));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_new_edit_after_undo_drops_the_redo_branch() {
+        let (root, document, cache) = version_fixture();
+        let folder = folder_for(&cache, &document);
+
+        apply_test(
+            &cache,
+            &document,
+            &PdfOp::Rotate {
+                pages: vec![1],
+                degrees: 90,
+            },
+        )
+        .expect("rotate");
+        apply_test(&cache, &document, &PdfOp::Delete { pages: vec![3] }).expect("delete");
+        apply_test(&cache, &document, &PdfOp::Undo).expect("undo");
+
+        let replaced = apply_test(
+            &cache,
+            &document,
+            &PdfOp::Rotate {
+                pages: vec![1],
+                degrees: 180,
+            },
+        )
+        .expect("rotate again");
+        assert_eq!(replaced.version, 2);
+        assert_eq!(replaced.pages, 3);
+        assert!(folder.join("1.pdf").is_file());
+        assert!(folder.join("2.pdf").is_file());
+        assert!(!folder.join("3.pdf").exists());
+        assert!(apply_test(&cache, &document, &PdfOp::Redo).is_err());
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn moves_and_inserts_pages_into_the_version_files() {
+        let (root, document, cache) = version_fixture();
+        let source = root.join("source.pdf");
+        fs::copy(fixture(), &source).expect("copy source");
+        let source = fs::canonicalize(&source).expect("canonical source");
+
+        let moved = apply_test(
+            &cache,
+            &document,
+            &PdfOp::Move { from: 1, to: 3 },
+        )
+        .expect("move");
+        assert_eq!(moved.version, 1);
+        assert_eq!(moved.pages, 3);
+
+        let inserted = apply_test(
+            &cache,
+            &document,
+            &PdfOp::Insert {
+                to: 2,
+                source: source.to_string_lossy().to_string(),
+            },
+        )
+        .expect("insert");
+        assert_eq!(inserted.version, 2);
+        assert_eq!(inserted.pages, 6);
+        assert_eq!(page_count_file(Path::new(&inserted.path)).expect("pages"), 6);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn clearing_versions_removes_the_folder_and_starts_again_at_one() {
+        let (root, document, cache) = version_fixture();
+        let folder = folder_for(&cache, &document);
+
+        apply_test(
+            &cache,
+            &document,
+            &PdfOp::Rotate {
+                pages: vec![],
+                degrees: 90,
+            },
+        )
+        .expect("rotate");
+        assert!(folder.join("1.pdf").is_file());
+
+        pdf_versions_clear_in(&cache, &document).expect("clear");
+        assert!(!folder.exists());
+
+        let again = apply_test(
+            &cache,
+            &document,
+            &PdfOp::Rotate {
+                pages: vec![],
+                degrees: 90,
+            },
+        )
+        .expect("rotate after clear");
+        assert_eq!(again.version, 1);
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn page_operation_inputs_are_small_paths_not_documents() {
+        // The edit itself is a path plus a tiny operation: no Vec<u8> and nothing large.
+        assert!(std::mem::size_of::<PdfOp>() < 256);
+        assert!(std::mem::size_of::<PdfOpResult>() < 256);
+
+        let (root, document, cache) = version_fixture();
+        let result = apply_test(&cache, &document, &PdfOp::Delete { pages: vec![1] })
+            .expect("delete");
+        assert!(Path::new(&result.path).is_file());
+        assert!(Path::new(&result.path).starts_with(folder_for(&cache, &document)));
+        assert!(
+            fs::metadata(&result.path).expect("metadata").len() < 1024 * 1024,
+            "the edit's result is a path, not the document itself"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn writes_raw_bytes_atomically_and_refuses_the_source() {
+        let directory = temp_dir();
+        let source = directory.join("source.pdf");
+        fs::write(&source, b"%PDF-source").expect("source");
+        let destination = directory.join("written.pdf");
+
+        let written = write_raw_file(
+            destination.clone(),
+            Some(source.clone()),
+            b"hello from editfiles".to_vec(),
+        )
+        .expect("write");
+        assert_eq!(written, 20);
+        assert_eq!(fs::read(&destination).expect("read"), b"hello from editfiles");
+
+        assert!(write_raw_file(source.clone(), Some(source.clone()), b"x".to_vec()).is_err());
+        let _ = fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn decodes_percent_encoded_paths() {
+        assert_eq!(percent_decode("a%20b%2Fc.pdf").expect("space"), "a b/c.pdf");
+        assert_eq!(
+            percent_decode("caf%C3%A9.pdf").expect("unicode"),
+            "café.pdf"
+        );
+        assert!(percent_decode("%zz").is_err());
     }
 }

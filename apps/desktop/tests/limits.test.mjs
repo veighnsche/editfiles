@@ -21,8 +21,8 @@ import { ACTIONS, SIZE, retiredPhrasesIn } from "../src/lib/vocabulary.ts";
 
 test("limits.json is keyed by kind, host and operation", () => {
   assert.equal(LIMITS.version, 1);
-  assert.equal(openLimit("pdf", "native"), 512 * 1024 * 1024);
-  assert.equal(openLimit("pdf", "web"), 256 * 1024 * 1024);
+  assert.equal(openLimit("pdf", "native"), 2 * 1024 * 1024 * 1024);
+  assert.equal(openLimit("pdf", "web"), 2 * 1024 * 1024 * 1024);
   assert.equal(openLimit("video", "native"), null, "video has no app cap");
   assert.equal(openLimit("archive", "native"), null, "a native archive has no app cap");
   assert.equal(operationLimit("pdf.split", "web"), 500);
@@ -45,8 +45,8 @@ test("refused at open says the size, the cap, the place and the next step", () =
     "This video is 3.4 GB. EditFiles opens videos up to 2.0 GB in the browser. Open it in the desktop app.",
   );
   assert.equal(
-    tooLargeAtOpen({ kind: "pdf", size: 600 * 1024 * 1024, host: "native" }),
-    "This PDF is 600.0 MB. EditFiles opens PDFs up to 512.0 MB here. Use a smaller PDF.",
+    tooLargeAtOpen({ kind: "pdf", size: 3 * 1024 * 1024 * 1024, host: "native" }),
+    "This PDF is 3.0 GB. EditFiles opens PDFs up to 2.0 GB here. Use a smaller PDF.",
   );
   assert.equal(hostPlace("native"), "here");
   assert.equal(hostPlace("web"), "in the browser");
@@ -92,11 +92,11 @@ test("read-only, storage, soft warning and cancel match their patterns", () => {
 
 test("Help's File sizes topic is generated from limits.json", () => {
   const lines = sizeHelpLines("native");
-  assert.ok(lines.some((line) => line.startsWith("PDFs: up to 512.0 MB.")), lines.join("\n"));
+  assert.ok(lines.some((line) => line.startsWith("PDFs: up to 2.0 GB.")), lines.join("\n"));
   const webLines = sizeHelpLines("web");
   assert.ok(webLines.includes("Split Every Page: PDFs up to 500 pages."), webLines.join("\n"));
   const help = sizesHelp("web");
   assert.match(help, /^These are the limits in the browser\./);
-  assert.match(help, /PDFs: up to 256\.0 MB\./);
+  assert.match(help, /PDFs: up to 2\.0 GB\./);
   assert.deepEqual(retiredPhrasesIn(help), []);
 });

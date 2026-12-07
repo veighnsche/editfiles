@@ -16,6 +16,7 @@ mod media_jobs;
 mod media_preview;
 mod menu;
 mod office;
+mod print;
 mod recents;
 mod reveal;
 mod save_in_place;
@@ -1089,7 +1090,7 @@ pub fn run() {
             documents::split_pdf,
             documents::pdf_apply_op,
             documents::pdf_versions_clear,
-            documents::print_pdf_file,
+            print::print_pdf_file,
             documents::write_file,
             text_view::text_open,
             text_view::text_lines,
@@ -1417,6 +1418,7 @@ pub fn run() {
                 );
                 let gif = tauri::async_runtime::block_on(media::convert_media(
                     handle.clone(),
+                    "debug-gif".into(),
                     source.clone(),
                     output.join("clip.gif").to_string_lossy().to_string(),
                     "gif".into(),
@@ -1425,6 +1427,7 @@ pub fn run() {
                 ));
                 let audio = tauri::async_runtime::block_on(media::convert_media(
                     handle.clone(),
+                    "debug-audio".into(),
                     source,
                     output.join("audio.mp3").to_string_lossy().to_string(),
                     "mp3".into(),

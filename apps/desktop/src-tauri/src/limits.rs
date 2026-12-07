@@ -240,8 +240,8 @@ mod tests {
 
     #[test]
     fn reads_the_shared_json() {
-        assert_eq!(open_limit("pdf", "native"), Some(512 * 1024 * 1024));
-        assert_eq!(open_limit("pdf", "web"), Some(256 * 1024 * 1024));
+        assert_eq!(open_limit("pdf", "native"), Some(2 * 1024 * 1024 * 1024));
+        assert_eq!(open_limit("pdf", "web"), Some(2 * 1024 * 1024 * 1024));
         assert_eq!(open_limit("video", "native"), None);
         assert_eq!(open_limit("archive", "native"), None);
         assert_eq!(operation_limit("pdf.split", "web"), Some(500));
@@ -266,10 +266,10 @@ mod tests {
     #[test]
     fn builds_the_agreed_open_message() {
         assert_eq!(
-            too_large_at_open("pdf", "native", 600 * 1024 * 1024),
-            "This PDF is 600.0 MB. EditFiles opens PDFs up to 512.0 MB here. Use a smaller PDF."
+            too_large_at_open("pdf", "native", 3 * 1024 * 1024 * 1024),
+            "This PDF is 3.0 GB. EditFiles opens PDFs up to 2.0 GB here. Use a smaller PDF."
         );
-        assert!(check_open("pdf", "web", 300 * 1024 * 1024)
+        assert!(check_open("pdf", "web", 3 * 1024 * 1024 * 1024)
             .unwrap_err()
             .contains("Open it in the desktop app."));
     }

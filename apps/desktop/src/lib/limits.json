@@ -29,11 +29,11 @@
       "label": "PDF",
       "plural": "PDFs",
       "native": {
-        "openBytes": 536870912,
+        "openBytes": 2147483648,
         "nextStep": "Use a smaller PDF."
       },
       "web": {
-        "openBytes": 268435456,
+        "openBytes": 2147483648,
         "nextStep": "Open it in the desktop app."
       }
     },
@@ -105,14 +105,14 @@
       "label": "Compress",
       "kind": "pdf",
       "unit": "bytes",
-      "native": 536870912,
+      "native": 1073741824,
       "web": 268435456
     },
     "pdf.merge": {
       "label": "Combine PDFs",
       "kind": "pdf",
       "unit": "bytes",
-      "native": 536870912,
+      "native": 1073741824,
       "web": 268435456
     },
     "pdf.split": {
