@@ -92,6 +92,8 @@ export interface BatchHost {
     items: BatchItem[];
     truncated: boolean;
     skipped: number;
+    /** Supported files left out because they are over their kind's cap. */
+    tooLarge?: number;
   }>;
   /** Where outputs go until another folder is chosen: next to the originals, or Files. */
   defaultDestination(): BatchDestination;

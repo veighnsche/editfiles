@@ -251,7 +251,8 @@ export interface DocumentDoc {
 }
 
 export interface DocumentHost {
-  readText(): Promise<string>;
+  /** Read only the document's text parts. Progress and Cancel are optional. */
+  readText(options?: JobOptions): Promise<string>;
   /** Native: open the file with its default app (Pages, Word, Keynote…). */
   openExternally?(): Promise<void>;
   /** Native: show the file in Finder, under this label. */
@@ -283,6 +284,8 @@ export interface ArchiveData {
   format: string;
   entries: ArchiveEntry[];
   truncated: boolean;
+  /** Every entry in the archive, when the host counted them without listing them all. */
+  total?: number;
 }
 
 
@@ -346,7 +349,8 @@ export type ImageEdit =
   | { kind: "compress"; quality: number };
 
 export interface ImageHost {
-  open(): Promise<ImageSnapshot>;
+  /** Open the preview. The host may read the header first and decode a bounded preview. */
+  open(options?: JobOptions): Promise<ImageSnapshot>;
   edit(base: ImageSnapshot, edit: ImageEdit, options?: JobOptions): Promise<ImageSnapshot | null>;
   /** The byte size `edit` would produce, without changing the image (Compress's estimate). */
   estimate?(base: ImageSnapshot, edit: ImageEdit): Promise<number>;
