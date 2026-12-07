@@ -7,8 +7,6 @@
   export let host: FontHost;
   export let showFooter = true;
 
-  /** Hosts that can show a context menu (the desk and native shells add this; see contracts.ts). */
-  type MenuHost = FontHost & { showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void };
   let sampleInput: HTMLInputElement | undefined;
 
   let family = "";
@@ -92,9 +90,10 @@
 
   /** The specimen's own menu (docs/VISUAL_AUDIT.md 2.11). */
   function stageMenu(event: MouseEvent) {
-    const menuHost = host as MenuHost;
-    if (!menuHost.showMenu) return;
+    const show = host.showMenu;
+    if (!show) return;
     event.preventDefault();
+    event.stopPropagation();
     const cell = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-glyph]") : null;
     const glyph = cell?.dataset.glyph;
     const items: WorkspaceMenuItem[] = [];
@@ -108,7 +107,7 @@
       { label: "Larger Text", disabled: sampleSize >= 140, action: () => setSampleSize(sampleSize + 8) },
       { label: "Smaller Text", disabled: sampleSize <= 24, action: () => setSampleSize(sampleSize - 8) },
     );
-    menuHost.showMenu(event.clientX, event.clientY, items);
+    show(event.clientX, event.clientY, items);
   }
 
   onDestroy(() => {

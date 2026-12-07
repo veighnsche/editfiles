@@ -195,7 +195,6 @@ export function multiFileMenuItems(list: Doc[]): MenuItem[] {
 
 /** The file types a blank file or template has an icon of its own for; others get a spacer. */
 const NEW_ICONS = new Set(["file-text", "file-csv", "file-pdf", "file-doc", "file-xls", "file-image", "file-code", "file-html"]);
-const NEW_LABELS: Record<string, string> = { "Text document": "Text Document", "PDF document": "PDF Document" };
 
 /** New… · — · Text Document · Spreadsheet · PDF Document · templates (2.11 §7). */
 export function newMenuItems(): MenuItem[] {
@@ -203,7 +202,7 @@ export function newMenuItems(): MenuItem[] {
     { label: ACTIONS.new, icon: "plus", shortcut: "Alt N", action: openNewChooser },
     { separator: true },
     ...[...BLANK_OPTIONS, ...TEMPLATE_OPTIONS].map((option) => ({
-      label: NEW_LABELS[option.label] ?? option.label,
+      label: option.menuLabel ?? option.label,
       icon: NEW_ICONS.has(option.icon) ? option.icon : undefined,
       action: () => void createNew(option.id),
     })),

@@ -510,12 +510,6 @@
     document.execCommand(kind);
   }
 
-  /**
-   * A menu row that opens a submenu (docs/VISUAL_AUDIT.md 2.11). A menu with submenus opens
-   * `items`; elsewhere `action` reopens the menu in place with the child rows.
-   */
-  type MenuRow = WorkspaceMenuItem & { items?: WorkspaceMenuItem[] };
-
   function transformRows(ids: string[]): WorkspaceMenuItem[] {
     return ids.flatMap((id): WorkspaceMenuItem[] => {
       if (id === "-") return [{ separator: true }];
@@ -528,16 +522,18 @@
     if (!host.showMenu) return;
     const show = host.showMenu;
     const hasSelection = Boolean(selection());
-    const submenu = (label: string, children: WorkspaceMenuItem[]): MenuRow => ({
+    // A submenu row (docs/VISUAL_AUDIT.md 2.11): a menu with submenus opens `items`; a host
+    // without them runs `action`, which reopens the menu in place with the child rows.
+    const submenu = (label: string, children: WorkspaceMenuItem[]): WorkspaceMenuItem => ({
       label,
       items: children,
       action: () => show(x, y, children),
     });
-    const items: MenuRow[] = [
+    const items: WorkspaceMenuItem[] = [
       { label: "Undo", icon: "undo", shortcut: "⌘Z", action: () => history("undo") },
       { label: "Redo", icon: "redo", shortcut: "⇧⌘Z", action: () => history("redo") },
       { separator: true },
-      { label: "Cut", icon: "scissors", shortcut: "⌘X", disabled: !hasSelection, action: () => void copySelection(true) },
+      { label: "Cut", icon: "cut", shortcut: "⌘X", disabled: !hasSelection, action: () => void copySelection(true) },
       { label: "Copy", icon: "copy", shortcut: "⌘C", disabled: !hasSelection, action: () => void copySelection(false) },
       { label: "Paste", icon: "clipboard-text", shortcut: "⌘V", action: () => void paste() },
       { label: "Select All", shortcut: "⌘A", action: () => { editor?.focus(); editor?.select(); } },

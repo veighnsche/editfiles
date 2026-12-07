@@ -1,0 +1,82 @@
+/* Workspace layouts by window width (docs/VISUAL_AUDIT.md 2.3).
+   Every workspace sits in a size container named `workspace`: `.desk-window-body` in the
+   browser desk (desk.css) and `.main` in the native shell (app.css). Two breakpoints, the same
+   numbers as COMPACT_MAX and NARROW_MAX in workspaces/layout.ts (tests/layout.test.mjs keeps
+   them equal; container conditions can't read custom properties):
+     compact  @container workspace (max-width: 960px)  right-hand panels overlay as drawers
+     narrow   @container workspace (max-width: 600px)  rails become strips, drawers or stacks,
+                                                       drawers become bottom sheets, toolbars
+                                                       go icon-only, optional footer cells drop
+   Svelte-scoped selectors outrank these classes, so a component that adopts .ws-panel or
+   .ws-rail must not set width, flex, position, borders, background or overflow on that element. */
+
+/* Shown only while a panel overlays its workspace; the host renders it just before the panel. */
+.ws-scrim { display: none; position: absolute; inset: 0; z-index: 19; background: var(--scrim); }
+.ws-narrow-only, .ws-compact-only, .ws-rail-sep { display: none; }
+
+/* Right-hand panel (Transform, Inspect, media and image inspectors): docked at wide. */
+.ws-panel {
+  width: var(--inspector-width); flex: none; min-height: 0;
+  display: flex; flex-direction: column; overflow: auto;
+  background: var(--bg-surface); border-left: 1px solid var(--border-subtle);
+}
+
+@container workspace (max-width: 960px) {
+  /* docked -> right-hand drawer over a scrim */
+  .ws-panel {
+    position: absolute; z-index: 20; top: 0; right: 0; bottom: 0;
+    width: min(var(--inspector-width), calc(100% - 48px));
+    box-shadow: var(--shadow-float);
+  }
+  .ws-scrim:not(.ws-scrim-narrow) { display: block; }
+  .ws-compact-only { display: block; }
+}
+
+@container workspace (max-width: 600px) {
+  /* drawer -> bottom sheet */
+  .ws-panel {
+    top: auto; left: 0; width: auto; max-height: 80%;
+    border-left: 0; border-top: 1px solid var(--border-subtle);
+    border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
+  }
+  .ws-scrim-narrow { display: block; }
+  .ws-narrow-only { display: inline-flex; }
+
+  /* Icon-only buttons: the label stays as the accessible name. */
+  .ws-label {
+    position: absolute; width: 1px; height: 1px; overflow: hidden;
+    clip-path: inset(50%); white-space: nowrap;
+  }
+  button:has(> .ws-label) {
+    width: var(--control-sm); height: var(--control-sm);
+    padding: 0; gap: 0; justify-content: center;
+  }
+
+  /* Footer: static facts drop, live state stays. */
+  .ws-foot-opt { display: none; }
+
+  /* Rail variants, chosen per workspace with data-narrow. */
+  .ws-rail[data-narrow="strip"] {
+    width: auto; height: 44px; flex: none;
+    display: flex; flex-direction: row; align-items: center; gap: 2px;
+    padding: 0 8px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none;
+    border-right: 0; border-bottom: 1px solid var(--border-subtle);
+  }
+  .ws-rail[data-narrow="strip"] > :not(.ws-rail-tool, .ws-rail-sep) { display: none; }
+  .ws-rail[data-narrow="strip"] .ws-rail-tool {
+    flex: none; width: 32px; height: 32px; margin: 0; padding: 0; justify-content: center;
+  }
+  .ws-rail[data-narrow="strip"] .ws-rail-sep {
+    display: block; flex: none; width: 1px; height: 20px; margin: 0 4px;
+    background: var(--border-subtle);
+  }
+  .ws-rail[data-narrow="drawer"]:not(.open) { display: none; }
+  .ws-rail[data-narrow="drawer"].open {
+    position: absolute; z-index: 20; top: 0; left: 0; bottom: 0;
+    width: min(var(--drawer-width), calc(100% - 48px));
+    box-shadow: var(--shadow-float);
+  }
+  .ws-rail[data-narrow="stack"] {
+    width: auto; overflow: visible; border-right: 0; border-bottom: 1px solid var(--border-subtle);
+  }
+}

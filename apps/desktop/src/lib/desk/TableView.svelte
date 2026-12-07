@@ -3,7 +3,7 @@
   import type { Doc } from "./types";
   import TableWorkspace from "../workspaces/table/TableWorkspace.svelte";
   import { createWebTableHost } from "../platform/web/tableHost";
-  import { onDocCommand } from "./commands";
+  import { onDocCommand, provideHistory } from "./commands";
   import { exportName } from "../vocabulary";
 
   export let doc: Doc;
@@ -25,15 +25,22 @@
         exportCsv: (name?: string) => Promise<void>;
         find: () => Promise<void>;
         runTransform: (id: string) => void;
+        undo: () => void;
+        redo: () => void;
+        historyLabels: () => { undo: string | null; redo: string | null };
       }
     | undefined;
 
   $: delimited = doc.ext === "csv" || doc.ext === "tsv";
 
-  onMount(() =>
-    onDocCommand(() => doc.id, (command) => {
+  onMount(() => {
+    // The grid keeps its own history: Edit > Undo / Redo name its steps (docs/VISUAL_AUDIT.md 2.7).
+    const offHistory = provideHistory(doc.id, () => workspace?.historyLabels() ?? { undo: null, redo: null });
+    const offCommand = onDocCommand(() => doc.id, (command) => {
       if (!workspace) return false;
-      if (command === "save") void workspace.save();
+      if (command === "undo") workspace.undo();
+      else if (command === "redo") workspace.redo();
+      else if (command === "save") void workspace.save();
       else if (command === "saveCopy") void workspace.saveCopy();
       else if (command === "export") void workspace.exportCsv();
       else if (command === "download") void workspace.exportCsv(delimited ? doc.name : exportName(doc.name, "csv"));
@@ -42,8 +49,12 @@
       else if (command === "revert") {
         if (window.confirm(`Revert ${doc.name} to the original? Your edits will be lost.`)) void workspace.revert();
       }
-    }),
-  );
+    });
+    return () => {
+      offHistory();
+      offCommand();
+    };
+  });
 </script>
 
 <TableWorkspace bind:this={workspace} doc={tableDoc} {host} />

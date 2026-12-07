@@ -31,6 +31,8 @@ export interface TauriPdfHostOptions {
   onView?(page: number, zoom: number): void;
   onPages?(pages: number): void;
   onHistory?(state: { edited: boolean; undo: string | null; redo: string | null }): void;
+  /** The workspace's busy line, for the native footer (the workspace draws no footer there). */
+  onStatus?(text: string): void;
 }
 
 export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
@@ -207,6 +209,10 @@ export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
 
     onHistory(state) {
       options.onHistory?.(state);
+    },
+
+    onStatus(text) {
+      options.onStatus?.(text);
     },
 
     showMenu(x, y, items) {

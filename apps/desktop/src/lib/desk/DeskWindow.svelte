@@ -6,11 +6,11 @@
   import { titleBarLayout, type DeskMode, type MenuId } from "./layout";
   import { openHelp } from "./ui";
   import { downloadOriginal } from "./files";
-  import { editMenuItems } from "./editMenu";
+  import { editMenuItems, historyItems, type EditHistory } from "./editMenu";
   import { editedDocs } from "./edited";
-  import { runDocCommand as runCommand, type DocCommand } from "./commands";
+  import { historyFor, runDocCommand as runCommand, type DocCommand } from "./commands";
   import { ACTIONS, PLACES, workspaceName } from "../vocabulary";
-  import { capabilitiesFor, TOOL_IDS, TOOL_LABELS } from "../workspaces/capabilities";
+  import { capabilitiesFor, DANGER_TOOLS, TOOL_ICONS, TOOL_IDS, TOOL_LABELS, toolMenu } from "../workspaces/capabilities";
   import { transformMenu } from "../workspaces/transforms";
   import { fileMenuItems, renameFile, showInfo } from "./fileActions";
   import PageView from "./PageView.svelte";
@@ -233,10 +233,12 @@
     const find: MenuItem[] = doc?.kind === "pdf" || doc?.kind === "table" || doc?.kind === "text"
       ? [{ label: ACTIONS.find, icon: "search", shortcut: "⌘F", action: () => runDocCommand("find") }]
       : [];
-    if (focused) return editMenuItems(focused, { tail: find });
+    // PDF pages and spreadsheet cells keep their own history (commands.ts provideHistory).
+    const labels = doc ? historyFor(doc.id) : null;
+    const history: EditHistory | undefined = labels ? { ...labels, step: (kind) => runDocCommand(kind) } : undefined;
+    if (focused) return editMenuItems(focused, { tail: find, history });
     return [
-      { label: ACTIONS.undo, icon: "undo", shortcut: "⌘Z", disabled: true, action: () => {} },
-      { label: ACTIONS.redo, icon: "redo", shortcut: "⇧⌘Z", disabled: true, action: () => {} },
+      ...historyItems(null, history),
       ...(find.length ? [{ separator: true }, ...find] : []),
     ];
   }
@@ -245,7 +247,7 @@
     if (doc) void runCommand(doc, name);
   }
 
-  function viewAction(action: "fit" | "actual" | "in" | "out" | "pages") {
+  function viewAction(action: "fit" | "fit-width" | "actual" | "in" | "out" | "pages") {
     window.dispatchEvent(new CustomEvent("desk:view", { detail: { winId: win.id, docId: doc?.id, action } }));
   }
 
@@ -254,10 +256,11 @@
     const image = doc?.kind === "image";
     const pdf = doc?.kind === "pdf";
     const rows: MenuItem[] = [
-      ...(image ? [{ label: "Actual Size", action: () => viewAction("actual") }] : []),
-      ...(image || pdf ? [{ label: "Zoom to Fit", icon: "fit", action: () => viewAction("fit") }] : []),
+      ...(image || pdf ? [{ label: "Actual Size", action: () => viewAction("actual") }] : []),
+      ...(image || pdf ? [{ label: pdf ? "Fit Page" : "Zoom to Fit", icon: "fit", action: () => viewAction("fit") }] : []),
       ...(pdf
         ? [
+            { label: "Fit Width", action: () => viewAction("fit-width") },
             { label: "Zoom In", icon: "zoom", action: () => viewAction("in") },
             { label: "Zoom Out", icon: "magnifying-glass-minus", action: () => viewAction("out") },
             { separator: true },
@@ -273,45 +276,19 @@
     ];
   }
 
-  /** Tools, grouped by job; "|" marks a separator. Icons only where the glyph means the command. */
-  const TOOL_LAYOUT: Record<string, string[]> = {
-    pdf: ["rotate-left", "rotate-right", "|", "insert-pages", "extract-page", "split", "compress", "|", "delete-pages"],
-    image: ["rotate-left", "rotate-right", "flip-horizontal", "flip-vertical", "|", "resize", "crop", "|", "compress", "strip-metadata"],
-    archive: ["extract", "extract-to"],
-  };
-  const TOOL_ICON: Record<string, string> = {
-    "rotate-left": "arrow-counter-clockwise",
-    "rotate-right": "rotate",
-    "flip-horizontal": "flip-horizontal",
-    "flip-vertical": "flip-vertical",
-    "insert-pages": "file-plus",
-    split: "split",
-    compress: "compress",
-    resize: "resize",
-    crop: "crop",
-    "delete-pages": "trash",
-    extract: "box-arrow-up",
-  };
-  const TOOL_LABEL_OVERRIDES: Record<string, string> = { extract: "Extract All", "extract-to": "Extract To…" };
-
+  /** Tools, grouped by job (capabilities.ts TOOL_LAYOUT). Icons only where the glyph means the command. */
   function toolsItems(): MenuItem[] {
-    const order = [...(TOOL_LAYOUT[doc?.kind ?? ""] ?? []), ...tools.filter((id) => !(TOOL_LAYOUT[doc?.kind ?? ""] ?? []).includes(id))];
-    const rows: MenuItem[] = [];
-    for (const id of order) {
-      if (id === "|") {
-        if (rows.length && !rows[rows.length - 1].separator) rows.push({ separator: true });
-        continue;
-      }
-      if (!tools.includes(id)) continue;
-      rows.push({
-        label: TOOL_LABEL_OVERRIDES[id] ?? TOOL_LABELS[id] ?? id,
-        icon: TOOL_ICON[id],
-        danger: id === "delete-pages",
+    return toolMenu<MenuItem>(
+      doc?.kind,
+      tools,
+      (id) => ({
+        label: TOOL_LABELS[id] ?? id,
+        icon: TOOL_ICONS[id],
+        danger: DANGER_TOOLS.has(id),
         action: () => runDocCommand(`tool:${id}`),
-      });
-    }
-    if (rows[rows.length - 1]?.separator) rows.pop();
-    return rows;
+      }),
+      () => ({ separator: true }),
+    );
   }
 
   /** Transform: the spreadsheet and text clean-ups and conversions. Rows carry no icons (2.11 R3). */
@@ -321,6 +298,7 @@
       (def) => ({ label: def.label, action: () => runDocCommand(`transform:${def.id}`) }),
       () => ({ separator: true }),
       doc?.ext ?? "",
+      (label, children) => ({ label, items: children }),
     );
   }
 

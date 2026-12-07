@@ -56,7 +56,7 @@ export function createTauriGeneratorHost(notify: (message: string, actions?: Toa
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<PreviewResult>("generate_preview", { kind: mode, data });
       const bytes = await invoke<ArrayBuffer>("read_pdf_bytes", { path: result.path });
-      return { bytes: new Uint8Array(bytes), engine: result.engine };
+      return { bytes: new Uint8Array(bytes) };
     },
 
     async renderQrPreview(text, size) {

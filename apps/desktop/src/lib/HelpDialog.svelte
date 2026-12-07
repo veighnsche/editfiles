@@ -39,7 +39,7 @@
     },
     {
       name: WORKSPACE_NAMES.archive,
-      summary: "Open ZIP, 7Z, TAR, TGZ, GZ and RAR archives. Double-click a file to open it, or select files and Extract them into a folder named after the archive. Compress files… on Home makes a ZIP.",
+      summary: "Open ZIP, 7Z, TAR, TGZ, GZ and RAR archives. Double-click a file to open it, or select files and Extract them into a folder named after the archive. Compress Files… on Home makes a ZIP.",
     },
     {
       name: WORKSPACE_NAMES.generator,

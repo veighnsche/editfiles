@@ -56,7 +56,7 @@ export function createWebGeneratorHost(): GeneratorHost {
     storage,
     async renderDocument(_mode, data) {
       const bytes = await generateTypstPdf(JSON.parse(data));
-      return { bytes, engine: "Typst (WASM)" };
+      return { bytes };
     },
 
     async renderQrPreview(text, size) {

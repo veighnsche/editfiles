@@ -15,9 +15,9 @@
   import MediaWorkspace from "../lib/workspaces/media/MediaWorkspace.svelte";
   import { createTauriMediaHost } from "../lib/platform/tauri/mediaHost";
   import { addCloseGuard, confirmDiscard, setSaveHandler, setUnsaved, unsavedState } from "../lib/platform/tauri/closeGuard";
-  import { besideSource, describeWrite, folderOf, revealPath, writtenFileActions } from "../lib/platform/tauri/paths";
+  import { besideSource, describeWrite, folderOf, openWithDefaultApp, revealPath, writtenFileActions } from "../lib/platform/tauri/paths";
   import { ACTIONS, APPEARANCE, PLACES, revealLabel, workspaceName } from "../lib/vocabulary";
-  import { TOOL_IDS, capabilitiesFor, type ToastAction } from "../lib/workspaces/capabilities";
+  import { DANGER_TOOLS, TOOL_ICONS, TOOL_IDS, TOOL_LABELS, capabilitiesFor, toolMenu, type ToastAction } from "../lib/workspaces/capabilities";
   import { transformMenu, transformsFor } from "../lib/workspaces/transforms";
   import PromptDialog from "../lib/PromptDialog.svelte";
   import CombinePdfs from "../lib/CombinePdfs.svelte";
@@ -245,6 +245,7 @@
         zoomIn: () => void;
         zoomOut: () => void;
         fit: () => void;
+        actualSize: () => void;
         print: () => Promise<void>;
         saveCopy: () => Promise<void>;
         nextPage: () => void;
@@ -334,6 +335,7 @@
       ? [
           { id: "rename", label: ACTIONS.rename, run: renameFile },
           { id: "reveal", label: revealLabel(document.documentElement.dataset.os ?? "macos"), run: revealFile },
+          ...(doc?.kind === "document" ? [{ id: "open-default", label: ACTIONS.openInDefaultApp, run: openDefault }] : []),
         ]
       : []),
     ...(isPrintable
@@ -343,6 +345,7 @@
       ? [
           { id: "find", label: ACTIONS.find, shortcut: isMac ? "⌘F" : "Ctrl+F", run: () => void pdfWorkspace?.find() },
           { id: "go-to-page", label: "Go to Page…", run: askGoToPage },
+          { id: "zoom-actual", label: "Actual Size", run: () => pdfWorkspace?.actualSize() },
           { id: "zoom-in", label: "Zoom In", run: () => pdfWorkspace?.zoomIn() },
           { id: "zoom-out", label: "Zoom Out", run: () => pdfWorkspace?.zoomOut() },
           { id: "zoom-fit", label: "Zoom to Fit", run: () => pdfWorkspace?.fit() },
@@ -351,7 +354,7 @@
     ...transformsFor(doc?.kind, doc?.ext ?? "").map((def) => ({
       id: `transform:${def.id}`,
       label: def.label.replace(/…$/, ""),
-      detail: `Transform · ${def.group}`,
+      detail: `Transform · ${def.submenu ?? def.group}`,
       run: () => fileWorkspace?.runTransform(def.id),
     })),
     ...(doc || generatorMode
@@ -431,8 +434,13 @@
           pdfHistory = state;
           setUnsaved("pdf", state.edited);
         },
+        onStatus: (text) => {
+          pdfStatus = text;
+        },
       })
     : null;
+  /** The PDF workspace's busy line ("Rotating pages…"), shown in the footer. */
+  let pdfStatus = "";
   let pdfHistory: { edited: boolean; undo: string | null; redo: string | null } = { edited: false, undo: null, redo: null };
   onMount(() => {
     if (import.meta.env.DEV) {
@@ -969,7 +977,8 @@
         if (doc?.kind === "pdf") void pdfWorkspace?.findStep(-1);
         break;
       case "zoom-actual":
-        if (doc?.kind === "image") fileWorkspace?.zoom("actual");
+        if (doc?.kind === "pdf") pdfWorkspace?.actualSize();
+        else if (doc?.kind === "image") fileWorkspace?.zoom("actual");
         break;
       case "zoom-in":
         if (doc?.kind === "pdf") pdfWorkspace?.zoomIn();
@@ -1166,6 +1175,10 @@
     if (doc?.path && !doc.untitled) void revealPath(doc.path, (message) => showToast(message));
   }
 
+  function openDefault() {
+    if (doc?.path && !doc.untitled) void openWithDefaultApp(doc.path, (message) => showToast(message));
+  }
+
   function askGoToPage() {
     if (doc?.kind !== "pdf" || !pdfWorkspace) return;
     const info = pdfWorkspace.pageInfo();
@@ -1189,7 +1202,9 @@
     openMenu(x, y, [
       { label: ACTIONS.rename, icon: "tag", disabled: !real, action: renameFile },
       { label: revealLabel(document.documentElement.dataset.os ?? "macos"), icon: "folder", disabled: !real, action: revealFile },
-      { label: "Copy path", icon: "copy", disabled: !real, action: () => doc?.path && void copyPath(doc.path) },
+      // The Document toolbar has no button for this; the title menu, Search and the canvas menu do (2.7).
+      ...(doc?.kind === "document" ? [{ label: ACTIONS.openInDefaultApp, disabled: !real, action: openDefault }] : []),
+      { label: "Copy Path", icon: "copy", disabled: !real, action: () => doc?.path && void copyPath(doc.path) },
       { separator: true },
       { label: ACTIONS.revert, icon: "undo", disabled: !menuState.revert, action: revertNow },
     ]);
@@ -1209,23 +1224,25 @@
     const x = anchor.left;
     const y = anchor.bottom + 4;
     if (next === "transform") {
+      // Rows carry no icons: the wand marks the Transform tab, not its items (2.11 R3).
       openMenu(x, y, transformMenu<MenuItem>(
         doc?.kind,
-        (def) => ({ label: def.label, icon: "wand", action: () => fileWorkspace?.runTransform(def.id) }),
+        (def) => ({ label: def.label, action: () => fileWorkspace?.runTransform(def.id) }),
         () => ({ separator: true }),
         doc?.ext ?? "",
+        (label, children) => ({ label, items: children }),
       ));
       return;
     }
     if (next === "view") {
       const zoom = menuState.zoom;
       openMenu(x, y, [
-        { label: "Actual Size", icon: "zoom", disabled: !zoom.includes("actual"), action: () => handleMenu("zoom-actual") },
+        { label: "Actual Size", disabled: !zoom.includes("actual"), action: () => handleMenu("zoom-actual") },
         { label: "Zoom In", icon: "zoom", disabled: !zoom.includes("in"), action: () => handleMenu("zoom-in") },
-        { label: "Zoom Out", icon: "zoom", disabled: !zoom.includes("out"), action: () => handleMenu("zoom-out") },
+        { label: "Zoom Out", icon: "magnifying-glass-minus", disabled: !zoom.includes("out"), action: () => handleMenu("zoom-out") },
         { label: "Zoom to Fit", icon: "fit", disabled: !zoom.includes("fit"), action: () => handleMenu("zoom-fit") },
         { separator: true },
-        { label: "Go to Page…", icon: "file", disabled: !menuState.goToPage, action: askGoToPage },
+        { label: "Go to Page…", disabled: !menuState.goToPage, action: askGoToPage },
       ]);
       return;
     }
@@ -1237,37 +1254,14 @@
     openMenu(
       x,
       y,
-      tools.map((id) => ({ label: TOOL_LABELS[id] ?? id, icon: TOOL_ICONS[id] ?? "wand", action: () => runTool(id) })),
+      toolMenu<MenuItem>(
+        doc?.kind,
+        tools,
+        (id) => ({ label: TOOL_LABELS[id] ?? id, icon: TOOL_ICONS[id], danger: DANGER_TOOLS.has(id), action: () => runTool(id) }),
+        () => ({ separator: true }),
+      ),
     );
   }
-
-  const TOOL_LABELS: Record<string, string> = {
-    "rotate-left": "Rotate Left",
-    "rotate-right": "Rotate Right",
-    "extract-page": "Extract Page…",
-    split: "Split into Pages…",
-    compress: "Compress…",
-    resize: "Adjust Size…",
-    crop: "Crop…",
-    convert: "Convert…",
-    "flip-horizontal": "Flip Horizontal",
-    "flip-vertical": "Flip Vertical",
-  };
-
-  const TOOL_ICONS: Record<string, string> = {
-    "rotate-left": "rotate",
-    "rotate-right": "rotate",
-    "extract-page": "export",
-    split: "split",
-    compress: "compress",
-    resize: "resize",
-    crop: "crop",
-    convert: "convert",
-    "flip-horizontal": "rotate",
-    "flip-vertical": "rotate",
-    extract: "download",
-    "extract-to": "folder",
-  };
 
   function toolsFor(kind: string | undefined): string[] {
     return kind ? TOOL_IDS[kind] ?? [] : [];
@@ -1313,7 +1307,7 @@
       findStep: pdf,
       findReplace: current?.kind === "text",
       goToPage: pdf,
-      zoom: pdf ? ["in", "out", "fit"] : current?.kind === "image" ? ["actual", "fit"] : [],
+      zoom: pdf ? ["actual", "in", "out", "fit"] : current?.kind === "image" ? ["actual", "fit"] : [],
       // Text fields keep their own Undo, so Undo stays available wherever you can type.
       // The step's name ("Crop") makes the menu read "Undo Crop".
       undo: textual ? "" : current?.kind === "image" || pdf ? image.undo : current?.kind === "media" ? mediaUndo : null,
@@ -1355,8 +1349,8 @@
         { label: "Undo", icon: "undo", action: () => mediaWorkspace?.undo() },
         { label: "Redo", icon: "redo", action: () => mediaWorkspace?.redo() },
         { separator: true },
-        { label: "File info", icon: "info", action: () => openFilePanel("info") },
-        { label: "Close window", icon: "close", action: () => void closeFile() },
+        { label: ACTIONS.getInfo, icon: "info", action: () => openFilePanel("info") },
+        { label: ACTIONS.closeWindow, icon: "close", action: () => void closeFile() },
       ];
     }
     const row = target?.closest(".file-row") as HTMLElement | null;
@@ -1365,9 +1359,9 @@
       return [
         { label: ACTIONS.openFile, icon: "open", action: () => void openPath(path) },
         { label: revealLabel(document.documentElement.dataset.os ?? "macos"), icon: "folder", action: () => void revealPath(path, (message) => showToast(message)) },
-        { label: "Copy path", icon: "copy", action: () => void copyPath(path) },
+        { label: "Copy Path", icon: "copy", action: () => void copyPath(path) },
         { separator: true },
-        { label: "Remove from Recent files", icon: "close", action: () => void removeRecent(path) },
+        { label: "Remove from Recent Files", icon: "close", action: () => void removeRecent(path) },
       ];
     }
     if (doc) {
@@ -1379,8 +1373,8 @@
         { separator: true },
         { label: ACTIONS.print, icon: "print", action: () => void printCurrent() },
         { separator: true },
-        { label: "File info", icon: "info", action: () => openFilePanel("info") },
-        { label: "Close window", icon: "close", action: () => void closeFile() },
+        { label: ACTIONS.getInfo, icon: "info", action: () => openFilePanel("info") },
+        { label: ACTIONS.closeWindow, icon: "close", action: () => void closeFile() },
       ];
     }
     return [
@@ -1656,6 +1650,7 @@
         host={batchHost}
         onHome={closeBatch}
         onBusyChange={(busy: boolean) => (batchBusy = busy)}
+        showFooter={false}
       />
     {:else if generatorMode}
       <GeneratorWorkspace
@@ -1756,11 +1751,14 @@
   {#if batchMode || generatorMode || mode !== "start"}
   <footer class="footer">
     {#if doc?.kind === "media" && mode === "media"}
+      <!-- 2.6: one fact per cell, no " · " joins; the selection shows only when In/Out are set. -->
       <span class="fcell"><b>Media</b></span>
-      <span class="fcell">{mediaStatus.duration} · {mediaStatus.size}</span>
-      <span class="fcell">Selection {mediaStatus.selection}</span>
+      <span class="fcell">{mediaStatus.duration}</span>
+      {#if mediaStatus.dimensions}<span class="fcell">{mediaStatus.dimensions}</span>{/if}
+      <span class="fcell">{mediaStatus.size}</span>
       <span class="right">
-        <span class="fcell">{mediaStatus.mode}</span>
+        {#if mediaStatus.hasRange}<span class="fcell">Selection {mediaStatus.selection}</span>{/if}
+        {#if mediaStatus.proxy}<span class="fcell">Proxy preview</span>{/if}
         <span class="fcell">Local only</span>
         <span class="fcell">{mediaStatus.zoom}%</span>
       </span>
@@ -1768,6 +1766,7 @@
       <span class="fcell">{generatorMode ? "Templates" : doc?.kind === "pdf" ? `Page ${page} of ${pageCount}` : doc ? kindLabel(doc.kind) : "Ready"}</span>
       {#if doc}<span class="fcell">{doc.size}</span>{/if}
       <span class="right">
+        {#if doc?.kind === "pdf"}<span class="fcell" role="status" aria-live="polite">{pdfStatus}</span>{/if}
         <span class="fcell">Local only</span>
         {#if doc?.kind === "pdf"}<span class="fcell">{Math.round(zoom * 100)}%</span>{/if}
       </span>
@@ -1791,7 +1790,7 @@
           <button class="fnav" onclick={printCurrent}><svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>{ACTIONS.print}</button>
           <button class="fnav" class:active={fileTab === "info"} onclick={() => (fileTab = "info")}><svg class="ico" viewBox="0 0 24 24"><use href="#i-info" /></svg>Info</button>
           {#if mode === "pdf" || mode === "media"}
-            <button class="fnav" onclick={closeFile}><svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>Close window</button>
+            <button class="fnav" onclick={closeFile}><svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>{ACTIONS.closeWindow}</button>
           {/if}
         </nav>
         <div class="fpanel-bottom">Local only. Originals stay untouched.</div>

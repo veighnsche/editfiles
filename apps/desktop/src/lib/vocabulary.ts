@@ -40,7 +40,10 @@ export function workspaceName(kind: string | undefined): string {
   return kind && kind in WORKSPACE_NAMES ? WORKSPACE_NAMES[kind as WorkspaceKind] : "File";
 }
 
-/** Actions. An ellipsis means a dialog or chooser follows. */
+/**
+ * Actions: command labels for menus and buttons, in Title Case (docs/VISUAL_AUDIT.md 2.11 §8).
+ * An ellipsis means a dialog or chooser follows.
+ */
 export const ACTIONS = {
   new: "New…",
   open: "Open…",
@@ -49,23 +52,24 @@ export const ACTIONS = {
   saveCopy: "Save a Copy…",
   export: "Export…",
   download: "Download",
-  downloadOriginal: "Download original",
+  downloadOriginal: "Download Original",
   revert: "Revert to Original",
   print: "Print…",
   rename: "Rename…",
   duplicate: "Duplicate",
-  getInfo: "Get info",
+  getInfo: "Get Info",
   showInFinder: "Show in Finder",
+  openInDefaultApp: "Open in Default App",
   showInFiles: "Show in Files",
-  addToDesktop: "Add to desktop",
-  removeFromDesktop: "Remove from desktop",
+  addToDesktop: "Add to Desktop",
+  removeFromDesktop: "Remove from Desktop",
   deleteFromEditFiles: "Delete from EditFiles…",
   combinePdfs: "Combine PDFs…",
-  compressFiles: "Compress files…",
+  compressFiles: "Compress Files…",
   batch: "Batch…",
-  extract: "Extract",
-  extractTo: "Extract to…",
-  closeWindow: "Close window",
+  extract: "Extract All",
+  extractTo: "Extract To…",
+  closeWindow: "Close Window",
   undo: "Undo",
   redo: "Redo",
   find: "Find…",
@@ -79,6 +83,13 @@ export const APPEARANCE = {
   system: "Match system",
   light: "Light",
   dark: "Dark",
+} as const;
+
+/** The Appearance choices as menu rows, in Title Case; Settings keeps APPEARANCE's radio labels. */
+export const APPEARANCE_MENU = {
+  system: "Match System",
+  light: APPEARANCE.light,
+  dark: APPEARANCE.dark,
 } as const;
 
 /** "Budget copy.csv": the suggested name for Save a Copy. `ext` overrides the extension. */

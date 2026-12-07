@@ -7,14 +7,16 @@ export type NewChoice = "text" | "spreadsheet" | TemplateMode;
 export interface NewOption {
   id: NewChoice;
   label: string;
+  /** The Title Case form for menus (docs/VISUAL_AUDIT.md 2.11 §8), when it differs. */
+  menuLabel?: string;
   detail: string;
   icon: string;
 }
 
 export const BLANK_OPTIONS: NewOption[] = [
-  { id: "text", label: "Text document", detail: ".txt", icon: "file-text" },
+  { id: "text", label: "Text document", menuLabel: "Text Document", detail: ".txt", icon: "file-text" },
   { id: "spreadsheet", label: "Spreadsheet", detail: ".csv", icon: "file-csv" },
-  { id: "document", label: "PDF document", detail: "A page you type into, saved as PDF", icon: "file-pdf" },
+  { id: "document", label: "PDF document", menuLabel: "PDF Document", detail: "A page you type into, saved as PDF", icon: "file-pdf" },
 ];
 
 const TEMPLATE_ICONS: Partial<Record<TemplateMode, string>> = {

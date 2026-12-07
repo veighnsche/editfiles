@@ -17,7 +17,7 @@
 
   let workspace: { runTool: (id: string) => void } | undefined;
 
-  // Tools menu: Extract and Extract to….
+  // Tools menu: Extract All and Extract To….
   onMount(() =>
     onDocCommand(() => doc.id, (command) => {
       if (!workspace || !command.startsWith("tool:")) return false;

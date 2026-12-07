@@ -122,6 +122,11 @@
   --rail-width:208px;
   --rail-padding:12px;
   --footer-height:32px;
+  --inspector-width:300px;   /* docked right-hand panel: Transform, Inspect, media and image inspector */
+  --drawer-width:280px;      /* left drawer at narrow widths (PDF Pages) */
+  /* Workspace breakpoints are container widths, set in workspaces/layout.css and
+     workspaces/layout.ts: compact <= 960px, narrow <= 600px. Container queries can't read
+     custom properties. */
 
   /* selection: lists, rails, tabs, icons use a wash (no stripe, no border) */
   --selection-bg:var(--bg-hover);

@@ -84,6 +84,7 @@ export interface TableWorking {
   delimiter: string;
 }
 
+/** A context-menu row, the same shape as MenuItem in src/lib/menu.ts (docs/VISUAL_AUDIT.md 2.11). */
 export interface WorkspaceMenuItem {
   label?: string;
   icon?: string;
@@ -92,6 +93,11 @@ export interface WorkspaceMenuItem {
   danger?: boolean;
   separator?: boolean;
   action?: () => void;
+  /** A one-level submenu. */
+  items?: WorkspaceMenuItem[];
+  /** Draws a check in the icon column. */
+  checked?: boolean;
+  role?: "checkbox" | "radio";
 }
 
 export interface TableHost {
@@ -208,6 +214,8 @@ export interface FontHost {
   /** Web: download the font file. */
   download?(): Promise<void>;
   notify(message: string): void;
+  /** Show a context menu (docs/VISUAL_AUDIT.md 2.11 §6); without it the canvas has none. */
+  showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
 }
 
 export interface DocumentDoc {
@@ -228,6 +236,8 @@ export interface DocumentHost {
   /** Web: download the original file. */
   download?(): Promise<void>;
   notify(message: string): void;
+  /** Show a context menu (docs/VISUAL_AUDIT.md 2.11 §6); without it the canvas has none. */
+  showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
 }
 
 export interface ArchiveDoc {
@@ -261,6 +271,8 @@ export interface ArchiveHost {
   /** Double-click: extract one entry to a temporary place and open it. */
   openEntry?(name: string): Promise<void>;
   saveCopy(): Promise<void>;
+  /** Show a context menu (docs/VISUAL_AUDIT.md 2.11 §6); without it the canvas has none. */
+  showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
 }
 
 export interface ImageDoc {
@@ -371,4 +383,6 @@ export interface PdfHost {
   saveWorking?(bytes: Uint8Array | null): Promise<void>;
   /** Whether the open document differs from the saved file, and what Undo and Redo would do. */
   onHistory?(state: { edited: boolean; undo: string | null; redo: string | null }): void;
+  /** The busy line ("Rotating pages…", or "" when idle), for a host that draws its own footer. */
+  onStatus?(text: string): void;
 }

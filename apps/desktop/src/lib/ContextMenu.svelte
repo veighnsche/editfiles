@@ -1,7 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { contextMenu, closeMenu } from "./menu";
-  import type { MenuItem } from "./desk/menu";
+  import { contextMenu, closeMenu, type MenuItem } from "./menu";
 
   // Menus (docs/VISUAL_AUDIT.md 2.11): 28px rows (32px for a coarse pointer), an icon
   // column only when some row has an icon or a check, one level of submenus. A fine
@@ -22,7 +21,7 @@
   let typed = "";
   let typedTimer: number | undefined;
 
-  $: rootItems = ($contextMenu?.items ?? []) as MenuItem[];
+  $: rootItems = $contextMenu?.items ?? [];
   $: panel = stack.length ? stack[stack.length - 1] : null;
   $: items = panel ? panel.items : rootItems;
   $: noIcons = !items.some((item) => item.icon || item.checked);
@@ -325,7 +324,11 @@
     white-space: nowrap;
   }
   .desk-context-menu button:hover,
-  .desk-context-menu button.open { background: var(--bg-hover); }
+  .desk-context-menu button.open,
+  .desk-context-menu button:focus-visible { background: var(--bg-hover); }
+  /* SHELL-V13 / MEDIA-V34: one focus rule, an inset ring plus the wash, keyboard only. */
+  .desk-context-menu button:focus { outline: none; }
+  .desk-context-menu button:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .desk-context-menu button.danger { color: var(--text-danger); }
   .desk-context-menu button.danger .ico { color: currentColor; }
   .desk-context-menu button:disabled { color: var(--text-secondary); pointer-events: none; }

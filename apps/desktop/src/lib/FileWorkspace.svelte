@@ -684,6 +684,9 @@
     notify(message) {
       onNotify(message);
     },
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
+    },
   };
 
   const documentHost: DocumentHost = {
@@ -711,6 +714,8 @@
     },
     notify(message) {
       onNotify(message);
+    },    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
   };
 
@@ -750,6 +755,8 @@
     },
     async saveCopy() {
       await copyFile();
+    },    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
   };
 
@@ -958,13 +965,4 @@
   .inspector dl{display:grid;grid-template-columns:100px 1fr;gap:8px 16px;margin:20px 0 0;font-size:var(--text-xs)}
   .inspector dt{color:var(--text-secondary)}
   .inspector dd{margin:0;color:var(--text-primary);overflow-wrap:anywhere}
-  @media (max-width:880px){
-    .filerail{width:168px}
-    .filecanvas{padding:16px}
-  }
-  @media (max-width:720px){
-    .fileworkspace{flex-direction:column}
-    .filerail{width:100%;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;border-right:0;border-bottom:1px solid var(--border-subtle)}
-    .rail-title,.rail-note{display:none}
-  }
 </style>

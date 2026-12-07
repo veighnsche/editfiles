@@ -3,6 +3,7 @@ import type { Doc } from "../../desk/types";
 import { readDocBlob } from "../../desk/storage";
 import { addGeneratedDoc, deskMetrics, openDoc } from "../../desk/state";
 import { showToast } from "../../desk/ui";
+import { openMenu } from "../../desk/menu";
 import { setEdited } from "../../desk/edited";
 import {
   cancelMediaOperation,
@@ -622,6 +623,9 @@ export function createWebMediaHost(doc: Doc): MediaHost {
         filmstrip: true,
         nativeSave: false,
       };
+    },
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
   };
 }

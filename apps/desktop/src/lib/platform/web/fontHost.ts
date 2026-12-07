@@ -1,3 +1,4 @@
+import { openMenu } from "../../desk/menu";
 import type { Doc } from "../../desk/types";
 import { readDocBytes } from "../../desk/storage";
 import { downloadOriginal } from "../../desk/files";
@@ -25,6 +26,9 @@ export function createWebFontHost(doc: Doc): FontHost {
     },
     notify(message) {
       showToast(message);
+    },
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
   };
 }

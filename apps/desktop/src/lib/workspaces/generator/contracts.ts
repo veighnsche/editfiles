@@ -11,7 +11,7 @@ export interface GeneratorQrPreview {
 export interface GeneratorHost {
   /** "native" saves through a save panel; "web" adds outputs to Files. */
   surface: "native" | "web";
-  renderDocument(mode: GeneratorMode, data: string): Promise<{ bytes: Uint8Array; engine?: string }>;
+  renderDocument(mode: GeneratorMode, data: string): Promise<{ bytes: Uint8Array }>;
   renderQrPreview(text: string, size: number): Promise<GeneratorQrPreview>;
   saveQr(
     text: string,

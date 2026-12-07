@@ -12,6 +12,7 @@ import type {
   MediaWaveform,
 } from "../../workspaces/media/contracts";
 import { onWindowClosing, setUnsaved } from "./closeGuard";
+import { openMenu } from "../../menu";
 import { besideSource, writtenFileActions } from "./paths";
 import type { ToastAction } from "../../workspaces/capabilities";
 
@@ -419,6 +420,10 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         filmstrip: true,
         nativeSave: true,
       };
+    },
+
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
   };
 }

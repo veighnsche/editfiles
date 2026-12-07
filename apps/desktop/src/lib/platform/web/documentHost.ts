@@ -1,3 +1,4 @@
+import { openMenu } from "../../desk/menu";
 import type { Doc } from "../../desk/types";
 import { readDocBytes } from "../../desk/storage";
 import { readDocumentText } from "../../desk/officeCore";
@@ -27,6 +28,9 @@ export function createWebDocumentHost(doc: Doc): DocumentHost {
     },
     notify(message) {
       showToast(message);
+    },
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
   };
 }

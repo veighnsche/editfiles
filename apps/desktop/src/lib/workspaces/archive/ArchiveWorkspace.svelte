@@ -1,7 +1,7 @@
 <script lang="ts">
   import { ACTIONS } from "../../vocabulary.ts";
   import { onMount } from "svelte";
-  import type { ArchiveDoc, ArchiveEntry, ArchiveHost } from "../contracts";
+  import type { ArchiveDoc, ArchiveEntry, ArchiveHost, WorkspaceMenuItem } from "../contracts";
 
   export let doc: ArchiveDoc;
   export let host: ArchiveHost;
@@ -19,7 +19,7 @@
   let anchor = -1;
 
   $: count = selected.size;
-  $: extractLabel = count ? `Extract ${count} Selected` : "Extract All";
+  $: extractLabel = count ? `Extract ${count} Selected` : ACTIONS.extract;
   $: entryCount = `${entries.length}${truncated ? "+" : ""} ${entries.length === 1 ? "entry" : "entries"}`;
   /** The footer's live cell: a result or progress message, else how to use the list. */
   const hint = "Double-click a file to open it. Click, Shift-click or ⌘-click to choose what to extract.";
@@ -110,12 +110,13 @@
     }
   }
 
-  async function extract(ask: boolean) {
+  /** Extract `only` these entries (default: the selection, or everything). */
+  async function extract(ask: boolean, only: string[] | undefined = count ? [...selected] : undefined) {
     if (busy) return;
     busy = "extract";
     status = "";
     try {
-      status = await host.extract({ only: count ? [...selected] : undefined, ask });
+      status = await host.extract({ only, ask });
     } catch (err) {
       if ((err as { name?: string } | null)?.name === "AbortError") {
         status = "Extraction cancelled.";
@@ -141,10 +142,41 @@
     }
   }
 
-  /** Tools menu: Extract (the selection, or everything) and Extract to…. */
+  /** Tools menu: Extract All (the selection, or everything) and Extract To…. */
   export function runTool(id: string) {
     if (id === "extract") void extract(false);
     else if (id === "extract-to") void extract(true);
+  }
+
+  /**
+   * The entry list's menu (docs/VISUAL_AUDIT.md 2.11 §6): on a row, Open and Extract for it
+   * (or the selection it belongs to); everywhere, Extract All, Extract To… and Save a Copy….
+   */
+  function listMenu(event: MouseEvent) {
+    const show = host.showMenu;
+    if (!show || loading || error) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const row = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-index]") : null;
+    const index = row ? Number(row.dataset.index) : -1;
+    if (index >= 0 && !selected.has(entries[index].name)) {
+      selected = new Set([entries[index].name]);
+      anchor = index;
+    }
+    const names = index >= 0 ? [...selected] : [];
+    const items: WorkspaceMenuItem[] = [];
+    if (names.length) {
+      const single = names.length === 1 ? entries.find((entry) => entry.name === names[0]) : undefined;
+      if (single && !single.is_dir && host.openEntry) items.push({ label: ACTIONS.openFile, disabled: !!busy, action: () => void openEntry(single) });
+      const label = names.length > 1 ? `Extract ${names.length} Items` : `Extract “${names[0].split("/").filter(Boolean).pop() ?? names[0]}”`;
+      items.push({ label, disabled: !!busy, action: () => void extract(false, names) }, { separator: true });
+    }
+    items.push(
+      { label: ACTIONS.extract, icon: "box-arrow-up", disabled: !!busy, action: () => void extract(false, undefined) },
+      { label: ACTIONS.extractTo, disabled: !!busy, action: () => void extract(true) },
+      { label: ACTIONS.saveCopy, icon: "save", action: () => void saveCopy() },
+    );
+    show(event.clientX, event.clientY, items);
   }
 
   async function saveCopy() {
@@ -159,7 +191,7 @@
 <div class="desk-archive">
   <div class="desk-workspace-tools archive-tools" role="toolbar" aria-label="Archive">
     <button type="button" class="btn-tool primary" onclick={() => void extract(false)} disabled={!!busy || loading || !!error} title={extractLabel}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-box-arrow-up"></use></svg>
       <span class="ws-label">{busy === "extract" ? "Extracting…" : extractLabel}</span>
     </button>
     <button type="button" class="btn-tool" onclick={() => void extract(true)} disabled={!!busy || loading || !!error} title={ACTIONS.extractTo}>
@@ -175,7 +207,7 @@
   {:else if error}
     <p class="desk-empty">{error}</p>
   {:else}
-    <div class="archive-scroll">
+    <div class="archive-scroll" role="presentation" oncontextmenu={listMenu}>
       {#if entries.length}
         <ul
           class="archive-list"
@@ -192,6 +224,7 @@
               aria-selected={selected.has(entry.name)}
               class:selected={selected.has(entry.name)}
               title={entry.is_dir ? entry.name : `${entry.name} · double-click to open`}
+              data-index={index}
               onclick={(event) => select(event, index)}
               ondblclick={() => void openEntry(entry)}
             >

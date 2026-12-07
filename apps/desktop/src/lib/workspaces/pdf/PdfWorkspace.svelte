@@ -19,8 +19,6 @@
   export let host: PdfHost;
   export let showFooter = true;
 
-  /** Hosts that show the busy line in their own footer (native; see contracts.ts). */
-  type StatusHost = PdfHost & { onStatus?(text: string): void };
 
   let pdfDoc: import("pdfjs-dist").PDFDocumentProxy | null = null;
   let pdfjsModule: PdfJs | null = null;
@@ -85,7 +83,7 @@
 
   $: printLimit = host.limits?.printPages ?? host.limits?.maxPages;
   // The busy line lives in the footer; a host without this footer shows it in its own.
-  $: (host as StatusHost).onStatus?.(busyLabel);
+  $: host.onStatus?.(busyLabel);
 
   function formatBytes(value: number | string): string {
     if (typeof value === "string") return value;
@@ -966,6 +964,10 @@
   export function redo() {
     void stepHistory("redo");
   }
+  /** The next Undo and Redo steps, for the desk's Edit menu. */
+  export function historyLabels(): { undo: string | null; redo: string | null } {
+    return { undo: undoStack.at(-1)?.label ?? null, redo: redoStack.at(-1)?.label ?? null };
+  }
   /** The document with its edits, for Download on the web. */
   export function currentBytes(): Uint8Array | null {
     return current ? current.slice() : null;
@@ -1015,7 +1017,7 @@
   onDestroy(() => {
     // The window no longer shows this document, so it has nothing unsaved.
     host.onHistory?.({ edited: false, undo: null, redo: null });
-    (host as StatusHost).onStatus?.("");
+    host.onStatus?.("");
     observer?.disconnect();
     activeTextLayer?.cancel();
     void pdfDoc?.cleanup().catch(() => {});

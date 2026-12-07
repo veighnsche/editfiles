@@ -1,13 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import { ACTIONS } from "../../vocabulary.ts";
   import type { DocumentDoc, DocumentHost, WorkspaceMenuItem } from "../contracts";
 
   export let doc: DocumentDoc;
   export let host: DocumentHost;
   export let showFooter = true;
 
-  /** Hosts that can show a context menu (the desk and native shells add this; see contracts.ts). */
-  type MenuHost = DocumentHost & { showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void };
 
   let text = "";
   let loading = true;
@@ -64,9 +63,10 @@
 
   /** The canvas menu (docs/VISUAL_AUDIT.md 2.11): copy, then the file's own actions. */
   function canvasMenu(event: MouseEvent) {
-    const menuHost = host as MenuHost;
-    if (!menuHost.showMenu) return;
+    const show = host.showMenu;
+    if (!show) return;
     event.preventDefault();
+    event.stopPropagation();
     const selected = window.getSelection()?.toString() ?? "";
     const items: WorkspaceMenuItem[] = [
       selected
@@ -76,9 +76,9 @@
       { label: "Export as Text…", icon: "export", disabled: !text, action: () => void exportText() },
     ];
     if (host.download) items.push({ label: "Download", icon: "download", action: () => void run(() => host.download!(), "The file could not be downloaded.") });
-    if (host.openExternally) items.push({ label: "Open in Default App", action: () => void run(() => host.openExternally!(), "The file could not be opened.") });
+    if (host.openExternally) items.push({ label: ACTIONS.openInDefaultApp, action: () => void run(() => host.openExternally!(), "The file could not be opened.") });
     if (host.reveal) items.push({ label: host.revealLabel ?? "Show in Finder", icon: "folder", action: () => void run(() => host.reveal!(), "The file could not be shown.") });
-    menuHost.showMenu(event.clientX, event.clientY, items);
+    show(event.clientX, event.clientY, items);
   }
 </script>
 
@@ -89,11 +89,6 @@
       <button type="button" class="btn-tool" title="Copy All Text" onclick={copyText} disabled={!text}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-copy"></use></svg><span class="ws-label">Copy All Text</span>
       </button>
-      {#if host.openExternally}
-        <button type="button" class="btn-tool" title="Open in Default App" onclick={() => void run(() => host.openExternally!(), "The file could not be opened.")}>
-          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-arrow-square-out"></use></svg><span class="ws-label">Open in Default App</span>
-        </button>
-      {/if}
       <button type="button" class="btn-tool" title="Export as Text…" onclick={() => void exportText()} disabled={!text}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg><span class="ws-label">Export as Text…</span>
       </button>

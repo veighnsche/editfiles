@@ -12,11 +12,11 @@ import {
 } from "../src/lib/workspaces/transforms.ts";
 import { capabilitiesFor } from "../src/lib/workspaces/capabilities.ts";
 
-test("the native Transform menu has the same ids, labels and order", () => {
+test("the native Transform menu has the same ids, labels, groups, submenus and order", () => {
   const source = readFileSync(new URL("../src-tauri/src/menu.rs", import.meta.url), "utf8");
   const block = source.slice(source.indexOf("pub const TRANSFORM_ITEMS"), source.indexOf("];", source.indexOf("pub const TRANSFORM_ITEMS")));
-  const native = [...block.matchAll(/\("([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)"\)/g)].map(([, id, label, kind, group]) => ({ id, label, kind, group }));
-  assert.deepEqual(native, TRANSFORMS.map(({ id, label, kind, group }) => ({ id, label, kind, group })));
+  const native = [...block.matchAll(/\("([^"]+)", "([^"]+)", "([^"]+)", "([^"]+)", "([^"]*)"\)/g)].map(([, id, label, kind, group, submenu]) => ({ id, label, kind, group, submenu }));
+  assert.deepEqual(native, TRANSFORMS.map(({ id, label, kind, group, submenu }) => ({ id, label, kind, group, submenu: submenu ?? "" })));
 });
 
 test("Spreadsheet and Text list their transforms in the capability record", () => {
@@ -50,11 +50,26 @@ test("buttons are named after the job", () => {
 test("menus put a separator between groups", () => {
   const items = transformMenu("table", (def) => def.label, () => "—");
   assert.deepEqual(items, [
-    "Trim Spaces…", "Remove Empty Rows", "Remove Duplicate Rows…", "Remove Empty Columns", "Even Out Rows", "Change Case…",
+    "Inspect Columns…", "Trim Spaces…", "Remove Empty Rows", "Remove Duplicate Rows…", "Remove Empty Columns", "Even Out Rows", "Change Case…",
     "—",
-    "Sort…", "Filter Rows…", "Split Column…", "Join Columns…", "Transpose",
-    "—", "Convert to…", "—", "Append Files…", "Merge with File…", "Split File…", "—", "Inspect Columns…",
+    "Sort Rows…", "Filter Rows…", "Split Column…", "Join Columns…", "Transpose",
+    "—",
+    "Convert to…", "Append Files…", "Merge with File…", "Split File…",
   ]);
+});
+
+test("text menus fold into submenus when given a submenu builder", () => {
+  const tree = (ext) =>
+    transformMenu("text", (def) => def.label, () => "—", ext, (label, children) => ({ label, children }));
+  const plain = tree("txt");
+  assert.deepEqual(plain.filter((row) => typeof row !== "string").map((row) => row.label), [
+    "Change Case", "Spaces and Characters", "Encode and Decode", "Line Endings and UTF-8",
+  ]);
+  assert.equal(plain.length, 11 + 2);
+  const json = tree("json");
+  assert.deepEqual(json.slice(0, 4), ["Pretty-Print…", "Minify", "Validate", "Convert to…"]);
+  assert.equal(json.filter((row) => row !== "—").length, 9);
+  assert.equal(tree("md").filter((row) => row !== "—").length, 12);
 });
 
 test("Combine items build their jobs from the panel", () => {
@@ -73,7 +88,7 @@ test("Combine items build their jobs from the panel", () => {
 test("text items: line ops, case on the selection, and save formats", () => {
   const byId = (id) => TRANSFORMS.find((def) => def.id === id);
   assert.deepEqual(transformMenu("text", (def) => def.group, () => "—").filter((item, index, list) => item !== "—" && list.indexOf(item) === index), [
-    "Lines", "Case and characters", "Encode", "Structured", "Encoding and line endings",
+    "Structured", "Order lines", "Remove lines", "Change case", "Spaces and characters", "Base64", "URL", "Encoding", "Line endings",
   ]);
   const number = byId("number-lines");
   assert.deepEqual(number.op(initialSettings(number, { style: "padded", start: "10" })), { kind: "number-lines", style: "padded", start: 10 });

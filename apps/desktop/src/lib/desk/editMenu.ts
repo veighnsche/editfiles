@@ -1,4 +1,4 @@
-import { ACTIONS } from "../vocabulary";
+import { ACTIONS, undoLabel } from "../vocabulary";
 import type { MenuItem } from "./menu";
 import {
   copySelection,
@@ -29,6 +29,31 @@ export interface EditMenuOptions {
   extra?: MenuItem[];
   /** Rows appended as a new last group, such as Find…. */
   tail?: MenuItem[];
+  /**
+   * The workspace's own undo history (PDF pages, spreadsheet cells): Undo and Redo name its
+   * steps and run `step` instead of the browser's editing commands.
+   */
+  history?: EditHistory;
+}
+
+export interface EditHistory {
+  undo: string | null;
+  redo: string | null;
+  step: (kind: "undo" | "redo") => void;
+}
+
+/** Undo · Redo rows: from the workspace's history when it has one, else for `target`. */
+export function historyItems(target: HTMLElement | null, history?: EditHistory): MenuItem[] {
+  if (history) {
+    return [
+      { label: undoLabel("undo", history.undo), icon: "undo", shortcut: "⌘Z", disabled: !history.undo, action: () => history.step("undo") },
+      { label: undoLabel("redo", history.redo), icon: "redo", shortcut: "⇧⌘Z", disabled: !history.redo, action: () => history.step("redo") },
+    ];
+  }
+  return [
+    { label: ACTIONS.undo, icon: "undo", shortcut: "⌘Z", disabled: !target, action: () => target && undoIn(target) },
+    { label: ACTIONS.redo, icon: "redo", shortcut: "⇧⌘Z", disabled: !target, action: () => target && redoIn(target) },
+  ];
 }
 
 function redoIn(target: HTMLElement): void {
@@ -42,8 +67,7 @@ function redoIn(target: HTMLElement): void {
 export function editMenuItems(target: HTMLElement, options: EditMenuOptions = {}): MenuItem[] {
   const copy = options.copy ?? (() => copySelection(target));
   const items: MenuItem[] = [
-    { label: ACTIONS.undo, icon: "undo", shortcut: "⌘Z", action: () => undoIn(target) },
-    { label: ACTIONS.redo, icon: "redo", shortcut: "⇧⌘Z", action: () => redoIn(target) },
+    ...historyItems(target, options.history),
     { separator: true },
     {
       label: "Cut",

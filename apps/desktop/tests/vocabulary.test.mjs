@@ -128,6 +128,33 @@ test("migrated files use no retired word in their UI copy", () => {
   }
 });
 
+test("menu and button commands use Title Case (docs/VISUAL_AUDIT.md 2.11 §8)", async () => {
+  const { APPEARANCE_MENU } = await import("../src/lib/vocabulary.ts");
+  assert.equal(ACTIONS.downloadOriginal, "Download Original");
+  assert.equal(ACTIONS.getInfo, "Get Info");
+  assert.equal(ACTIONS.addToDesktop, "Add to Desktop");
+  assert.equal(ACTIONS.removeFromDesktop, "Remove from Desktop");
+  assert.equal(ACTIONS.closeWindow, "Close Window");
+  assert.equal(ACTIONS.compressFiles, "Compress Files…");
+  assert.equal(ACTIONS.extract, "Extract All");
+  assert.equal(ACTIONS.extractTo, "Extract To…");
+  assert.equal(ACTIONS.showInFiles, "Show in Files");
+  assert.equal(APPEARANCE_MENU.system, "Match System");
+  const { TOOL_LABELS } = await import("../src/lib/workspaces/capabilities.ts");
+  assert.equal(TOOL_LABELS.extract, ACTIONS.extract);
+  assert.equal(TOOL_LABELS["extract-to"], ACTIONS.extractTo);
+  const sort = (await import("../src/lib/workspaces/transforms.ts")).TRANSFORMS.find((def) => def.id === "sort-rows");
+  assert.equal(sort.label, "Sort Rows…");
+});
+
+test("the native Tools menu uses the same labels as the desk", async () => {
+  const { TOOL_LABELS } = await import("../src/lib/workspaces/capabilities.ts");
+  const menu = readFileSync(new URL("../src-tauri/src/menu.rs", import.meta.url), "utf8");
+  const block = menu.slice(menu.indexOf("pub const TOOL_ITEMS"), menu.indexOf("];", menu.indexOf("pub const TOOL_ITEMS")));
+  const native = Object.fromEntries([...block.matchAll(/\("([^"]+)", "([^"]+)"/g)].map(([, id, label]) => [id, label]));
+  assert.deepEqual(native, TOOL_LABELS);
+});
+
 test("save names read as on screen", async () => {
   const { copyName, exportName } = await import("../src/lib/vocabulary.ts");
   assert.equal(copyName("Budget.csv"), "Budget copy.csv");

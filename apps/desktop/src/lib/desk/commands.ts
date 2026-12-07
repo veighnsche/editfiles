@@ -18,6 +18,9 @@ export type DocCommand =
   | "revert"
   | "print"
   | "find"
+  /** Edit > Undo / Redo for workspaces that keep their own history (PDF pages, spreadsheet cells). */
+  | "undo"
+  | "redo"
   /** A Tools menu item, by its id in workspaces/capabilities.ts TOOL_IDS. */
   | `tool:${string}`
   /** A Transform menu item, by its id in workspaces/transforms.ts. */
@@ -46,6 +49,31 @@ export function onDocCommand(docId: () => string, handler: (command: DocCommand)
   };
   window.addEventListener(EVENT, listener);
   return () => window.removeEventListener(EVENT, listener);
+}
+
+/** The next Undo and Redo steps' names, or null where there is nothing to undo or redo. */
+export interface HistoryLabels {
+  undo: string | null;
+  redo: string | null;
+}
+
+const histories = new Map<string, () => HistoryLabels>();
+
+/**
+ * A view whose workspace keeps its own undo history registers it here, so the window's Edit
+ * menu names the steps and sends "undo" / "redo" instead of the browser's editing commands.
+ * Returns the unregister function.
+ */
+export function provideHistory(docId: string, labels: () => HistoryLabels): () => void {
+  histories.set(docId, labels);
+  return () => {
+    if (histories.get(docId) === labels) histories.delete(docId);
+  };
+}
+
+/** The history of the view showing `docId`, when it keeps one. */
+export function historyFor(docId: string): HistoryLabels | null {
+  return histories.get(docId)?.() ?? null;
 }
 
 /** Run a File command for `doc`, with a fallback for views that keep no edits. */

@@ -28,4 +28,4 @@
   }
 </script>
 
-<BatchWorkspace bind:this={workspace} {host} seedPaths={win.batchSeed ?? []} onHome={goHome} onBusyChange={() => undefined} />
+<BatchWorkspace bind:this={workspace} {host} embedded seedPaths={win.batchSeed ?? []} onHome={goHome} onBusyChange={() => undefined} />

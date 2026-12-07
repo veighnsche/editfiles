@@ -42,6 +42,9 @@
   export let onBusyChange: (busy: boolean) => void = () => {};
   /** The window footer. The native shell draws its own, so it passes false. */
   export let showFooter = true;
+  /** In a desk window: the window title says "Batch" and its close button closes it, so the
+   * back arrow and the H1 go (docs/VISUAL_AUDIT.md 2.10). */
+  export let embedded = false;
 
   const KIND_ICONS = { images: "#i-image", media: "#i-waveform", data: "#i-table" } as const;
   const KINDS: BatchKind[] = ["images", "media", "data"];
@@ -498,17 +501,19 @@
 <section class="batchworkspace">
   <header class="batchhead">
     <div class="batchhead-main">
-      <button
-        class="batchback"
-        type="button"
-        aria-label="Back to Home"
-        disabled={busy}
-        onclick={onHome}
-      >
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-back" /></svg>
-      </button>
+      {#if !embedded}
+        <button
+          class="batchback"
+          type="button"
+          aria-label="Back to Home"
+          disabled={busy}
+          onclick={onHome}
+        >
+          <svg class="ico" viewBox="0 0 24 24"><use href="#i-back" /></svg>
+        </button>
+      {/if}
       <div>
-        <h1>Batch</h1>
+        {#if !embedded}<h1>Batch</h1>{/if}
         <p>One setting, many files. Originals stay untouched.</p>
       </div>
     </div>

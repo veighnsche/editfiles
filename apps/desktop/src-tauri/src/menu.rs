@@ -46,54 +46,57 @@ pub const TOOL_ITEMS: &[(&str, &str, Option<&str>)] = &[
     ("strip-metadata", "Strip Metadata", None),
     ("flip-horizontal", "Flip Horizontal", None),
     ("flip-vertical", "Flip Vertical", None),
-    ("extract", "Extract", None),
+    ("extract", "Extract All", None),
     ("extract-to", "Extract To…", None),
 ];
 
-/// Transform menu items (docs/REDESIGN.md 9): (id, label, kind, group). The same ids and
-/// labels as src/lib/workspaces/transforms.ts; a separator goes between groups.
-pub const TRANSFORM_ITEMS: &[(&str, &str, &str, &str)] = &[
-    ("trim-spaces", "Trim Spaces…", "table", "Clean up"),
-    ("remove-empty-rows", "Remove Empty Rows", "table", "Clean up"),
-    ("remove-duplicate-rows", "Remove Duplicate Rows…", "table", "Clean up"),
-    ("remove-empty-columns", "Remove Empty Columns", "table", "Clean up"),
-    ("even-out-rows", "Even Out Rows", "table", "Clean up"),
-    ("change-case", "Change Case…", "table", "Clean up"),
-    ("sort-rows", "Sort…", "table", "Reshape"),
-    ("filter-rows", "Filter Rows…", "table", "Reshape"),
-    ("split-column", "Split Column…", "table", "Reshape"),
-    ("join-columns", "Join Columns…", "table", "Reshape"),
-    ("transpose", "Transpose", "table", "Reshape"),
-    ("convert", "Convert to…", "table", "Convert"),
-    ("append-files", "Append Files…", "table", "Combine"),
-    ("merge-file", "Merge with File…", "table", "Combine"),
-    ("split-file", "Split File…", "table", "Combine"),
-    ("inspect-columns", "Inspect Columns…", "table", "Inspect"),
-    ("sort-lines", "Sort Lines…", "text", "Lines"),
-    ("remove-duplicate-lines", "Remove Duplicate Lines…", "text", "Lines"),
-    ("reverse-lines", "Reverse Lines", "text", "Lines"),
-    ("shuffle-lines", "Shuffle Lines", "text", "Lines"),
-    ("number-lines", "Number Lines…", "text", "Lines"),
-    ("remove-trailing-spaces", "Remove Trailing Spaces", "text", "Lines"),
-    ("remove-empty-lines", "Remove Empty Lines", "text", "Lines"),
-    ("upper-case", "UPPERCASE", "text", "Case and characters"),
-    ("lower-case", "lowercase", "text", "Case and characters"),
-    ("title-case", "Title Case", "text", "Case and characters"),
-    ("slug-case", "Make Slug", "text", "Case and characters"),
-    ("tabs-to-spaces", "Tabs to Spaces…", "text", "Case and characters"),
-    ("spaces-to-tabs", "Spaces to Tabs…", "text", "Case and characters"),
-    ("remove-invisible", "Remove Invisible Characters…", "text", "Case and characters"),
-    ("base64-encode", "Encode as Base64", "text", "Encode"),
-    ("base64-decode", "Decode Base64", "text", "Encode"),
-    ("url-encode", "URL-Encode", "text", "Encode"),
-    ("url-decode", "URL-Decode", "text", "Encode"),
-    ("pretty-print", "Pretty-Print…", "text", "Structured"),
-    ("minify", "Minify", "text", "Structured"),
-    ("validate", "Validate", "text", "Structured"),
-    ("convert-text", "Convert to…", "text", "Structured"),
-    ("convert-utf8", "Convert to UTF-8", "text", "Encoding and line endings"),
-    ("line-endings-lf", "Use LF Line Endings", "text", "Encoding and line endings"),
-    ("line-endings-crlf", "Use CRLF Line Endings", "text", "Encoding and line endings"),
+/// Transform menu items (docs/REDESIGN.md 9, docs/VISUAL_AUDIT.md 2.11): (id, label, kind,
+/// group, submenu). The same ids, labels, groups and submenus as src/lib/workspaces/transforms.ts;
+/// a separator goes between groups. The native menu uses the static layout from the 2.11 spec:
+/// the table groups inline, then every text item inside a submenu ("Structured" for the text
+/// items that have no submenu of their own).
+pub const TRANSFORM_ITEMS: &[(&str, &str, &str, &str, &str)] = &[
+    ("inspect-columns", "Inspect Columns…", "table", "Clean up", ""),
+    ("trim-spaces", "Trim Spaces…", "table", "Clean up", ""),
+    ("remove-empty-rows", "Remove Empty Rows", "table", "Clean up", ""),
+    ("remove-duplicate-rows", "Remove Duplicate Rows…", "table", "Clean up", ""),
+    ("remove-empty-columns", "Remove Empty Columns", "table", "Clean up", ""),
+    ("even-out-rows", "Even Out Rows", "table", "Clean up", ""),
+    ("change-case", "Change Case…", "table", "Clean up", ""),
+    ("sort-rows", "Sort Rows…", "table", "Reshape", ""),
+    ("filter-rows", "Filter Rows…", "table", "Reshape", ""),
+    ("split-column", "Split Column…", "table", "Reshape", ""),
+    ("join-columns", "Join Columns…", "table", "Reshape", ""),
+    ("transpose", "Transpose", "table", "Reshape", ""),
+    ("convert", "Convert to…", "table", "New files", ""),
+    ("append-files", "Append Files…", "table", "New files", ""),
+    ("merge-file", "Merge with File…", "table", "New files", ""),
+    ("split-file", "Split File…", "table", "New files", ""),
+    ("pretty-print", "Pretty-Print…", "text", "Structured", ""),
+    ("minify", "Minify", "text", "Structured", ""),
+    ("validate", "Validate", "text", "Structured", ""),
+    ("convert-text", "Convert to…", "text", "Structured", ""),
+    ("sort-lines", "Sort Lines…", "text", "Order lines", "Lines"),
+    ("reverse-lines", "Reverse Lines", "text", "Order lines", "Lines"),
+    ("shuffle-lines", "Shuffle Lines", "text", "Order lines", "Lines"),
+    ("number-lines", "Number Lines…", "text", "Order lines", "Lines"),
+    ("remove-duplicate-lines", "Remove Duplicate Lines…", "text", "Remove lines", "Lines"),
+    ("remove-empty-lines", "Remove Empty Lines", "text", "Remove lines", "Lines"),
+    ("remove-trailing-spaces", "Remove Trailing Spaces", "text", "Remove lines", "Lines"),
+    ("upper-case", "UPPERCASE", "text", "Change case", "Change Case"),
+    ("lower-case", "lowercase", "text", "Change case", "Change Case"),
+    ("title-case", "Title Case", "text", "Change case", "Change Case"),
+    ("slug-case", "Make Slug", "text", "Change case", "Change Case"),
+    ("tabs-to-spaces", "Tabs to Spaces…", "text", "Spaces and characters", "Spaces and Characters"),
+    ("spaces-to-tabs", "Spaces to Tabs…", "text", "Spaces and characters", "Spaces and Characters"),
+    ("remove-invisible", "Remove Invisible Characters…", "text", "Spaces and characters", "Spaces and Characters"),
+    ("base64-encode", "Encode as Base64", "text", "Base64", "Encode and Decode"),
+    ("base64-decode", "Decode Base64", "text", "Base64", "Encode and Decode"),
+    ("url-encode", "URL-Encode", "text", "URL", "Encode and Decode"),
+    ("url-decode", "URL-Decode", "text", "URL", "Encode and Decode"),
+    ("convert-utf8", "Convert to UTF-8", "text", "Encoding", "Line Endings and UTF-8"),
+    ("line-endings-lf", "Use LF Line Endings", "text", "Line endings", "Line Endings and UTF-8"),
+    ("line-endings-crlf", "Use CRLF Line Endings", "text", "Line endings", "Line Endings and UTF-8"),
 ];
 
 /// Ids sent to the focused window as a "shell-menu" event.
@@ -189,6 +192,8 @@ mod native {
         items: HashMap<String, MenuItem<Wry>>,
         tools_menu: Submenu<Wry>,
         transform_menu: Submenu<Wry>,
+        /// The text submenus inside Transform, with the ids each one holds.
+        transform_submenus: Vec<(Submenu<Wry>, Vec<String>)>,
         recent_menu: Submenu<Wry>,
         recent_paths: Mutex<Vec<String>>,
     }
@@ -296,13 +301,49 @@ mod native {
 
         let mut transform_builder = SubmenuBuilder::new(app, "Transform");
         let mut group = "";
-        for (id, label, _, item_group) in TRANSFORM_ITEMS {
+        for (id, label, kind, item_group, _) in TRANSFORM_ITEMS {
+            if *kind != "table" {
+                continue;
+            }
             if !group.is_empty() && group != *item_group {
                 transform_builder = transform_builder.separator();
             }
             group = item_group;
             let full_id = format!("transform:{id}");
             transform_builder = transform_builder.item(&item(app, &mut items, &full_id, label, None)?);
+        }
+        // Text items: one submenu each, in first-appearance order.
+        let mut submenu_names: Vec<&str> = Vec::new();
+        for (_, _, kind, _, submenu) in TRANSFORM_ITEMS {
+            let name = if submenu.is_empty() { "Structured" } else { *submenu };
+            if *kind == "text" && !submenu_names.contains(&name) {
+                submenu_names.push(name);
+            }
+        }
+        let mut transform_submenus: Vec<(Submenu<Wry>, Vec<String>)> = Vec::new();
+        if !submenu_names.is_empty() {
+            transform_builder = transform_builder.separator();
+        }
+        for name in submenu_names {
+            let mut builder = SubmenuBuilder::new(app, name);
+            let mut ids = Vec::new();
+            let mut group = "";
+            for (id, label, kind, item_group, submenu) in TRANSFORM_ITEMS {
+                let item_submenu = if submenu.is_empty() { "Structured" } else { *submenu };
+                if *kind != "text" || item_submenu != name {
+                    continue;
+                }
+                if !group.is_empty() && group != *item_group {
+                    builder = builder.separator();
+                }
+                group = item_group;
+                ids.push(id.to_string());
+                let full_id = format!("transform:{id}");
+                builder = builder.item(&item(app, &mut items, &full_id, label, None)?);
+            }
+            let built = builder.build()?;
+            transform_builder = transform_builder.item(&built);
+            transform_submenus.push((built, ids));
         }
         let transform_menu = transform_builder.build()?;
 
@@ -346,6 +387,7 @@ mod native {
             items,
             tools_menu,
             transform_menu,
+            transform_submenus,
             recent_menu,
             recent_paths: Mutex::new(Vec::new()),
         });
@@ -389,8 +431,13 @@ mod native {
             set(&format!("tool:{id}"), state.tools.iter().any(|tool| tool == id));
         }
         let _ = handles.tools_menu.set_enabled(!state.home && !state.tools.is_empty());
-        for (id, _, _, _) in TRANSFORM_ITEMS {
-            set(&format!("transform:{id}"), state.transforms.iter().any(|transform| transform == id));
+        let applies = |id: &str| state.transforms.iter().any(|transform| transform == id);
+        for (id, _, _, _, _) in TRANSFORM_ITEMS {
+            set(&format!("transform:{id}"), applies(id));
+        }
+        // A submenu whose items are all disabled is disabled too.
+        for (submenu, ids) in &handles.transform_submenus {
+            let _ = submenu.set_enabled(ids.iter().any(|id| applies(id)));
         }
         let _ = handles.transform_menu.set_enabled(!state.home && !state.transforms.is_empty());
     }

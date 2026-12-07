@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isCompact } from "../layout";
   import { ACTIONS, copyName, undoLabel } from "../../vocabulary.ts";
   import { onDestroy, onMount, tick } from "svelte";
   import MediaTimeline from "./MediaTimeline.svelte";
@@ -128,10 +129,8 @@
   let railEl: HTMLElement | undefined;
   let playButton: HTMLButtonElement | undefined;
   let initialFocusDone = false;
-  // Same number as COMPACT_MAX in workspaces/layout.ts: at this window width and below the
-  // inspector overlays the preview as a drawer or sheet (docs/VISUAL_AUDIT.md 2.3).
-  const COMPACT_WIDTH = 960;
-  const overlaysInspector = () => (rootSection?.clientWidth ?? Infinity) <= COMPACT_WIDTH;
+  // At COMPACT_MAX (workspaces/layout.ts) and below, the panel overlays as a drawer or sheet (docs/VISUAL_AUDIT.md 2.3).
+  const overlaysInspector = () => isCompact(rootSection);
   let cropRect: CropRect = { x: 0, y: 0, width: 1, height: 1 };
   let cropAspect: number | null = null;
   let resizeMode: "pixels" | "percent" = "pixels";
@@ -1596,7 +1595,7 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--inspector-width, 300px);
+    grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--inspector-width);
     background: var(--bg-canvas);
     color: var(--text-primary);
   }

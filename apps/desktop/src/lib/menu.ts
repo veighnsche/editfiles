@@ -1,5 +1,10 @@
 import { get, writable } from "svelte/store";
 
+/**
+ * A menu row (docs/VISUAL_AUDIT.md 2.11 §2): `items` makes a one-level submenu, `checked`
+ * draws a check in the icon column, `role` makes it a menuitemcheckbox or menuitemradio.
+ * ContextMenu.svelte reads these fields.
+ */
 export interface MenuItem {
   label?: string;
   icon?: string;
@@ -8,6 +13,9 @@ export interface MenuItem {
   danger?: boolean;
   separator?: boolean;
   action?: () => void;
+  items?: MenuItem[];
+  checked?: boolean;
+  role?: "checkbox" | "radio";
 }
 
 interface MenuState {

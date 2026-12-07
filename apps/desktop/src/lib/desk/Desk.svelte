@@ -10,7 +10,7 @@
     setWallpaper, setAppearance, followSystemTheme, focusWindow, importFiles, importSummary, persistWorkspace,
     tileWindows, cascadeWindows, claimDeskWriter, takeOverDeskWriter, LOST_WRITER_EVENT,
   } from "./state";
-  import { ACTIONS, APPEARANCE, PLACES, workspaceName } from "../vocabulary.ts";
+  import { ACTIONS, APPEARANCE, APPEARANCE_MENU, PLACES, workspaceName } from "../vocabulary.ts";
   import { fileMenuItems, newMenuItems, removeFromDesktop, renameFile } from "./fileActions";
   import PromptDialog from "../PromptDialog.svelte";
   import { pickFiles, selectFiles } from "./files";
@@ -379,12 +379,6 @@
   function tile() {
     if (!tileWindows(deskW, deskH)) showToast("Too many windows to tile at this size. Use Cascade instead.");
   }
-
-  const APPEARANCE_MENU: Record<"system" | "light" | "dark", string> = {
-    system: "Match System",
-    light: APPEARANCE.light,
-    dark: APPEARANCE.dark,
-  };
 
   function appearanceItems(): MenuItem[] {
     const current = $prefs.appearance;
@@ -1056,7 +1050,7 @@
 
 <DeskDialog open={$helpOpen} title={PLACES.help} extraClass="desk-help-dialog" onClose={closeHelp}>
   <h2>Edit and convert files in this browser.</h2>
-  <nav class="desk-help-topics" aria-label="Help topics">
+  <nav class="desk-help-topics topic-list" aria-label="Help topics">
     {#each HELP_TOPICS as topic (topic.id)}
       <button type="button" class:current={helpSection === topic.id} aria-current={helpSection === topic.id ? "true" : undefined} onclick={() => (helpSection = topic.id)}>{topic.label}</button>
     {/each}
@@ -1083,7 +1077,7 @@
     <ul>
       <li>Search, sort and filter the list. Tags say where a file came from: Imported, Created, Batch output or Example.</li>
       <li>Select several files with ⌘- or Shift-click to download, combine, compress, batch or delete them together.</li>
-      <li><b>Download</b> saves the current version; <b>Download original</b> saves the file as it came in.</li>
+      <li><b>Download</b> saves the current version; <b>{ACTIONS.downloadOriginal}</b> saves the file as it came in.</li>
       <li><b>{ACTIONS.deleteFromEditFiles}</b> removes a file from this browser. It can't be undone.</li>
     </ul>
   {:else if helpSection === "storage"}
@@ -1123,19 +1117,34 @@
 
 <DeskDialog open={$settingsOpen} title={PLACES.settings} onClose={() => settingsOpen.set(false)}>
   <h2>How the desk looks, and your backups.</h2>
-  <fieldset class="desk-settings-group">
-    <legend>{APPEARANCE.label}</legend>
-    {#each ["system", "light", "dark"] as const as value}
-      <label><input type="radio" name="desk-appearance" checked={$prefs.appearance === value} onchange={() => setAppearance(value)} /> {APPEARANCE[value]}</label>
-    {/each}
+  <fieldset class="settings-section">
+    <legend class="settings-section-title">{APPEARANCE.label}</legend>
+    <div class="settings-choices">
+      {#each ["system", "light", "dark"] as const as value}
+        <label><input type="radio" name="desk-appearance" checked={$prefs.appearance === value} onchange={() => setAppearance(value)} /> {APPEARANCE[value]}</label>
+      {/each}
+    </div>
   </fieldset>
-  <div class="desk-backup-actions">
-    <button type="button" class="btn-outline" onclick={() => { settingsOpen.set(false); openWallpaperPicker(); }}>Wallpaper…</button>
-    <button type="button" class="btn-outline" disabled={backupBusy} onclick={exportBackup}>{ACTIONS.backUp}</button>
-    <button type="button" class="btn-outline" disabled={backupBusy} onclick={() => { settingsOpen.set(false); void chooseBackup(); }}>{ACTIONS.restore}</button>
-    <button type="button" class="btn-outline" onclick={confirmClearDesktop}>Clear desktop…</button>
-  </div>
-  <p class="desk-note">Clear desktop closes every window and removes every icon. Your files stay in Files.</p>
+  <section class="settings-section">
+    <h3 class="settings-section-title">{PLACES.desktop}</h3>
+    <div class="settings-row">
+      <button type="button" class="btn-outline" onclick={() => { settingsOpen.set(false); openWallpaperPicker(); }}>Wallpaper…</button>
+    </div>
+  </section>
+  <section class="settings-section">
+    <h3 class="settings-section-title">Backups</h3>
+    <div class="settings-row">
+      <button type="button" class="btn-outline" disabled={backupBusy} onclick={exportBackup}>{ACTIONS.backUp}</button>
+      <button type="button" class="btn-outline" disabled={backupBusy} onclick={() => { settingsOpen.set(false); void chooseBackup(); }}>{ACTIONS.restore}</button>
+    </div>
+    <p class="settings-section-note">A backup keeps your files, edits, windows and desktop icons in one file you can restore in another browser.</p>
+  </section>
+  <section class="settings-section settings-danger">
+    <div class="settings-row">
+      <button type="button" class="btn2 danger" onclick={confirmClearDesktop}>Clear desktop…</button>
+    </div>
+    <p class="settings-section-note">Clear desktop closes every window and removes every icon. Your files stay in Files.</p>
+  </section>
 
   <svelte:fragment slot="actions">
     <button type="button" class="btn-primary" onclick={() => settingsOpen.set(false)}>Done</button>
@@ -1228,39 +1237,6 @@
     gap: 8px;
     margin-top: 8px;
   }
-  .desk-backup-actions .btn-outline { height: var(--control-md); font-size: var(--text-xs); }
-  .desk-help-topics {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin: 4px 0 12px;
-  }
-  /* Topics are navigation, so the current one takes the selection wash (2.12), not a filled pill. */
-  .desk-help-topics button {
-    height: var(--control-sm);
-    padding: 0 10px;
-    border: 0;
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: var(--text-xs);
-    cursor: pointer;
-  }
-  .desk-help-topics button:hover { color: var(--text-primary); }
-  .desk-help-topics button.current {
-    background: var(--selection-bg);
-    color: var(--selection-text);
-    font-weight: 500;
-  }
-  .desk-settings-group {
-    display: flex;
-    gap: 16px;
-    border: 0;
-    padding: 0;
-    margin: 8px 0 12px;
-  }
-  .desk-settings-group legend { padding: 0; font-size: 14px; font-weight: 500; margin-bottom: 6px; }
-  .desk-settings-group input { margin: 0; }
-  .desk-settings-group label { display: inline-flex; gap: 6px; align-items: center; }
+  .desk-backup-actions .btn-outline { font-size: var(--text-xs); }
+  .desk-help-topics { margin: 4px 0 12px; }
 </style>

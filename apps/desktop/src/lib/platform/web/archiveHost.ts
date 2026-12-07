@@ -3,6 +3,7 @@ import type { Doc } from "../../desk/types";
 import { addGeneratedDoc, deskMetrics, openDoc, openPage } from "../../desk/state";
 import { kindForExtension } from "../../desk/fileTypes";
 import { showToast } from "../../desk/ui";
+import { openMenu } from "../../desk/menu";
 import { readDocBytes } from "../../desk/storage";
 import { downloadOriginal } from "../../desk/files";
 import { createArchive, extractArchive, listArchive } from "../../desk/archiveCore";
@@ -100,7 +101,7 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
           added += 1;
         }
         message = `Added ${added} file${added === 1 ? "" : "s"} from ${doc.name} to Files.`;
-        if (skippedKinds) message += ` ${skippedKinds} file${skippedKinds === 1 ? " is a type" : "s are types"} EditFiles can't open; use Extract to… for everything.`;
+        if (skippedKinds) message += ` ${skippedKinds} file${skippedKinds === 1 ? " is a type" : "s are types"} EditFiles can't open; use Extract To… for everything.`;
         showToast(message, [{ label: "Show in Files", run: () => { const { w, h } = get(deskMetrics); openPage("files", w, h); } }]);
       } else {
         const picker = (window as unknown as { showDirectoryPicker?: () => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
@@ -137,7 +138,7 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
       const base = file.name.split("/").pop() || file.name;
       const ext = base.split(".").pop()?.toLowerCase() ?? "";
       const kind = kindForExtension(ext);
-      if (!kind) throw new Error(`EditFiles can't open .${ext} files. Use Extract to save it.`);
+      if (!kind) throw new Error(`EditFiles can't open .${ext} files. Use Extract All to save it.`);
       const added = await addGeneratedDoc(base, new Blob([file.bytes.slice().buffer as ArrayBuffer]), kind, ext);
       const { w, h } = get(deskMetrics);
       openDoc(added.id, w, h);
@@ -145,6 +146,9 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
 
     async saveCopy(): Promise<void> {
       await downloadOriginal(doc);
+    },
+    showMenu(x, y, items) {
+      openMenu(x, y, items);
     },
   };
 }

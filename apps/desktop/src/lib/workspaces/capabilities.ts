@@ -70,9 +70,56 @@ export const TOOL_LABELS: Record<string, string> = {
   "strip-metadata": "Strip Metadata",
   "flip-horizontal": "Flip Horizontal",
   "flip-vertical": "Flip Vertical",
-  extract: "Extract",
-  "extract-to": "Extract to…",
+  extract: "Extract All",
+  "extract-to": "Extract To…",
 };
+
+/**
+ * Tools menu icons by id (docs/VISUAL_AUDIT.md 2.11 §1). Only ids whose glyph means the
+ * command; the rest get a spacer. The desk window menus and the native shell both read it.
+ */
+export const TOOL_ICONS: Record<string, string> = {
+  "rotate-left": "arrow-counter-clockwise",
+  "rotate-right": "rotate",
+  "flip-horizontal": "flip-horizontal",
+  "flip-vertical": "flip-vertical",
+  "insert-pages": "file-plus",
+  split: "split",
+  compress: "compress",
+  resize: "resize",
+  crop: "crop",
+  "delete-pages": "trash",
+  extract: "box-arrow-up",
+};
+
+/** Tools menu order and groups by kind; "|" marks a separator (2.11 §4). */
+export const TOOL_LAYOUT: Record<string, string[]> = {
+  pdf: ["rotate-left", "rotate-right", "|", "insert-pages", "extract-page", "split", "compress", "|", "delete-pages"],
+  image: ["rotate-left", "rotate-right", "flip-horizontal", "flip-vertical", "|", "resize", "crop", "|", "compress", "strip-metadata"],
+  archive: ["extract", "extract-to"],
+};
+
+/** Tool ids that lose data, drawn in the danger colour. */
+export const DANGER_TOOLS = new Set(["delete-pages"]);
+
+/**
+ * The Tools menu rows for a kind, in TOOL_LAYOUT order with separators, keeping only `tools`
+ * (the ids that apply). Shared by DeskWindow and the native shell's Tools tab.
+ */
+export function toolMenu<T>(kind: string | undefined, tools: string[], item: (id: string) => T, separator: () => T): T[] {
+  const layout = TOOL_LAYOUT[kind ?? ""] ?? [];
+  const order = [...layout, ...tools.filter((id) => !layout.includes(id))];
+  const rows: (T | null)[] = [];
+  for (const id of order) {
+    if (id === "|") {
+      if (rows.length && rows[rows.length - 1] !== null) rows.push(null);
+      continue;
+    }
+    if (tools.includes(id)) rows.push(item(id));
+  }
+  if (rows[rows.length - 1] === null) rows.pop();
+  return rows.map((row) => (row === null ? separator() : row));
+}
 
 /** What a toast or result offers next, such as Open or Show in Finder. */
 export interface ToastAction {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { isCompact } from "../layout";
   import { onDestroy, onMount, tick } from "svelte";
   import type {
     ImageDoc,
@@ -70,10 +71,8 @@
   let cropKey = "";
   let rootEl: HTMLDivElement | undefined;
   let railEl: HTMLElement | undefined;
-  // Same number as COMPACT_MAX in workspaces/layout.ts: at this width and below the tool
-  // panel overlays the image as a drawer or sheet (docs/VISUAL_AUDIT.md 2.3).
-  const COMPACT_WIDTH = 960;
-  const overlaysPanel = () => (rootEl?.clientWidth ?? Infinity) <= COMPACT_WIDTH;
+  // At COMPACT_MAX (workspaces/layout.ts) and below, the panel overlays as a drawer or sheet (docs/VISUAL_AUDIT.md 2.3).
+  const overlaysPanel = () => isCompact(rootEl);
 
   $: width = state?.width ?? 0;
   $: height = state?.height ?? 0;
@@ -578,16 +577,16 @@
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg><span class="ws-label">Crop</span>
     </button>
     <button type="button" class="side-rail-row ws-rail-tool" title="Rotate Left" onclick={() => rotate(3)} disabled={working}>
-      <svg aria-hidden="true" class="ico mirror" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg><span class="ws-label">Rotate Left</span>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-arrow-counter-clockwise"></use></svg><span class="ws-label">Rotate Left</span>
     </button>
     <button type="button" class="side-rail-row ws-rail-tool" title="Rotate Right" onclick={() => rotate(1)} disabled={working}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg><span class="ws-label">Rotate Right</span>
     </button>
     <button type="button" class="side-rail-row ws-rail-tool" title="Flip Horizontal" onclick={() => flip("x")} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg><span class="ws-label">Flip Horizontal</span>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-flip-horizontal"></use></svg><span class="ws-label">Flip Horizontal</span>
     </button>
     <button type="button" class="side-rail-row ws-rail-tool" title="Flip Vertical" onclick={() => flip("y")} disabled={working}>
-      <svg aria-hidden="true" class="ico turn" viewBox="0 0 256 256"><use href="#i-convert"></use></svg><span class="ws-label">Flip Vertical</span>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-flip-vertical"></use></svg><span class="ws-label">Flip Vertical</span>
     </button>
     {#if compressible}
       <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "compress"} data-tool="compress" title="Compress" onclick={() => openTool("compress")}>
@@ -776,8 +775,6 @@
     display: flex;
   }
   /* Box from .side-rail (app.css); narrow strip from .ws-rail (workspaces/layout.css). */
-  .desk-image-rail .ico.mirror { transform: scaleX(-1); }
-  .desk-image-rail .ico.turn { transform: rotate(90deg); }
   .rail-note {
     margin: 12px 0 0;
     padding: 0 8px;
