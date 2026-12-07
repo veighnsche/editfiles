@@ -4,6 +4,7 @@ import {
   type TypstCompiler,
 } from "@myriaddreamin/typst.ts";
 import template from "../../../src-tauri/templates/generator.typ?raw";
+import tableTemplate from "../../../src-tauri/templates/table.typ?raw";
 import { wasmAssetUrl } from "./wasm";
 
 let compilerPromise: Promise<TypstCompiler> | null = null;
@@ -36,10 +37,19 @@ async function getCompiler(): Promise<TypstCompiler> {
 }
 
 export async function generateTypstPdf(data: unknown): Promise<Uint8Array> {
+  return compile(template, JSON.stringify(data), "The document could not be generated.");
+}
+
+/** Typeset a sheet as a PDF: `data` is core-table's typstTableData. */
+export async function typesetTable(data: string): Promise<Uint8Array> {
+  return compile(tableTemplate, data, "The PDF could not be made.");
+}
+
+async function compile(source: string, data: string, failure: string): Promise<Uint8Array> {
   const compiler = await getCompiler();
   compiler.resetShadow();
-  compiler.addSource("/main.typ", template);
-  compiler.mapShadow("/data.json", new TextEncoder().encode(JSON.stringify(data)));
+  compiler.addSource("/main.typ", source);
+  compiler.mapShadow("/data.json", new TextEncoder().encode(data));
   const result = await compiler.compile({
     mainFilePath: "/main.typ",
     root: "/",
@@ -50,7 +60,7 @@ export async function generateTypstPdf(data: unknown): Promise<Uint8Array> {
     const message =
       typeof result?.diagnostics === "string"
         ? result.diagnostics
-        : "The document could not be generated.";
+        : failure;
     throw new Error(message);
   }
   return new Uint8Array(result.result);

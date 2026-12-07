@@ -1,5 +1,5 @@
 import type { SheetTransformResult, TableData } from "./tableCoreWasm";
-import type { TableOp } from "../workspaces/transforms";
+import type { ColumnStats, TableFormat, TableOp, WriteOptions } from "../workspaces/transforms";
 
 type WorkerRequest = { id: number } & RequestBody;
 
@@ -45,6 +45,10 @@ type RequestBody =
   | { op: "export"; bytes: Uint8Array; extension: string; sheet: number; edited: string[][] }
   | { op: "current"; bytes: Uint8Array; extension: string; sheet: number; base: string[][] | null; edited: string[][] }
   | { op: "transform-rows"; rows: string[][]; transform: TableOp }
+  | { op: "write"; rows: string[][]; format: TableFormat; options: WriteOptions }
+  | { op: "workbook"; sheets: [string, string[][]][]; options: WriteOptions }
+  | { op: "typst-data"; rows: string[][]; options: WriteOptions }
+  | { op: "stats"; rows: string[][]; header: boolean; decimalComma: boolean }
   | {
       op: "transform";
       bytes: Uint8Array;
@@ -104,4 +108,24 @@ export function transformSheet(
 /** Run a transform on rows that are already the whole sheet, in the table worker. */
 export function transformRows(rows: string[][], transform: TableOp): Promise<SheetTransformResult> {
   return send<SheetTransformResult>({ op: "transform-rows", rows, transform });
+}
+
+/** One whole sheet written in `format`, in the table worker. */
+export function writeRows(rows: string[][], format: TableFormat, options: WriteOptions): Promise<Uint8Array> {
+  return send<Uint8Array>({ op: "write", rows, format, options });
+}
+
+/** Every sheet in one XLSX workbook, in the table worker. */
+export function writeWorkbook(sheets: [string, string[][]][], options: WriteOptions): Promise<Uint8Array> {
+  return send<Uint8Array>({ op: "workbook", sheets, options });
+}
+
+/** The JSON the Typst table template reads. */
+export function typstTableData(rows: string[][], options: WriteOptions): Promise<string> {
+  return send<string>({ op: "typst-data", rows, options });
+}
+
+/** Stats for each column of a whole sheet. */
+export function columnStats(rows: string[][], header: boolean, decimalComma: boolean): Promise<ColumnStats[]> {
+  return send<ColumnStats[]>({ op: "stats", rows, header, decimalComma });
 }

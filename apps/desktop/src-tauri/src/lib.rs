@@ -754,6 +754,97 @@ async fn transform_text(text: String, op: editfiles_core_text::TextOp) -> Result
     .map_err(|_| "The transform stopped unexpectedly.".to_string())?
 }
 
+/// Convert to… (docs/REDESIGN.md 9.3): write the whole sheet to `destination` in `format`,
+/// or typeset it as a PDF. The open document is not changed.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn convert_table(
+    app: tauri::AppHandle,
+    destination: String,
+    rows: Vec<Vec<String>>,
+    source: String,
+    sheet: Option<usize>,
+    base: Option<String>,
+    format: String,
+    options: editfiles_core_table::WriteOptions,
+) -> Result<u64, String> {
+    let cache = table_cache(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let destination = Path::new(&destination);
+        if let Ok(canonical) = std::fs::canonicalize(Path::new(&source)) {
+            files::refuse_same_path(&canonical, destination)?;
+        }
+        let rows = tables::rows_to_write(&cache, Path::new(&source), sheet, base.as_deref(), rows)?;
+        if format == "pdf" {
+            let data = editfiles_core_table::typst_table_data(&rows, &options)?;
+            return generator::typeset_table(&app, &data, destination);
+        }
+        let format: editfiles_core_table::TableFormat = serde_json::from_value(serde_json::Value::String(format))
+            .map_err(|_| "That format is not supported.".to_string())?;
+        let bytes = editfiles_core_table::write_rows(&rows, format, &options)?;
+        files::write_atomic(destination, &bytes)
+    })
+    .await
+    .map_err(|_| "The conversion stopped unexpectedly.".to_string())?
+}
+
+/// The start of what Convert to… would write, for the panel's preview. Text formats only.
+#[tauri::command]
+fn convert_table_preview(rows: Vec<Vec<String>>, format: String, options: editfiles_core_table::WriteOptions) -> Result<String, String> {
+    let format: editfiles_core_table::TableFormat = serde_json::from_value(serde_json::Value::String(format))
+        .map_err(|_| "That format is not supported.".to_string())?;
+    let bytes = editfiles_core_table::write_rows(&rows, format, &options)?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Write every sheet into one XLSX workbook at `destination` (Save As XLSX for XLS and ODS).
+#[tauri::command]
+async fn write_table_workbook(
+    app: tauri::AppHandle,
+    destination: String,
+    source: String,
+    sheets: Vec<save_in_place::WorkbookSheet>,
+    options: editfiles_core_table::WriteOptions,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let destination = Path::new(&destination);
+        if let Ok(canonical) = std::fs::canonicalize(Path::new(&source)) {
+            files::refuse_same_path(&canonical, destination)?;
+        }
+        let sheets = save_in_place::workbook_rows(&app, Path::new(&source), sheets)?;
+        let bytes = editfiles_core_table::write_workbook(&sheets, &options)?;
+        files::write_atomic(destination, &bytes)
+    })
+    .await
+    .map_err(|_| "The workbook could not be written.".to_string())?
+}
+
+/// Stats for each column of the whole sheet, for the Inspect panel.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn table_column_stats(
+    app: tauri::AppHandle,
+    path: String,
+    sheet: usize,
+    rows: Vec<Vec<String>>,
+    truncated: bool,
+    base: Option<String>,
+    header: bool,
+    decimal_comma: bool,
+) -> Result<Vec<editfiles_core_table::ColumnStats>, String> {
+    let cache = table_cache(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let rows = if truncated || base.is_some() {
+            tables::rows_to_write(&cache, Path::new(&path), Some(sheet), base.as_deref(), rows)?
+        } else {
+            rows
+        };
+        Ok(editfiles_core_table::column_stats(&rows, header, decimal_comma))
+    })
+    .await
+    .map_err(|_| "The column stats stopped unexpectedly.".to_string())?
+}
+
 #[tauri::command]
 fn write_table_csv(
     app: tauri::AppHandle,
@@ -837,6 +928,11 @@ pub fn run() {
             read_text_file,
             transform_table,
             transform_text,
+            convert_table,
+            convert_table_preview,
+            write_table_workbook,
+            table_column_stats,
+            save_in_place::save_workbook_in_place,
             copy_file,
             images::inspect_image,
             images::resize_image,

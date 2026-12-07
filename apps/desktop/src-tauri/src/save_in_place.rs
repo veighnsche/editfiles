@@ -248,6 +248,52 @@ pub fn save_table_in_place(
     replace(&kept_root(&app)?, &path, &temp)
 }
 
+/// One sheet of a workbook being saved: its edited preview, and what it needs to be
+/// merged with (`sheet` when only part of it was loaded, `base` after a transform).
+#[derive(serde::Deserialize)]
+pub struct WorkbookSheet {
+    pub name: String,
+    pub rows: Vec<Vec<String>>,
+    pub sheet: Option<usize>,
+    pub base: Option<String>,
+}
+
+/// A sheet's name and every one of its rows.
+pub type NamedRows = (String, Vec<Vec<String>>);
+
+/// The whole of every sheet, as `(name, rows)` for the XLSX writer.
+pub fn workbook_rows(app: &tauri::AppHandle, source: &Path, sheets: Vec<WorkbookSheet>) -> Result<Vec<NamedRows>, String> {
+    use tauri::Manager;
+    let cache = app.path().app_cache_dir().map_err(|_| "The table work folder is unavailable.".to_string())?;
+    sheets
+        .into_iter()
+        .map(|item| Ok((item.name, tables::rows_to_write(&cache, source, item.sheet, item.base.as_deref(), item.rows)?)))
+        .collect()
+}
+
+/// Save an opened XLSX in place as values-only XLSX (docs/REDESIGN.md 9.3). The opened
+/// version is kept, so Revert to Original still brings back formulas and formatting.
+#[tauri::command]
+pub fn save_workbook_in_place(
+    app: tauri::AppHandle,
+    path: String,
+    sheets: Vec<WorkbookSheet>,
+    options: editfiles_core_table::WriteOptions,
+) -> Result<u64, String> {
+    let path = canonical_file(Path::new(&path))?;
+    if crate::files::extension(&path) != "xlsx" {
+        return Err("Only XLSX files are saved in place. Use Save As XLSX… for this workbook.".into());
+    }
+    let sheets = workbook_rows(&app, &path, sheets)?;
+    let bytes = editfiles_core_table::write_workbook(&sheets, &options)?;
+    let temp = temp_sibling(&path)?;
+    if fs::write(&temp, &bytes).is_err() {
+        let _ = fs::remove_file(&temp);
+        return Err("The workbook could not be written.".into());
+    }
+    replace(&kept_root(&app)?, &path, &temp)
+}
+
 // ---------- images and media ----------
 
 fn same_format(a: &str, b: &str) -> bool {

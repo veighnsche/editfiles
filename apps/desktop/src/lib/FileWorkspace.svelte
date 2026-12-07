@@ -393,6 +393,64 @@
       const { invoke } = await import("@tauri-apps/api/core");
       return invoke("transform_table", { path: doc.path, sheet, rows, truncated, base, op, dryRun: !!dryRun });
     },
+    async convert({ sheet, rows, truncated, base, format, options, name }) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const extension = name.split(".").pop() ?? "csv";
+      const destination = await save({
+        defaultPath: besideSource(doc.path, name),
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+      });
+      if (typeof destination !== "string") return false;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const bytes = await invoke<number>("convert_table", {
+        destination,
+        rows,
+        source: doc.path,
+        sheet: truncated || base ? sheet : null,
+        base: base ?? null,
+        format,
+        options,
+      });
+      onNotify(`Exported ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
+      return true;
+    },
+    async convertPreview(rows, format, options) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<string>("convert_table_preview", { rows, format, options });
+    },
+    async columnStats({ sheet, rows, truncated, base, header, decimalComma }) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke("table_column_stats", { path: doc.path, sheet, rows, truncated, base, header, decimalComma });
+    },
+    async saveWorkbook(list, options) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const sheets = list.map((item) => ({ name: item.name, rows: item.rows, sheet: item.sheet ?? null, base: item.base ?? null }));
+      if (ext === "xlsx" && !doc.untitled) {
+        try {
+          await invokeSave<number>("save_workbook_in_place", { path: doc.path, sheets, options });
+        } catch (error) {
+          saveError(error, "The workbook could not be saved.");
+        }
+        tableBaseline = tableCurrent;
+        setUnsaved("table", false);
+        onNotify(`Saved ${doc.name}.`);
+        return true;
+      }
+      // XLS and ODS can't be written: Save writes a new XLSX beside it and keeps the original.
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const destination = await save({
+        defaultPath: besideSource(doc.path, exportName(doc.name, "xlsx")),
+        filters: [{ name: "XLSX", extensions: ["xlsx"] }],
+      });
+      if (typeof destination !== "string") return false;
+      const bytes = await invoke<number>("write_table_workbook", { destination, source: doc.path, sheets, options });
+      onNotify(`Exported ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
+      return false;
+    },
+    async ask(message, okLabel) {
+      const { ask } = await import("@tauri-apps/plugin-dialog");
+      return ask(message, { title: "Save as XLSX", kind: "warning", okLabel, cancelLabel: "Cancel" });
+    },
     async save(rows, _delimiter, sheet, base) {
       if (doc.untitled) {
         const saved = await saveUntitled(async (destination) => {

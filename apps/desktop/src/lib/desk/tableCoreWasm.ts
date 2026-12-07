@@ -4,8 +4,12 @@ import init, {
   rowsForExport as wasmRowsForExport,
   transformRows as wasmTransformRows,
   transformSheet as wasmTransformSheet,
+  columnStats as wasmColumnStats,
+  typstTableData as wasmTypstTableData,
+  writeRows as wasmWriteRows,
+  writeWorkbook as wasmWriteWorkbook,
 } from "./table-core/core_table.js";
-import type { TableOp, TransformSummary } from "../workspaces/transforms";
+import type { ColumnStats, TableFormat, TableOp, TransformSummary, WriteOptions } from "../workspaces/transforms";
 import { createWasmLoader } from "./wasm";
 
 export interface TableSheet {
@@ -76,4 +80,27 @@ export async function transformSheet(
 export async function transformRows(rows: string[][], op: TableOp): Promise<SheetTransformResult> {
   await load();
   return JSON.parse(wasmTransformRows(JSON.stringify(rows), JSON.stringify(op))) as SheetTransformResult;
+}
+
+/** One whole sheet written in `format`. */
+export async function writeRows(rows: string[][], format: TableFormat, options: WriteOptions): Promise<Uint8Array> {
+  await load();
+  return wasmWriteRows(JSON.stringify(rows), format, JSON.stringify(options));
+}
+
+/** Every sheet in one XLSX workbook. */
+export async function writeWorkbook(sheets: [string, string[][]][], options: WriteOptions): Promise<Uint8Array> {
+  await load();
+  return wasmWriteWorkbook(JSON.stringify(sheets), JSON.stringify(options));
+}
+
+/** The JSON the Typst table template reads. */
+export async function typstTableData(rows: string[][], options: WriteOptions): Promise<string> {
+  await load();
+  return wasmTypstTableData(JSON.stringify(rows), JSON.stringify(options));
+}
+
+export async function columnStats(rows: string[][], header: boolean, decimalComma: boolean): Promise<ColumnStats[]> {
+  await load();
+  return JSON.parse(wasmColumnStats(JSON.stringify(rows), header, decimalComma)) as ColumnStats[];
 }

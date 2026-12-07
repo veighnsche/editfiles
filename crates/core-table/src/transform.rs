@@ -124,11 +124,11 @@ pub struct Summary {
 
 type Rows = Vec<Vec<String>>;
 
-fn plural(count: usize, one: &str, many: &str) -> String {
+pub(crate) fn plural(count: usize, one: &str, many: &str) -> String {
     format!("{} {}", group_digits(count), if count == 1 { one } else { many })
 }
 
-fn group_digits(value: usize) -> String {
+pub(crate) fn group_digits(value: usize) -> String {
     let digits = value.to_string();
     let mut out = String::new();
     for (index, ch) in digits.chars().enumerate() {
@@ -178,7 +178,7 @@ fn join_header(head: Option<Vec<String>>, body: Rows) -> Rows {
     }
 }
 
-fn width(rows: &[Vec<String>]) -> usize {
+pub(crate) fn width(rows: &[Vec<String>]) -> usize {
     rows.iter().map(Vec::len).max().unwrap_or(0)
 }
 
@@ -186,7 +186,7 @@ fn check_column(rows: &[Vec<String>], column: usize) -> Result<(), String> {
     if column < width(rows) { Ok(()) } else { Err("That column is not in this sheet.".into()) }
 }
 
-fn cell(row: &[String], column: usize) -> &str {
+pub(crate) fn cell(row: &[String], column: usize) -> &str {
     row.get(column).map(String::as_str).unwrap_or("")
 }
 
@@ -210,7 +210,7 @@ fn title_case(value: &str) -> String {
 }
 
 /// Natural order: "file2" before "file10", ignoring upper and lower case.
-fn natural_cmp(a: &str, b: &str) -> Ordering {
+pub(crate) fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut left, mut right) = (a.chars().peekable(), b.chars().peekable());
     loop {
         match (left.peek().copied(), right.peek().copied()) {
@@ -247,7 +247,7 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 /// A number as people type it in a sheet: "1,234.5", "-3", "$12", "40%".
-fn parse_number(value: &str) -> Option<f64> {
+pub(crate) fn parse_number(value: &str) -> Option<f64> {
     let mut text = value.trim();
     for prefix in ['$', '€', '£', '¥'] {
         text = text.strip_prefix(prefix).unwrap_or(text);
@@ -271,12 +271,12 @@ fn day_number(year: i64, month: i64, day: i64) -> Option<i64> {
 
 /// The order of the parts in a slashed date: day first (31/12/2024) or month first (12/31/2024).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DayOrder {
+pub(crate) enum DayOrder {
     DayFirst,
     MonthFirst,
 }
 
-fn date_parts(value: &str) -> Option<(Vec<i64>, f64, bool)> {
+pub(crate) fn date_parts(value: &str) -> Option<(Vec<i64>, f64, bool)> {
     let value = value.trim();
     let (date, time) = match value.find(['T', ' ']) {
         Some(index) => (&value[..index], value[index + 1..].trim()),
@@ -299,7 +299,7 @@ fn date_parts(value: &str) -> Option<(Vec<i64>, f64, bool)> {
     Some((parts, seconds, iso))
 }
 
-fn parse_date(value: &str, order: DayOrder) -> Option<f64> {
+pub(crate) fn parse_date(value: &str, order: DayOrder) -> Option<f64> {
     let (parts, seconds, iso) = date_parts(value)?;
     let days = if iso || parts[0] > 31 {
         day_number(parts[0], parts[1], parts[2])?
@@ -315,13 +315,13 @@ fn parse_date(value: &str, order: DayOrder) -> Option<f64> {
 
 /// How a column's values compare: as numbers, as dates, or as text in natural order.
 #[derive(Clone, Copy)]
-enum ColumnKind {
+pub(crate) enum ColumnKind {
     Number,
     Date(DayOrder),
     Text,
 }
 
-fn column_kind(body: &[Vec<String>], column: usize) -> ColumnKind {
+pub(crate) fn column_kind(body: &[Vec<String>], column: usize) -> ColumnKind {
     let values: Vec<&str> = body.iter().map(|row| cell(row, column).trim()).filter(|value| !value.is_empty()).collect();
     if values.is_empty() {
         return ColumnKind::Text;

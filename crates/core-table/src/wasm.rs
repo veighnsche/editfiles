@@ -90,3 +90,36 @@ pub fn transform_rows_js(rows_json: &str, op_json: &str) -> Result<String, JsVal
     }))
     .map_err(|_| error("The result could not be prepared.".into()))
 }
+
+fn parse_options(json: &str) -> Result<crate::WriteOptions, JsValue> {
+    serde_json::from_str(json).map_err(|_| error("The conversion settings could not be read.".into()))
+}
+
+/// Write one whole sheet in `format` ("csv", "json", "xlsx", …). Returns the file's bytes.
+#[wasm_bindgen(js_name = writeRows)]
+pub fn write_rows_js(rows_json: &str, format: &str, options_json: &str) -> Result<Vec<u8>, JsValue> {
+    let format: crate::TableFormat = serde_json::from_value(serde_json::Value::String(format.into()))
+        .map_err(|_| error("That format is not supported.".into()))?;
+    crate::write_rows(&parse_rows(rows_json)?, format, &parse_options(options_json)?).map_err(error)
+}
+
+/// Write every sheet into one XLSX workbook. `sheets_json` is `[[name, rows], …]`.
+#[wasm_bindgen(js_name = writeWorkbook)]
+pub fn write_workbook_js(sheets_json: &str, options_json: &str) -> Result<Vec<u8>, JsValue> {
+    let sheets: Vec<(String, Vec<Vec<String>>)> =
+        serde_json::from_str(sheets_json).map_err(|_| error("The sheets could not be read.".into()))?;
+    crate::write_workbook(&sheets, &parse_options(options_json)?).map_err(error)
+}
+
+/// The JSON the Typst table template reads, for Convert to PDF.
+#[wasm_bindgen(js_name = typstTableData)]
+pub fn typst_table_data_js(rows_json: &str, options_json: &str) -> Result<String, JsValue> {
+    crate::typst_table_data(&parse_rows(rows_json)?, &parse_options(options_json)?).map_err(error)
+}
+
+/// Stats for each column of a whole sheet, as JSON.
+#[wasm_bindgen(js_name = columnStats)]
+pub fn column_stats_js(rows_json: &str, header: bool, decimal_comma: bool) -> Result<String, JsValue> {
+    serde_json::to_string(&crate::column_stats(&parse_rows(rows_json)?, header, decimal_comma))
+        .map_err(|_| error("The column stats could not be prepared.".into()))
+}

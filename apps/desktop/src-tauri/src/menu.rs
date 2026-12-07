@@ -64,6 +64,8 @@ pub const TRANSFORM_ITEMS: &[(&str, &str, &str, &str)] = &[
     ("split-column", "Split Column…", "table", "Reshape"),
     ("join-columns", "Join Columns…", "table", "Reshape"),
     ("transpose", "Transpose", "table", "Reshape"),
+    ("convert", "Convert to…", "table", "Convert"),
+    ("inspect-columns", "Inspect Columns…", "table", "Inspect"),
     ("sort-lines", "Sort Lines…", "text", "Lines"),
     ("remove-trailing-spaces", "Remove Trailing Spaces", "text", "Lines"),
 ];

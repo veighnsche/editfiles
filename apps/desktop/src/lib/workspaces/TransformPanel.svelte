@@ -11,6 +11,8 @@
   export let summary: TransformSummary | null = null;
   export let busy = false;
   export let error = "";
+  /** Convert to…: the start of the file it writes, or null for XLSX and PDF. */
+  export let previewText: string | null = null;
   /** The sheet's column names, for settings that pick columns. */
   export let columns: string[] = [];
   /** Says what the preview and the job cover: "the whole sheet", "the selected lines". */
@@ -28,7 +30,9 @@
   $: first = Math.max(0, Math.min(focus, columns.length - PREVIEW_COLUMNS));
   $: shownBefore = before.slice(0, PREVIEW_ROWS).map((row) => row.slice(first, first + PREVIEW_COLUMNS));
   $: shownAfter = (after ?? []).slice(0, PREVIEW_ROWS).map((row) => row.slice(first, first + PREVIEW_COLUMNS));
-  $: nothing = summary?.changed === 0;
+  $: converting = def.mode === "convert";
+  $: nothing = !converting && summary?.changed === 0;
+  $: format = String(settings.format ?? "");
 
   function set(key: string, value: TransformSettingValue) {
     onChange({ ...settings, [key]: value });
@@ -167,6 +171,19 @@
     </div>
   {/if}
 
+  {#if converting}
+    <section class="preview" aria-label="Preview">
+      {#if previewText !== null}
+        <pre class="sample">{previewText}</pre>
+        <p class="note">The start of the file{scope ? `. Converts ${scope}.` : "."}</p>
+      {:else if format === "xlsx"}
+        <p class="note">An XLSX workbook with this sheet. It keeps the values, the header row and column widths.</p>
+      {:else if format === "pdf"}
+        <p class="note">The table typeset on A4 pages, with the header row repeated on each page and landscape pages when the table is wide.</p>
+      {/if}
+      <p class="note">The open file is not changed.</p>
+    </section>
+  {:else}
   <section class="preview" aria-label="Preview">
     <div class="preview-head">
       <span>Before</span>
@@ -192,12 +209,13 @@
     </div>
     <p class="note">First {PREVIEW_ROWS} {def.kind === "table" ? "rows" : "lines"}{first > 0 ? `, from ${columns[first] ?? "that column"}` : ""}{scope ? `. Runs on ${scope}.` : "."}</p>
   </section>
+  {/if}
 
   <footer>
     <p class="summary" aria-live="polite">
-      {#if error}<span class="error">{error}</span>{:else if busy && !summary}Checking…{:else if summary}{summary.message}.{/if}
+      {#if error}<span class="error">{error}</span>{:else if busy && converting}Working…{:else if busy && !summary}Checking…{:else if summary && !converting}{summary.message}.{/if}
     </p>
-    <button type="button" class="run" disabled={busy || !!error || nothing || !summary} onclick={onRun}>{def.button(summary)}</button>
+    <button type="button" class="run" disabled={busy || !!error || nothing || (!summary && !converting)} onclick={onRun}>{def.button(summary, settings)}</button>
   </footer>
 </aside>
 
@@ -285,6 +303,18 @@
   }
   td.changed { background: color-mix(in srgb, var(--action-primary) 16%, transparent); }
   .note { margin: 0; color: var(--text-secondary); font-size: 11px; }
+  .sample {
+    margin: 0;
+    max-height: 240px;
+    overflow: auto;
+    padding: 6px 8px;
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-canvas);
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    line-height: 1.4;
+    white-space: pre;
+  }
   footer {
     position: sticky;
     bottom: -12px;

@@ -7,7 +7,11 @@ use calamine::{Reader, open_workbook_auto_from_rs};
 use serde::Serialize;
 use std::io::Cursor;
 
+mod stats;
 mod transform;
+mod write;
+pub use stats::{ColumnStats, column_stats};
+pub use write::{MAX_PDF_ROWS, TableFormat, WriteOptions, column_names, typst_table_data, write_rows, write_workbook};
 pub use transform::{SortKey, Summary, TableOp, TextCase, TextTest, transform_rows};
 
 #[cfg(target_arch = "wasm32")]

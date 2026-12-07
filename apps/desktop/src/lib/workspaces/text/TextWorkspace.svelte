@@ -286,7 +286,7 @@
     panelError = "";
     panelSummary = null;
     try {
-      const result = await host.transformText(text.slice(panelRange[0], panelRange[1]), panelDef.op(panelSettings) as TextOp);
+      const result = await host.transformText(text.slice(panelRange[0], panelRange[1]), panelDef.op!(panelSettings) as TextOp);
       if (run !== previewRun) return;
       panelAfter = result.text.split("\n").map((line) => [line]);
       panelSummary = result.summary;
@@ -302,7 +302,7 @@
     const [start, end] = panelRange;
     panelBusy = true;
     try {
-      const result = await host.transformText(text.slice(start, end), def.op(settings) as TextOp);
+      const result = await host.transformText(text.slice(start, end), def.op!(settings) as TextOp);
       if (result.summary.changed === 0) {
         host.notify(`${result.summary.message}.`);
         return;

@@ -28,6 +28,32 @@ export type TextOp =
   | { kind: "sort-lines"; descending?: boolean; ignore_case?: boolean }
   | { kind: "remove-trailing-spaces" };
 
+/** Formats a sheet converts to (core-table TableFormat), plus PDF, which Typst typesets. */
+export type TableFormat = "csv" | "tsv" | "csv-semicolon" | "json" | "markdown" | "html" | "sql" | "xlsx";
+export type ConvertFormat = TableFormat | "pdf";
+
+/** core-table WriteOptions. */
+export interface WriteOptions {
+  header: boolean;
+  typed: boolean;
+  table_name: string;
+  create_table: boolean;
+  title: string;
+}
+
+/** One column of the Inspect panel (core-table ColumnStats). */
+export interface ColumnStats {
+  name: string;
+  count: number;
+  empty: number;
+  unique: number;
+  kind: "number" | "date" | "text" | "mixed" | "empty";
+  min: string | null;
+  max: string | null;
+  sum: number | null;
+  average: number | null;
+}
+
 /** What a transform did, as the crates report it. */
 export interface TransformSummary {
   changed: number;
@@ -60,10 +86,35 @@ export interface TransformSetting {
 
 export type TransformSettings = Record<string, TransformSettingValue>;
 
-/** What the sheet tells an op: whether its first row holds column names. */
+/** What the sheet tells an op: whether its first row holds column names, and its name. */
 export interface TransformContext {
   header: boolean;
+  /** The file name, for a converted page's title. */
+  title?: string;
 }
+
+/** Convert to… formats, in the panel's order: value, label. */
+export const CONVERT_FORMATS: [ConvertFormat, string][] = [
+  ["xlsx", "XLSX"],
+  ["csv", "CSV"],
+  ["tsv", "TSV"],
+  ["csv-semicolon", "CSV with semicolons"],
+  ["json", "JSON"],
+  ["markdown", "Markdown table"],
+  ["html", "HTML table"],
+  ["sql", "SQL INSERT statements"],
+  ["pdf", "PDF"],
+];
+
+const formatLabel = (value: TransformSettingValue | undefined) =>
+  ({ "csv-semicolon": "CSV", markdown: "Markdown", html: "HTML", sql: "SQL" } as Record<string, string>)[String(value)] ??
+  CONVERT_FORMATS.find(([format]) => format === value)?.[1] ??
+  "XLSX";
+
+/** The file extension each Convert to… format writes. */
+export const CONVERT_EXTENSIONS: Record<ConvertFormat, string> = {
+  xlsx: "xlsx", csv: "csv", tsv: "tsv", "csv-semicolon": "csv", json: "json", markdown: "md", html: "html", sql: "sql", pdf: "pdf",
+};
 
 export interface TransformDef {
   id: string;
@@ -75,9 +126,17 @@ export interface TransformDef {
   /** The verb an Undo step is named after: "Undo Trim Spaces". */
   undo: string;
   settings?: TransformSetting[];
-  op(settings: TransformSettings, context?: TransformContext): TableOp | TextOp;
+  /**
+   * edit (the default) changes the open document; convert writes a new file (9.2);
+   * inspect only reads it (the column stats panel).
+   */
+  mode?: "edit" | "convert" | "inspect";
+  /** For edits: the spec sent to the crates. */
+  op?(settings: TransformSettings, context?: TransformContext): TableOp | TextOp;
+  /** For conversions: the format and the writer's options. */
+  convert?(settings: TransformSettings, context?: TransformContext): { format: ConvertFormat; options: WriteOptions };
   /** The panel's button, named after the job, from a dry run's summary. */
-  button(summary: TransformSummary | null): string;
+  button(summary: TransformSummary | null, settings?: TransformSettings): string;
 }
 
 const headerOf = (context?: TransformContext) => context?.header ?? true;
@@ -283,6 +342,46 @@ export const TRANSFORMS: TransformDef[] = [
     button: () => "Transpose",
   },
   {
+    id: "convert",
+    kind: "table",
+    group: "Convert",
+    label: "Convert to…",
+    undo: "Convert",
+    mode: "convert",
+    settings: [
+      {
+        key: "format",
+        label: "Format",
+        type: "choice",
+        options: CONVERT_FORMATS.map(([value, label]) => ({ value, label })),
+        initial: "xlsx",
+      },
+      { key: "typed", label: "Write numbers as numbers", type: "checkbox", initial: true, when: (settings) => ["json", "sql", "xlsx"].includes(String(settings.format)) },
+      { key: "tableName", label: "Table name", type: "text", placeholder: "Named after the file", initial: "", when: (settings) => settings.format === "sql" },
+      { key: "createTable", label: "Start with a CREATE TABLE statement", type: "checkbox", initial: true, when: (settings) => settings.format === "sql" },
+    ],
+    convert: (settings, context) => ({
+      format: (CONVERT_FORMATS.some(([value]) => value === settings.format) ? settings.format : "xlsx") as ConvertFormat,
+      options: {
+        header: headerOf(context),
+        typed: settings.typed !== false,
+        table_name: String(settings.tableName ?? "").trim(),
+        create_table: settings.createTable !== false,
+        title: context?.title ?? "",
+      },
+    }),
+    button: (_summary, settings) => `Convert to ${formatLabel(settings?.format)}`,
+  },
+  {
+    id: "inspect-columns",
+    kind: "table",
+    group: "Inspect",
+    label: "Inspect Columns…",
+    undo: "Inspect Columns",
+    mode: "inspect",
+    button: () => "Close",
+  },
+  {
     id: "sort-lines",
     kind: "text",
     group: "Lines",
@@ -336,9 +435,9 @@ export function initialSettings(def: TransformDef, preset: TransformSettings = {
   return settings;
 }
 
-/** Items without settings run at once; the rest open the Transform panel first. */
+/** Items without settings run at once; the rest, and Inspect, open a panel first. */
 export function needsPanel(def: TransformDef): boolean {
-  return !!def.settings?.length;
+  return !!def.settings?.length || def.mode === "inspect";
 }
 
 /**

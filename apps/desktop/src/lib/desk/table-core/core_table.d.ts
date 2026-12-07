@@ -2,6 +2,11 @@
 /* eslint-disable */
 
 /**
+ * Stats for each column of a whole sheet, as JSON.
+ */
+export function columnStats(rows_json: string, header: boolean, decimal_comma: boolean): string;
+
+/**
  * The whole sheet as it stands: the edited preview merged with `base_json` (the full rows
  * of an earlier transform, or "" for the source file).
  */
@@ -25,20 +30,41 @@ export function transformRows(rows_json: string, op_json: string): string;
  */
 export function transformSheet(bytes: Uint8Array, extension: string, sheet: number, base_json: string, edited_json: string, op_json: string): string;
 
+/**
+ * The JSON the Typst table template reads, for Convert to PDF.
+ */
+export function typstTableData(rows_json: string, options_json: string): string;
+
+/**
+ * Write one whole sheet in `format` ("csv", "json", "xlsx", …). Returns the file's bytes.
+ */
+export function writeRows(rows_json: string, format: string, options_json: string): Uint8Array;
+
+/**
+ * Write every sheet into one XLSX workbook. `sheets_json` is `[[name, rows], …]`.
+ */
+export function writeWorkbook(sheets_json: string, options_json: string): Uint8Array;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly columnStats: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly currentRows: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
     readonly readTable: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly rowsForExport: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly start: () => void;
     readonly transformRows: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly transformSheet: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number, k: number) => [number, number, number, number];
+    readonly typstTableData: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly writeRows: (a: number, b: number, c: number, d: number, e: number, f: number) => [number, number, number, number];
+    readonly writeWorkbook: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_exn_store: (a: number) => void;
+    readonly __externref_table_alloc: () => number;
+    readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
-    readonly __wbindgen_externrefs: WebAssembly.Table;
     readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_start: () => void;
 }

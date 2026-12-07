@@ -11,10 +11,14 @@
   import { copyName, undoLabel } from "../../vocabulary";
   import SheetTabs from "./SheetTabs.svelte";
   import TransformPanel from "../TransformPanel.svelte";
+  import InspectPanel from "./InspectPanel.svelte";
   import {
     initialSettings,
     needsPanel,
     transformById,
+    CONVERT_EXTENSIONS,
+    type ColumnStats,
+    type TableFormat,
     type TableOp,
     type TransformDef,
     type TransformSettings,
@@ -334,7 +338,80 @@
     return name;
   }
 
-  const opFor = (def: TransformDef, settings: TransformSettings) => def.op(settings, { header }) as TableOp;
+  const opFor = (def: TransformDef, settings: TransformSettings) => def.op!(settings, { header }) as TableOp;
+  const stem = doc.name.replace(/\.[^.]+$/, "");
+  const convertFor = (def: TransformDef, settings: TransformSettings) => def.convert!(settings, { header, title: doc.name });
+
+  // ---- Convert to… and Inspect ----
+  let panelText: string | null = null;
+  let inspectOpen = false;
+  let stats: ColumnStats[] | null = null;
+  let statsError = "";
+
+  const PREVIEW_ROWS = 20;
+  const TEXT_FORMATS = new Set(["csv", "tsv", "csv-semicolon", "json", "markdown", "html", "sql"]);
+
+  async function refreshConvertPreview(run: number) {
+    if (!panelDef) return;
+    const { format, options } = convertFor(panelDef, panelSettings);
+    panelText = null;
+    if (!TEXT_FORMATS.has(format) || !host.convertPreview) return;
+    const sample = rows.slice(0, PREVIEW_ROWS + (header ? 1 : 0));
+    const text = await host.convertPreview(sample, format as TableFormat, options);
+    if (run !== previewRun) return;
+    const lines = text.split("\n");
+    panelText = lines.slice(0, 40).join("\n").slice(0, 4000) + (lines.length > 40 || text.length > 4000 ? "\n…" : "");
+  }
+
+  async function runConvert(def: TransformDef, settings: TransformSettings) {
+    if (!host.convert) return;
+    const { format, options } = convertFor(def, settings);
+    const sheet = sheets[activeSheet];
+    const suffix = sheets.length > 1 && sheet ? ` ${sheet.name.replace(/[\\/:*?"<>|]+/g, "-")}` : "";
+    panelBusy = true;
+    try {
+      const done = await host.convert({
+        sheet: activeSheet,
+        rows: snapshot(),
+        truncated: sheet?.truncated ?? false,
+        base: sheet?.base ?? null,
+        format,
+        options,
+        name: `${stem}${suffix}.${CONVERT_EXTENSIONS[format]}`,
+      });
+      if (done) panelDef = null;
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The file could not be converted."));
+    } finally {
+      panelBusy = false;
+    }
+  }
+
+  /** Inspect: stats for every column of the whole sheet. */
+  async function openInspect() {
+    if (!host.columnStats) {
+      host.notify("Column stats are not available here yet.");
+      return;
+    }
+    panelDef = null;
+    inspectOpen = true;
+    stats = null;
+    statsError = "";
+    const sheet = sheets[activeSheet];
+    try {
+      stats = await host.columnStats({
+        sheet: activeSheet,
+        rows: snapshot(),
+        truncated: sheet?.truncated ?? false,
+        base: sheet?.base ?? null,
+        header,
+        // A sheet with semicolons between values writes "3,5" for three and a half.
+        decimalComma: delimiter === ";",
+      });
+    } catch (err) {
+      statsError = err instanceof Error ? err.message : String(err);
+    }
+  }
 
   function transformRequest(op: TableOp, dryRun: boolean) {
     const sheet = sheets[activeSheet];
@@ -354,6 +431,11 @@
       return;
     }
     commitActiveCell();
+    if (def.mode === "inspect") {
+      void openInspect();
+      return;
+    }
+    inspectOpen = false;
     if (needsPanel(def) && !direct) {
       panelDef = def;
       panelSettings = initialSettings(def, preset);
@@ -371,6 +453,10 @@
     panelError = "";
     panelSummary = null;
     try {
+      if (panelDef.mode === "convert") {
+        await refreshConvertPreview(run);
+        return;
+      }
       const result = await host.transform(transformRequest(opFor(panelDef, panelSettings), true));
       if (run !== previewRun) return;
       panelAfter = result.rows;
@@ -383,6 +469,7 @@
   }
 
   async function applyTransform(def: TransformDef, settings: TransformSettings) {
+    if (def.mode === "convert") return runConvert(def, settings);
     if (await applyOp(opFor(def, settings), def.undo)) panelDef = null;
   }
 
@@ -425,11 +512,52 @@
       return false;
     }
     clearTimeout(timer);
+    if (!DELIMITED && host.saveWorkbook) return saveWorkbook();
     try {
       await host.saveWorking(workingCopy());
       return await host.save(rows, delimiter, partialSheet(), activeBase());
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The file could not be saved."));
+      return false;
+    }
+  }
+
+  const WORKBOOK_WARNING_KEY = "editfiles.workbook-save-warned";
+  const WORKBOOK_WARNING =
+    "Saving keeps the values and sheets. Formulas, formatting and charts are not kept. " +
+    "Revert to Original still brings back the file as it was opened.";
+
+  /** Save a workbook as values-only XLSX, after a warning shown once (docs/REDESIGN.md 9.3). */
+  async function saveWorkbook(): Promise<boolean> {
+    if (!host.saveWorkbook) return false;
+    let warned = false;
+    try {
+      warned = localStorage.getItem(WORKBOOK_WARNING_KEY) === "1";
+    } catch {
+      // Storage can be blocked; then the warning shows each time.
+    }
+    if (!warned) {
+      const ok = host.ask ? await host.ask(WORKBOOK_WARNING, "Save as XLSX") : true;
+      if (!ok) return false;
+      try {
+        localStorage.setItem(WORKBOOK_WARNING_KEY, "1");
+      } catch {
+        // See above.
+      }
+    }
+    try {
+      await host.saveWorking(workingCopy());
+      return await host.saveWorkbook(
+        sheets.map((sheet, index) => ({
+          name: sheet.name,
+          rows: index === activeSheet ? rows : sheet.rows,
+          sheet: sheet.truncated ? index : undefined,
+          base: sheet.base ?? null,
+        })),
+        { header, typed: true, table_name: "", create_table: false, title: "" },
+      );
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The workbook could not be saved."));
       return false;
     }
   }
@@ -596,6 +724,7 @@
     before={rows}
     after={panelAfter}
     columns={columnNames(rows, header)}
+    previewText={panelText}
     summary={panelSummary}
     busy={panelBusy}
     error={panelError}
@@ -603,6 +732,15 @@
     onChange={(next) => { panelSettings = next; void refreshPreview(); }}
     onRun={() => panelDef && void applyTransform(panelDef, panelSettings)}
     onClose={() => (panelDef = null)}
+  />
+{:else if inspectOpen}
+  <InspectPanel
+    {stats}
+    error={statsError}
+    scope={sheets[activeSheet]?.truncated ? "every row of this sheet, not just the rows shown" : "this sheet"}
+    onEmpty={(column) => runTransform("filter-rows", { column, test: "is-empty", keep: "keep" })}
+    onRefresh={() => void openInspect()}
+    onClose={() => (inspectOpen = false)}
   />
 {/if}
 </div>

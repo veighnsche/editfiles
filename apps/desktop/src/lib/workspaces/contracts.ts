@@ -1,4 +1,4 @@
-import type { TableOp, TextOp, TransformSummary } from "./transforms";
+import type { ColumnStats, ConvertFormat, TableFormat, TableOp, TextOp, TransformSummary, WriteOptions } from "./transforms";
 
 export interface TableDoc {
   id: string;
@@ -28,6 +28,27 @@ export interface TableTransformRequest {
   op: TableOp;
   /** Report what would change without keeping a new base. */
   dryRun?: boolean;
+}
+
+/** Convert to… (docs/REDESIGN.md 9.2): write the whole sheet as a new file. */
+export interface TableConvertRequest {
+  sheet: number;
+  rows: string[][];
+  truncated: boolean;
+  base: string | null;
+  format: ConvertFormat;
+  options: WriteOptions;
+  /** The new file's suggested name, such as "people.json". */
+  name: string;
+}
+
+/** One sheet of a workbook being saved as XLSX. */
+export interface WorkbookSheetRequest {
+  name: string;
+  rows: string[][];
+  /** Set when the sheet was only partly loaded. */
+  sheet?: number;
+  base?: string | null;
 }
 
 export interface TableTransformResult {
@@ -86,6 +107,22 @@ export interface TableHost {
   save?(rows: string[][], delimiter: string, sheet?: number, base?: string | null): Promise<boolean>;
   /** Run a Transform menu item on the whole sheet. */
   transform?(request: TableTransformRequest): Promise<TableTransformResult>;
+  /**
+   * Convert to…: write the whole sheet as a new file. Native asks where; the web adds it to
+   * Files. The open document is not changed. Resolves false when the user cancelled.
+   */
+  convert?(request: TableConvertRequest): Promise<boolean>;
+  /** The start of what `convert` would write for `rows`, for the panel. Text formats only. */
+  convertPreview?(rows: string[][], format: TableFormat, options: WriteOptions): Promise<string>;
+  /** Stats for each column of the whole sheet, for the Inspect panel. */
+  columnStats?(request: { sheet: number; rows: string[][]; truncated: boolean; base: string | null; header: boolean; decimalComma: boolean }): Promise<ColumnStats[]>;
+  /**
+   * Save a workbook (XLSX, XLS, ODS) as values-only XLSX: in place for XLSX, as a new XLSX
+   * file otherwise. Resolves true when the open file itself was saved.
+   */
+  saveWorkbook?(sheets: WorkbookSheetRequest[], options: WriteOptions): Promise<boolean>;
+  /** Ask a yes-or-no question. */
+  ask?(message: string, okLabel: string): Promise<boolean>;
   /** Drop every edit: restore the opened version on disk if it was saved in place. */
   revert?(): Promise<void>;
   notify(message: string): void;

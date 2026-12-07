@@ -26,7 +26,8 @@ test("Spreadsheet and Text list their transforms in the capability record", () =
 test("items with settings open the panel, and labels say so with an ellipsis", () => {
   for (const def of TRANSFORMS) {
     assert.equal(needsPanel(def), def.label.endsWith("…"), def.id);
-    assert.equal(typeof def.op(initialSettings(def)).kind, "string");
+    if (def.mode === "convert") assert.equal(typeof def.convert(initialSettings(def)).format, "string");
+    else if (def.mode !== "inspect") assert.equal(typeof def.op(initialSettings(def)).kind, "string");
   }
 });
 
@@ -44,6 +45,7 @@ test("menus put a separator between groups", () => {
     "Trim Spaces…", "Remove Empty Rows", "Remove Duplicate Rows…", "Remove Empty Columns", "Even Out Rows", "Change Case…",
     "—",
     "Sort…", "Filter Rows…", "Split Column…", "Join Columns…", "Transpose",
+    "—", "Convert to…", "—", "Inspect Columns…",
   ]);
 });
 
@@ -59,4 +61,16 @@ test("table ops carry the header choice and the panel's columns", () => {
   });
   assert.equal(filter.settings.find((setting) => setting.key === "value").when({ test: "is-empty" }), false);
   assert.deepEqual(initialSettings(byId("change-case"), { column: 3, nope: 1 }), { column: 3, case: "upper" });
+});
+
+test("Convert to… names its button after the format and passes the writer's options", () => {
+  const convert = TRANSFORMS.find((def) => def.id === "convert");
+  const settings = initialSettings(convert, { format: "sql", tableName: " people " });
+  assert.equal(convert.button(null, settings), "Convert to SQL");
+  assert.equal(convert.button(null, initialSettings(convert)), "Convert to XLSX");
+  assert.deepEqual(convert.convert(settings, { header: false, title: "a.csv" }), {
+    format: "sql",
+    options: { header: false, typed: true, table_name: "people", create_table: true, title: "a.csv" },
+  });
+  assert.equal(convert.settings.find((setting) => setting.key === "tableName").when({ format: "json" }), false);
 });

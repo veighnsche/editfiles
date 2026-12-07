@@ -5,7 +5,11 @@ import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
 import { openMenu } from "../../desk/menu";
 import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
-import { currentRows, readTable, transformRows, transformSheet } from "../../desk/tableCore";
+import { columnStats, currentRows, readTable, transformRows, transformSheet, typstTableData, writeRows, writeWorkbook } from "../../desk/tableCore";
+import { typesetTable } from "../../desk/typstCore";
+import { openFile } from "../../desk/fileActions";
+import type { DocKind } from "../../desk/types";
+import type { ConvertFormat } from "../../workspaces/transforms";
 import type {
   TableData,
   TableHost,
@@ -26,9 +30,29 @@ function csvText(rows: string[][], delimiter: string): string {
 
 function downloadCsv(rows: string[][], delimiter: string, name: string) {
   const text = csvText(rows, delimiter);
-  const blob = new Blob([text], {
-    type: delimiter === "\t" ? "text/tab-separated-values" : "text/csv",
-  });
+  downloadBlob(new Blob([text], { type: delimiter === "\t" ? "text/tab-separated-values" : "text/csv" }), name);
+}
+
+/** What kind of document each Convert to… format becomes in Files, and its type. */
+const CONVERTED: Record<ConvertFormat, { kind: DocKind; ext: string; type: string }> = {
+  csv: { kind: "table", ext: "csv", type: "text/csv" },
+  "csv-semicolon": { kind: "table", ext: "csv", type: "text/csv" },
+  tsv: { kind: "table", ext: "tsv", type: "text/tab-separated-values" },
+  json: { kind: "text", ext: "json", type: "application/json" },
+  markdown: { kind: "text", ext: "md", type: "text/markdown" },
+  html: { kind: "text", ext: "html", type: "text/html" },
+  sql: { kind: "text", ext: "sql", type: "application/sql" },
+  xlsx: { kind: "table", ext: "xlsx", type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+  pdf: { kind: "pdf", ext: "pdf", type: "application/pdf" },
+};
+
+const XLSX_TYPE = CONVERTED.xlsx.type;
+
+function blobOf(bytes: Uint8Array, type: string): Blob {
+  return new Blob([bytes.slice().buffer as ArrayBuffer], { type });
+}
+
+function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -144,6 +168,47 @@ export function createWebTableHost(doc: Doc): TableHost {
         base: result.full && !dryRun ? keepBase(result.full) : null,
         summary: result.summary,
       };
+    },
+
+    async convert({ sheet, rows, truncated, base, format, options, name }) {
+      const full = await fullRows(rows, truncated ? sheet : undefined, base);
+      const target = CONVERTED[format];
+      const bytes = format === "pdf" ? await typesetTable(await typstTableData(full, options)) : await writeRows(full, format, options);
+      const added = await addGeneratedDoc(name, blobOf(bytes, target.type), target.kind, target.ext);
+      showToast(`Added ${added.name} to Files.`, [
+        { label: ACTIONS.openFile, run: () => openFile(added) },
+        { label: ACTIONS.download, run: () => downloadBlob(blobOf(bytes, target.type), added.name) },
+      ]);
+      return true;
+    },
+
+    async convertPreview(rows, format, options) {
+      return new TextDecoder().decode(await writeRows(rows, format, options));
+    },
+
+    async columnStats({ sheet, rows, truncated, base, header, decimalComma }) {
+      return columnStats(await fullRows(rows, truncated ? sheet : undefined, base), header, decimalComma);
+    },
+
+    async saveWorkbook(list, options) {
+      // The browser keeps the working copy; Save writes it now and offers the workbook itself.
+      const sheets: [string, string[][]][] = [];
+      for (const item of list) sheets.push([item.name, await fullRows(item.rows, item.sheet, item.base)]);
+      const name = doc.ext === "xlsx" ? doc.name : exportName(doc.name, "xlsx");
+      showToast("Saved in this browser.", [
+        {
+          label: "Download as XLSX",
+          run: () => void writeWorkbook(sheets, options).then(
+            (bytes) => downloadBlob(blobOf(bytes, XLSX_TYPE), name),
+            (err) => showToast(err instanceof Error ? err.message : String(err)),
+          ),
+        },
+      ]);
+      return true;
+    },
+
+    async ask(message, _okLabel) {
+      return window.confirm(message);
     },
 
     async save(rows, delimiter, sheet, base) {
