@@ -7,6 +7,8 @@ import {
   initialSettings,
   needsPanel,
   transformMenu,
+  transformsFor,
+  firstOption,
 } from "../src/lib/workspaces/transforms.ts";
 import { capabilitiesFor } from "../src/lib/workspaces/capabilities.ts";
 
@@ -19,17 +21,21 @@ test("the native Transform menu has the same ids, labels and order", () => {
 
 test("Spreadsheet and Text list their transforms in the capability record", () => {
   assert.deepEqual(capabilitiesFor("table", "csv").transforms, TRANSFORM_IDS.table);
-  assert.deepEqual(capabilitiesFor("text", "txt").transforms, TRANSFORM_IDS.text);
+  assert.deepEqual(capabilitiesFor("text", "txt").transforms, transformsFor("text", "txt").map((def) => def.id));
+  assert.ok(!capabilitiesFor("text", "txt").transforms.includes("validate"));
+  assert.ok(capabilitiesFor("text", "json").transforms.includes("validate"));
+  assert.equal(TRANSFORM_IDS.text.length, transformsFor("text").length);
   assert.deepEqual(capabilitiesFor("image", "png").transforms, []);
 });
 
 test("items with settings open the panel, and labels say so with an ellipsis", () => {
   for (const def of TRANSFORMS) {
     assert.equal(needsPanel(def), def.label.endsWith("…"), def.id);
-    if (def.mode === "convert") assert.equal(typeof def.convert(initialSettings(def)).format, "string");
+    if (def.mode === "convert" && def.kind === "text") assert.ok(def.settings[0].optionsFor("json").length, def.id);
+    else if (def.mode === "convert") assert.equal(typeof def.convert(initialSettings(def)).format, "string");
     else if (def.mode === "combine") assert.equal(typeof def.combine(initialSettings(def)).kind, "string");
     else if (def.mode === "format") assert.ok(def.saveFormat, def.id);
-    else if (def.mode !== "inspect") assert.equal(typeof def.op(initialSettings(def)).kind, "string");
+    else if (def.mode !== "inspect" && def.mode !== "validate") assert.equal(typeof def.op(initialSettings(def)).kind, "string");
   }
 });
 
@@ -67,7 +73,7 @@ test("Combine items build their jobs from the panel", () => {
 test("text items: line ops, case on the selection, and save formats", () => {
   const byId = (id) => TRANSFORMS.find((def) => def.id === id);
   assert.deepEqual(transformMenu("text", (def) => def.group, () => "—").filter((item, index, list) => item !== "—" && list.indexOf(item) === index), [
-    "Lines", "Case and characters", "Encode", "Encoding and line endings",
+    "Lines", "Case and characters", "Encode", "Structured", "Encoding and line endings",
   ]);
   const number = byId("number-lines");
   assert.deepEqual(number.op(initialSettings(number, { style: "padded", start: "10" })), { kind: "number-lines", style: "padded", start: 10 });
@@ -101,4 +107,17 @@ test("Convert to… names its button after the format and passes the writer's op
     options: { header: false, typed: true, table_name: "people", create_table: true, title: "a.csv" },
   });
   assert.equal(convert.settings.find((setting) => setting.key === "tableName").when({ format: "json" }), false);
+});
+
+test("structured items show only for their formats", () => {
+  const ids = (ext) => transformsFor("text", ext).filter((def) => def.group === "Structured").map((def) => def.id);
+  assert.deepEqual(ids("txt"), []);
+  assert.deepEqual(ids("json"), ["pretty-print", "minify", "validate", "convert-text"]);
+  assert.deepEqual(ids("yml"), ["validate", "convert-text"]);
+  assert.deepEqual(ids("md"), ["convert-text"]);
+  const convert = TRANSFORMS.find((def) => def.id === "convert-text");
+  assert.equal(firstOption(convert, "format", "md"), "html");
+  assert.equal(convert.button(null, { format: "pdf" }), "Convert to PDF");
+  const pretty = TRANSFORMS.find((def) => def.id === "pretty-print");
+  assert.deepEqual(pretty.op({ indent: "4" }, { header: false, ext: "xml" }), { kind: "pretty-print", format: "xml", indent: "4" });
 });

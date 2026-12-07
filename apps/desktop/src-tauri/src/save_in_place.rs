@@ -122,6 +122,7 @@ fn uses_crlf(bytes: &[u8]) -> bool {
 /// Encode `text` the way `original` was encoded: same encoding, byte-order mark and line
 /// endings. Returns the bytes and whether the encoding had to change to UTF-8 because a
 /// character could not be represented.
+#[cfg(test)]
 fn encode_like(original: &[u8], text: &str) -> (Vec<u8>, bool) {
     encode_with(original, text, false, None)
 }

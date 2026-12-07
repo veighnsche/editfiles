@@ -5,6 +5,7 @@ import {
 } from "@myriaddreamin/typst.ts";
 import template from "../../../src-tauri/templates/generator.typ?raw";
 import tableTemplate from "../../../src-tauri/templates/table.typ?raw";
+import markdownTemplate from "../../../src-tauri/templates/markdown.typ?raw";
 import { wasmAssetUrl } from "./wasm";
 
 let compilerPromise: Promise<TypstCompiler> | null = null;
@@ -43,6 +44,11 @@ export async function generateTypstPdf(data: unknown): Promise<Uint8Array> {
 /** Typeset a sheet as a PDF: `data` is core-table's typstTableData. */
 export async function typesetTable(data: string): Promise<Uint8Array> {
   return compile(tableTemplate, data, "The PDF could not be made.");
+}
+
+/** Typeset Markdown as a PDF: `data` is `{ title, body }` with core-text's Typst markup. */
+export async function typesetMarkdown(data: string): Promise<Uint8Array> {
+  return compile(markdownTemplate, data, "The PDF could not be made.");
 }
 
 async function compile(source: string, data: string, failure: string): Promise<Uint8Array> {

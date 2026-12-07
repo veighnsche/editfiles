@@ -1,11 +1,37 @@
 import type { Doc } from "../../desk/types";
 import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
-import { decodeTextBytes, transformText } from "../../desk/textCoreWasm";
+import { convertStructured, decodeTextBytes, markdownHtml, markdownTypst, transformText, validateText } from "../../desk/textCoreWasm";
+import { addGeneratedDoc } from "../../desk/state";
+import { openFile } from "../../desk/fileActions";
+import type { DocKind } from "../../desk/types";
 import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
 import type { TextHost, WorkspaceMenuItem } from "../../workspaces/contracts";
-import type { TextSaveFormat } from "../../workspaces/transforms";
+import type { TextSaveFormat, TextTarget } from "../../workspaces/transforms";
+
+/** What each converted file becomes in Files, and its type. */
+const CONVERTED: Record<TextTarget, { kind: DocKind; ext: string; type: string }> = {
+  csv: { kind: "table", ext: "csv", type: "text/csv" },
+  json: { kind: "text", ext: "json", type: "application/json" },
+  ndjson: { kind: "text", ext: "ndjson", type: "application/x-ndjson" },
+  yaml: { kind: "text", ext: "yaml", type: "application/yaml" },
+  xml: { kind: "text", ext: "xml", type: "application/xml" },
+  markdown: { kind: "text", ext: "md", type: "text/markdown" },
+  html: { kind: "text", ext: "html", type: "text/html" },
+  pdf: { kind: "pdf", ext: "pdf", type: "application/pdf" },
+};
+
+function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
+}
 import { ACTIONS } from "../../vocabulary.ts";
 import { describeTextBytes, withLineEnding, type TextDescription } from "../../workspaces/text/textFormat";
 
@@ -37,6 +63,32 @@ export function createWebTextHost(doc: Doc): TextHost {
     },
     transformText(text, op) {
       return transformText(text, op);
+    },
+    validateText(text, format) {
+      return validateText(text, format);
+    },
+    convertTextPreview(text, from, to, title) {
+      return convertStructured(text, from, to as typeof from, title);
+    },
+    async convertText({ text, from, to, name, title }) {
+      const target = CONVERTED[to];
+      let blob: Blob;
+      if (to === "pdf") {
+        const { typesetMarkdown } = await import("../../desk/typstCore");
+        const bytes = await typesetMarkdown(JSON.stringify({ title, body: await markdownTypst(text) }));
+        blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: target.type });
+      } else {
+        blob = new Blob([await convertStructured(text, from, to, title)], { type: target.type });
+      }
+      const added = await addGeneratedDoc(name, blob, target.kind, target.ext);
+      showToast(`Added ${added.name} to Files.`, [
+        { label: ACTIONS.openFile, run: () => openFile(added) },
+        { label: ACTIONS.download, run: () => download(blob, added.name) },
+      ]);
+      return true;
+    },
+    markdownHtml(text) {
+      return markdownHtml(text);
     },
     setSaveFormat(next) {
       format = { ...next };

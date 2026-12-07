@@ -23,6 +23,8 @@
   export let onPickFiles: (key: string, multiple: boolean) => void = () => {};
   /** Says what the preview and the job cover: "the whole sheet", "the selected lines". */
   export let scope = "";
+  /** The file's extension, for choices that depend on its format (text Convert to…). */
+  export let ext = "";
   export let onChange: (settings: TransformSettings) => void = () => {};
   export let onRun: () => void = () => {};
   export let onClose: () => void = () => {};
@@ -190,7 +192,7 @@
         {:else}
           <fieldset>
             <legend>{setting.label}</legend>
-            {#each setting.options ?? [] as option (option.value)}
+            {#each setting.optionsFor?.(ext) ?? setting.options ?? [] as option (option.value)}
               <label class="check">
                 <input
                   type="radio"
@@ -245,6 +247,8 @@
       {#if previewText !== null}
         <pre class="sample">{previewText}</pre>
         <p class="note">The start of the file{scope ? `. Converts ${scope}.` : "."}</p>
+      {:else if def.kind === "text" && format === "pdf"}
+        <p class="note">The Markdown typeset on A4 pages, with headings, lists, tables, quotes and code.</p>
       {:else if format === "xlsx"}
         <p class="note">An XLSX workbook with this sheet. It keeps the values, the header row and column widths.</p>
       {:else if format === "pdf"}

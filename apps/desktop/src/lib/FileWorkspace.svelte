@@ -564,6 +564,31 @@
       textCurrent = text;
       setUnsaved("text", textUnsaved());
     },
+    async validateText(text, format) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke("validate_text", { text, format });
+    },
+    async convertTextPreview(text, from, to, title) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<string>("convert_text_preview", { text, from, to, title });
+    },
+    async convertText({ text, from, to, name, title }) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const extension = name.split(".").pop() ?? to;
+      const destination = await save({
+        defaultPath: besideSource(doc.path, name),
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+      });
+      if (typeof destination !== "string") return false;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const bytes = await invoke<number>("convert_text", { destination, source: doc.path, text, from, to, title });
+      onNotify(`Exported ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
+      return true;
+    },
+    async markdownHtml(text) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<string>("markdown_preview_html", { text });
+    },
     setSaveFormat(format) {
       textFormat = { ...format };
       setUnsaved("text", textUnsaved());

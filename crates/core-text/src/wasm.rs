@@ -1,4 +1,4 @@
-use crate::{TextOp, decode_text_bytes, transform_text};
+use crate::{DataFormat, TextOp, decode_text_bytes, transform_text};
 use wasm_bindgen::prelude::*;
 
 fn error(message: String) -> JsValue {
@@ -22,4 +22,32 @@ pub fn transform_text_js(text: &str, op_json: &str) -> Result<String, JsValue> {
     let (text, summary) = transform_text(text, &op).map_err(error)?;
     serde_json::to_string(&serde_json::json!({ "text": text, "summary": summary }))
         .map_err(|_| error("The result could not be prepared.".into()))
+}
+
+fn format_of(name: &str) -> Result<DataFormat, JsValue> {
+    serde_json::from_value(serde_json::Value::String(name.into())).map_err(|_| error("That format is not supported.".into()))
+}
+
+/// The first problem in `text` as `{ message, line, column }` JSON, or "null" when it is valid.
+#[wasm_bindgen(js_name = validateText)]
+pub fn validate_text_js(text: &str, format: &str) -> Result<String, JsValue> {
+    serde_json::to_string(&crate::validate(text, format_of(format)?)).map_err(|_| error("The result could not be prepared.".into()))
+}
+
+/// Convert JSON, NDJSON, YAML or Markdown to another format (see structured::convert).
+#[wasm_bindgen(js_name = convertStructured)]
+pub fn convert_structured_js(text: &str, from: &str, to: &str, title: &str) -> Result<String, JsValue> {
+    crate::convert_structured(text, format_of(from)?, format_of(to)?, title).map_err(error)
+}
+
+/// The Markdown preview: HTML for the body, with raw HTML shown as text and no web images.
+#[wasm_bindgen(js_name = markdownHtml)]
+pub fn markdown_html_js(text: &str) -> String {
+    crate::markdown::html_fragment(text)
+}
+
+/// Markdown as Typst markup, for the PDF template.
+#[wasm_bindgen(js_name = markdownTypst)]
+pub fn markdown_typst_js(text: &str) -> String {
+    crate::markdown::typst(text)
 }

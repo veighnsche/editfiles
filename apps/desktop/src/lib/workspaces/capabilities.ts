@@ -3,7 +3,7 @@
 // this one record, so a command is enabled exactly when it works. See docs/REDESIGN.md 2.2
 // and 2.6.
 
-import { TRANSFORM_IDS } from "./transforms.ts";
+import { TRANSFORM_IDS, transformsFor } from "./transforms.ts";
 
 /**
  * How ⌘S behaves:
@@ -127,7 +127,7 @@ export function capabilitiesFor(kind: string, ext = ""): WorkspaceCapabilities {
   const caps = base();
   switch (kind) {
     case "text":
-      return { ...caps, save: "in-place", saveCopy: true, export: null, print: true, revert: true, find: true, zoom: true, transforms: TRANSFORM_IDS.text };
+      return { ...caps, save: "in-place", saveCopy: true, export: null, print: true, revert: true, find: true, zoom: true, transforms: transformsFor("text", format).map((def) => def.id) };
     case "table":
       return {
         ...caps,

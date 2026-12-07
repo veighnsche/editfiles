@@ -1,7 +1,22 @@
 /* tslint:disable */
 /* eslint-disable */
 
+/**
+ * Convert JSON, NDJSON, YAML or Markdown to another format (see structured::convert).
+ */
+export function convertStructured(text: string, from: string, to: string, title: string): string;
+
 export function decodeTextBytes(bytes: Uint8Array): string;
+
+/**
+ * The Markdown preview: HTML for the body, with raw HTML shown as text and no web images.
+ */
+export function markdownHtml(text: string): string;
+
+/**
+ * Markdown as Typst markup, for the PDF template.
+ */
+export function markdownTypst(text: string): string;
 
 export function start(): void;
 
@@ -10,13 +25,22 @@ export function start(): void;
  */
 export function transformText(text: string, op_json: string): string;
 
+/**
+ * The first problem in `text` as `{ message, line, column }` JSON, or "null" when it is valid.
+ */
+export function validateText(text: string, format: string): string;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
+    readonly convertStructured: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly decodeTextBytes: (a: number, b: number) => [number, number, number, number];
+    readonly markdownHtml: (a: number, b: number) => [number, number];
+    readonly markdownTypst: (a: number, b: number) => [number, number];
     readonly start: () => void;
     readonly transformText: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly validateText: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
     readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;

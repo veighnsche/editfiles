@@ -247,6 +247,7 @@
       doc?.kind,
       (def) => ({ label: def.label, icon: "wand", action: () => runDocCommand(`transform:${def.id}`) }),
       () => ({ separator: true }),
+      doc?.ext ?? "",
     ));
   }
 

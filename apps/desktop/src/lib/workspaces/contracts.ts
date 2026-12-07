@@ -1,4 +1,4 @@
-import type { ColumnStats, CombineOp, CombinePreview, ConvertFormat, PickedTable, TableFormat, TableOp, TextOp, TextSaveFormat, TransformSummary, WriteOptions } from "./transforms";
+import type { ColumnStats, CombineOp, CombinePreview, ConvertFormat, PickedTable, TableFormat, TableOp, TextFormatId, TextOp, TextProblem, TextSaveFormat, TextTarget, TransformSummary, WriteOptions } from "./transforms";
 
 export interface TableDoc {
   id: string;
@@ -177,6 +177,17 @@ export interface TextHost {
   transformText?(text: string, op: TextOp): Promise<{ text: string; summary: TransformSummary }>;
   /** How Save and Save a Copy write the file from now on: UTF-8, LF or CRLF. Empty keeps the file's own. */
   setSaveFormat?(format: TextSaveFormat): void;
+  /** Validate: the first problem in a JSON, NDJSON, YAML or XML file, or null. */
+  validateText?(text: string, format: TextFormatId): Promise<TextProblem | null>;
+  /** The start of what Convert to… writes, for the panel. Not for PDF. */
+  convertTextPreview?(text: string, from: TextFormatId, to: TextTarget, title: string): Promise<string>;
+  /**
+   * Convert to…: write the text as a new file in another format. Native asks where; the web
+   * adds it to Files. The open document is not changed. Resolves false when cancelled.
+   */
+  convertText?(request: { text: string; from: TextFormatId; to: TextTarget; name: string; title: string }): Promise<boolean>;
+  /** The Markdown preview's HTML. */
+  markdownHtml?(text: string): Promise<string>;
 }
 
 export interface FontDoc {

@@ -754,6 +754,64 @@ async fn transform_text(text: String, op: editfiles_core_text::TextOp) -> Result
     .map_err(|_| "The transform stopped unexpectedly.".to_string())?
 }
 
+/// Validate (docs/REDESIGN.md 9.4): the first problem in `text`, or None when it is valid.
+#[tauri::command]
+async fn validate_text(text: String, format: editfiles_core_text::DataFormat) -> Result<Option<editfiles_core_text::Problem>, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(editfiles_core_text::validate(&text, format)))
+        .await
+        .map_err(|_| "The check stopped unexpectedly.".to_string())?
+}
+
+/// The Markdown preview's HTML (raw HTML shown as text, no images from the web).
+#[tauri::command]
+fn markdown_preview_html(text: String) -> String {
+    editfiles_core_text::markdown::html_fragment(&text)
+}
+
+fn data_format(name: &str) -> Result<editfiles_core_text::DataFormat, String> {
+    serde_json::from_value(serde_json::Value::String(name.into())).map_err(|_| "That format is not supported.".to_string())
+}
+
+/// The start of what the text Convert to… writes, for the panel. Not for PDF.
+#[tauri::command]
+async fn convert_text_preview(text: String, from: String, to: String, title: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || editfiles_core_text::convert_structured(&text, data_format(&from)?, data_format(&to)?, &title))
+        .await
+        .map_err(|_| "The conversion stopped unexpectedly.".to_string())?
+}
+
+/// Convert to… for text: write `text` converted to `to` at `destination`. Markdown → PDF
+/// is typeset with Typst. The open document is not changed.
+#[tauri::command]
+async fn convert_text(
+    app: tauri::AppHandle,
+    destination: String,
+    source: String,
+    text: String,
+    from: String,
+    to: String,
+    title: String,
+) -> Result<u64, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let destination = Path::new(&destination);
+        if let Ok(canonical) = std::fs::canonicalize(Path::new(&source)) {
+            files::refuse_same_path(&canonical, destination)?;
+        }
+        if to == "pdf" {
+            if data_format(&from)? != editfiles_core_text::DataFormat::Markdown {
+                return Err("Only Markdown can be converted to PDF here.".into());
+            }
+            let body = editfiles_core_text::markdown::typst(&text);
+            let data = serde_json::json!({ "title": title, "body": body }).to_string();
+            return generator::typeset_markdown(&app, &data, destination);
+        }
+        let out = editfiles_core_text::convert_structured(&text, data_format(&from)?, data_format(&to)?, &title)?;
+        files::write_atomic(destination, out.as_bytes())
+    })
+    .await
+    .map_err(|_| "The conversion stopped unexpectedly.".to_string())?
+}
+
 /// Convert to… (docs/REDESIGN.md 9.3): write the whole sheet to `destination` in `format`,
 /// or typeset it as a PDF. The open document is not changed.
 #[allow(clippy::too_many_arguments)]
@@ -993,6 +1051,10 @@ pub fn run() {
             write_table_workbook,
             table_column_stats,
             read_table_first_row,
+            validate_text,
+            markdown_preview_html,
+            convert_text_preview,
+            convert_text,
             combine_tables_preview,
             combine_tables_write,
             save_in_place::save_workbook_in_place,

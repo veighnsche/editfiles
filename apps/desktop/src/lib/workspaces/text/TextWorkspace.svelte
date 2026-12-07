@@ -7,10 +7,14 @@
   import { countText, findAll, findPattern, isCodeExt, type TextDescription } from "./textFormat";
   import TransformPanel from "../TransformPanel.svelte";
   import {
+    TEXT_CONVERSIONS,
+    firstOption,
     initialSettings,
     needsPanel,
+    textFormatFor,
     transformById,
     type TextOp,
+    type TextTarget,
     type TextSaveFormat,
     type TransformDef,
     type TransformSettings,
@@ -35,6 +39,29 @@
   let wrap = !code;
   let lineNumbers = code;
   let caret = { line: 1, column: 1 };
+
+  // ---- Markdown preview: beside the text, or instead of it ----
+  const markdown = textFormatFor(doc.ext) === "markdown";
+  let previewMode: "off" | "side" | "only" = "off";
+  let previewHtml = "";
+  let previewTimer: ReturnType<typeof setTimeout> | undefined;
+  let previewRun = 0;
+  $: if (markdown && previewMode !== "off") queuePreview(text);
+
+  function queuePreview(value: string) {
+    clearTimeout(previewTimer);
+    previewTimer = setTimeout(async () => {
+      if (!host.markdownHtml) return;
+      const run = (previewRun += 1);
+      const html = await host.markdownHtml(value).catch(() => "");
+      if (run === previewRun) previewHtml = html;
+    }, previewHtml ? 200 : 0);
+  }
+
+  /** Links in the preview don't navigate this window away. */
+  function previewClick(event: MouseEvent) {
+    if ((event.target as HTMLElement | null)?.closest("a")) event.preventDefault();
+  }
 
   // ---- Find and Replace ----
   let findOpen = false;
@@ -259,7 +286,9 @@
   let panelSummary: TransformSummary | null = null;
   let panelBusy = false;
   let panelError = "";
-  let previewRun = 0;
+  let panelRun = 0;
+  let panelPreviewText: string | null = null;
+  const opContext = () => ({ header: false, ext: doc.ext, title: doc.name });
 
   /** The whole lines the selection touches, or the whole text without a final newline. */
   function lineRange(): [number, number] {
@@ -319,7 +348,18 @@
       applySaveFormat(def);
       return;
     }
-    panelRange = def.range === "selection" ? selectionRange() : lineRange();
+    if (def.mode === "validate") {
+      void validate();
+      return;
+    }
+    panelRange = def.range === "selection" ? selectionRange() : def.range === "file" ? [0, text.length] : lineRange();
+    if (def.mode === "convert") {
+      panelRange = [0, text.length];
+      panelDef = def;
+      panelSettings = initialSettings(def, { format: firstOption(def, "format", doc.ext) ?? "" });
+      void refreshPreview();
+      return;
+    }
     if (needsPanel(def)) {
       panelDef = def;
       panelSettings = initialSettings(def);
@@ -329,21 +369,100 @@
     }
   }
 
+  /** Validate: say the file is fine, or put the caret on the first problem. */
+  async function validate() {
+    const format = textFormatFor(doc.ext);
+    if (!format || !host.validateText) {
+      host.notify("Validate is not available here yet.");
+      return;
+    }
+    try {
+      const problem = await host.validateText(text, format);
+      const name = { json: "JSON", ndjson: "NDJSON", yaml: "YAML", xml: "XML" }[format as string] ?? format.toUpperCase();
+      if (!problem) {
+        host.notify(`Valid ${name}.`);
+        return;
+      }
+      host.notify(`Not valid ${name}. Line ${problem.line}, column ${problem.column}: ${problem.message}.`);
+      goTo(problem.line, problem.column);
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The file could not be checked."));
+    }
+  }
+
+  /** Put the caret at a 1-based line and column and bring it into view. */
+  function goTo(line: number, column: number) {
+    if (!editor) return;
+    let offset = 0;
+    for (let at = 1; at < line; at++) {
+      const next = text.indexOf("\n", offset);
+      if (next < 0) break;
+      offset = next + 1;
+    }
+    const lineEnd = text.indexOf("\n", offset);
+    offset = Math.min(offset + Math.max(0, column - 1), lineEnd < 0 ? text.length : lineEnd);
+    editor.focus();
+    editor.setSelectionRange(offset, offset);
+    scrollToOffset(offset);
+    updateCaret();
+  }
+
+  /** The new file's name: this file's name with the target's extension. */
+  function convertedName(format: string): string {
+    const extension = Object.values(TEXT_CONVERSIONS).flat().find((item) => item?.[0] === format)?.[2] ?? format;
+    const stem = doc.name.includes(".") ? doc.name.slice(0, doc.name.lastIndexOf(".")) : doc.name;
+    return `${stem}.${extension}`;
+  }
+
+  async function refreshConvertPreview() {
+    const run = (panelRun += 1);
+    const from = textFormatFor(doc.ext);
+    const to = String(panelSettings.format ?? "");
+    panelError = "";
+    panelPreviewText = null;
+    if (!from || !to || to === "pdf" || !host.convertTextPreview) return;
+    panelBusy = true;
+    try {
+      const preview = await host.convertTextPreview(text, from, to as TextTarget, doc.name);
+      if (run === panelRun) panelPreviewText = preview;
+    } catch (err) {
+      if (run === panelRun) panelError = err instanceof Error ? err.message : String(err);
+    } finally {
+      if (run === panelRun) panelBusy = false;
+    }
+  }
+
+  async function runConvert() {
+    const from = textFormatFor(doc.ext);
+    const to = String(panelSettings.format ?? "") as TextTarget;
+    if (!from || !to || !host.convertText) return;
+    panelBusy = true;
+    try {
+      const done = await host.convertText({ text, from, to, name: convertedName(to), title: doc.name });
+      if (done !== false) panelDef = null;
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The file could not be converted."));
+    } finally {
+      panelBusy = false;
+    }
+  }
+
   async function refreshPreview() {
+    if (panelDef?.mode === "convert") return refreshConvertPreview();
     if (!panelDef || !host.transformText) return;
-    const run = (previewRun += 1);
+    const run = (panelRun += 1);
     panelBusy = true;
     panelError = "";
     panelSummary = null;
     try {
-      const result = await host.transformText(text.slice(panelRange[0], panelRange[1]), panelDef.op!(panelSettings) as TextOp);
-      if (run !== previewRun) return;
+      const result = await host.transformText(text.slice(panelRange[0], panelRange[1]), panelDef.op!(panelSettings, opContext()) as TextOp);
+      if (run !== panelRun) return;
       panelAfter = result.text.split("\n").map((line) => [line]);
       panelSummary = result.summary;
     } catch (err) {
-      if (run === previewRun) panelError = err instanceof Error ? err.message : String(err);
+      if (run === panelRun) panelError = err instanceof Error ? err.message : String(err);
     } finally {
-      if (run === previewRun) panelBusy = false;
+      if (run === panelRun) panelBusy = false;
     }
   }
 
@@ -352,7 +471,7 @@
     const [start, end] = panelRange;
     panelBusy = true;
     try {
-      const result = await host.transformText(text.slice(start, end), def.op!(settings) as TextOp);
+      const result = await host.transformText(text.slice(start, end), def.op!(settings, opContext()) as TextOp);
       if (result.summary.changed === 0) {
         host.notify(`${result.summary.message}.`);
         return;
@@ -525,6 +644,15 @@
       <input type="checkbox" bind:checked={lineNumbers} disabled={wrap} /> Line numbers
     </label>
     <span class="spacer"></span>
+    {#if markdown && host.markdownHtml}
+      <label class="toggle">Preview
+        <select bind:value={previewMode} aria-label="Markdown preview">
+          <option value="off">Off</option>
+          <option value="side">Side by side</option>
+          <option value="only">Preview only</option>
+        </select>
+      </label>
+    {/if}
     <button type="button" class="tool" onclick={() => void find()}>Find…</button>
   </div>
 
@@ -574,7 +702,8 @@
   {:else if error}
     <p class="desk-empty">{error}</p>
   {:else}
-    <div class="editor-frame" class:mono={code} class:nowrap={!wrap}>
+    <div class="editor-row">
+    <div class="editor-frame" class:mono={code} class:nowrap={!wrap} class:hidden={previewMode === "only"}>
       {#if showGutter}
         <div class="gutter" bind:this={gutter} aria-hidden="true">
           {#each Array.from({ length: lineCount }, (_, index) => index + 1) as number}
@@ -603,6 +732,11 @@
         ></textarea>
       </div>
     </div>
+    {#if markdown && previewMode !== "off"}
+      <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
+      <article class="md-preview" aria-label="Preview" onclick={previewClick}>{@html previewHtml}</article>
+    {/if}
+    </div>
   {/if}
 </div>
 {#if panelDef}
@@ -614,9 +748,11 @@
     summary={panelSummary}
     busy={panelBusy}
     error={panelError}
-    scope={panelScope}
+    scope={panelDef.mode === "convert" ? "" : panelScope}
+    ext={doc.ext}
+    previewText={panelPreviewText}
     onChange={(next) => { panelSettings = next; void refreshPreview(); }}
-    onRun={() => panelDef && void applyTransform(panelDef, panelSettings)}
+    onRun={() => panelDef && void (panelDef.mode === "convert" ? runConvert() : applyTransform(panelDef, panelSettings))}
     onClose={() => { panelDef = null; editor?.focus(); }}
   />
 {/if}
@@ -691,6 +827,29 @@
   .count { min-width: 74px; font-variant-numeric: tabular-nums; }
   .pattern-error { color: var(--color-red-600); }
   .toggle code { font-size: 11px; }
+  .editor-row { flex: 1; min-height: 0; display: flex; gap: 12px; }
+  .editor-frame.hidden { display: none; }
+  .md-preview {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 14px;
+    padding: 18px 24px;
+    border: 1px solid var(--control-border);
+    border-radius: 8px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    overflow: auto;
+    font: 400 14px/1.6 var(--font-ui);
+  }
+  .md-preview :global(h1), .md-preview :global(h2), .md-preview :global(h3) { line-height: 1.25; margin: 1.2em 0 0.5em; }
+  .md-preview :global(:first-child) { margin-top: 0; }
+  .md-preview :global(pre) { padding: 10px 12px; border-radius: 6px; background: var(--bg-subtle); overflow: auto; }
+  .md-preview :global(code) { font: 12.5px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .md-preview :global(blockquote) { margin: 0; padding-left: 12px; border-left: 3px solid var(--border-subtle); color: var(--text-secondary); }
+  .md-preview :global(table) { border-collapse: collapse; }
+  .md-preview :global(th), .md-preview :global(td) { padding: 4px 10px; border: 1px solid var(--border-subtle); }
+  .md-preview :global(img) { max-width: 100%; }
+  .md-preview :global(a) { color: var(--text-link, #2563eb); }
   .editor-frame {
     flex: 1;
     min-height: 0;

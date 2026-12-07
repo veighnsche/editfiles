@@ -2,6 +2,10 @@
 
 #[cfg(target_arch = "wasm32")]
 mod wasm;
+pub mod markdown;
+pub mod structured;
+
+pub use structured::{DataFormat, Problem, convert as convert_structured, data_format_for, reformat, validate};
 
 pub fn decode_text_bytes(bytes: &[u8]) -> Result<String, String> {
     if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
@@ -76,6 +80,10 @@ pub enum TextOp {
     Base64Decode,
     UrlEncode,
     UrlDecode,
+    /// Indent JSON or XML with `indent` (two or four spaces, or a tab). The whole file.
+    PrettyPrint { format: DataFormat, indent: String },
+    /// JSON or XML on as few characters as it takes; NDJSON one compact record a line.
+    Minify { format: DataFormat },
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Default)]
@@ -341,6 +349,24 @@ pub fn transform_text(text: &str, op: &TextOp) -> Result<(String, Summary), Stri
             let changed = usize::from(out != text);
             return whole(out, lines_summary(changed, "URL-decoded the text".into(), "Nothing to decode"));
         }
+        TextOp::PrettyPrint { format, indent } => {
+            let unit = match indent.as_str() {
+                "\t" | "tab" => "\t",
+                "4" | "    " => "    ",
+                _ => "  ",
+            };
+            let trailing = if text.ends_with('\n') { "\n" } else { "" };
+            let out = structured::reformat(text, *format, Some(unit))? + trailing;
+            let changed = usize::from(out != text);
+            return whole(out, lines_summary(changed, format!("Pretty-printed the {}", format.name()), &format!("The {} is already laid out like that", format.name())));
+        }
+        TextOp::Minify { format } => {
+            let trailing = if text.ends_with('\n') { "\n" } else { "" };
+            let out = structured::reformat(text, *format, None)? + trailing;
+            let saved = text.len().saturating_sub(out.len());
+            let changed = usize::from(out != text);
+            return whole(out, lines_summary(changed, format!("Minified the {}, {} shorter", format.name(), plural(saved, "character", "characters")), &format!("The {} is already minified", format.name())));
+        }
         TextOp::RemoveInvisible { zero_width, non_breaking, soft_hyphens } => {
             let (out, summary) = remove_invisible(text, *zero_width, *non_breaking, *soft_hyphens);
             return whole(out, summary);
@@ -530,6 +556,10 @@ mod tests {
         assert_eq!(run("héllo", r#"{"kind":"base64-encode"}"#).0, "aMOpbGxv");
         assert_eq!(run("aMOp\nbGxv", r#"{"kind":"base64-decode"}"#).0, "héllo");
         assert!(transform_text("%%%", &TextOp::Base64Decode).is_err());
+        let (pretty, summary) = run("{\"a\":[1]}\n", r#"{"kind":"pretty-print","format":"json","indent":"4"}"#);
+        assert_eq!(pretty, "{\n    \"a\": [\n        1\n    ]\n}\n");
+        assert_eq!(summary.message, "Pretty-printed the JSON");
+        assert_eq!(run(&pretty, r#"{"kind":"minify","format":"json"}"#).1.message, "Minified the JSON, 21 characters shorter");
         assert_eq!(run("a b&c/é", r#"{"kind":"url-encode"}"#).0, "a%20b%26c%2F%C3%A9");
         assert_eq!(run("a+b%26c%2F%C3%A9", r#"{"kind":"url-decode"}"#).0, "a b&c/é");
     }

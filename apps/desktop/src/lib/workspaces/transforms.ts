@@ -39,7 +39,38 @@ export type TextOp =
   | { kind: "base64-encode" }
   | { kind: "base64-decode" }
   | { kind: "url-encode" }
-  | { kind: "url-decode" };
+  | { kind: "url-decode" }
+  | { kind: "pretty-print"; format: TextFormatId; indent: string }
+  | { kind: "minify"; format: TextFormatId };
+
+/** Structured text formats (core-text DataFormat). */
+export type TextFormatId = "json" | "ndjson" | "yaml" | "xml" | "csv" | "markdown" | "html";
+/** What the text Convert to… writes. */
+export type TextTarget = TextFormatId | "pdf";
+
+/** The first problem Validate found, 1-based. */
+export interface TextProblem {
+  message: string;
+  line: number;
+  column: number;
+}
+
+const TEXT_FORMATS: Record<string, TextFormatId> = {
+  json: "json", geojson: "json", ndjson: "ndjson", jsonl: "ndjson", yaml: "yaml", yml: "yaml", xml: "xml", md: "markdown", markdown: "markdown",
+};
+
+/** The structured format a file extension stands for, if any. */
+export function textFormatFor(ext: string): TextFormatId | null {
+  return TEXT_FORMATS[ext.toLowerCase().replace(/^\./, "")] ?? null;
+}
+
+/** Text Convert to… targets by source format: value, label, file extension. */
+export const TEXT_CONVERSIONS: Partial<Record<TextFormatId, [TextTarget, string, string][]>> = {
+  json: [["csv", "CSV", "csv"], ["yaml", "YAML", "yaml"]],
+  ndjson: [["csv", "CSV", "csv"], ["json", "JSON", "json"]],
+  yaml: [["json", "JSON", "json"]],
+  markdown: [["html", "HTML page", "html"], ["pdf", "PDF", "pdf"]],
+};
 
 /** How Save writes a text file: its encoding and line endings. */
 export interface TextSaveFormat {
@@ -121,6 +152,8 @@ export interface TransformSetting {
   multiple?: boolean;
   /** For "choice": the options, value first. */
   options?: { value: string; label: string }[];
+  /** For "choice": options that depend on the file's extension, such as Convert to… targets. */
+  optionsFor?: (ext: string) => { value: string; label: string }[];
   /** For "columns": what an empty choice means, such as "All columns". */
   emptyLabel?: string;
   /** For "text": a hint inside the field. */
@@ -137,6 +170,8 @@ export interface TransformContext {
   header: boolean;
   /** The file name, for a converted page's title. */
   title?: string;
+  /** The file's extension, for text items that depend on its format. */
+  ext?: string;
 }
 
 /** Convert to… formats, in the panel's order: value, label. */
@@ -177,12 +212,14 @@ export interface TransformDef {
    * inspect only reads it (the column stats panel); combine reads other files and writes
    * new ones (Append, Merge, Split).
    */
-  mode?: "edit" | "convert" | "inspect" | "combine" | "format";
+  mode?: "edit" | "convert" | "inspect" | "combine" | "format" | "validate";
+  /** Text items for some formats only (JSON, YAML…); the rest are offered for every text file. */
+  formats?: TextFormatId[];
   /**
    * Text edits: "lines" (the default) works on the whole lines the selection touches;
    * "selection" on exactly what is selected. Both use the whole file when nothing is.
    */
-  range?: "lines" | "selection";
+  range?: "lines" | "selection" | "file";
   /** For "format": how Save writes the file from now on (Convert to UTF-8, LF or CRLF). */
   saveFormat?: TextSaveFormat;
   /** For edits: the spec sent to the crates. */
@@ -690,6 +727,73 @@ export const TRANSFORMS: TransformDef[] = [
     button: () => label,
   })),
   {
+    id: "pretty-print",
+    kind: "text",
+    group: "Structured",
+    label: "Pretty-Print…",
+    undo: "Pretty-Print",
+    formats: ["json", "xml"],
+    range: "file",
+    settings: [
+      {
+        key: "indent",
+        label: "Indent with",
+        type: "choice",
+        options: [
+          { value: "2", label: "2 spaces" },
+          { value: "4", label: "4 spaces" },
+          { value: "tab", label: "Tabs" },
+        ],
+        initial: "2",
+      },
+    ],
+    op: (settings, context) => ({ kind: "pretty-print", format: textFormatFor(context?.ext ?? "") ?? "json", indent: String(settings.indent ?? "2") }),
+    button: (summary) => (summary?.changed === 0 ? "Already laid out" : "Pretty-print"),
+  },
+  {
+    id: "minify",
+    kind: "text",
+    group: "Structured",
+    label: "Minify",
+    undo: "Minify",
+    formats: ["json", "ndjson", "xml"],
+    range: "file",
+    op: (_settings, context) => ({ kind: "minify", format: textFormatFor(context?.ext ?? "") ?? "json" }),
+    button: () => "Minify",
+  },
+  {
+    id: "validate",
+    kind: "text",
+    group: "Structured",
+    label: "Validate",
+    undo: "Validate",
+    formats: ["json", "ndjson", "yaml", "xml"],
+    mode: "validate",
+    button: () => "Validate",
+  },
+  {
+    id: "convert-text",
+    kind: "text",
+    group: "Structured",
+    label: "Convert to…",
+    undo: "Convert",
+    formats: ["json", "ndjson", "yaml", "markdown"],
+    mode: "convert",
+    settings: [
+      {
+        key: "format",
+        label: "Format",
+        type: "choice",
+        optionsFor: (ext) => (TEXT_CONVERSIONS[textFormatFor(ext) ?? "json"] ?? []).map(([value, label]) => ({ value, label })),
+        initial: "",
+      },
+    ],
+    button: (_summary, settings) => {
+      const label = Object.values(TEXT_CONVERSIONS).flat().find((item) => item?.[0] === settings?.format)?.[1];
+      return label ? `Convert to ${label.replace(" page", "")}` : "Convert";
+    },
+  },
+  {
     id: "convert-utf8",
     kind: "text",
     group: "Encoding and line endings",
@@ -731,8 +835,15 @@ export function transformById(id: string): TransformDef | undefined {
   return TRANSFORMS.find((item) => item.id === id);
 }
 
-export function transformsFor(kind: string | undefined): TransformDef[] {
-  return TRANSFORMS.filter((item) => item.kind === kind);
+/** The items for a workspace kind; with `ext`, only those that fit the file's format. */
+export function transformsFor(kind: string | undefined, ext?: string): TransformDef[] {
+  const format = ext === undefined ? undefined : textFormatFor(ext);
+  return TRANSFORMS.filter((item) => item.kind === kind && (ext === undefined || !item.formats || (format !== null && item.formats.includes(format!))));
+}
+
+/** The first Convert to… target for a text file, to start the panel on. */
+export function firstOption(def: TransformDef, key: string, ext: string): string | undefined {
+  return def.settings?.find((setting) => setting.key === key)?.optionsFor?.(ext)[0]?.value;
 }
 
 /** The settings a transform starts with. */
@@ -755,10 +866,11 @@ export function transformMenu<T>(
   kind: string | undefined,
   item: (def: TransformDef) => T,
   separator: () => T,
+  ext?: string,
 ): T[] {
   const out: T[] = [];
   let group = "";
-  for (const def of transformsFor(kind)) {
+  for (const def of transformsFor(kind, ext)) {
     if (group && def.group !== group) out.push(separator());
     group = def.group;
     out.push(item(def));

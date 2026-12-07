@@ -347,7 +347,7 @@
           { id: "zoom-fit", label: "Zoom to Fit", run: () => pdfWorkspace?.fit() },
         ]
       : []),
-    ...transformsFor(doc?.kind).map((def) => ({
+    ...transformsFor(doc?.kind, doc?.ext ?? "").map((def) => ({
       id: `transform:${def.id}`,
       label: def.label.replace(/…$/, ""),
       detail: `Transform · ${def.group}`,
@@ -1212,6 +1212,7 @@
         doc?.kind,
         (def) => ({ label: def.label, icon: "wand", action: () => fileWorkspace?.runTransform(def.id) }),
         () => ({ separator: true }),
+        doc?.ext ?? "",
       ));
       return;
     }
@@ -1631,7 +1632,7 @@
     showHistory={!batchMode && doc?.kind === "media"}
     edited={$unsavedState}
     showView={!!doc}
-    showTransform={transformsFor(doc?.kind).length > 0}
+    showTransform={transformsFor(doc?.kind, doc?.ext ?? "").length > 0}
     canUndo={mediaCanUndo}
     canRedo={mediaCanRedo}
     saved={batchMode ? "Local only" : generatorMode ? "Live preview" : doc?.kind === "media" ? mediaStatus.saved : ""}

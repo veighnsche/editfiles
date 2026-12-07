@@ -100,7 +100,7 @@
     return win?.docId ? $docs.find((item) => item.id === win.docId) : undefined;
   })();
   $: transformItems = frontDoc
-    ? transformsFor(frontDoc.kind).map((def) => ({
+    ? transformsFor(frontDoc.kind, frontDoc.ext).map((def) => ({
         label: def.label.replace(/…$/, ""),
         icon: "wand",
         hint: "Transform",

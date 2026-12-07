@@ -10,6 +10,7 @@ use tauri::{AppHandle, Manager};
 
 const TEMPLATE: &str = include_str!("../templates/generator.typ");
 const TABLE_TEMPLATE: &str = include_str!("../templates/table.typ");
+const MARKDOWN_TEMPLATE: &str = include_str!("../templates/markdown.typ");
 const MAX_DATA_BYTES: usize = 256 * 1024;
 static TYPST_VERSION_CACHE: OnceLock<String> = OnceLock::new();
 static STAGE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
@@ -258,13 +259,23 @@ pub fn generate_preview(
 /// Typeset a sheet as a PDF at `destination` with the table template. `data` is
 /// core-table's `typst_table_data`.
 pub(crate) fn typeset_table(app: &AppHandle, data: &str, destination: &Path) -> Result<u64, String> {
+    typeset_with(app, TABLE_TEMPLATE, data, destination, "the table did not typeset")
+}
+
+/// Typeset Markdown as a PDF at `destination`. `data` is `{ title, body }` with core-text's
+/// Typst markup as the body.
+pub(crate) fn typeset_markdown(app: &AppHandle, data: &str, destination: &Path) -> Result<u64, String> {
+    typeset_with(app, MARKDOWN_TEMPLATE, data, destination, "the document did not typeset")
+}
+
+fn typeset_with(app: &AppHandle, template: &str, data: &str, destination: &Path, fallback: &str) -> Result<u64, String> {
     let typst = tool_path(app, "typst").ok_or_else(|| "The Typst engine could not be found.".to_string())?;
     let seq = STAGE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
     let stage = cache_root(app)?.join(format!("table-{}-{seq}", std::process::id()));
     fs::create_dir_all(&stage).map_err(|_| "The PDF workspace could not be created.".to_string())?;
     let result = (|| -> Result<u64, String> {
         fs::write(stage.join("data.json"), data).map_err(|_| "The table could not be written.".to_string())?;
-        fs::write(stage.join("main.typ"), TABLE_TEMPLATE).map_err(|_| "The PDF template could not be written.".to_string())?;
+        fs::write(stage.join("main.typ"), template).map_err(|_| "The PDF template could not be written.".to_string())?;
         let pdf = stage.join("table.pdf");
         let output = typst_command(&typst)
             .arg("compile")
@@ -277,7 +288,7 @@ pub(crate) fn typeset_table(app: &AppHandle, data: &str, destination: &Path) -> 
             .map_err(|_| "The bundled Typst engine could not be started.".to_string())?;
         if !output.status.success() {
             let error = String::from_utf8_lossy(&output.stderr);
-            let message = error.lines().find(|line| !line.trim().is_empty()).unwrap_or("the table did not typeset");
+            let message = error.lines().find(|line| !line.trim().is_empty()).unwrap_or(fallback);
             return Err(format!("The PDF could not be made: {message}"));
         }
         let temp = crate::files::temp_sibling_with_ext(destination, "pdf")?;
