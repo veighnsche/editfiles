@@ -7,6 +7,7 @@ import { openMenu } from "../../desk/menu";
 import { readDocBytes } from "../../desk/storage";
 import { downloadOriginal } from "../../desk/files";
 import { createArchive, extractArchive, listArchive } from "../../desk/archiveCore";
+import { tooLargeAtOpen } from "../../limits";
 import { extractRar, listRar } from "../../desk/rarCore";
 import type { ExtractedFile } from "../../desk/archiveCoreWasm";
 import type {
@@ -54,7 +55,7 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
 
   /** Extract, keeping only `only` (and what's inside selected folders). */
   async function extractSelected(only?: string[]) {
-    if (doc.size > MAX_ARCHIVE_BYTES) throw new Error("This archive is larger than the 512 MB browser limit.");
+    if (doc.size > MAX_ARCHIVE_BYTES) throw new Error(tooLargeAtOpen({ kind: "archive", size: doc.size, host: "web" }));
     const bytes = await readDocBytes(doc);
     const result = isRar
       ? await extractRar(bytes, doc.name, MAX_EXTRACT_FILES, MAX_EXTRACT_BYTES)
@@ -70,7 +71,7 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
 
   return {
     async list(): Promise<ArchiveData> {
-      if (doc.size > MAX_ARCHIVE_BYTES) throw new Error("This archive is larger than the 512 MB browser limit.");
+      if (doc.size > MAX_ARCHIVE_BYTES) throw new Error(tooLargeAtOpen({ kind: "archive", size: doc.size, host: "web" }));
       const bytes = await readDocBytes(doc);
       const data = isRar ? await listRar(bytes, doc.name) : await listArchive(bytes, doc.name);
       return { format: data.format, entries: data.entries, truncated: data.truncated };

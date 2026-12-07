@@ -2,6 +2,7 @@
   import { onDestroy, onMount, tick } from "svelte";
   import type { PdfDoc, PdfHost, PdfSource } from "../contracts";
   import { ACTIONS, copyName } from "../../vocabulary.ts";
+  import { tooLargeAtOpen } from "../../limits.ts";
   import { compressPdf, extractPdfPages, mergePdfs, rotatePdfPages, splitPdf } from "../../pdf/pdfCore";
   import {
     createPdfTextLayer,
@@ -99,7 +100,7 @@
   function tooLarge(): boolean {
     const limit = host.limits?.maxBytes;
     if (!limit || typeof doc.size !== "number" || doc.size <= limit) return false;
-    host.notify(`This PDF is larger than the ${Math.round(limit / (1024 * 1024))} MB browser limit.`);
+    host.notify(tooLargeAtOpen({ kind: "pdf", size: doc.size as number, host: "web", cap: limit }));
     return true;
   }
 

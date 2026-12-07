@@ -1,0 +1,141 @@
+{
+  "version": 1,
+  "kinds": {
+    "video": {
+      "label": "video",
+      "plural": "videos",
+      "native": { "openBytes": null, "nextStep": null },
+      "web": { "openBytes": null, "nextStep": null }
+    },
+    "audio": {
+      "label": "audio file",
+      "plural": "audio files",
+      "native": { "openBytes": null, "nextStep": null },
+      "web": { "openBytes": null, "nextStep": null }
+    },
+    "pdf": {
+      "label": "PDF",
+      "plural": "PDFs",
+      "native": { "openBytes": 536870912, "nextStep": "Use a smaller PDF." },
+      "web": { "openBytes": 268435456, "nextStep": "Open it in the desktop app." }
+    },
+    "text": {
+      "label": "text file",
+      "plural": "text files",
+      "editBytes": 67108864,
+      "readOnlyAbove": 67108864,
+      "native": { "openBytes": 8388608, "nextStep": "Use a smaller text file." },
+      "web": { "openBytes": 8388608, "nextStep": "Open it in the desktop app." }
+    },
+    "spreadsheet": {
+      "label": "spreadsheet",
+      "plural": "spreadsheets",
+      "native": { "openBytes": 67108864, "nextStep": "Use a smaller spreadsheet." },
+      "web": { "openBytes": 67108864, "nextStep": "Open it in the desktop app." }
+    },
+    "image": {
+      "label": "image",
+      "plural": "images",
+      "native": { "openBytes": null, "nextStep": null },
+      "web": { "openBytes": null, "nextStep": null }
+    },
+    "archive": {
+      "label": "archive",
+      "plural": "archives",
+      "native": { "openBytes": null, "nextStep": null },
+      "web": { "openBytes": 536870912, "nextStep": "Open it in the desktop app." }
+    },
+    "document": {
+      "label": "document",
+      "plural": "documents",
+      "native": { "openBytes": 67108864, "nextStep": "Use a smaller document." },
+      "web": { "openBytes": 67108864, "nextStep": "Open it in the desktop app." }
+    }
+  },
+  "operations": {
+    "pdf.compress": {
+      "label": "Compress",
+      "kind": "pdf",
+      "unit": "bytes",
+      "native": 536870912,
+      "web": 268435456
+    },
+    "pdf.merge": {
+      "label": "Combine PDFs",
+      "kind": "pdf",
+      "unit": "bytes",
+      "native": 536870912,
+      "web": 268435456
+    },
+    "pdf.split": {
+      "label": "Split Every Page",
+      "kind": "pdf",
+      "unit": "pages",
+      "native": null,
+      "web": 500
+    },
+    "pdf.print": {
+      "label": "Print",
+      "kind": "pdf",
+      "unit": "pages",
+      "native": null,
+      "web": 50
+    },
+    "archive.extractBytes": {
+      "label": "Extract All",
+      "kind": "archive",
+      "unit": "bytes",
+      "native": 4294967296,
+      "web": 1073741824
+    },
+    "archive.extractFiles": {
+      "label": "Extract All",
+      "kind": "archive",
+      "unit": "files",
+      "native": 50000,
+      "web": 10000
+    },
+    "table.workbook": {
+      "label": "Open",
+      "kind": "spreadsheet",
+      "unit": "bytes",
+      "native": 67108864,
+      "web": 67108864
+    },
+    "table.transform": {
+      "label": "Transform",
+      "kind": "spreadsheet",
+      "unit": "bytes",
+      "native": 536870912,
+      "web": 536870912
+    },
+    "document.text": {
+      "label": "Open",
+      "kind": "document",
+      "unit": "bytes",
+      "native": 67108864,
+      "web": 67108864
+    },
+    "document.rtf": {
+      "label": "Open",
+      "kind": "document",
+      "unit": "bytes",
+      "native": 4194304,
+      "web": 4194304
+    },
+    "image.edit": {
+      "label": "Edit",
+      "kind": "image",
+      "unit": "megapixels",
+      "native": 40,
+      "web": 40
+    },
+    "text.edit": {
+      "label": "Edit",
+      "kind": "text",
+      "unit": "bytes",
+      "native": 67108864,
+      "web": 67108864
+    }
+  }
+}

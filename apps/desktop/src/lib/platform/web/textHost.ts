@@ -44,7 +44,10 @@ export function createWebTextHost(doc: Doc): TextHost {
   const host: TextHost = {
     async readText() {
       const bytes = await readDocBytes(doc);
-      if (bytes.length > 8 * 1024 * 1024) throw new Error("This text file is larger than the 8 MB preview limit.");
+      if (bytes.length > 8 * 1024 * 1024) {
+        const { tooLargeAtOpen } = await import("../../limits");
+        throw new Error(tooLargeAtOpen({ kind: "text", size: bytes.length, host: "web" }));
+      }
       description = describeTextBytes(bytes);
       original = (await decodeTextBytes(bytes)).replace(/\r\n?/g, "\n");
       return original;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import { ACTIONS, PLACES, WORKSPACE_NAMES } from "./vocabulary";
+  import { sizesHelp } from "./limits";
 
   export let initialSection: "guide" | "shortcuts" | "limits" = "guide";
   export let isMac = true;
@@ -78,6 +79,10 @@
   ];
 
   const limits = [
+    {
+      topic: "File sizes",
+      detail: sizesHelp("native"),
+    },
     {
       topic: "Saving and the original",
       detail: "Save writes into the open file where its format allows. EditFiles keeps the version you opened for 7 days, so Revert to Original always works. Save a Copy… and Export… write new files next to the original.",
