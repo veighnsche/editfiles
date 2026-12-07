@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onMount } from "svelte";
+  import { RELEASE } from "../release";
   import { COPY } from "./copy";
   import { installPrompt, isStandalone, requestInstall } from "./pwa";
   import { showToast } from "./ui";
@@ -6,10 +8,12 @@
   export let onOpenFiles: (() => void) | null = null;
 
   let installNote = "";
+  // Read after mount: this page is prerendered, and the server cannot know how it was opened.
+  let standalone = false;
+  onMount(() => (standalone = isStandalone()));
 
-  const release = "https://github.com/veighnsche/editfiles/releases/tag/v1.0.0-unsigned";
-  const asset = "https://github.com/veighnsche/editfiles/releases/download/v1.0.0-unsigned";
-  const repo = "https://github.com/veighnsche/editfiles";
+  const release = RELEASE.page;
+  const repo = RELEASE.repo;
 
   async function install() {
     const message = await requestInstall();
@@ -41,11 +45,11 @@
     <div class="dl-platform">
       <div class="dl-platform-copy">
         <b>macOS</b>
-        <span>Apple Silicon · macOS 14.4+ · 1.0.0-unsigned · unsigned, not notarized</span>
+        <span>Apple Silicon · macOS 14.4+ · {RELEASE.version} · unsigned, not notarized</span>
       </div>
       <div class="dl-platform-actions">
-        <a class="btn-primary" href={`${asset}/EditFiles-1.0.0-unsigned-aarch64.dmg`} target="_blank" rel="noopener noreferrer">Download DMG</a>
-        <a class="btn-outline" href={`${asset}/EditFiles-1.0.0-unsigned-aarch64.zip`} target="_blank" rel="noopener noreferrer">ZIP</a>
+        <a class="btn-primary" href={RELEASE.dmg} target="_blank" rel="noopener noreferrer">Download DMG</a>
+        <a class="btn-outline" href={RELEASE.zip} target="_blank" rel="noopener noreferrer">ZIP</a>
       </div>
     </div>
 
@@ -60,7 +64,7 @@
     </div>
 
     <div class="dl-platform">
-      <div class="dl-platform-copy"><b>Web app</b><span>{isStandalone() ? "Installed on this device" : "Runs in this browser"}</span></div>
+      <div class="dl-platform-copy"><b>Web app</b><span>{standalone ? "Installed on this device" : "Runs in this browser"}</span></div>
       <div class="dl-platform-actions">
         {#if onOpenFiles}
           <button type="button" class="btn-outline" onclick={onOpenFiles}>Go to Files</button>
@@ -76,7 +80,7 @@
 
   {#if installNote}<p class="dl-note" role="status">{installNote}</p>{/if}
 
-  {#if !$installPrompt && !isStandalone()}
+  {#if !$installPrompt && !standalone}
     <p class="dl-note">To install the web app, use your browser’s Install app option, or Share → Add to Home Screen.</p>
   {/if}
 

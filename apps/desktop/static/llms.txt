@@ -1,0 +1,30 @@
+# EditFiles
+
+> EditFiles is a free, open-source (GPL-3.0-or-later) local-first file suite. It edits and converts PDFs, images, spreadsheets, text, video, audio and archives without an account, an upload or telemetry. It runs in the browser at https://editfiles.app/desk and as a macOS app for Apple Silicon (macOS 14.4 or later).
+
+- Browser app: files are stored by the browser on the device (OPFS and IndexedDB) and are subject to browser storage limits.
+- macOS app: works with real files and folders and keeps the opened version of a saved file for 7 days so Revert to Original works.
+- Windows: configured in CI, not available yet. Linux: not supported yet.
+
+## Pages
+
+- [Web app](https://editfiles.app/desk): open the desk in the browser.
+- [Download](https://editfiles.app/download): compare the browser and macOS versions and download the macOS app.
+
+## Workspaces
+
+- PDF: view with selectable text, find, print; rotate, delete, insert, extract and split pages; compress; combine; export pages as PNG or text as TXT.
+- Image: resize, crop, rotate and flip, compress to a chosen size (PNG, JPEG, WebP, AVIF), strip metadata, export to another format.
+- Spreadsheet: edit CSV/TSV and XLSX/XLS/ODS with sort, find and undo; export CSV.
+- Text: text and code editing with Find and Replace, line numbers, encoding detection.
+- Video and audio: trim, crop, resize, rotate, change speed, compress, remove audio; extract audio, GIFs and frames.
+- Batch: resize, convert, rotate or strip metadata from many images, or process many video and audio files with one setting.
+- Archive: open ZIP, 7Z, TAR, TGZ and GZ, read RAR; extract entries; make ZIPs.
+- Templates: invoices, receipts, quotes, résumés, PDF documents, QR codes and contact cards.
+- Document: read-only text preview of DOCX, PPTX, ODT, ODP, EPUB and RTF.
+- Font: sample text, glyph grid and font details.
+
+## Source
+
+- [Source code](https://github.com/veighnsche/editfiles)
+- [Releases](https://github.com/veighnsche/editfiles/releases)

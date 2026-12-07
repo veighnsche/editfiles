@@ -158,7 +158,7 @@ Recent files
 The public page is `/download`; the in-app Download window reuses the same content component.
 
 ```text
-Choose how you want to work.
+Get EditFiles for your Mac, or use it in your browser.
 
 In your browser
 No install. Open a file and go.

@@ -8,6 +8,11 @@ const targets = [
   "sw.js",
   "manifest.webmanifest",
   "_app/immutable/workers",
+  "robots.txt",
+  "sitemap.xml",
+  "llms.txt",
+  "404.html",
+  "og",
 ];
 
 for (const target of targets) {

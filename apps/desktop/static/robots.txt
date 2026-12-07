@@ -1,0 +1,5 @@
+# Search engines and AI assistants are welcome to read and cite every public page.
+User-agent: *
+Allow: /
+
+Sitemap: https://editfiles.app/sitemap.xml

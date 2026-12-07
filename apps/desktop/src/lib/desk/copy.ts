@@ -15,7 +15,7 @@ export const COPY = {
     empty: "No files match.",
   },
   download: {
-    title: "Choose how you want to work.",
+    title: "Get EditFiles for your Mac, or use it in your browser.",
     browserTitle: "In your browser",
     browserLines: [
       "No install. Open a file and go.",

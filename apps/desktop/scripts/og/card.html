@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- Open Graph card template. Rendered at 1200x630 by scripts/make-og-images.mjs. -->
+    <style>
+      @font-face { font-family: "Source Sans 3"; font-weight: 400; src: url("../../src/lib/fonts/source-sans-3-400.woff2") format("woff2"); }
+      @font-face { font-family: "Source Sans 3"; font-weight: 500; src: url("../../src/lib/fonts/source-sans-3-500.woff2") format("woff2"); }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; width: 1200px; height: 630px; overflow: hidden; }
+      body {
+        position: relative;
+        font-family: "Source Sans 3", sans-serif;
+        color: #1d252a;
+        background:
+          radial-gradient(700px 420px at 0% 0%, rgba(31, 95, 168, 0.10), transparent 70%),
+          #efefea;
+      }
+      .copy { position: absolute; left: 64px; top: 60px; width: 470px; height: 510px; display: flex; flex-direction: column; }
+      .brand { display: flex; align-items: center; gap: 14px; font-size: 28px; font-weight: 500; letter-spacing: -0.2px; }
+      .brand img { width: 60px; height: 60px; }
+      h1 { margin: 52px 0 0; font-size: 60px; line-height: 1.04; font-weight: 500; letter-spacing: -1.2px; }
+      h1, p { text-wrap: balance; }
+      p { margin: 22px 0 0; font-size: 25px; line-height: 1.35; color: #5d686f; }
+      .foot { margin-top: auto; display: flex; flex-wrap: wrap; gap: 10px; }
+      .chip { padding: 7px 14px; border: 1.5px solid #c9ccc5; border-radius: 999px; font-size: 19px; color: #3c464d; background: rgba(255, 255, 255, 0.5); }
+      .shot {
+        position: absolute; left: 580px; top: 64px; width: 860px;
+        border-radius: 14px; overflow: hidden;
+        border: 1px solid rgba(29, 37, 42, 0.14);
+        box-shadow: 0 30px 70px rgba(29, 37, 42, 0.22), 0 6px 18px rgba(29, 37, 42, 0.10);
+      }
+      .shot img { display: block; width: 100%; }
+    </style>
+  </head>
+  <body>
+    <div class="copy">
+      <div class="brand"><img src="../../src-tauri/icons/icon.png" alt="" />EditFiles</div>
+      <h1 id="headline"></h1>
+      <p id="sub"></p>
+      <div class="foot" id="chips"></div>
+    </div>
+    <div class="shot"><img id="shot" alt="" /></div>
+    <script>
+      const q = new URLSearchParams(location.search);
+      document.getElementById("headline").textContent = q.get("headline");
+      document.getElementById("sub").textContent = q.get("sub");
+      document.getElementById("shot").src = `shots/${q.get("shot")}`;
+      document.getElementById("shot").style.marginLeft = `-${q.get("crop") ?? 0}px`;
+      for (const chip of (q.get("chips") ?? "").split("|").filter(Boolean)) {
+        const el = document.createElement("span");
+        el.className = "chip";
+        el.textContent = chip;
+        document.getElementById("chips").append(el);
+      }
+    </script>
+  </body>
+</html>

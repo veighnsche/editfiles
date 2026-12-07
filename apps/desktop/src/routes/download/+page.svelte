@@ -2,13 +2,21 @@
   import DownloadContent from "$lib/desk/DownloadContent.svelte";
   import { initPwa } from "$lib/desk/pwa";
   import { onMount } from "svelte";
+  import Seo from "$lib/seo/Seo.svelte";
+  import { desktopAppJsonLd } from "$lib/seo/site";
 
   onMount(initPwa);
 </script>
 
+<Seo
+  title="Download EditFiles: Free Local File Editor for Mac"
+  description="Get EditFiles for macOS (Apple Silicon) or open the web app. Edit PDFs, images, sheets, text and video on your computer. Free, open source, no account."
+  path="/download"
+  image="/og/editfiles-download.jpg"
+  imageAlt="EditFiles for macOS and the web: the file desk with PDF, spreadsheet, text and image files, next to the app icon."
+  jsonLd={[desktopAppJsonLd]}
+/>
 <svelte:head>
-  <title>Download EditFiles</title>
-  <meta name="description" content="Edit and convert PDFs, images, tables and text without uploading them. Use EditFiles in the browser or install the desktop app for real folders and native speed." />
   <meta name="theme-color" content="#f4f2ed" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="apple-touch-icon" href="/desk-assets/pwa/apple-touch-icon.png" />

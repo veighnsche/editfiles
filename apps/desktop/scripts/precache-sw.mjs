@@ -15,10 +15,12 @@ async function walk(directory, files = []) {
   return files;
 }
 
-const skip = new Set(["sw.js"]);
+// Files for crawlers and link previews, not for the offline app.
+const skip = new Set(["sw.js", "robots.txt", "sitemap.xml", "llms.txt", "404.html"]);
 const entries = (await walk(root))
   .map((file) => relative(root, file).split(sep).join("/"))
   .filter((file) => !skip.has(file))
+  .filter((file) => !file.startsWith("og/"))
   .filter((file) => !file.startsWith("desk-assets/media-core/"))
   .filter((file) => !file.startsWith("desk-assets/typst-core/"))
   .sort();

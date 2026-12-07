@@ -3,10 +3,22 @@ const ENGINE_PATHS = new Set([
   "/desk-assets/typst-core/typst_ts_web_compiler_bg.wasm",
 ]);
 
+const CANONICAL_HOST = "editfiles.app";
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (!ENGINE_PATHS.has(url.pathname)) return env.ASSETS.fetch(request);
+
+    // The web root opens the desk. Redirecting on the server (not in JavaScript) lets search
+    // engines follow it. The short max-age keeps browsers from pinning it if "/" gets a page later.
+    if (url.pathname === "/") {
+      return new Response(null, {
+        status: 308,
+        headers: { location: `/desk${url.search}`, "cache-control": "public, max-age=3600" },
+      });
+    }
+
+    if (!ENGINE_PATHS.has(url.pathname)) return noindexOffCanonical(url, await env.ASSETS.fetch(request));
 
     if (request.method !== "GET" && request.method !== "HEAD") {
       return new Response("Method not allowed", { status: 405, headers: { allow: "GET, HEAD" } });
@@ -26,3 +38,11 @@ export default {
     return new Response(request.method === "HEAD" ? null : object.body, { headers });
   },
 };
+
+/** Preview and workers.dev hosts serve the same pages; keep them out of search results. */
+function noindexOffCanonical(url, response) {
+  if (url.hostname === CANONICAL_HOST) return response;
+  const copy = new Response(response.body, response);
+  copy.headers.set("x-robots-tag", "noindex");
+  return copy;
+}
