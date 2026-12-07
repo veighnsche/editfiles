@@ -130,7 +130,8 @@ fn decode(bytes: &[u8], extension: &str) -> Result<DynamicImage, String> {
     }
     let format = parse_format(extension)
         .ok_or_else(|| "This image format is not supported yet.".to_string())?;
-    let reader = ImageReader::with_format(Cursor::new(bytes), format);
+    let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
+    reader.no_limits();
     let image = reader
         .decode()
         .map_err(|_| "This image could not be decoded.".to_string())?;
@@ -950,6 +951,26 @@ mod tests {
             preview.width(),
             preview.height(),
             started.elapsed()
+        );
+        let started = std::time::Instant::now();
+        let resized = transform(
+            &bytes,
+            &extension,
+            &TransformSpec::Resize {
+                width: 20000,
+                height: 12500,
+                preserve: false,
+            },
+            Some(ImageFormat::Png),
+            90,
+        )
+        .expect("250 MP resize");
+        eprintln!(
+            "resize: {}x{} in {:?}, {} bytes",
+            inspect(&resized, "png").expect("resized info").width,
+            inspect(&resized, "png").expect("resized info").height,
+            started.elapsed(),
+            resized.len()
         );
     }
 

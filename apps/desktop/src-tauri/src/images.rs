@@ -323,7 +323,11 @@ fn load_any(app: Option<&AppHandle>, path: &Path) -> Result<DynamicImage, String
         let _ = fs::remove_file(&converted);
         return decoded;
     }
-    image::open(path).map_err(|_| {
+    let mut reader = image::ImageReader::open(path).map_err(|_| {
+        "This image could not be decoded. The format may need an optional codec.".to_string()
+    })?;
+    reader.no_limits();
+    reader.decode().map_err(|_| {
         "This image could not be decoded. The format may need an optional codec.".to_string()
     })
 }

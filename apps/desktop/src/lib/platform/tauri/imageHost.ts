@@ -3,7 +3,7 @@ import { formatBytes } from "../../format";
 import { openMenu } from "../../menu";
 import { copyName } from "../../vocabulary";
 import type { ImageHost, ImageSnapshot } from "../../workspaces/contracts";
-import { runTauriJob } from "./jobs";
+import { debugDestination, runTauriJob } from "./jobs";
 import { canStripMetadata, describeRemovedMetadata, STRIP_UNSUPPORTED } from "../../workspaces/image/metadata";
 import { isReadOnly } from "../../workspaces/image/limits";
 import { besideSource, describeWrite } from "./paths";
@@ -202,10 +202,11 @@ export function createImageHost(context: HostContext): ImageHost {
       };
     },
     async saveCopy(base, suggestedName) {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: besideSource(context.doc.path, suggestedName),
-      });
+      const automated = await debugDestination();
+      const destination = automated ?? await (async () => {
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        return save({ defaultPath: besideSource(context.doc.path, suggestedName) });
+      })();
       if (typeof destination !== "string") return;
       const { invoke } = await import("@tauri-apps/api/core");
       const bytes = await invoke<number>("copy_file", {
