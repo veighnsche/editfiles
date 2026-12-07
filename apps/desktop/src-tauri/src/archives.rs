@@ -1,5 +1,6 @@
 use crate::files::{canonical_file, finish_atomic, refuse_same_path, temp_sibling};
 use crate::jobs::{Job, CANCELLED};
+use crate::limits;
 use editfiles_core_archive::{ExtractLimits, ExtractSink};
 pub use editfiles_core_archive::{ArchiveData, ArchiveEntry};
 use serde::Serialize;
@@ -36,7 +37,7 @@ fn copy_bounded(
         }
         copied += read as u64;
         if copied > remaining {
-            return Err("This archive exceeds the 4 GB extraction limit.".into());
+            return Err("This archive exceeds the extraction limit.".into());
         }
         writer
             .write_all(&buffer[..read])
@@ -304,6 +305,11 @@ fn extract_rar_with(
         job.check()?;
     }
     let listed = inspect_rar_entries(app, path)?;
+    let max_files = limits::operation_limit("archive.extractFiles", "native")
+        .map(|value| value as usize)
+        .unwrap_or(MAX_EXTRACT_FILES);
+    let max_bytes = limits::operation_limit("archive.extractBytes", "native")
+        .unwrap_or(MAX_EXTRACT_BYTES);
     let mut has_unsafe = false;
     let mut safe_entries = Vec::new();
     let mut safe_file_count = 0usize;
@@ -321,12 +327,12 @@ fn extract_rar_with(
         }
         if !entry.is_dir {
             safe_file_count += 1;
-            if safe_file_count > MAX_EXTRACT_FILES {
-                return Err("This archive exceeds the 50,000 file extraction limit.".into());
+            if safe_file_count > max_files {
+                return Err("This archive exceeds the extraction limit.".into());
             }
             safe_total_bytes = safe_total_bytes.saturating_add(entry.size);
-            if safe_total_bytes > MAX_EXTRACT_BYTES {
-                return Err("This archive exceeds the 4 GB extraction limit.".into());
+            if safe_total_bytes > max_bytes {
+                return Err("This archive exceeds the extraction limit.".into());
             }
         }
         safe_entries.push(entry.name);
@@ -556,12 +562,14 @@ pub fn extract_archive_with_job(
         job,
         created: Vec::new(),
     };
-    let result = editfiles_core_archive::extract_archive(
-        file,
-        name,
-        ExtractLimits::default(),
-        &mut sink,
-    );
+    let extract_limits = ExtractLimits {
+        max_files: limits::operation_limit("archive.extractFiles", "native")
+            .map(|value| value as usize)
+            .unwrap_or(MAX_EXTRACT_FILES),
+        max_bytes: limits::operation_limit("archive.extractBytes", "native")
+            .unwrap_or(MAX_EXTRACT_BYTES),
+    };
+    let result = editfiles_core_archive::extract_archive(file, name, extract_limits, &mut sink);
     if let Err(error) = result {
         sink.cleanup();
         return Err(error);
