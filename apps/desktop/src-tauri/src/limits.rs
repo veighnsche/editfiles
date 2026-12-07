@@ -104,6 +104,7 @@ fn format_limit(unit: &str, value: u64) -> String {
         "bytes" => format_bytes(value),
         "pages" => format!("{} {}", format_count(value), if value == 1 { "page" } else { "pages" }),
         "files" => format!("{} {}", format_count(value), if value == 1 { "file" } else { "files" }),
+        "seconds" => format!("{} {}", format_count(value), if value == 1 { "second" } else { "seconds" }),
         _ => format!("{} MP", format_count(value)),
     }
 }

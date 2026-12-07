@@ -4,52 +4,100 @@
     "video": {
       "label": "video",
       "plural": "videos",
-      "native": { "openBytes": null, "nextStep": null },
-      "web": { "openBytes": null, "nextStep": null }
+      "native": {
+        "openBytes": null,
+        "nextStep": null
+      },
+      "web": {
+        "openBytes": null,
+        "nextStep": null
+      }
     },
     "audio": {
       "label": "audio file",
       "plural": "audio files",
-      "native": { "openBytes": null, "nextStep": null },
-      "web": { "openBytes": null, "nextStep": null }
+      "native": {
+        "openBytes": null,
+        "nextStep": null
+      },
+      "web": {
+        "openBytes": null,
+        "nextStep": null
+      }
     },
     "pdf": {
       "label": "PDF",
       "plural": "PDFs",
-      "native": { "openBytes": 536870912, "nextStep": "Use a smaller PDF." },
-      "web": { "openBytes": 268435456, "nextStep": "Open it in the desktop app." }
+      "native": {
+        "openBytes": 536870912,
+        "nextStep": "Use a smaller PDF."
+      },
+      "web": {
+        "openBytes": 268435456,
+        "nextStep": "Open it in the desktop app."
+      }
     },
     "text": {
       "label": "text file",
       "plural": "text files",
       "editBytes": 67108864,
       "readOnlyAbove": 67108864,
-      "native": { "openBytes": 8388608, "nextStep": "Use a smaller text file." },
-      "web": { "openBytes": 8388608, "nextStep": "Open it in the desktop app." }
+      "native": {
+        "openBytes": 8388608,
+        "nextStep": "Use a smaller text file."
+      },
+      "web": {
+        "openBytes": 8388608,
+        "nextStep": "Open it in the desktop app."
+      }
     },
     "spreadsheet": {
       "label": "spreadsheet",
       "plural": "spreadsheets",
-      "native": { "openBytes": 67108864, "nextStep": "Use a smaller spreadsheet." },
-      "web": { "openBytes": 67108864, "nextStep": "Open it in the desktop app." }
+      "native": {
+        "openBytes": 67108864,
+        "nextStep": "Use a smaller spreadsheet."
+      },
+      "web": {
+        "openBytes": 67108864,
+        "nextStep": "Open it in the desktop app."
+      }
     },
     "image": {
       "label": "image",
       "plural": "images",
-      "native": { "openBytes": null, "nextStep": null },
-      "web": { "openBytes": null, "nextStep": null }
+      "native": {
+        "openBytes": null,
+        "nextStep": null
+      },
+      "web": {
+        "openBytes": null,
+        "nextStep": null
+      }
     },
     "archive": {
       "label": "archive",
       "plural": "archives",
-      "native": { "openBytes": null, "nextStep": null },
-      "web": { "openBytes": 536870912, "nextStep": "Open it in the desktop app." }
+      "native": {
+        "openBytes": null,
+        "nextStep": null
+      },
+      "web": {
+        "openBytes": 536870912,
+        "nextStep": "Open it in the desktop app."
+      }
     },
     "document": {
       "label": "document",
       "plural": "documents",
-      "native": { "openBytes": 67108864, "nextStep": "Use a smaller document." },
-      "web": { "openBytes": 67108864, "nextStep": "Open it in the desktop app." }
+      "native": {
+        "openBytes": 67108864,
+        "nextStep": "Use a smaller document."
+      },
+      "web": {
+        "openBytes": 67108864,
+        "nextStep": "Open it in the desktop app."
+      }
     }
   },
   "operations": {
@@ -136,6 +184,27 @@
       "unit": "bytes",
       "native": 67108864,
       "web": 67108864
+    },
+    "media.gif": {
+      "label": "GIF export",
+      "kind": "video",
+      "unit": "seconds",
+      "native": 60,
+      "web": 30
+    },
+    "media.process": {
+      "label": "Process",
+      "kind": "video",
+      "unit": "bytes",
+      "native": null,
+      "web": 2147483648
+    },
+    "media.output": {
+      "label": "Export",
+      "kind": "video",
+      "unit": "bytes",
+      "native": null,
+      "web": 1073741824
     }
   }
 }

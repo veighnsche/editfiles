@@ -369,7 +369,7 @@ export interface PdfSource {
 
 /** One page edit a host can apply to the open document by itself (no bytes over the boundary). */
 export interface PdfPageOp {
-  kind: "rotate" | "delete" | "move" | "insert";
+  kind: "rotate" | "delete" | "move" | "insert" | "undo" | "redo";
   /** 1-based pages the edit applies to (rotate, delete). */
   pages?: number[];
   /** Clockwise degrees: 90, 180 or 270 (rotate). */
@@ -391,8 +391,10 @@ export interface PdfHost {
   openSource?(options?: JobOptions): Promise<{ url: string } | { blob: Blob }>;
   /** Apply a page edit inside the host and resolve the page count after it. */
   applyOp?(op: PdfPageOp, options?: JobOptions): Promise<{ pages: number }>;
+  /** Save the host's current version (native version files) without sending bytes. */
+  saveCurrent?(options?: JobOptions): Promise<boolean>;
   /** Print the real file with the system print panel (native). */
-  printFile?(options?: JobOptions): Promise<void>;
+  printFile?(title?: string, options?: JobOptions): Promise<void>;
   /**
    * Ask where a file will be written before the work starts. Resolves null when the user
    * cancels, which is silent because nothing has started.

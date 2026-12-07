@@ -9,7 +9,7 @@ import { formatBytes, formatCount } from "./format.ts";
 export type LimitHost = "native" | "web";
 export type KindId = keyof typeof limits.kinds;
 export type OperationId = keyof typeof limits.operations;
-export type LimitUnit = "bytes" | "pages" | "files" | "megapixels";
+export type LimitUnit = "bytes" | "pages" | "files" | "megapixels" | "seconds";
 
 export { limits as LIMITS };
 
@@ -65,6 +65,7 @@ export function formatLimit(unit: LimitUnit, value: number): string {
   if (unit === "bytes") return formatBytes(value);
   if (unit === "pages") return `${formatCount(value)} ${value === 1 ? "page" : "pages"}`;
   if (unit === "files") return `${formatCount(value)} ${value === 1 ? "file" : "files"}`;
+  if (unit === "seconds") return `${formatCount(value)} ${value === 1 ? "second" : "seconds"}`;
   return `${formatCount(value)} MP`;
 }
 
