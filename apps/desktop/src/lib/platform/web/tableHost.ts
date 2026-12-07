@@ -5,9 +5,10 @@ import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
 import { openMenu } from "../../desk/menu";
 import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
-import { columnStats, currentRows, readTable, transformRows, transformSheet, typstTableData, writeRows, writeWorkbook } from "../../desk/tableCore";
+import { columnStats, combineOutputs, combinePreview, currentRows, readFirstSheet, readTable, transformRows, transformSheet, typstTableData, writeRows, writeWorkbook } from "../../desk/tableCore";
 import { typesetTable } from "../../desk/typstCore";
 import { openFile } from "../../desk/fileActions";
+import { selectFiles } from "../../desk/files";
 import type { DocKind } from "../../desk/types";
 import type { ConvertFormat } from "../../workspaces/transforms";
 import type {
@@ -67,7 +68,17 @@ function downloadBlob(blob: Blob, name: string) {
 const signature = (sheets: { rows: string[][]; base?: string | null }[]) =>
   JSON.stringify(sheets.map((sheet) => [sheet.rows, sheet.base ?? null]));
 
+/** The spreadsheets Append and Merge can read. */
+const TABLE_ACCEPT = ".csv,.tsv,.xlsx,.xls,.ods";
+
+function downloadZip(bytes: Uint8Array, name: string) {
+  downloadBlob(blobOf(bytes, "application/zip"), name);
+}
+
 export function createWebTableHost(doc: Doc): TableHost {
+  // Files picked for Append and Merge, read in full, by id.
+  const picked = new Map<string, { name: string; rows: string[][] }>();
+  let nextPick = 0;
   let original: string | null = null;
   // Full rows kept by transforms, by id. Undo steps refer to them, so they stay for the
   // session; the working copy keeps the ones its sheets still use.
@@ -202,6 +213,64 @@ export function createWebTableHost(doc: Doc): TableHost {
             (bytes) => downloadBlob(blobOf(bytes, XLSX_TYPE), name),
             (err) => showToast(err instanceof Error ? err.message : String(err)),
           ),
+        },
+      ]);
+      return true;
+    },
+
+    async pickTables(multiple) {
+      const files = await selectFiles(TABLE_ACCEPT, multiple);
+      const out = [];
+      for (const file of files) {
+        const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
+        let rows: string[][];
+        try {
+          rows = await readFirstSheet(new Uint8Array(await file.arrayBuffer()), extension);
+        } catch (err) {
+          showToast(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
+          continue;
+        }
+        const id = `p${(nextPick += 1)}`;
+        picked.set(id, { name: file.name, rows });
+        out.push({ id, name: file.name, columns: rows[0] ?? [] });
+      }
+      return out;
+    },
+
+    async combinePreview({ sheet, rows, truncated, base, header, files, op }) {
+      const others = files.flatMap((id) => (picked.has(id) ? [picked.get(id)!] : []));
+      return combinePreview(await fullRows(rows, truncated ? sheet : undefined, base), doc.name, header, others, op);
+    },
+
+    async combine({ sheet, rows, truncated, base, header, files, op }) {
+      const others = files.flatMap((id) => (picked.has(id) ? [picked.get(id)!] : []));
+      const outputs = await combineOutputs(await fullRows(rows, truncated ? sheet : undefined, base), doc.name, header, others, op);
+      const written: { name: string; bytes: Uint8Array; added: Doc }[] = [];
+      for (const [name, data] of outputs) {
+        const ext = (name.split(".").pop() ?? "csv") as "csv" | "tsv" | "xlsx";
+        const target = CONVERTED[ext];
+        const bytes = await writeRows(data, ext, { header, typed: true, table_name: "", create_table: false, title: "" });
+        const added = await addGeneratedDoc(name, blobOf(bytes, target.type), target.kind, target.ext);
+        written.push({ name: added.name, bytes, added });
+      }
+      if (written.length === 1) {
+        const [{ bytes, added }] = written;
+        const type = CONVERTED[(added.ext as "csv" | "tsv" | "xlsx")]?.type ?? "application/octet-stream";
+        showToast(`Added ${added.name} to Files.`, [
+          { label: ACTIONS.openFile, run: () => openFile(added) },
+          { label: ACTIONS.download, run: () => downloadBlob(blobOf(bytes, type), added.name) },
+        ]);
+        return true;
+      }
+      const stem = doc.name.replace(/\.[^.]+$/, "");
+      showToast(`Added ${written.length} files from ${doc.name} to Files.`, [
+        { label: "Show All", run: () => { const { w, h } = get(deskMetrics); openPage("files", w, h); } },
+        {
+          label: "Download All (.zip)",
+          run: () =>
+            void import("../../desk/archiveCore")
+              .then(({ createArchive }) => createArchive("zip", written.map((file) => ({ name: file.added.name, bytes: file.bytes, dir: false }))))
+              .then((zip) => downloadZip(zip, `${stem} parts.zip`), (err) => showToast(err instanceof Error ? err.message : String(err))),
         },
       ]);
       return true;

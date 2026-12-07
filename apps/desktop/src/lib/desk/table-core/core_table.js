@@ -29,6 +29,44 @@ export function columnStats(rows_json, header, decimal_comma) {
 }
 
 /**
+ * Run a Combine job. `others_json` is `[{ name, rows }]`. With `preview_rows` above 0 it
+ * returns a CombinePreview; with 0, every output as `[fileName, rows]` for writeRows.
+ * @param {string} current_json
+ * @param {string} name
+ * @param {boolean} header
+ * @param {string} others_json
+ * @param {string} op_json
+ * @param {number} preview_rows
+ * @returns {string}
+ */
+export function combineTables(current_json, name, header, others_json, op_json, preview_rows) {
+    let deferred6_0;
+    let deferred6_1;
+    try {
+        const ptr0 = passStringToWasm0(current_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(name, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passStringToWasm0(others_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ptr3 = passStringToWasm0(op_json, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len3 = WASM_VECTOR_LEN;
+        const ret = wasm.combineTables(ptr0, len0, ptr1, len1, header, ptr2, len2, ptr3, len3, preview_rows);
+        var ptr5 = ret[0];
+        var len5 = ret[1];
+        if (ret[3]) {
+            ptr5 = 0; len5 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred6_0 = ptr5;
+        deferred6_1 = len5;
+        return getStringFromWasm0(ptr5, len5);
+    } finally {
+        wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
+    }
+}
+
+/**
  * The whole sheet as it stands: the edited preview merged with `base_json` (the full rows
  * of an earlier transform, or "" for the source file).
  * @param {Uint8Array} bytes
@@ -62,6 +100,35 @@ export function currentRows(bytes, extension, sheet, base_json, edited_json) {
         return getStringFromWasm0(ptr5, len5);
     } finally {
         wasm.__wbindgen_free(deferred6_0, deferred6_1, 1);
+    }
+}
+
+/**
+ * The first sheet of another file, every row, as JSON. For Append and Merge.
+ * @param {Uint8Array} bytes
+ * @param {string} extension
+ * @returns {string}
+ */
+export function readFirstSheet(bytes, extension) {
+    let deferred4_0;
+    let deferred4_1;
+    try {
+        const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passStringToWasm0(extension, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ret = wasm.readFirstSheet(ptr0, len0, ptr1, len1);
+        var ptr3 = ret[0];
+        var len3 = ret[1];
+        if (ret[3]) {
+            ptr3 = 0; len3 = 0;
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        deferred4_0 = ptr3;
+        deferred4_1 = len3;
+        return getStringFromWasm0(ptr3, len3);
+    } finally {
+        wasm.__wbindgen_free(deferred4_0, deferred4_1, 1);
     }
 }
 

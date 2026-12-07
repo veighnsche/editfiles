@@ -27,6 +27,7 @@ test("items with settings open the panel, and labels say so with an ellipsis", (
   for (const def of TRANSFORMS) {
     assert.equal(needsPanel(def), def.label.endsWith("…"), def.id);
     if (def.mode === "convert") assert.equal(typeof def.convert(initialSettings(def)).format, "string");
+    else if (def.mode === "combine") assert.equal(typeof def.combine(initialSettings(def)).kind, "string");
     else if (def.mode !== "inspect") assert.equal(typeof def.op(initialSettings(def)).kind, "string");
   }
 });
@@ -45,8 +46,21 @@ test("menus put a separator between groups", () => {
     "Trim Spaces…", "Remove Empty Rows", "Remove Duplicate Rows…", "Remove Empty Columns", "Even Out Rows", "Change Case…",
     "—",
     "Sort…", "Filter Rows…", "Split Column…", "Join Columns…", "Transpose",
-    "—", "Convert to…", "—", "Inspect Columns…",
+    "—", "Convert to…", "—", "Append Files…", "Merge with File…", "Split File…", "—", "Inspect Columns…",
   ]);
+});
+
+test("Combine items build their jobs from the panel", () => {
+  const byId = (id) => TRANSFORMS.find((def) => def.id === id);
+  const append = byId("append-files");
+  assert.deepEqual(append.combine(initialSettings(append, { sourceColumn: true })), { kind: "append", source_column: true });
+  assert.equal(append.button(null, { files: [] }), "Choose files to append");
+  assert.equal(append.button(null, { files: ["a", "b"] }), "Append 2 files");
+  const merge = byId("merge-file");
+  assert.deepEqual(merge.combine(initialSettings(merge, { key: 2, otherKey: 1, how: "full" })), { kind: "merge", key: 2, other_key: 1, how: "full" });
+  const split = byId("split-file");
+  assert.deepEqual(split.combine(initialSettings(split, { by: "rows", every: "1,500" })), { kind: "split", by: "rows", column: 0, every: 1500 });
+  assert.equal(split.button({ changed: 4, message: "" }), "Split into 4 files");
 });
 
 test("table ops carry the header choice and the panel's columns", () => {

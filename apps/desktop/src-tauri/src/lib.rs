@@ -845,6 +845,66 @@ async fn table_column_stats(
     .map_err(|_| "The column stats stopped unexpectedly.".to_string())?
 }
 
+/// A file picked for Append or Merge: its column names (the first row), for the key picker.
+#[tauri::command]
+async fn read_table_first_row(path: String) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        Ok(tables::read_first_sheet(Path::new(&path))?.into_iter().next().unwrap_or_default())
+    })
+    .await
+    .map_err(|_| "That file could not be read.".to_string())?
+}
+
+/// A Combine dry run: each new file's name, first rows and row count.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn combine_tables_preview(
+    app: tauri::AppHandle,
+    path: String,
+    sheet: usize,
+    rows: Vec<Vec<String>>,
+    truncated: bool,
+    base: Option<String>,
+    header: bool,
+    files: Vec<String>,
+    op: editfiles_core_table::CombineOp,
+) -> Result<editfiles_core_table::CombinePreview, String> {
+    let cache = table_cache(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = Path::new(&path);
+        let result = tables::combine_job(&cache, source, sheet, rows, truncated, base.as_deref(), header, &files, &op)?;
+        let name = source.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_default();
+        Ok(editfiles_core_table::combine_preview(&result, &op, &name, header, 20))
+    })
+    .await
+    .map_err(|_| "The job stopped unexpectedly.".to_string())?
+}
+
+/// Run a Combine job and write its files: one to `destination`, or several into a new folder.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn combine_tables_write(
+    app: tauri::AppHandle,
+    path: String,
+    sheet: usize,
+    rows: Vec<Vec<String>>,
+    truncated: bool,
+    base: Option<String>,
+    header: bool,
+    files: Vec<String>,
+    op: editfiles_core_table::CombineOp,
+    destination: Option<String>,
+) -> Result<tables::CombineWritten, String> {
+    let cache = table_cache(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let source = Path::new(&path);
+        let result = tables::combine_job(&cache, source, sheet, rows, truncated, base.as_deref(), header, &files, &op)?;
+        tables::write_combined(source, &result, &op, header, destination.as_deref().map(Path::new))
+    })
+    .await
+    .map_err(|_| "The job stopped unexpectedly.".to_string())?
+}
+
 #[tauri::command]
 fn write_table_csv(
     app: tauri::AppHandle,
@@ -932,6 +992,9 @@ pub fn run() {
             convert_table_preview,
             write_table_workbook,
             table_column_stats,
+            read_table_first_row,
+            combine_tables_preview,
+            combine_tables_write,
             save_in_place::save_workbook_in_place,
             copy_file,
             images::inspect_image,

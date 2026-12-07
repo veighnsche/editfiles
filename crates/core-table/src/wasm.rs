@@ -123,3 +123,35 @@ pub fn column_stats_js(rows_json: &str, header: bool, decimal_comma: bool) -> Re
     serde_json::to_string(&crate::column_stats(&parse_rows(rows_json)?, header, decimal_comma))
         .map_err(|_| error("The column stats could not be prepared.".into()))
 }
+
+/// The first sheet of another file, every row, as JSON. For Append and Merge.
+#[wasm_bindgen(js_name = readFirstSheet)]
+pub fn read_first_sheet_js(bytes: &[u8], extension: &str) -> Result<String, JsValue> {
+    let rows = crate::read_first_sheet(bytes, extension).map_err(error)?;
+    serde_json::to_string(&rows).map_err(|_| error("The file could not be read.".into()))
+}
+
+/// Run a Combine job. `others_json` is `[{ name, rows }]`. With `preview_rows` above 0 it
+/// returns a CombinePreview; with 0, every output as `[fileName, rows]` for writeRows.
+#[wasm_bindgen(js_name = combineTables)]
+pub fn combine_tables_js(
+    current_json: &str,
+    name: &str,
+    header: bool,
+    others_json: &str,
+    op_json: &str,
+    preview_rows: usize,
+) -> Result<String, JsValue> {
+    let others: Vec<crate::OtherTable> =
+        serde_json::from_str(others_json).map_err(|_| error("The other files could not be read.".into()))?;
+    let op: crate::CombineOp = serde_json::from_str(op_json).map_err(|_| error("That job is not supported.".into()))?;
+    let result = crate::combine(parse_rows(current_json)?, name, header, &others, &op).map_err(error)?;
+    let json = if preview_rows > 0 {
+        serde_json::to_string(&crate::combine_preview(&result, &op, name, header, preview_rows))
+    } else {
+        let names = crate::output_names(&result, &op, name);
+        let files: Vec<(String, &Vec<Vec<String>>)> = names.into_iter().zip(result.outputs.iter().map(|(_, rows)| rows)).collect();
+        serde_json::to_string(&files)
+    };
+    json.map_err(|_| error("The result could not be prepared.".into()))
+}

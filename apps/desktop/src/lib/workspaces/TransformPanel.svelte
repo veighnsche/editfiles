@@ -2,7 +2,7 @@
   // The Transform panel (docs/REDESIGN.md 9.1): a transform's settings, a before → after
   // preview of the first 20 rows or lines, and one button named after the job. Spreadsheet
   // and Text share it; each passes its preview as rows (a text line is a one-cell row).
-  import type { SortKey, TransformDef, TransformSettingValue, TransformSettings, TransformSummary } from "./transforms";
+  import type { CombinePreview, PickedTable, SortKey, TransformDef, TransformSettingValue, TransformSettings, TransformSummary } from "./transforms";
 
   export let def: TransformDef;
   export let settings: TransformSettings;
@@ -15,6 +15,12 @@
   export let previewText: string | null = null;
   /** The sheet's column names, for settings that pick columns. */
   export let columns: string[] = [];
+  /** Combine: the picked files, in the order of the "files" setting. */
+  export let files: PickedTable[] = [];
+  /** Combine: the dry run's new files, notes and message. */
+  export let combined: CombinePreview | null = null;
+  /** Combine: open the file picker for the "files" setting `key`. */
+  export let onPickFiles: (key: string, multiple: boolean) => void = () => {};
   /** Says what the preview and the job cover: "the whole sheet", "the selected lines". */
   export let scope = "";
   export let onChange: (settings: TransformSettings) => void = () => {};
@@ -31,6 +37,13 @@
   $: shownBefore = before.slice(0, PREVIEW_ROWS).map((row) => row.slice(first, first + PREVIEW_COLUMNS));
   $: shownAfter = (after ?? []).slice(0, PREVIEW_ROWS).map((row) => row.slice(first, first + PREVIEW_COLUMNS));
   $: converting = def.mode === "convert";
+  $: combining = def.mode === "combine";
+  $: otherColumns = (files[0]?.columns ?? []).map((name, index) => String(name).trim() || `Column ${index + 1}`);
+  $: firstOutput = combined?.outputs[0];
+  // Every column: Merge adds its columns at the end, so the result scrolls sideways.
+  $: shownOutput = (firstOutput?.rows ?? []).slice(0, PREVIEW_ROWS + 1);
+  const MAX_LISTED = 12;
+  const count = (value: number) => value.toLocaleString("en-US");
   $: nothing = !converting && summary?.changed === 0;
   $: format = String(settings.format ?? "");
 
@@ -95,6 +108,30 @@
             />
             {setting.label}
           </label>
+        {:else if setting.type === "files"}
+          <fieldset class="list">
+            <legend>{setting.label}</legend>
+            {#each files as file (file.id)}
+              <div class="picked">
+                <span title={file.name}>{file.name}</span>
+                <button type="button" class="remove" aria-label={`Remove ${file.name}`} onclick={() => set(setting.key, files.filter((item) => item.id !== file.id).map((item) => item.id))}>×</button>
+              </div>
+            {/each}
+            {#if setting.multiple || !files.length}
+              <button type="button" class="pick" onclick={() => onPickFiles(setting.key, !!setting.multiple)}>{files.length ? "Add files…" : setting.multiple ? "Choose files…" : "Choose a file…"}</button>
+            {:else}
+              <button type="button" class="pick" onclick={() => onPickFiles(setting.key, false)}>Choose another file…</button>
+            {/if}
+          </fieldset>
+        {:else if setting.type === "other-column"}
+          {#if otherColumns.length}
+            <label class="field">
+              <span>{setting.label}</span>
+              <select value={String(settings[setting.key] ?? 0)} onchange={(event) => set(setting.key, Number(event.currentTarget.value))}>
+                {#each otherColumns as name, index (index)}<option value={String(index)}>{name}</option>{/each}
+              </select>
+            </label>
+          {/if}
         {:else if setting.type === "column"}
           <label class="field">
             <span>{setting.label}</span>
@@ -171,7 +208,39 @@
     </div>
   {/if}
 
-  {#if converting}
+  {#if combining}
+    <section class="preview" aria-label="Preview">
+      {#if combined}
+        {#if combined.notes.length}
+          <ul class="notes" aria-label="Check before running">
+            {#each combined.notes as note, index (index)}<li>{note}</li>{/each}
+          </ul>
+        {/if}
+        {#if combined.outputs.length > 1}
+          <ul class="outputs" aria-label="New files">
+            {#each combined.outputs.slice(0, MAX_LISTED) as output, index (index)}
+              <li><span title={output.name}>{output.name}</span><span class="count">{count(output.count)} {output.count === 1 ? "row" : "rows"}</span></li>
+            {/each}
+          </ul>
+          {#if combined.outputs.length > MAX_LISTED}<p class="note">And {count(combined.outputs.length - MAX_LISTED)} more.</p>{/if}
+        {:else if firstOutput}
+          <p class="note">{firstOutput.name}, {count(firstOutput.count)} {firstOutput.count === 1 ? "row" : "rows"}</p>
+          <div class="result-scroll">
+            <table aria-label="Result" class="result">
+              <tbody>
+                {#each shownOutput as row, index (index)}
+                  <tr>{#each row as cell, column (column)}<td title={cell}>{cell}</td>{/each}</tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+      {:else if !busy && !error}
+        <p class="note">{def.id === "split-file" ? "" : def.id === "merge-file" ? "Choose the file whose columns to add." : "Choose the files whose rows to add. Columns are matched by name."}</p>
+      {/if}
+      <p class="note">{combined && combined.outputs.length > 1 ? "Writes these as new files" : "Writes a new file"}{scope ? ` from ${scope}` : ""}. The open file is not changed.</p>
+    </section>
+  {:else if converting}
     <section class="preview" aria-label="Preview">
       {#if previewText !== null}
         <pre class="sample">{previewText}</pre>
@@ -213,7 +282,7 @@
 
   <footer>
     <p class="summary" aria-live="polite">
-      {#if error}<span class="error">{error}</span>{:else if busy && converting}Working…{:else if busy && !summary}Checking…{:else if summary && !converting}{summary.message}.{/if}
+      {#if error}<span class="error">{error}</span>{:else if busy && (converting || combining) && !summary}Working…{:else if busy && !summary}Checking…{:else if summary && !converting}{summary.message}.{/if}
     </p>
     <button type="button" class="run" disabled={busy || !!error || nothing || (!summary && !converting)} onclick={onRun}>{def.button(summary, settings)}</button>
   </footer>
@@ -303,6 +372,30 @@
   }
   td.changed { background: color-mix(in srgb, var(--action-primary) 16%, transparent); }
   .note { margin: 0; color: var(--text-secondary); font-size: 11px; }
+  .result-scroll { overflow-x: auto; border: 1px solid var(--border-subtle); }
+  table.result { width: max-content; min-width: 100%; table-layout: auto; border: 0; }
+  table.result td { max-width: 120px; }
+  .picked { display: grid; grid-template-columns: 1fr 22px; align-items: center; gap: 4px; }
+  .picked span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .picked .remove { border: 0; background: transparent; color: var(--text-secondary); font-size: 15px; cursor: pointer; }
+  .picked .remove:hover { color: var(--text-primary); }
+  .pick {
+    align-self: flex-start;
+    height: 26px;
+    padding: 0 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+  .pick:hover { background: var(--bg-hover); }
+  .notes { margin: 0; padding: 6px 8px 6px 22px; border-radius: 4px; background: color-mix(in srgb, var(--color-amber-600) 12%, transparent); font-size: 11px; line-height: 1.4; }
+  .outputs { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-subtle); background: var(--bg-canvas); max-height: 240px; overflow: auto; }
+  .outputs li { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 3px 6px; border-bottom: 1px solid var(--border-subtle); font-size: 11px; }
+  .outputs li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .outputs .count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
   .sample {
     margin: 0;
     max-height: 240px;

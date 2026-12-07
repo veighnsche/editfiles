@@ -1,5 +1,5 @@
-import type { SheetTransformResult, TableData } from "./tableCoreWasm";
-import type { ColumnStats, TableFormat, TableOp, WriteOptions } from "../workspaces/transforms";
+import type { CombineOther, SheetTransformResult, TableData } from "./tableCoreWasm";
+import type { ColumnStats, CombineOp, CombinePreview, TableFormat, TableOp, WriteOptions } from "../workspaces/transforms";
 
 type WorkerRequest = { id: number } & RequestBody;
 
@@ -49,6 +49,8 @@ type RequestBody =
   | { op: "workbook"; sheets: [string, string[][]][]; options: WriteOptions }
   | { op: "typst-data"; rows: string[][]; options: WriteOptions }
   | { op: "stats"; rows: string[][]; header: boolean; decimalComma: boolean }
+  | { op: "first-sheet"; bytes: Uint8Array; extension: string }
+  | { op: "combine"; rows: string[][]; name: string; header: boolean; others: CombineOther[]; job: CombineOp; previewRows: number }
   | {
       op: "transform";
       bytes: Uint8Array;
@@ -128,4 +130,19 @@ export function typstTableData(rows: string[][], options: WriteOptions): Promise
 /** Stats for each column of a whole sheet. */
 export function columnStats(rows: string[][], header: boolean, decimalComma: boolean): Promise<ColumnStats[]> {
   return send<ColumnStats[]>({ op: "stats", rows, header, decimalComma });
+}
+
+/** Every row of the first sheet of another file, for Append and Merge. */
+export function readFirstSheet(bytes: Uint8Array, extension: string): Promise<string[][]> {
+  return send<string[][]>({ op: "first-sheet", bytes, extension });
+}
+
+/** A Combine dry run: each output's name, first rows and row count. */
+export function combinePreview(rows: string[][], name: string, header: boolean, others: CombineOther[], job: CombineOp, previewRows = 20): Promise<CombinePreview> {
+  return send<CombinePreview>({ op: "combine", rows, name, header, others, job, previewRows });
+}
+
+/** A Combine job's outputs: file name and every row. */
+export function combineOutputs(rows: string[][], name: string, header: boolean, others: CombineOther[], job: CombineOp): Promise<[string, string[][]][]> {
+  return send<[string, string[][]][]>({ op: "combine", rows, name, header, others, job, previewRows: 0 });
 }

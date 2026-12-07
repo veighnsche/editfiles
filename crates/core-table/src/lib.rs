@@ -7,7 +7,12 @@ use calamine::{Reader, open_workbook_auto_from_rs};
 use serde::Serialize;
 use std::io::Cursor;
 
+mod combine;
 mod stats;
+pub use combine::{
+    CombineOp, CombineOutputPreview, CombinePreview, CombineResult, JoinKind, OtherTable, SplitBy, combine, output_format,
+    output_names, preview as combine_preview, read_first_sheet, write_outputs as write_combine_outputs,
+};
 mod transform;
 mod write;
 pub use stats::{ColumnStats, column_stats};

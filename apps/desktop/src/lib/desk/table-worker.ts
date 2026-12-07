@@ -1,5 +1,8 @@
 import {
   columnStats,
+  combineOutputs,
+  combinePreview,
+  readFirstSheet,
   currentRows,
   readTable,
   rowsForExport,
@@ -9,7 +12,8 @@ import {
   writeRows,
   writeWorkbook,
 } from "./tableCoreWasm";
-import type { TableFormat, TableOp, WriteOptions } from "../workspaces/transforms";
+import type { CombineOp, TableFormat, TableOp, WriteOptions } from "../workspaces/transforms";
+import type { CombineOther } from "./tableCoreWasm";
 
 type WorkerRequest =
   | { id: number; op: "read"; bytes: Uint8Array; extension: string }
@@ -20,6 +24,8 @@ type WorkerRequest =
   | { id: number; op: "workbook"; sheets: [string, string[][]][]; options: WriteOptions }
   | { id: number; op: "typst-data"; rows: string[][]; options: WriteOptions }
   | { id: number; op: "stats"; rows: string[][]; header: boolean; decimalComma: boolean }
+  | { id: number; op: "first-sheet"; bytes: Uint8Array; extension: string }
+  | { id: number; op: "combine"; rows: string[][]; name: string; header: boolean; others: CombineOther[]; job: CombineOp; previewRows: number }
   | {
       id: number;
       op: "transform";
@@ -65,6 +71,12 @@ async function run(request: WorkerRequest): Promise<unknown> {
       return typstTableData(request.rows, request.options);
     case "stats":
       return columnStats(request.rows, request.header, request.decimalComma);
+    case "first-sheet":
+      return readFirstSheet(request.bytes, request.extension);
+    case "combine":
+      return request.previewRows > 0
+        ? combinePreview(request.rows, request.name, request.header, request.others, request.job, request.previewRows)
+        : combineOutputs(request.rows, request.name, request.header, request.others, request.job);
     default:
       return readTable(request.bytes, request.extension);
   }

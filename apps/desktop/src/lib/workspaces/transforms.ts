@@ -54,6 +54,28 @@ export interface ColumnStats {
   average: number | null;
 }
 
+/** One Combine job (core-table CombineOp). The open sheet is always the first table. */
+export type CombineOp =
+  | { kind: "append"; source_column: boolean }
+  | { kind: "merge"; key: number; other_key: number; how: "inner" | "left" | "full" }
+  | { kind: "split"; by: "column" | "rows"; column: number; every: number };
+
+/** A Combine dry run: each new file's name, first rows and row count (core-table CombinePreview). */
+export interface CombinePreview {
+  outputs: { name: string; rows: string[][]; count: number }[];
+  message: string;
+  /** Things to check first, such as columns one file has and another lacks. */
+  notes: string[];
+  extension: string;
+}
+
+/** A file picked for Append or Merge: an id the host knows it by, its name and column names. */
+export interface PickedTable {
+  id: string;
+  name: string;
+  columns: string[];
+}
+
 /** What a transform did, as the crates report it. */
 export interface TransformSummary {
   changed: number;
@@ -63,7 +85,7 @@ export interface TransformSummary {
 
 export type TransformKind = "table" | "text";
 
-export type TransformSettingValue = boolean | string | number | number[] | SortKey[];
+export type TransformSettingValue = boolean | string | number | number[] | string[] | SortKey[];
 
 export interface TransformSetting {
   key: string;
@@ -71,8 +93,12 @@ export interface TransformSetting {
   /**
    * checkbox and choice (radio buttons); column picks one column of the sheet, columns
    * several, sort-keys an ordered list of columns each A to Z or Z to A; text is a field.
+   * files picks other files (their ids; `multiple` for more than one) and other-column one
+   * column of the first picked file.
    */
-  type: "checkbox" | "choice" | "column" | "columns" | "sort-keys" | "text";
+  type: "checkbox" | "choice" | "column" | "columns" | "sort-keys" | "text" | "files" | "other-column";
+  /** For "files": more than one file. */
+  multiple?: boolean;
   /** For "choice": the options, value first. */
   options?: { value: string; label: string }[];
   /** For "columns": what an empty choice means, such as "All columns". */
@@ -128,13 +154,16 @@ export interface TransformDef {
   settings?: TransformSetting[];
   /**
    * edit (the default) changes the open document; convert writes a new file (9.2);
-   * inspect only reads it (the column stats panel).
+   * inspect only reads it (the column stats panel); combine reads other files and writes
+   * new ones (Append, Merge, Split).
    */
-  mode?: "edit" | "convert" | "inspect";
+  mode?: "edit" | "convert" | "inspect" | "combine";
   /** For edits: the spec sent to the crates. */
   op?(settings: TransformSettings, context?: TransformContext): TableOp | TextOp;
   /** For conversions: the format and the writer's options. */
   convert?(settings: TransformSettings, context?: TransformContext): { format: ConvertFormat; options: WriteOptions };
+  /** For Combine: the job sent to the crates. */
+  combine?(settings: TransformSettings): CombineOp;
   /** The panel's button, named after the job, from a dry run's summary. */
   button(summary: TransformSummary | null, settings?: TransformSettings): string;
 }
@@ -143,6 +172,8 @@ const headerOf = (context?: TransformContext) => context?.header ?? true;
 const columnOf = (value: TransformSettingValue | undefined) => Math.max(0, Math.floor(Number(value) || 0));
 const columnsOf = (value: TransformSettingValue | undefined) =>
   Array.isArray(value) ? (value as unknown[]).filter((item): item is number => typeof item === "number") : [];
+const filesOf = (value: TransformSettingValue | undefined) =>
+  Array.isArray(value) ? (value as unknown[]).filter((item): item is string => typeof item === "string") : [];
 const sortKeysOf = (value: TransformSettingValue | undefined): SortKey[] =>
   Array.isArray(value)
     ? (value as unknown[]).flatMap((item) =>
@@ -371,6 +402,83 @@ export const TRANSFORMS: TransformDef[] = [
       },
     }),
     button: (_summary, settings) => `Convert to ${formatLabel(settings?.format)}`,
+  },
+  {
+    id: "append-files",
+    kind: "table",
+    group: "Combine",
+    label: "Append Files…",
+    undo: "Append Files",
+    mode: "combine",
+    settings: [
+      { key: "files", label: "Files to add below this one", type: "files", multiple: true, initial: [] },
+      { key: "sourceColumn", label: "Add a column with each row's file name", type: "checkbox", initial: false },
+    ],
+    combine: (settings) => ({ kind: "append", source_column: settings.sourceColumn === true }),
+    button: (_summary, settings) => {
+      const count = filesOf(settings?.files).length;
+      return count ? `Append ${count === 1 ? "1 file" : `${count} files`}` : "Choose files to append";
+    },
+  },
+  {
+    id: "merge-file",
+    kind: "table",
+    group: "Combine",
+    label: "Merge with File…",
+    undo: "Merge with File",
+    mode: "combine",
+    settings: [
+      { key: "files", label: "File to merge with", type: "files", initial: [] },
+      { key: "key", label: "Match rows on", type: "column", initial: 0 },
+      { key: "otherKey", label: "Matching column in the other file", type: "other-column", initial: 0 },
+      {
+        key: "how",
+        label: "Keep",
+        type: "choice",
+        options: [
+          { value: "left", label: "Every row of this file" },
+          { value: "inner", label: "Only rows in both files" },
+          { value: "full", label: "Every row of both files" },
+        ],
+        initial: "left",
+      },
+    ],
+    combine: (settings) => ({
+      kind: "merge",
+      key: columnOf(settings.key),
+      other_key: columnOf(settings.otherKey),
+      how: (["inner", "left", "full"].includes(String(settings.how)) ? settings.how : "left") as "inner" | "left" | "full",
+    }),
+    button: (_summary, settings) => (filesOf(settings?.files).length ? "Merge files" : "Choose a file to merge"),
+  },
+  {
+    id: "split-file",
+    kind: "table",
+    group: "Combine",
+    label: "Split File…",
+    undo: "Split File",
+    mode: "combine",
+    settings: [
+      {
+        key: "by",
+        label: "Split",
+        type: "choice",
+        options: [
+          { value: "column", label: "By the values in a column" },
+          { value: "rows", label: "Every so many rows" },
+        ],
+        initial: "column",
+      },
+      { key: "column", label: "Column", type: "column", initial: 0, when: (settings) => settings.by !== "rows" },
+      { key: "every", label: "Rows in each file", type: "text", placeholder: "1000", initial: "1000", when: (settings) => settings.by === "rows" },
+    ],
+    combine: (settings) => ({
+      kind: "split",
+      by: settings.by === "rows" ? "rows" : "column",
+      column: columnOf(settings.column),
+      every: Math.max(0, Math.floor(Number(String(settings.every ?? "").replace(/[,\s]/g, "")) || 0)),
+    }),
+    button: (summary) => (summary && summary.changed > 1 ? `Split into ${summary.changed.toLocaleString("en-US")} files` : "Split file"),
   },
   {
     id: "inspect-columns",

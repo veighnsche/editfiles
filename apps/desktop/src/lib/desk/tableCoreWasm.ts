@@ -5,11 +5,13 @@ import init, {
   transformRows as wasmTransformRows,
   transformSheet as wasmTransformSheet,
   columnStats as wasmColumnStats,
+  combineTables as wasmCombineTables,
+  readFirstSheet as wasmReadFirstSheet,
   typstTableData as wasmTypstTableData,
   writeRows as wasmWriteRows,
   writeWorkbook as wasmWriteWorkbook,
 } from "./table-core/core_table.js";
-import type { ColumnStats, TableFormat, TableOp, TransformSummary, WriteOptions } from "../workspaces/transforms";
+import type { ColumnStats, CombineOp, CombinePreview, TableFormat, TableOp, TransformSummary, WriteOptions } from "../workspaces/transforms";
 import { createWasmLoader } from "./wasm";
 
 export interface TableSheet {
@@ -103,4 +105,27 @@ export async function typstTableData(rows: string[][], options: WriteOptions): P
 export async function columnStats(rows: string[][], header: boolean, decimalComma: boolean): Promise<ColumnStats[]> {
   await load();
   return JSON.parse(wasmColumnStats(JSON.stringify(rows), header, decimalComma)) as ColumnStats[];
+}
+
+/** Every row of the first sheet of another file, for Append and Merge. */
+export async function readFirstSheet(bytes: Uint8Array, extension: string): Promise<string[][]> {
+  await load();
+  return JSON.parse(wasmReadFirstSheet(bytes, extension)) as string[][];
+}
+
+export interface CombineOther {
+  name: string;
+  rows: string[][];
+}
+
+/** A Combine dry run with the first `previewRows` rows of each output. */
+export async function combinePreview(current: string[][], name: string, header: boolean, others: CombineOther[], op: CombineOp, previewRows: number): Promise<CombinePreview> {
+  await load();
+  return JSON.parse(wasmCombineTables(JSON.stringify(current), name, header, JSON.stringify(others), JSON.stringify(op), Math.max(1, previewRows))) as CombinePreview;
+}
+
+/** A Combine job's outputs: file name and every row. */
+export async function combineOutputs(current: string[][], name: string, header: boolean, others: CombineOther[], op: CombineOp): Promise<[string, string[][]][]> {
+  await load();
+  return JSON.parse(wasmCombineTables(JSON.stringify(current), name, header, JSON.stringify(others), JSON.stringify(op), 0)) as [string, string[][]][];
 }

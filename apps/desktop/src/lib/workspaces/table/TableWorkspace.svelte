@@ -18,6 +18,8 @@
     transformById,
     CONVERT_EXTENSIONS,
     type ColumnStats,
+    type CombinePreview,
+    type PickedTable,
     type TableFormat,
     type TableOp,
     type TransformDef,
@@ -387,6 +389,69 @@
     }
   }
 
+  // ---- Combine: Append, Merge, Split (docs/REDESIGN.md 9.3) ----
+  const pickedTables = new Map<string, PickedTable>();
+  let panelCombined: CombinePreview | null = null;
+  $: panelFiles = (Array.isArray(panelSettings.files) ? (panelSettings.files as string[]) : [])
+    .flatMap((id) => (pickedTables.has(id) ? [pickedTables.get(id)!] : []));
+
+  function combineRequest(def: TransformDef, settings: TransformSettings) {
+    const sheet = sheets[activeSheet];
+    return {
+      sheet: activeSheet,
+      rows: snapshot(),
+      truncated: sheet?.truncated ?? false,
+      base: sheet?.base ?? null,
+      header,
+      files: Array.isArray(settings.files) ? (settings.files as string[]) : [],
+      op: def.combine!(settings),
+    };
+  }
+
+  /** Append and Merge need another file before anything can be previewed. */
+  const needsFiles = (def: TransformDef, settings: TransformSettings) =>
+    !!def.settings?.some((setting) => setting.type === "files") && !(Array.isArray(settings.files) && settings.files.length);
+
+  async function refreshCombinePreview(run: number) {
+    if (!panelDef || !host.combinePreview) return;
+    panelCombined = null;
+    if (needsFiles(panelDef, panelSettings)) return;
+    const preview = await host.combinePreview(combineRequest(panelDef, panelSettings));
+    if (run !== previewRun) return;
+    panelCombined = preview;
+    panelSummary = { changed: preview.outputs.length, message: preview.message };
+  }
+
+  async function pickFiles(key: string, multiple: boolean) {
+    if (!host.pickTables || !panelDef) return;
+    const list = await host.pickTables(multiple);
+    if (!list.length || !panelDef) return;
+    for (const item of list) pickedTables.set(item.id, item);
+    const current = Array.isArray(panelSettings[key]) ? (panelSettings[key] as string[]) : [];
+    const ids = multiple ? [...current, ...list.map((item) => item.id).filter((id) => !current.includes(id))] : [list[0].id];
+    const next: TransformSettings = { ...panelSettings, [key]: ids };
+    if ("otherKey" in next) {
+      // Merge: match the other file's column with the same name as this file's key column.
+      const name = String(columnNames(rows, header)[Number(next.key) || 0] ?? "").trim().toLowerCase();
+      const match = list[0].columns.findIndex((column) => String(column).trim().toLowerCase() === name);
+      next.otherKey = Math.max(0, match);
+    }
+    panelSettings = next;
+    void refreshPreview();
+  }
+
+  async function runCombine(def: TransformDef, settings: TransformSettings) {
+    if (!host.combine) return;
+    panelBusy = true;
+    try {
+      if (await host.combine(combineRequest(def, settings))) panelDef = null;
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The files could not be written."));
+    } finally {
+      panelBusy = false;
+    }
+  }
+
   /** Inspect: stats for every column of the whole sheet. */
   async function openInspect() {
     if (!host.columnStats) {
@@ -426,7 +491,7 @@
   export function runTransform(id: string, preset: TransformSettings = {}, direct = false) {
     const def = transformById(id);
     if (!def || def.kind !== "table" || loading || error) return;
-    if (!host.transform) {
+    if (!host.transform || (def.mode === "combine" && !host.combine)) {
       host.notify("Transforms are not available here yet.");
       return;
     }
@@ -440,6 +505,7 @@
       panelDef = def;
       panelSettings = initialSettings(def, preset);
       panelAfter = null;
+      panelCombined = null;
       void refreshPreview();
     } else {
       void applyTransform(def, initialSettings(def, preset));
@@ -457,6 +523,10 @@
         await refreshConvertPreview(run);
         return;
       }
+      if (panelDef.mode === "combine") {
+        await refreshCombinePreview(run);
+        return;
+      }
       const result = await host.transform(transformRequest(opFor(panelDef, panelSettings), true));
       if (run !== previewRun) return;
       panelAfter = result.rows;
@@ -470,6 +540,7 @@
 
   async function applyTransform(def: TransformDef, settings: TransformSettings) {
     if (def.mode === "convert") return runConvert(def, settings);
+    if (def.mode === "combine") return runCombine(def, settings);
     if (await applyOp(opFor(def, settings), def.undo)) panelDef = null;
   }
 
@@ -725,6 +796,9 @@
     after={panelAfter}
     columns={columnNames(rows, header)}
     previewText={panelText}
+    files={panelFiles}
+    combined={panelCombined}
+    onPickFiles={(key, multiple) => void pickFiles(key, multiple)}
     summary={panelSummary}
     busy={panelBusy}
     error={panelError}

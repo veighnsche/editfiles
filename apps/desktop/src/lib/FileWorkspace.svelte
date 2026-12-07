@@ -447,6 +447,60 @@
       onNotify(`Exported ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
       return false;
     },
+    async pickTables(multiple) {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const picked = await open({
+        multiple,
+        defaultPath: folderOf(doc.path) || undefined,
+        filters: [{ name: "Spreadsheets", extensions: ["csv", "tsv", "xlsx", "xls", "ods"] }],
+      });
+      const paths = picked === null ? [] : Array.isArray(picked) ? picked : [picked];
+      const { invoke } = await import("@tauri-apps/api/core");
+      const out = [];
+      for (const path of paths) {
+        const name = path.split(/[\\/]/).pop() ?? path;
+        try {
+          out.push({ id: path, name, columns: await invoke<string[]>("read_table_first_row", { path }) });
+        } catch (error) {
+          onNotify(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      return out;
+    },
+    async combinePreview({ sheet, rows, truncated, base, header, files, op }) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke("combine_tables_preview", { path: doc.path, sheet, rows, truncated, base, header, files, op });
+    },
+    async combine({ sheet, rows, truncated, base, header, files, op }) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      let destination: string | null = null;
+      if (op.kind !== "split") {
+        // One new file: ask where, next to the original by default.
+        const extension = ext === "csv" || ext === "tsv" ? ext : "xlsx";
+        const stem = doc.name.replace(/\.[^.]+$/, "");
+        const { save } = await import("@tauri-apps/plugin-dialog");
+        const picked = await save({
+          defaultPath: besideSource(doc.path, `${stem} ${op.kind === "append" ? "appended" : "merged"}.${extension}`),
+          filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+        });
+        if (typeof picked !== "string") return false;
+        destination = picked;
+      }
+      const written = await invoke<{ folder: string | null; files: string[] }>("combine_tables_write", {
+        path: doc.path, sheet, rows, truncated, base, header, files, op, destination,
+      });
+      if (written.folder) {
+        const folder = written.folder;
+        const reveal: ToastAction = {
+          label: revealLabel(document.documentElement.dataset.os ?? "macos"),
+          run: () => void revealPath(folder, (message) => onNotify(message)),
+        };
+        onNotify(`Wrote ${written.files.length} files to ${describeWrite(folder)}.`, [reveal]);
+      } else if (written.files[0]) {
+        onNotify(`Exported ${describeWrite(written.files[0])}.`, after(written.files[0]));
+      }
+      return true;
+    },
     async ask(message, okLabel) {
       const { ask } = await import("@tauri-apps/plugin-dialog");
       return ask(message, { title: "Save as XLSX", kind: "warning", okLabel, cancelLabel: "Cancel" });

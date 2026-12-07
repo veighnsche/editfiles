@@ -7,10 +7,21 @@
 export function columnStats(rows_json: string, header: boolean, decimal_comma: boolean): string;
 
 /**
+ * Run a Combine job. `others_json` is `[{ name, rows }]`. With `preview_rows` above 0 it
+ * returns a CombinePreview; with 0, every output as `[fileName, rows]` for writeRows.
+ */
+export function combineTables(current_json: string, name: string, header: boolean, others_json: string, op_json: string, preview_rows: number): string;
+
+/**
  * The whole sheet as it stands: the edited preview merged with `base_json` (the full rows
  * of an earlier transform, or "" for the source file).
  */
 export function currentRows(bytes: Uint8Array, extension: string, sheet: number, base_json: string, edited_json: string): string;
+
+/**
+ * The first sheet of another file, every row, as JSON. For Append and Merge.
+ */
+export function readFirstSheet(bytes: Uint8Array, extension: string): string;
 
 export function readTable(bytes: Uint8Array, extension: string): string;
 
@@ -50,7 +61,9 @@ export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembl
 export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly columnStats: (a: number, b: number, c: number, d: number) => [number, number, number, number];
+    readonly combineTables: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number, j: number) => [number, number, number, number];
     readonly currentRows: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number, i: number) => [number, number, number, number];
+    readonly readFirstSheet: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly readTable: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly rowsForExport: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly start: () => void;

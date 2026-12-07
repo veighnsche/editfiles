@@ -1,6 +1,7 @@
-use crate::files::{canonical_file, finish_atomic, temp_sibling};
+use crate::files::{available_path, canonical_file, finish_atomic, refuse_same_path, temp_sibling, write_atomic};
 use editfiles_core_table::{
-    MAX_DELIMITED_READ_BYTES, MAX_EXPORT_DELIMITED_BYTES, MAX_WORKBOOK_BYTES, Summary, TableOp,
+    CombineOp, CombineResult, MAX_DELIMITED_READ_BYTES, OtherTable, combine, read_first_sheet as read_first_sheet_bytes,
+    write_combine_outputs, MAX_EXPORT_DELIMITED_BYTES, MAX_WORKBOOK_BYTES, Summary, TableOp,
     current_rows as current_rows_bytes, preview_rows, read_table as read_table_bytes,
     rows_for_export as rows_for_export_bytes, transform_rows,
 };
@@ -165,6 +166,77 @@ pub fn transform_table(
     Ok(TableTransformResult { rows: preview, truncated, base, summary })
 }
 
+// ---------- Combine (docs/REDESIGN.md 9.3) ----------
+
+fn file_name(path: &Path) -> String {
+    path.file_name().map(|name| name.to_string_lossy().to_string()).unwrap_or_else(|| "table.csv".into())
+}
+
+/// Every row of the first sheet of another file, for Append and Merge.
+pub fn read_first_sheet(path: &Path) -> Result<Vec<Vec<String>>, String> {
+    let canonical = canonical_file(path)?;
+    let extension = canonical.extension().and_then(|value| value.to_str()).unwrap_or_default().to_ascii_lowercase();
+    let limit = if extension == "csv" || extension == "tsv" { MAX_EXPORT_DELIMITED_BYTES } else { MAX_WORKBOOK_BYTES };
+    let metadata = fs::metadata(&canonical).map_err(|_| "That file could not be opened.".to_string())?;
+    if metadata.len() > limit as u64 {
+        return Err(format!("{} is too large to combine.", file_name(&canonical)));
+    }
+    let bytes = fs::read(&canonical).map_err(|_| "That file could not be read.".to_string())?;
+    read_first_sheet_bytes(&bytes, &extension)
+}
+
+/// Run a Combine job on the whole of `sheet` and the files at `others`.
+#[allow(clippy::too_many_arguments)]
+pub fn combine_job(
+    cache: &Path,
+    source: &Path,
+    sheet: usize,
+    rows: Vec<Vec<String>>,
+    truncated: bool,
+    base: Option<&str>,
+    header: bool,
+    others: &[String],
+    op: &CombineOp,
+) -> Result<CombineResult, String> {
+    let current = if truncated || base.is_some() { rows_to_write(cache, source, Some(sheet), base, rows)? } else { rows };
+    let others = others
+        .iter()
+        .map(|path| Ok(OtherTable { name: file_name(Path::new(path)), rows: read_first_sheet(Path::new(path))? }))
+        .collect::<Result<Vec<_>, String>>()?;
+    combine(current, &file_name(source), header, &others, op)
+}
+
+#[derive(Debug, Serialize)]
+pub struct CombineWritten {
+    /// The new folder a split wrote into.
+    pub folder: Option<String>,
+    pub files: Vec<String>,
+}
+
+/// Write a Combine job's outputs: one file to `destination`, or for several, a new
+/// "<name> parts" folder next to the source.
+pub fn write_combined(source: &Path, result: &CombineResult, op: &CombineOp, header: bool, destination: Option<&Path>) -> Result<CombineWritten, String> {
+    let outputs = write_combine_outputs(result, op, &file_name(source), header)?;
+    if let (Some(destination), [(_, bytes)]) = (destination, outputs.as_slice()) {
+        if let Ok(canonical) = fs::canonicalize(source) {
+            refuse_same_path(&canonical, destination)?;
+        }
+        write_atomic(destination, bytes)?;
+        return Ok(CombineWritten { folder: None, files: vec![destination.to_string_lossy().to_string()] });
+    }
+    let parent = source.parent().ok_or_else(|| "The folder next to the file could not be found.".to_string())?;
+    let stem = source.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_else(|| "table".into());
+    let folder = available_path(&parent.join(format!("{stem} parts")));
+    fs::create_dir(&folder).map_err(|_| "The folder for the new files could not be made.".to_string())?;
+    let mut files = Vec::new();
+    for (name, bytes) in &outputs {
+        let path = available_path(&folder.join(name));
+        write_atomic(&path, bytes)?;
+        files.push(path.to_string_lossy().to_string());
+    }
+    Ok(CombineWritten { folder: Some(folder.to_string_lossy().to_string()), files })
+}
+
 /// Write `rows` to `path` as delimited text (comma for CSV, tab for TSV).
 pub fn write_delimited(path: &Path, rows: &[Vec<String>], delimiter: u8) -> Result<(), String> {
     let file = File::create(path).map_err(|_| "The table could not be written.".to_string())?;
@@ -237,6 +309,30 @@ mod tests {
         assert!(base_path(&cache, "../x").is_err());
         let _ = fs::remove_file(&path);
         let _ = fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn combine_appends_and_splits_into_a_folder() {
+        let dir = std::env::temp_dir().join(format!("editfiles-combine-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).expect("dir");
+        let source = dir.join("Sales.csv");
+        let other = dir.join("More.csv");
+        fs::write(&source, "Region,Total\nNorth,1\nSouth,2\n").expect("write");
+        fs::write(&other, "Total,Region\n3,North\n").expect("write");
+        let rows = read_table(&source).expect("read").sheets[0].rows.clone();
+        let append = CombineOp::Append { source_column: false };
+        let result = combine_job(&dir, &source, 0, rows.clone(), false, None, true, &[other.to_string_lossy().to_string()], &append).expect("append");
+        let target = dir.join("out.csv");
+        write_combined(&source, &result, &append, true, Some(&target)).expect("write one");
+        assert_eq!(fs::read_to_string(&target).expect("read"), "Region,Total\nNorth,1\nSouth,2\nNorth,3\n");
+        let split = CombineOp::Split { by: editfiles_core_table::SplitBy::Column, column: 0, every: 0 };
+        let result = combine_job(&dir, &source, 0, rows, false, None, true, &[], &split).expect("split");
+        let written = write_combined(&source, &result, &split, true, None).expect("write parts");
+        assert!(written.folder.as_deref().is_some_and(|folder| folder.ends_with("Sales parts")));
+        assert_eq!(written.files.len(), 2);
+        assert_eq!(fs::read_to_string(&written.files[0]).expect("part"), "Region,Total\nNorth,1\n");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

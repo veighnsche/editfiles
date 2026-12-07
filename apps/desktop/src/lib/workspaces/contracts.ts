@@ -1,4 +1,4 @@
-import type { ColumnStats, ConvertFormat, TableFormat, TableOp, TextOp, TransformSummary, WriteOptions } from "./transforms";
+import type { ColumnStats, CombineOp, CombinePreview, ConvertFormat, PickedTable, TableFormat, TableOp, TextOp, TransformSummary, WriteOptions } from "./transforms";
 
 export interface TableDoc {
   id: string;
@@ -40,6 +40,18 @@ export interface TableConvertRequest {
   options: WriteOptions;
   /** The new file's suggested name, such as "people.json". */
   name: string;
+}
+
+/** Combine (docs/REDESIGN.md 9.3): append, merge or split, writing new files. */
+export interface TableCombineRequest {
+  sheet: number;
+  rows: string[][];
+  truncated: boolean;
+  base: string | null;
+  header: boolean;
+  /** Ids of the picked files, from pickTables. */
+  files: string[];
+  op: CombineOp;
 }
 
 /** One sheet of a workbook being saved as XLSX. */
@@ -123,6 +135,16 @@ export interface TableHost {
   saveWorkbook?(sheets: WorkbookSheetRequest[], options: WriteOptions): Promise<boolean>;
   /** Ask a yes-or-no question. */
   ask?(message: string, okLabel: string): Promise<boolean>;
+  /** Pick other spreadsheets for Append or Merge. Resolves an empty list when cancelled. */
+  pickTables?(multiple: boolean): Promise<PickedTable[]>;
+  /** A Combine dry run on the whole sheet and the picked files. */
+  combinePreview?(request: TableCombineRequest): Promise<CombinePreview>;
+  /**
+   * Run a Combine job and write its new files: native asks where for one file and makes a
+   * folder next to the original for several; the web adds them to Files. The open document
+   * is not changed. Resolves false when the user cancelled.
+   */
+  combine?(request: TableCombineRequest): Promise<boolean>;
   /** Drop every edit: restore the opened version on disk if it was saved in place. */
   revert?(): Promise<void>;
   notify(message: string): void;
