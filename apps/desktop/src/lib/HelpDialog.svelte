@@ -23,11 +23,11 @@
     },
     {
       name: WORKSPACE_NAMES.table,
-      summary: "Open CSV, TSV, XLSX, XLS and ODS files with sheet tabs. Edit cells with Enter, Tab and the arrow keys, add rows and columns, sort, find, and undo. CSV and TSV save in place; Export… writes any sheet as CSV.",
+      summary: "Open CSV, TSV, XLSX, XLS and ODS files with sheet tabs. Edit cells with Enter, Tab and the arrow keys, add rows and columns, sort, find, and undo. CSV and TSV save in place; Export… writes any sheet as CSV. Transform cleans up (trim spaces, remove empty or duplicate rows, change case), reshapes (sort, filter, split or join columns, transpose), converts to XLSX, CSV, JSON, Markdown, HTML, SQL or PDF, appends, merges or splits files, and shows column statistics.",
     },
     {
       name: WORKSPACE_NAMES.text,
-      summary: "Edit plain text, Markdown, JSON, YAML, XML, HTML, CSS, JavaScript, TypeScript, Python, Rust and SQL with Find and Replace and line numbers. Saving keeps the file's line endings.",
+      summary: "Edit plain text, Markdown, JSON, YAML, XML, HTML, CSS, JavaScript, TypeScript, Python, Rust and SQL with Find and Replace (regular expressions too), line numbers and word counts. Saving keeps the file's encoding and line endings. Transform sorts and cleans up lines, changes case, encodes Base64 and URLs, and switches to UTF-8 or other line endings. JSON, YAML, XML and NDJSON can be validated, pretty-printed, minified and converted; Markdown has a preview and converts to an HTML page or PDF.",
     },
     {
       name: WORKSPACE_NAMES.media,
@@ -97,6 +97,10 @@
     {
       topic: "Platform notes",
       detail: "macOS minimum is 14.4 (Apple Silicon). HEIC decoding uses macOS ImageIO and is currently macOS-only. Office documents open as text to read, not as editable page layouts.",
+    },
+    {
+      topic: "Transform",
+      detail: "Edits run on the whole file, not only the rows shown, and each is one Undo step kept with Save. Convert to… writes a new file and leaves the open one as it was. Saving an XLSX, XLS or ODS file writes an XLSX with values only, after a one-time warning: formulas, formatting and charts are not kept.",
     },
     {
       topic: "Video and audio edits",

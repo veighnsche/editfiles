@@ -150,7 +150,7 @@
           class="tab optional"
           class:active={active === "transform"}
           onclick={(event) => onTab("transform", event.currentTarget.getBoundingClientRect())}
-          aria-current={active === "transform" ? "page" : undefined}>Transform</button
+          aria-current={active === "transform" ? "page" : undefined}>{PLACES.transform}</button
         >
       {/if}
       {#if mode === "pdf" && showView}

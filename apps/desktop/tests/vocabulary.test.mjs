@@ -43,6 +43,14 @@ const MIGRATED = [
   "src/lib/SettingsWindow.svelte",
   "src/lib/CombinePdfs.svelte",
   "src/routes/+page.svelte",
+  // Transform (docs/REDESIGN.md 9) and Batch for text and spreadsheets.
+  "src/lib/workspaces/transforms.ts",
+  "src/lib/workspaces/batch/dataBatch.ts",
+  "src/lib/workspaces/batch/naming.ts",
+  "src/lib/platform/web/textHost.ts",
+  "src/lib/platform/web/tableHost.ts",
+  "src/lib/platform/web/batchHost.ts",
+  "src/lib/platform/tauri/batchHost.ts",
 ];
 
 /** String literals and Svelte markup text: the places UI copy lives. */
@@ -136,4 +144,26 @@ test("native save panels open next to the source file", async () => {
   assert.equal(besideSource(undefined, "x.csv"), "x.csv");
   assert.equal(folderOf("Budget.csv"), "");
   assert.equal(describeWrite("/Users/a/Documents/Budget copy.csv"), "Budget copy.csv in Documents");
+});
+
+test("Transform items have one label each, named after the job", async () => {
+  const { TRANSFORMS } = await import("../src/lib/workspaces/transforms.ts");
+  for (const kind of ["table", "text"]) {
+    const labels = TRANSFORMS.filter((def) => def.kind === kind).map((def) => def.label);
+    assert.equal(new Set(labels).size, labels.length, `${kind} labels repeat`);
+  }
+  for (const def of TRANSFORMS) {
+    assert.deepEqual(retiredPhrasesIn(def.label), [], def.label);
+    assert.ok(!ENGINE_NAMES.test(def.label), def.label);
+    assert.match(def.label, /^[A-Z]|^[a-z]+case$/, def.label);
+  }
+});
+
+test("the native menu and shell tab use the vocabulary's word for Transform", () => {
+  const menu = readFileSync(new URL("../src-tauri/src/menu.rs", import.meta.url), "utf8");
+  assert.ok(menu.includes(`SubmenuBuilder::new(app, "${PLACES.transform}")`));
+  for (const path of ["src/lib/ShellBar.svelte", "src/lib/desk/DeskWindow.svelte"]) {
+    const source = readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+    assert.ok(!/>Transform</.test(source), `${path} spells out Transform`);
+  }
 });

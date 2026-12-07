@@ -13,6 +13,8 @@ export const PLACES = {
   newChooser: "New",
   templates: "Templates",
   batch: "Batch",
+  /** The menu of clean-ups and conversions for spreadsheets and text (docs/REDESIGN.md 9). */
+  transform: "Transform",
   search: "Search",
   help: "Help",
   settings: "Settings",
@@ -133,6 +135,12 @@ export const RETIRED: Record<string, string> = {
   "Generator": PLACES.templates,
   "Inspector": WORKSPACE_NAMES.document,
   "Canvas": WORKSPACE_NAMES.image,
+  // Transform items are named after the job, in plain words (docs/REDESIGN.md 9).
+  "Beautify": "Pretty-Print",
+  "Prettify": "Pretty-Print",
+  "Dedupe": "Remove Duplicate Rows",
+  "Deduplicate": "Remove Duplicate Rows",
+  "Clean data": PLACES.transform,
 };
 
 /** Retired phrases found in `text`, matched as whole words. */

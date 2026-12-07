@@ -676,7 +676,7 @@
         <label class="toggle"><input type="checkbox" bind:checked={matchCase} /> Match case</label>
         <label class="toggle" title="Use a regular expression. Replace with $1, $2… for its groups."><input type="checkbox" bind:checked={useRegex} aria-label="Regular expression" oninput={() => (current = -1)} /> <code>.*</code></label>
         <button type="button" class="tool" onclick={() => (replaceOpen = !replaceOpen)}>{replaceOpen ? "Hide Replace" : "Replace…"}</button>
-        <button type="button" class="tool" aria-label="Close Find" onclick={closeFind}>Done</button>
+        <button type="button" class="tool" title="Close Find" onclick={closeFind}>Done</button>
       </div>
       {#if replaceOpen}
         <div class="find-row">
@@ -825,7 +825,7 @@
     font-size: 13px;
   }
   .count { min-width: 74px; font-variant-numeric: tabular-nums; }
-  .pattern-error { color: var(--color-red-600); }
+  .pattern-error { color: var(--file-pdf); }
   .toggle code { font-size: 11px; }
   .editor-row { flex: 1; min-height: 0; display: flex; gap: 12px; }
   .editor-frame.hidden { display: none; }

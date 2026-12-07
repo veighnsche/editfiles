@@ -10,10 +10,10 @@ Source: <https://github.com/veighnsche/editfiles> · Releases: <https://github.c
 
 - **PDF** — render with selectable text, find, go to page, print; rotate, delete, insert, extract and split pages with thumbnails; compress; combine; export pages as PNG or the text as TXT.
 - **Image** — resize, crop, rotate/flip, compress to a chosen size (PNG palette, JPEG, WebP, AVIF), compare with the original, strip metadata, Export… to another format; SVG rasterization and macOS HEIC.
-- **Spreadsheet** — editable CSV/TSV and XLSX/XLS/ODS sheets with keyboard navigation, undo, add rows and columns, sort, header toggle and find; CSV/TSV save in place, Export… writes CSV.
-- **Text** — text and code editing with Find and Replace, line numbers, encoding detection and line endings kept on save.
+- **Spreadsheet** — editable CSV/TSV and XLSX/XLS/ODS sheets with keyboard navigation, undo, add rows and columns, sort, header toggle and find; CSV/TSV save in place, workbooks save as values-only XLSX after a warning. **Transform** cleans up (trim, empty and duplicate rows, case), reshapes (sort, filter, split, join, transpose), converts to XLSX/CSV/TSV/JSON/Markdown/HTML/SQL/PDF, appends, merges and splits files, and shows column stats.
+- **Text** — text and code editing with Find and Replace (with regular expressions), line numbers, word counts, encoding detection and line endings kept on save. **Transform** sorts and cleans up lines, changes case, encodes Base64/URL and switches to UTF-8 or LF/CRLF; JSON, YAML, XML and NDJSON get Validate, Pretty-Print, Minify and Convert to…; Markdown gets a preview and HTML/PDF export.
 - **Video & audio** — preview, waveform and filmstrip; trim, crop, resize, rotate, speed, compress and remove audio with undo/redo; In/Out-aware audio, GIF and frame extracts; Export… defaults to the source format.
-- **Batch** — many images (resize, convert, rotate or flip, strip metadata), or many video and audio files, with one setting. Outputs go next to the originals (browser: into Files) with a shared naming rule, and results show before → after sizes with Open and Show actions.
+- **Batch** — many images (resize, convert, rotate or flip, strip metadata), many video and audio files, or many text and spreadsheet files (UTF-8, line endings, trim, empty lines, pretty JSON, CSV ↔ TSV, CSV to JSON or XLSX), with one setting. Outputs go next to the originals (browser: into Files) with a shared naming rule, and results show before → after sizes with Open and Show actions.
 - **Archive** — ZIP/7Z/TAR/TGZ/GZ and read-only RAR: open entries, extract the selection into a folder named after the archive, Extract to…. Compress files… makes ZIPs.
 - **Templates** — invoices, receipts, quotes, résumés, PDF documents, QR codes and contact cards (.vcf) with a live preview.
 - **Document** — read-only text preview of DOCX/PPTX/ODT/ODP/EPUB/RTF with Copy All Text, Export as Text… and Open in Default App.
@@ -85,7 +85,8 @@ cd src-tauri
 cargo test
 cd ../../..
 cargo test --manifest-path crates/core-pdf/Cargo.toml
-cd ../..
+cargo test --manifest-path crates/core-table/Cargo.toml
+cargo test --manifest-path crates/core-text/Cargo.toml
 python3 scripts/audit-macos-release.py
 python3 scripts/smoke-macos-release.py
 ```

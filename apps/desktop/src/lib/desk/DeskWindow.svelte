@@ -7,7 +7,7 @@
   import { editMenuItems } from "./editMenu";
   import { editedDocs } from "./edited";
   import { runDocCommand as runCommand, type DocCommand } from "./commands";
-  import { ACTIONS, workspaceName } from "../vocabulary";
+  import { ACTIONS, PLACES, workspaceName } from "../vocabulary";
   import { capabilitiesFor, TOOL_IDS, TOOL_LABELS } from "../workspaces/capabilities";
   import { transformMenu } from "../workspaces/transforms";
   import type { MenuItem } from "./types";
@@ -293,7 +293,7 @@
         <button type="button" class="desk-tab" aria-haspopup="menu" onclick={fileMenu}>File</button>
         <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={editMenu}>Edit</button>
         {#if transforms.length}
-          <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={transformsMenu}>Transform</button>
+          <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={transformsMenu}>{PLACES.transform}</button>
         {/if}
         <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={viewMenu}>View</button>
         {#if tools.length}

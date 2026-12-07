@@ -323,7 +323,8 @@
   .settings { display: flex; flex-direction: column; gap: 8px; }
   fieldset { margin: 0; padding: 0; border: 0; display: flex; gap: 12px; flex-wrap: wrap; }
   legend { padding: 0 0 4px; color: var(--text-secondary); }
-  .check { display: inline-flex; align-items: flex-start; gap: 6px; line-height: 1.35; }
+  /* 24 px rows keep each checkbox and radio clear of the next (WCAG 2.5.8 spacing). */
+  .check { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; line-height: 1.35; }
   .field { display: flex; flex-direction: column; gap: 4px; }
   .field span { color: var(--text-secondary); }
   select,
@@ -424,7 +425,7 @@
     background: var(--bg-surface);
   }
   .summary { margin: 0; min-height: 16px; color: var(--text-secondary); }
-  .error { color: var(--color-red-600); }
+  .error { color: var(--file-pdf); }
   .run {
     height: 30px;
     border: 0;

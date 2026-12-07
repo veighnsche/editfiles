@@ -120,7 +120,7 @@
     cursor: pointer;
   }
   .note { margin: 0; color: var(--text-secondary); font-size: 11px; }
-  .error { margin: 0; color: var(--color-red-600); }
+  .error { margin: 0; color: var(--file-pdf); }
   footer {
     position: sticky;
     bottom: -12px;

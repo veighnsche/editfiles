@@ -103,7 +103,7 @@
     ? transformsFor(frontDoc.kind, frontDoc.ext).map((def) => ({
         label: def.label.replace(/…$/, ""),
         icon: "wand",
-        hint: "Transform",
+        hint: PLACES.transform,
         run: () => void runDocCommand(frontDoc!, `transform:${def.id}`),
       }))
     : [];
@@ -926,6 +926,7 @@
     <ul>
       <li><b>File</b> holds {ACTIONS.save}, {ACTIONS.download}, {ACTIONS.export}, {ACTIONS.print}, {ACTIONS.rename} and {ACTIONS.revert}. <b>Tools</b> lists what this kind of file can do.</li>
       <li><b>Save</b> (<kbd>⌘S</kbd>) keeps your edits in this browser. A file with unsaved or kept edits shows “Edited”.</li>
+      <li><b>{PLACES.transform}</b> (spreadsheets and text) cleans up and converts the whole file: trim spaces, remove duplicates, sort, split columns, change case, validate or pretty-print JSON, and more. Items with settings show a preview first. <b>Convert to…</b> adds a new file to Files and leaves this one as it was.</li>
       <li><kbd>⌘F</kbd> finds text in a PDF, spreadsheet or text file. <kbd>⌘Z</kbd> undoes the last edit; the Undo button in the window names it, such as “Undo Crop”.</li>
       <li>Archives: double-click a file inside to open it, or select files and choose <b>{ACTIONS.extract}</b> to add them to Files.</li>
       <li><kbd>Alt W</kbd> closes the focused window and <kbd>Alt M</kbd> minimizes it.</li>
