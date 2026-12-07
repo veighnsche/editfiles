@@ -1,7 +1,15 @@
-/** The macOS release the download page and its structured data point at. Keep in step with the GitHub release. */
+import { version as appVersion } from "../../package.json";
+
+/**
+ * The macOS release the download page and its structured data point at. It follows the app
+ * version in package.json, which the release bump changes, so the site links the new build
+ * as soon as it is deployed. Publish the GitHub release before deploying the site.
+ */
+const version = `${appVersion}-unsigned`;
+
 export const RELEASE = {
-  version: "1.1.0-unsigned",
-  tag: "v1.1.0-unsigned",
+  version,
+  tag: `v${version}`,
   repo: "https://github.com/veighnsche/editfiles",
   get page() {
     return `${this.repo}/releases/tag/${this.tag}`;
