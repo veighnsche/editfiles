@@ -3,7 +3,6 @@
   import Waveform from "./Waveform.svelte";
   import {
     clamp,
-    formatDuration,
     formatRuler,
     formatTimecode,
     frameDuration,
@@ -261,10 +260,8 @@
 
 <div class="timeline" class:audio-only={!hasVideo && hasAudio} aria-label="Media timeline">
   <div class="tl-head">
+    <!-- The selection length is shown once, in the window footer (docs/VISUAL_AUDIT.md 2.6). -->
     <span class="tl-title">Timeline</span>
-    {#if duration > 0}
-      <span class="tl-sub">{formatDuration(outPoint - inPoint)} selected</span>
-    {/if}
     <span class="spacer"></span>
     <button
       class="tl-tool"
@@ -274,7 +271,7 @@
       disabled={zoom <= 1}
       onclick={() => onZoom(Math.max(1, zoom / 2))}
     >
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-zoom-out" /></svg>
+      <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-zoom-out" /></svg>
     </button>
     <span class="zoom-label">{Math.round(zoom * 100)}%</span>
     <button
@@ -285,10 +282,10 @@
       disabled={zoom >= 8}
       onclick={() => onZoom(Math.min(8, zoom * 2))}
     >
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-zoom" /></svg>
+      <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-zoom" /></svg>
     </button>
     <button class="tl-tool" type="button" title="Fit timeline" aria-label="Fit timeline" onclick={() => onZoom(1)}>
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-fit" /></svg>
+      <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-fit" /></svg>
     </button>
     <button
       class="tl-tool snap"
@@ -298,7 +295,7 @@
       aria-pressed={snap}
       onclick={onSnapToggle}
     >
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-snap" /></svg>
+      <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-snap" /></svg>
       Snap
     </button>
   </div>
@@ -310,10 +307,11 @@
       <div class="gutter" aria-hidden="true">
         <div class="gutter-ruler"></div>
         {#if hasVideo}
-          <div class="track-label"><svg class="ico" viewBox="0 0 24 24"><use href="#i-eye" /></svg><b>V1</b></div>
+          <!-- Track type, not a toggle: tracks can't be hidden (2.14). -->
+          <div class="track-label" title="Video track"><svg class="ico" viewBox="0 0 256 256"><use href="#i-film" /></svg><b>V1</b></div>
         {/if}
         {#if hasAudio}
-          <div class="track-label" class:only={!hasVideo}><svg class="ico" viewBox="0 0 24 24"><use href="#i-waveform" /></svg><b>A1</b></div>
+          <div class="track-label" class:only={!hasVideo} title="Audio track"><svg class="ico" viewBox="0 0 256 256"><use href="#i-waveform" /></svg><b>A1</b></div>
         {/if}
       </div>
 
@@ -329,6 +327,7 @@
             class="scrub-surface"
             type="button"
             aria-label="Seek in the timeline"
+            title="Click or drag to move the playhead. Drag the handles, or press I and O, to set the range."
             onpointerdown={startDrag}
             onkeydown={handleKeydown}
           ></button>
@@ -366,7 +365,6 @@
               {/if}
               <div class="dim" style:width={`${percent(inPoint)}%`}></div>
               <div class="dim right" style:width={`${100 - percent(outPoint)}%`}></div>
-              <span class="track-name">video</span>
             </div>
           {/if}
 
@@ -392,7 +390,6 @@
               {/if}
               <div class="dim" style:width={`${percent(inPoint)}%`}></div>
               <div class="dim right" style:width={`${100 - percent(outPoint)}%`}></div>
-              <span class="track-name">audio</span>
             </div>
           {/if}
 
@@ -438,25 +435,13 @@
       </div>
     </div>
 
-    <div class="tl-foot">
-      <span>In <b>{formatTimecode(inPoint)}</b></span>
-      <span>Out <b>{formatTimecode(outPoint)}</b></span>
-      <span>Duration <b>{formatTimecode(Math.max(0, outPoint - inPoint))}</b></span>
-      <span class="spacer"></span>
-      <span class:snap-on={snap} class="snap-state">
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-snap" /></svg>
-        {snap ? "Snap on" : "Snap off"}
-      </span>
-      <span class="hint">Drag the blue handles · I / O set points</span>
-    </div>
   {/if}
 </div>
 
 <style>
   .timeline {
-    container-type: inline-size;
-    flex: 0 0 clamp(236px, 31vh, 290px);
-    min-height: 236px;
+    flex: 0 0 clamp(220px, 28vh, 260px);
+    min-height: 220px;
     display: flex;
     flex-direction: column;
     border-top: 1px solid var(--border-subtle);
@@ -473,10 +458,9 @@
     border-bottom: 1px solid var(--border-subtle);
   }
   .tl-title { font-size: var(--text-xs); font-weight: 500; white-space: nowrap; }
-  .tl-sub { margin-left: 4px; font-size: var(--text-2xs); color: var(--text-secondary); white-space: nowrap; }
   .spacer { flex: 1; }
   .tl-tool {
-    height: 26px;
+    height: var(--control-sm);
     display: inline-flex;
     align-items: center;
     gap: 5px;
@@ -486,20 +470,20 @@
     background: transparent;
     color: var(--text-secondary);
     font: inherit;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     cursor: pointer;
     white-space: nowrap;
   }
   .tl-tool:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
   .tl-tool.on { color: var(--action-primary); }
   .tl-tool:disabled { opacity: 0.35; cursor: default; }
-  .tl-tool .ico { width: 14px; height: 14px; }
+  .tl-tool .ico { width: 16px; height: 16px; }
   .tl-tool.snap { margin-left: 8px; }
   .zoom-label {
     min-width: 36px;
     margin: 0 2px;
     text-align: center;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     color: var(--text-secondary);
     font-variant-numeric: tabular-nums;
   }
@@ -524,13 +508,13 @@
     align-items: center;
     gap: 4px;
     color: var(--text-secondary);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     font-variant-numeric: tabular-nums;
   }
   .track-label + .track-label { height: 62px; }
   .track-label.only { height: 96px; }
   .track-label b { font-weight: 500; color: var(--text-primary); }
-  .track-label .ico { width: 12px; height: 12px; opacity: 0.7; }
+  .track-label .ico { width: 14px; height: 14px; }
   .tl-scroll {
     flex: 1;
     min-width: 0;
@@ -619,7 +603,7 @@
     gap: 8px;
     padding: 0 10px;
     color: var(--text-secondary);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     text-align: center;
   }
   .track-state .progress { color: var(--text-primary); font-variant-numeric: tabular-nums; }
@@ -629,24 +613,10 @@
     background: none;
     color: var(--action-primary);
     font: inherit;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     text-decoration: underline;
     text-underline-offset: 2px;
     cursor: pointer;
-  }
-  .track-name {
-    position: absolute;
-    left: 6px;
-    top: 4px;
-    z-index: 3;
-    padding: 1px 4px;
-    border-radius: 2px;
-    background: rgb(8 11 13 / 58%);
-    color: var(--media-preview-text);
-    font-size: var(--text-2xs);
-    letter-spacing: 0.05em;
-    text-transform: uppercase;
-    pointer-events: none;
   }
   .dim {
     position: absolute;
@@ -676,7 +646,7 @@
     width: 8px;
     padding: 0;
     border: 0;
-    border-radius: 2px;
+    border-radius: var(--radius-inline);
     background: var(--media-handle);
     transform: translateX(-50%);
     cursor: ew-resize;
@@ -691,7 +661,7 @@
     height: 18px;
     margin-top: -9px;
     border-radius: 1px;
-    background: rgb(9 13 16 / 45%);
+    background: color-mix(in srgb, var(--color-gray-900) 45%, transparent);
   }
   .handle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   .handle.dragging { box-shadow: 0 0 0 3px var(--media-selection-border); }
@@ -713,28 +683,10 @@
     background: var(--media-playhead);
     clip-path: polygon(0 0, 100% 0, 50% 100%);
   }
-  .playhead.playing { box-shadow: 0 0 0 1px rgb(0 0 0 / 12%); }
-  .tl-foot {
-    height: 30px;
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 0 12px;
-    border-top: 1px solid var(--border-subtle);
-    font-size: var(--text-2xs);
-    color: var(--text-secondary);
-    white-space: nowrap;
-  }
-  .tl-foot b { font-weight: 500; color: var(--text-primary); font-variant-numeric: tabular-nums; }
-  .tl-foot .spacer { flex: 1; }
-  .snap-state { display: inline-flex; align-items: center; gap: 4px; }
-  .snap-state .ico { width: 12px; height: 12px; }
-  .snap-state.snap-on { color: var(--action-primary); }
-  .hint { opacity: 0.8; overflow: hidden; text-overflow: ellipsis; }
+  .playhead.playing { box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-gray-900) 12%, transparent); }
   .timeline.audio-only {
-    flex-basis: clamp(196px, 24vh, 230px);
-    min-height: 196px;
+    flex-basis: clamp(180px, 22vh, 210px);
+    min-height: 180px;
   }
   .tl-empty {
     flex: 1;
@@ -743,8 +695,5 @@
     padding: 24px;
     color: var(--text-secondary);
     font-size: var(--text-sm);
-  }
-  @container (max-width: 640px) {
-    .hint { display: none; }
   }
 </style>

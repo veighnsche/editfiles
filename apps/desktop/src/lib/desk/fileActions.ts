@@ -2,7 +2,8 @@
 // in one order, plus the actions that work on several files at once (docs/REDESIGN.md 1.2).
 
 import { get } from "svelte/store";
-import type { Doc, MenuItem } from "./types";
+import type { Doc } from "./types";
+import type { MenuItem } from "./menu";
 import { ACTIONS, copyName } from "../vocabulary.ts";
 import {
   addGeneratedDoc,
@@ -22,6 +23,8 @@ import { runDocCommand } from "./commands";
 import { readDocBlob, readDocBytes } from "./storage";
 import { askConfirm, askName, showToast } from "./ui";
 import { docKindLabel, formatBytes } from "./labels";
+import { createNew, openNewChooser } from "./create";
+import { BLANK_OPTIONS, TEMPLATE_OPTIONS } from "../newChoices";
 
 function metrics() {
   return get(deskMetrics);
@@ -144,31 +147,66 @@ export function confirmDelete(list: Doc[]) {
 }
 
 /**
- * The shared file menu: Open · Download · Download original · Share… · — · Rename… ·
- * Duplicate · Add to / Remove from desktop · — · Revert to original · Get info · — ·
- * Delete from EditFiles…
+ * The shared file menu, in 3 groups (2 for examples), docs/VISUAL_AUDIT.md 2.11 §5:
+ * Open · Download · Download Original · Share… · — · Rename… · Duplicate ·
+ * Add to / Remove from Desktop · Revert to Original · Get Info · — · Delete from EditFiles….
+ * Pass `open: false` for the window title's file menu, which has no Open.
  */
-export function fileMenuItems(doc: Doc): MenuItem[] {
+export function fileMenuItems(doc: Doc, options: { open?: boolean } = {}): MenuItem[] {
   const edited = get(editedDocs).has(doc.id);
   const onDesktop = doc.id in get(icons);
   const example = doc.source === "sample";
   return [
-    { label: ACTIONS.openFile, icon: "open", action: () => openFile(doc) },
+    ...(options.open === false ? [] : [{ label: ACTIONS.openFile, action: () => openFile(doc) }]),
     { label: ACTIONS.download, icon: "download", action: () => void runDocCommand(doc, "download") },
-    ...(edited ? [{ label: ACTIONS.downloadOriginal, icon: "download", action: () => void downloadOriginal(doc) }] : []),
+    ...(edited ? [{ label: ACTIONS.downloadOriginal, action: () => void downloadOriginal(doc) }] : []),
     ...(canShareFiles() ? [{ label: "Share…", icon: "share", action: () => void shareFile(doc) }] : []),
     { separator: true },
     { label: ACTIONS.rename, icon: "tag", disabled: example, action: () => renameFile(doc) },
-    { label: ACTIONS.duplicate, icon: "copy", action: () => void duplicateFile(doc) },
+    { label: ACTIONS.duplicate, action: () => void duplicateFile(doc) },
     onDesktop
-      ? { label: ACTIONS.removeFromDesktop, icon: "close", action: () => removeFromDesktop(doc) }
-      : { label: ACTIONS.addToDesktop, icon: "plus", action: () => addToDesktop(doc) },
-    { separator: true },
-    ...(edited ? [{ label: "Revert to original", icon: "undo", action: () => void runDocCommand(doc, "revert") }] : []),
+      ? { label: ACTIONS.removeFromDesktop, action: () => removeFromDesktop(doc) }
+      : { label: ACTIONS.addToDesktop, action: () => addToDesktop(doc) },
+    ...(edited ? [{ label: ACTIONS.revert, action: () => void runDocCommand(doc, "revert") }] : []),
     { label: ACTIONS.getInfo, icon: "info", action: () => showInfo(doc) },
     ...(example
       ? []
       : [{ separator: true }, { label: ACTIONS.deleteFromEditFiles, icon: "trash", danger: true, action: () => confirmDelete([doc]) }]),
+  ];
+}
+
+/** Files multi-select: Open · Download · Batch… · Combine PDFs… · Compress Files… · — · Delete from EditFiles…. */
+export function multiFileMenuItems(list: Doc[]): MenuItem[] {
+  return [
+    { label: ACTIONS.openFile, action: () => openFiles(list) },
+    { label: ACTIONS.download, icon: "download", action: () => void downloadFiles(list) },
+    { label: ACTIONS.batch, icon: "stack", action: () => startBatch(list) },
+    {
+      label: ACTIONS.combinePdfs,
+      icon: "combine",
+      disabled: list.filter((doc) => doc.kind === "pdf").length < 2,
+      action: () => void combinePdfs(list),
+    },
+    { label: ACTIONS.compressFiles, icon: "compress", action: () => void compressFiles(list) },
+    { separator: true },
+    { label: ACTIONS.deleteFromEditFiles, icon: "trash", danger: true, action: () => confirmDelete(list) },
+  ];
+}
+
+/** The file types a blank file or template has an icon of its own for; others get a spacer. */
+const NEW_ICONS = new Set(["file-text", "file-csv", "file-pdf", "file-doc", "file-xls", "file-image", "file-code", "file-html"]);
+const NEW_LABELS: Record<string, string> = { "Text document": "Text Document", "PDF document": "PDF Document" };
+
+/** New… · — · Text Document · Spreadsheet · PDF Document · templates (2.11 §7). */
+export function newMenuItems(): MenuItem[] {
+  return [
+    { label: ACTIONS.new, icon: "plus", shortcut: "Alt N", action: openNewChooser },
+    { separator: true },
+    ...[...BLANK_OPTIONS, ...TEMPLATE_OPTIONS].map((option) => ({
+      label: NEW_LABELS[option.label] ?? option.label,
+      icon: NEW_ICONS.has(option.icon) ? option.icon : undefined,
+      action: () => void createNew(option.id),
+    })),
   ];
 }
 

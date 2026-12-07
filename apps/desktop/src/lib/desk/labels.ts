@@ -37,8 +37,8 @@ export function docKindLabel(kind: DocKind | undefined): string {
 export function pageIcon(page: PageKind | undefined): string {
   if (page === "download") return "download";
   if (page === "welcome") return "info";
-  if (page === "generator") return "wand";
-  if (page === "batch") return "list";
+  if (page === "generator") return "layout";
+  if (page === "batch") return "stack";
   return "folder";
 }
 export { formatBytes } from "../format";

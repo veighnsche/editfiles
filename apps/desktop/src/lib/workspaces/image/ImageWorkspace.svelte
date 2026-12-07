@@ -9,6 +9,8 @@
   } from "../contracts";
   import { ACTIONS, copyName, undoLabel } from "../../vocabulary.ts";
   import { canStripMetadata } from "./metadata";
+  import MediaCropOverlay from "../media/MediaCropOverlay.svelte";
+  import type { CropRect } from "../../media/media";
 
   export let doc: ImageDoc;
   export let host: ImageHost;
@@ -62,9 +64,16 @@
   let cropH = 0;
   let image: HTMLImageElement | undefined;
   let canvasEl: HTMLDivElement | undefined;
-  let cropRect = { left: 0, top: 0, width: 0, height: 0 };
+  // Where the rendered image sits inside the canvas; the crop overlay covers exactly that.
+  let imageBox = { left: 0, top: 0, width: 0, height: 0 };
   let resizeObserver: ResizeObserver | undefined;
   let cropKey = "";
+  let rootEl: HTMLDivElement | undefined;
+  let railEl: HTMLElement | undefined;
+  // Same number as COMPACT_MAX in workspaces/layout.ts: at this width and below the tool
+  // panel overlays the image as a drawer or sheet (docs/VISUAL_AUDIT.md 2.3).
+  const COMPACT_WIDTH = 960;
+  const overlaysPanel = () => (rootEl?.clientWidth ?? Infinity) <= COMPACT_WIDTH;
 
   $: width = state?.width ?? 0;
   $: height = state?.height ?? 0;
@@ -89,26 +98,47 @@
 
   function syncCropRect() {
     if (!image || !canvasEl || tool !== "crop") return;
-    const naturalW = image.naturalWidth || width;
-    const naturalH = image.naturalHeight || height;
-    const renderedW = image.clientWidth;
-    const renderedH = image.clientHeight;
-    if (!naturalW || !naturalH || !renderedW || !renderedH) return;
-    const x = Math.max(0, Math.min(cropX, naturalW));
-    const y = Math.max(0, Math.min(cropY, naturalH));
-    const w = Math.max(0, Math.min(cropW, naturalW - x));
-    const h = Math.max(0, Math.min(cropH, naturalH - y));
-    cropRect = {
-      left: image.offsetLeft + x * (renderedW / naturalW),
-      top: image.offsetTop + y * (renderedH / naturalH),
-      width: w * (renderedW / naturalW),
-      height: h * (renderedH / naturalH),
+    imageBox = {
+      left: image.offsetLeft + image.clientLeft,
+      top: image.offsetTop + image.clientTop,
+      width: image.clientWidth,
+      height: image.clientHeight,
     };
+  }
+
+  // The crop in pixels, as the shared overlay's 0–1 rectangle and back.
+  $: cropNatural = { w: image?.naturalWidth || width, h: image?.naturalHeight || height };
+  $: cropFraction = cropKey && cropNatural.w && cropNatural.h
+    ? (() => {
+        const x = Math.max(0, Math.min(cropX, cropNatural.w));
+        const y = Math.max(0, Math.min(cropY, cropNatural.h));
+        return {
+          x: x / cropNatural.w,
+          y: y / cropNatural.h,
+          width: Math.max(0, Math.min(cropW, cropNatural.w - x)) / cropNatural.w,
+          height: Math.max(0, Math.min(cropH, cropNatural.h - y)) / cropNatural.h,
+        };
+      })()
+    : { x: 0, y: 0, width: 1, height: 1 };
+
+  function dragCrop(next: CropRect) {
+    if (!cropNatural.w || !cropNatural.h) return;
+    cropX = Math.round(next.x * cropNatural.w);
+    cropY = Math.round(next.y * cropNatural.h);
+    cropW = Math.round(next.width * cropNatural.w);
+    cropH = Math.round(next.height * cropNatural.h);
   }
 
   function openTool(next: "resize" | "crop" | "compress" | "export") {
     if (!state) return;
+    const wasOpen = tool !== null;
     tool = next;
+    // Over the image (drawer or sheet), focus moves into the panel.
+    if (!wasOpen && overlaysPanel()) {
+      void tick().then(() =>
+        rootEl?.querySelector<HTMLElement>(".image-inspector .image-inspector-body :is(button, input, select):not(:disabled)")?.focus(),
+      );
+    }
     targetWidth = state.width;
     targetHeight = state.height;
     resizeMode = "pixels";
@@ -414,6 +444,21 @@
     await host.copyImage(state);
   }
 
+  function closeTool() {
+    const overlaid = overlaysPanel();
+    const was = tool;
+    tool = null;
+    // Focus goes back to the control that opened the panel.
+    if (overlaid) {
+      void tick().then(() => {
+        const opener = was === "export"
+          ? rootEl?.querySelector<HTMLElement>(".image-export")
+          : railEl?.querySelector<HTMLElement>(`[data-tool="${was}"]`);
+        (opener ?? canvasEl)?.focus();
+      });
+    }
+  }
+
   function imageMenu(event: MouseEvent) {
     if (!host.showMenu) return;
     event.preventDefault();
@@ -423,10 +468,11 @@
       items.push({ label: "Copy Image", icon: "copy", shortcut: "⌘C", action: () => void copyImage() });
     }
     items.push({ label: ACTIONS.saveCopy, icon: "save", action: () => void saveImageCopy() });
-    items.push({ label: "Export…", icon: "export", action: () => openTool("export") });
+    items.push({ label: ACTIONS.export, icon: "export", action: () => openTool("export") });
     items.push({ separator: true });
-    items.push({ label: "Fit", icon: "fit", action: () => (mode = "fit") });
-    items.push({ label: "Actual size", icon: "zoom", action: () => (mode = "actual") });
+    items.push({ label: "Zoom to Fit", icon: "fit", action: () => (mode = "fit") });
+    // A variant of zoom: no icon of its own (docs/VISUAL_AUDIT.md 2.11 R2).
+    items.push({ label: "Actual Size", action: () => (mode = "actual") });
     host.showMenu(event.clientX, event.clientY, items);
   }
 
@@ -518,63 +564,64 @@
   });
 </script>
 
-<div class="desk-image">
-  <aside class="desk-image-rail" aria-label="Image tools">
-    <p class="desk-rail-title">Image</p>
-    <dl class="desk-facts">
-      <div><dt>Format</dt><dd>{formatLabel}</dd></div>
-      <div><dt>Size</dt><dd>{formatBytes(doc.size)}</dd></div>
-      <div><dt>Dimensions</dt><dd>{width || "—"} × {height || "—"}</dd></div>
-    </dl>
-    {#if state?.note}<p class="desk-rail-note">{state.note}</p>{/if}
-    <p class="desk-rail-title tools">Tools</p>
-    <button type="button" class="desk-rail-tool" class:selected={tool === "resize"} onclick={() => openTool("resize")}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-resize"></use></svg>Resize
+<!-- Rail, image, then the tool panel docked on the right like the media inspector
+     (docs/VISUAL_AUDIT.md 2.5). The rail holds tools; file facts are in the footer (2.6).
+     Tools that can never apply to this file are hidden. Narrow layouts follow the window's
+     width (2.3): the rail becomes a strip of icon buttons and the panel a drawer or sheet. -->
+<div class="desk-image" bind:this={rootEl}>
+  <aside class="desk-image-rail side-rail ws-rail" data-narrow="strip" aria-label="Image tools" bind:this={railEl}>
+    <h2 class="side-rail-heading">Tools</h2>
+    <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "resize"} data-tool="resize" title="Resize" onclick={() => openTool("resize")}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-resize"></use></svg><span class="ws-label">Resize</span>
     </button>
-    <button type="button" class="desk-rail-tool" class:selected={tool === "crop"} onclick={() => openTool("crop")}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg>Crop
+    <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "crop"} data-tool="crop" title="Crop" onclick={() => openTool("crop")}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg><span class="ws-label">Crop</span>
     </button>
-    <button type="button" class="desk-rail-tool" onclick={() => rotate(3)} disabled={working}>
-      <svg aria-hidden="true" class="ico mirror" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate left
+    <button type="button" class="side-rail-row ws-rail-tool" title="Rotate Left" onclick={() => rotate(3)} disabled={working}>
+      <svg aria-hidden="true" class="ico mirror" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg><span class="ws-label">Rotate Left</span>
     </button>
-    <button type="button" class="desk-rail-tool" onclick={() => rotate(1)} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate right
+    <button type="button" class="side-rail-row ws-rail-tool" title="Rotate Right" onclick={() => rotate(1)} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg><span class="ws-label">Rotate Right</span>
     </button>
-    <button type="button" class="desk-rail-tool" onclick={() => flip("x")} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Flip horizontal
+    <button type="button" class="side-rail-row ws-rail-tool" title="Flip Horizontal" onclick={() => flip("x")} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg><span class="ws-label">Flip Horizontal</span>
     </button>
-    <button type="button" class="desk-rail-tool" onclick={() => flip("y")} disabled={working}>
-      <svg aria-hidden="true" class="ico turn" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Flip vertical
+    <button type="button" class="side-rail-row ws-rail-tool" title="Flip Vertical" onclick={() => flip("y")} disabled={working}>
+      <svg aria-hidden="true" class="ico turn" viewBox="0 0 256 256"><use href="#i-convert"></use></svg><span class="ws-label">Flip Vertical</span>
     </button>
-    <button type="button" class="desk-rail-tool" class:selected={tool === "compress"} onclick={() => openTool("compress")} disabled={!compressible}
-      title={compressible ? "" : "Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file."}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress
-    </button>
-    {#if canStripMetadata(state?.ext ?? doc.ext)}
-      <button type="button" class="desk-rail-tool" onclick={() => void strip()} disabled={working}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-shield"></use></svg>Strip metadata
+    {#if compressible}
+      <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "compress"} data-tool="compress" title="Compress" onclick={() => openTool("compress")}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg><span class="ws-label">Compress</span>
       </button>
     {/if}
-    <div class="desk-rail-gap"></div>
-    <button type="button" class="desk-rail-tool" onclick={undo} disabled={!history.length} title="⌘Z">
+    {#if canStripMetadata(state?.ext ?? doc.ext)}
+      <button type="button" class="side-rail-row ws-rail-tool" title="Strip Metadata" onclick={() => void strip()} disabled={working}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-shield"></use></svg><span class="ws-label">Strip Metadata</span>
+      </button>
+    {/if}
+    <!-- History rows stay off the narrow strip: Undo and Redo are in the Edit menu and ⌘Z. -->
+    <h2 class="side-rail-heading">History</h2>
+    <button type="button" class="side-rail-row" onclick={undo} disabled={!history.length} title="⌘Z">
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-undo"></use></svg>{undoLabel("undo", history.at(-1)?.label)}
     </button>
-    <button type="button" class="desk-rail-tool" onclick={redo} disabled={!future.length} title="⇧⌘Z">
+    <button type="button" class="side-rail-row" onclick={redo} disabled={!future.length} title="⇧⌘Z">
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-redo"></use></svg>{undoLabel("redo", future[0]?.label)}
     </button>
-    <button type="button" class="desk-rail-tool" onclick={() => void revertImage()} disabled={state === initial}>
+    <button type="button" class="side-rail-row" onclick={() => void revertImage()} disabled={state === initial}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-recent"></use></svg>{ACTIONS.revert}
     </button>
+    {#if state?.note}<p class="rail-note">{state.note}</p>{/if}
   </aside>
 
   <section class="desk-image-stage">
     <div class="desk-image-bar">
-      <span>{comparing ? "Showing the original" : "Rendered from the local file. Nothing is uploaded."}</span>
+      <span class="bar-note">{comparing ? "Showing the original" : "Rendered from the local file. Nothing is uploaded."}</span>
       <span class="desk-image-bar-tools">
       <button
         type="button"
-        class="desk-compare"
+        class="btn-tool"
         class:active={comparing}
+        aria-pressed={comparing}
         disabled={!initial || state === initial}
         title="Hold to see the original (or hold \)"
         onpointerdown={() => (comparing = true)}
@@ -583,24 +630,59 @@
         onkeydown={(event) => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); comparing = true; } }}
         onkeyup={() => (comparing = false)}
       >Compare</button>
-      <button type="button" class="desk-compare" onclick={() => openTool("export")} disabled={!state}>Export…</button>
-      <span class="desk-seg">
+      <button type="button" class="btn-tool image-export" onclick={() => openTool("export")} disabled={!state}>{ACTIONS.export}</button>
+      <span class="seg-group" role="group" aria-label="Zoom">
         <button type="button" class:active={mode === "fit"} aria-pressed={mode === "fit"} onclick={() => (mode = "fit")}>Fit</button>
-        <button type="button" class:active={mode === "actual"} aria-pressed={mode === "actual"} onclick={() => (mode = "actual")}>Actual</button>
+        <button type="button" class:active={mode === "actual"} aria-pressed={mode === "actual"} title="Actual size" onclick={() => (mode = "actual")}>100%</button>
       </span>
       </span>
     </div>
-    {#if tool}
-      {@const toolTitle = tool === "resize" ? "Resize image" : tool === "crop" ? "Crop image" : tool === "compress" ? "Compress image" : "Export image"}
-      <div class="desk-image-tool" role="dialog" aria-label={toolTitle}>
-        <div class="desk-image-tool-head">
-          <b>{toolTitle}</b>
-          <button type="button" aria-label="Close" onclick={() => (tool = null)}>
-            <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
-          </button>
-        </div>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div bind:this={canvasEl} class="desk-image-canvas" class:actual={mode === "actual"} role="region" aria-label="Image preview" tabindex="0" onkeydown={canvasKeydown} onkeyup={canvasKeyup}>
+      {#if loading}
+        <p class="desk-empty">Reading the image…</p>
+      {:else if error}
+        <p class="desk-empty">{error}</p>
+      {:else if state}
+        <img bind:this={image} src={comparing && initial ? initial.ref : state.ref} alt={comparing ? `${doc.name}, original` : doc.name} draggable="false" oncontextmenu={imageMenu} />
+        {#if tool === "crop" && imageBox.width > 0.5 && imageBox.height > 0.5}
+          <!-- The same crop overlay as video (2.15): drag the box or its corners. -->
+          <div
+            class="image-crop-frame"
+            style={`left:${imageBox.left}px;top:${imageBox.top}px;width:${imageBox.width}px;height:${imageBox.height}px`}
+          >
+            <MediaCropOverlay rect={cropFraction} onchange={dragCrop} />
+          </div>
+        {/if}
+      {/if}
+    </div>
+  </section>
+
+  {#if tool}
+    {@const toolTitle = tool === "resize" ? "Resize image" : tool === "crop" ? "Crop image" : tool === "compress" ? "Compress image" : "Export image"}
+    <!-- Only shown where the panel overlays (workspaces/layout.css). -->
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="ws-scrim" role="presentation" onclick={closeTool}></div>
+    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+    <aside
+      class="image-inspector ws-panel"
+      aria-label={toolTitle}
+      onkeydown={(event) => {
+        if (event.key === "Escape" && !event.defaultPrevented) {
+          event.preventDefault();
+          closeTool();
+        }
+      }}
+    >
+      <div class="image-inspector-head">
+        <h2>{toolTitle}</h2>
+        <button type="button" class="panel-close" title="Close" aria-label="Close" onclick={closeTool}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+      <div class="image-inspector-body">
         {#if tool === "resize"}
-          <div class="desk-seg desk-image-modes">
+          <div class="seg-group segwide" role="group" aria-label="Resize by">
             <button type="button" class:active={resizeMode === "pixels"} aria-pressed={resizeMode === "pixels"} onclick={() => (resizeMode = "pixels")}>Pixels</button>
             <button type="button" class:active={resizeMode === "percent"} aria-pressed={resizeMode === "percent"} onclick={() => (resizeMode = "percent")}>Percent</button>
           </div>
@@ -612,13 +694,13 @@
             <label class="desk-image-check"><input type="checkbox" bind:checked={lockRatio} /> Keep proportions</label>
           {:else}
             <label class="desk-image-field">Scale
-              <input type="range" min="1" max="400" bind:value={resizePercent} />
+              <input type="range" min="1" max="400" bind:value={resizePercent} style={`--range-progress:${((resizePercent - 1) / 399) * 100}%`} />
               <span>{resizePercent}%</span>
             </label>
           {/if}
           <p class="desk-image-hint">Original: {width} × {height}</p>
-          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyResize}>{working ? "Working…" : "Resize"}</button>
         {:else if tool === "crop"}
+          <p class="desk-image-hint">Drag the box on the image, or enter pixels.</p>
           <div class="desk-image-field-row">
             <label>X <input type="number" min="0" max={width} bind:value={cropX} /></label>
             <label>Y <input type="number" min="0" max={height} bind:value={cropY} /></label>
@@ -630,9 +712,8 @@
           <p class="desk-image-hint" class:invalid={cropOutside}>
             {cropOutside ? "Crop must stay inside the image." : `Crop area inside ${width} × ${height} px`}
           </p>
-          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyCrop}>{working ? "Working…" : "Crop"}</button>
         {:else if tool === "compress"}
-          <div class="desk-seg desk-image-modes">
+          <div class="seg-group segwide" role="group" aria-label="Compression">
             {#each [["smaller", "Smaller"], ["balanced", "Balanced"], ["best", "Best quality"], ["target", "Size"]] as [id, label]}
               <button type="button" class:active={compressPreset === id} aria-pressed={compressPreset === id}
                 onclick={() => { compressPreset = id as typeof compressPreset; queueEstimate(); }}>{label}</button>
@@ -647,7 +728,6 @@
             {#if estimating}Estimating…{:else if estimate !== null}About {formatBytes(estimate)}, now {formatBytes(workingBytes)}{#if estimate >= workingBytes}. This image is already small; it won't get smaller.{/if}{/if}
             {#if state?.ext === "png"}<br />PNG keeps its format with a reduced colour palette; transparency stays.{/if}
           </p>
-          <button type="button" class="btn-primary desk-image-apply" disabled={working || estimating} onclick={applyCompress}>{working ? "Working…" : "Compress"}</button>
         {:else}
           <label class="desk-image-field">Format
             <select bind:value={format}>
@@ -656,101 +736,57 @@
           </label>
           {#if ["jpg", "webp", "avif"].includes(format)}
             <label class="desk-image-field">Quality
-              <input type="range" min="40" max="100" bind:value={quality} />
+              <input type="range" min="40" max="100" bind:value={quality} style={`--range-progress:${((quality - 40) / 60) * 100}%`} />
               <span>{quality}%</span>
             </label>
           {/if}
-          <p class="desk-image-hint">{width} × {height} · a new file; this window keeps the image as it is</p>
-          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={() => void exportImage()}>{working ? "Working…" : "Export…"}</button>
+          <p class="desk-image-hint">{width} × {height}. A new file; this window keeps the image as it is.</p>
         {/if}
       </div>
-    {/if}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-    <div bind:this={canvasEl} class="desk-image-canvas" class:actual={mode === "actual"} role="region" aria-label="Image preview" tabindex="0" onkeydown={canvasKeydown} onkeyup={canvasKeyup}>
-      {#if loading}
-        <p class="desk-empty">Reading the image…</p>
-      {:else if error}
-        <p class="desk-empty">{error}</p>
-      {:else if state}
-        <img bind:this={image} src={comparing && initial ? initial.ref : state.ref} alt={comparing ? `${doc.name}, original` : doc.name} draggable="false" oncontextmenu={imageMenu} />
-        {#if tool === "crop" && cropRect.width > 0.5 && cropRect.height > 0.5}
-          <span
-            class="desk-crop-rect"
-            aria-hidden="true"
-            style={`left:${cropRect.left}px;top:${cropRect.top}px;width:${cropRect.width}px;height:${cropRect.height}px`}
-          ></span>
+      <div class="image-inspector-foot">
+        {#if tool === "resize"}
+          <button type="button" class="desk-image-apply" disabled={working} onclick={applyResize}>{working ? "Working…" : "Apply Resize"}</button>
+        {:else if tool === "crop"}
+          <button type="button" class="desk-image-apply" disabled={working} onclick={applyCrop}>{working ? "Working…" : "Apply Crop"}</button>
+        {:else if tool === "compress"}
+          <button type="button" class="desk-image-apply" disabled={working || estimating} onclick={applyCompress}>{working ? "Working…" : "Compress"}</button>
+        {:else}
+          <button type="button" class="desk-image-apply" disabled={working} onclick={() => void exportImage()}>{working ? "Working…" : ACTIONS.export}</button>
         {/if}
-      {/if}
-    </div>
-  </section>
+      </div>
+    </aside>
+  {/if}
 </div>
 
 {#if showFooter}
-  <footer class="desk-window-footer">
-    <span>{width || "—"} × {height || "—"}</span>
-    <span>{formatBytes(workingBytes)}</span>
-    <span>{formatLabel}</span>
-    <span class="desk-footer-right">{mode === "actual" ? "100%" : "Fit"}</span>
+  <!-- The one footer (2.6). Static facts drop at narrow widths (2.3). -->
+  <footer class="desk-window-footer statusbar">
+    <span class="statusbar-cell">{width || "—"} × {height || "—"}</span>
+    <span class="statusbar-cell ws-foot-opt">{formatBytes(workingBytes)}</span>
+    <span class="statusbar-cell ws-foot-opt">{formatLabel}</span>
+    <span class="statusbar-end">{mode === "actual" ? "100%" : "Fit"}</span>
   </footer>
 {/if}
 
 <style>
   .desk-image {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
   }
-  .desk-image-rail {
-    width: 194px;
-    flex: none;
-    overflow: auto;
-    padding: 12px 10px;
-    background: var(--bg-surface);
-    border-right: 1px solid var(--border-subtle);
-  }
-  .desk-rail-title {
-    margin: 0 0 8px;
+  /* Box from .side-rail (app.css); narrow strip from .ws-rail (workspaces/layout.css). */
+  .desk-image-rail .ico.mirror { transform: scaleX(-1); }
+  .desk-image-rail .ico.turn { transform: rotate(90deg); }
+  .rail-note {
+    margin: 12px 0 0;
     padding: 0 8px;
     color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 500;
+    font-size: var(--text-2xs);
+    line-height: 1.45;
   }
-  .desk-rail-title.tools { margin-top: 12px; }
-  .desk-facts {
-    display: grid;
-    gap: 8px;
-    margin: 0 0 16px;
-    padding: 0 8px;
-  }
-  .desk-facts div {
-    display: flex;
-    justify-content: space-between;
-    gap: 10px;
-    font-size: 12px;
-  }
-  .desk-facts dt { color: var(--text-secondary); }
-  .desk-facts dd { margin: 0; color: var(--text-primary); text-align: right; }
-  .desk-rail-tool {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    margin: 0 0 1px;
-    padding: 4px 8px;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-primary);
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .desk-rail-tool:hover { background: var(--bg-subtle); }
-  .desk-rail-tool .ico { flex: none; width: 16px; height: 16px; color: var(--text-secondary); }
-  .desk-rail-tool .ico.mirror { transform: scaleX(-1); }
-  .desk-rail-tool .ico.turn { transform: rotate(90deg); }
-  .desk-rail-tool:disabled { opacity: 0.45; cursor: default; }
   .desk-image-stage {
+    position: relative;
     flex: 1;
     min-width: 0;
     display: flex;
@@ -767,52 +803,19 @@
     border-bottom: 1px solid var(--border-subtle);
     background: var(--bg-surface);
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
-  .desk-image-bar > span:first-child {
+  .bar-note {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .desk-image-bar-tools { display: flex; align-items: center; gap: 8px; }
-  .desk-compare {
-    height: 28px;
-    padding: 0 10px;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font-size: 12px;
-    cursor: pointer;
-    user-select: none;
-  }
-  .desk-compare.active { background: var(--bg-subtle); font-weight: 500; }
-  .desk-compare:disabled { opacity: 0.45; cursor: default; }
-  .desk-seg {
-    display: flex;
-    overflow: hidden;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--bg-surface);
-  }
-  .desk-seg button {
-    height: 28px;
-    padding: 0 10px;
-    border: 0;
-    border-right: 1px solid var(--border-subtle);
-    background: transparent;
-    color: var(--text-secondary);
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .desk-seg button:last-child { border-right: 0; }
-  .desk-seg button.active {
-    background: var(--bg-subtle);
-    color: var(--text-primary);
-    font-weight: 500;
-  }
+  .desk-image-bar-tools .btn-tool { user-select: none; }
+  .desk-image-bar-tools .btn-tool.active { background: var(--selection-bg); font-weight: 500; }
   .desk-image-canvas {
+    position: relative;
     flex: 1;
     min-height: 0;
     overflow: auto;
@@ -838,59 +841,24 @@
     max-height: none;
     width: auto;
   }
-  .desk-image-rail .desk-rail-tool.selected {
-    background: var(--bg-subtle);
-    color: var(--text-primary);
-    font-weight: 500;
-  }
-  .desk-rail-note {
-    margin: 0 0 10px;
-    padding: 0 8px;
-    color: var(--text-secondary);
-    font-size: 11px;
-    line-height: 1.45;
-  }
-  .desk-rail-gap {
-    height: 0;
-    margin: 12px 0 0;
-  }
-  .desk-image-stage { position: relative; }
-  .desk-image-canvas { position: relative; }
-  .desk-image-modes { margin-bottom: 10px; }
-  .desk-crop-rect {
-    position: absolute;
-    z-index: 2;
-    border: 2px solid #ffffff;
-    outline: 1px solid rgb(0 0 0 / 80%);
-    box-shadow: 0 0 0 9999px rgb(0 0 0 / 45%);
-    pointer-events: none;
-  }
-  .desk-image-hint.invalid { color: color-mix(in srgb, var(--color-red-600) 60%, var(--text-primary)); }
-  .desk-image-tool {
-    position: absolute;
-    top: 50px;
-    right: 14px;
-    z-index: 6;
-    width: min(310px, calc(100% - 28px));
-    padding: 12px;
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    background: var(--bg-surface);
-    box-shadow: var(--shadow-float);
-  }
-  .desk-image-tool-head {
+  .image-crop-frame { position: absolute; z-index: 2; }
+
+  /* Tool panel: box, border and overlay behaviour from .ws-panel. */
+  .image-inspector-head {
+    height: 40px;
+    flex: none;
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    margin-bottom: 10px;
-    font-size: 13px;
+    gap: 8px;
+    padding: 0 8px 0 16px;
+    border-bottom: 1px solid var(--border-subtle);
   }
-  .desk-image-tool-head button {
+  .image-inspector-head h2 { flex: 1; margin: 0; font-size: var(--text-sm); font-weight: 500; }
+  .image-inspector-head .panel-close {
+    width: var(--control-sm);
+    height: var(--control-sm);
     display: grid;
     place-items: center;
-    width: 30px;
-    height: 30px;
     padding: 0;
     border: 0;
     border-radius: var(--radius-control);
@@ -898,8 +866,12 @@
     color: var(--text-secondary);
     cursor: pointer;
   }
-  .desk-image-tool-head .ico { width: 16px; height: 16px; }
-  .desk-image-tool-head button:hover { background: var(--bg-subtle); color: var(--text-primary); }
+  .image-inspector-head .ico { width: 16px; height: 16px; }
+  .image-inspector-head .panel-close:hover { background: var(--bg-subtle); color: var(--text-primary); }
+  .image-inspector-body { flex: 1; min-height: 0; overflow: auto; padding: 16px; }
+  .image-inspector-foot { flex: none; padding: 12px 16px; border-top: 1px solid var(--border-subtle); background: var(--bg-surface); }
+  .segwide { display: flex; width: 100%; margin-bottom: 12px; }
+  .segwide > button { flex: 1; padding: 0 6px; }
   .desk-image-field-row { display: flex; gap: 8px; }
   .desk-image-field-row label,
   .desk-image-field {
@@ -907,40 +879,54 @@
     flex-direction: column;
     gap: 4px;
     margin-bottom: 8px;
-    font-size: 11px;
+    font-size: var(--text-xs);
     color: var(--text-secondary);
   }
   .desk-image-field-row label { flex: 1; }
   .desk-image-field-row input:focus-visible,
+  .desk-image-field input:focus-visible,
   .desk-image-field select:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -1px;
   }
   .desk-image-field-row input,
+  .desk-image-field input[type="number"],
   .desk-image-field select {
     width: 100%;
-    height: 30px;
-    padding: 0 7px;
+    height: var(--control-md);
+    padding: 0 8px;
     border: 1px solid var(--control-border);
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
-  .desk-image-check { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--text-secondary); }
-  .desk-image-field input[type="range"] { width: 100%; }
-  .desk-image-hint { margin: 8px 0 10px; font-size: 11px; color: var(--text-secondary); }
-  .desk-image-apply { width: 100%; height: 32px; font-size: 12px; }
-  .desk-empty { color: var(--text-secondary); font-size: 13px; }
-  @media (max-width: 720px) {
+  .desk-image-check { display: flex; align-items: center; gap: 6px; font-size: var(--text-xs); color: var(--text-secondary); }
+  .desk-image-hint { margin: 8px 0 10px; font-size: var(--text-xs); line-height: 1.5; color: var(--text-secondary); }
+  .desk-image-hint.invalid { color: var(--status-danger); }
+  .desk-image-apply {
+    width: 100%;
+    height: var(--control-md);
+    border: 1px solid var(--action-primary);
+    border-radius: var(--radius-control);
+    background: var(--action-primary);
+    color: var(--text-on-action);
+    font: inherit;
+    font-size: var(--text-xs);
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .desk-image-apply:hover:not(:disabled) { background: var(--action-primary-hover); border-color: var(--action-primary-hover); }
+  .desk-image-apply:disabled { background: var(--bg-subtle); border-color: var(--border-subtle); color: var(--text-secondary); cursor: default; }
+  .desk-empty { color: var(--text-secondary); font-size: var(--text-sm); }
+
+  /* Narrow: rail strip above the image, panel as a bottom sheet; the bar drops its note
+     and keeps Compare, Export… and Fit | 100% on one row. */
+  @container workspace (max-width: 600px) {
     .desk-image { flex-direction: column; }
-    .desk-image-rail {
-      width: 100%;
-      border-right: 0;
-      border-bottom: 1px solid var(--border-subtle);
-    }
-    .desk-image-bar > span:first-child { display: none; }
+    .bar-note { display: none; }
     .desk-image-bar { justify-content: flex-end; padding: 0 8px; }
+    .desk-image-canvas { padding: 12px; }
   }
 </style>

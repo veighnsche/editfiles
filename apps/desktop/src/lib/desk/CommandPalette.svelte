@@ -155,7 +155,7 @@
     width: min(560px, 100%);
     overflow: hidden;
     border: 1px solid var(--border-strong);
-    border-radius: 10px;
+    border-radius: var(--radius-dialog);
     background: var(--bg-surface);
     color: var(--text-primary);
     box-shadow: var(--shadow-float);
@@ -168,7 +168,7 @@
     border-bottom: 1px solid var(--border-subtle);
     background: transparent;
     color: var(--text-primary);
-    font: 400 15px var(--font-ui);
+    font: 400 var(--text-base) var(--font-ui);
     outline: none;
   }
   /* The input has no outline; mark keyboard focus with the field's bottom rule instead. */
@@ -189,40 +189,40 @@
     height: 36px;
     padding: 0 9px;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--text-primary);
-    font-size: 13px;
+    font-size: var(--text-sm);
     text-align: left;
     cursor: pointer;
   }
-  .desk-command-item.active { background: var(--bg-hover); }
+  .desk-command-item.active { background: var(--selection-bg); }
   .desk-command-item .ico { width: 17px; height: 17px; color: var(--text-secondary); }
   .desk-command-spacer { width: 17px; flex: none; }
   .desk-command-item span { flex: 1; }
   .desk-command-item kbd {
     color: var(--text-secondary);
     font: inherit;
-    font-size: 11px;
+    font-size: var(--text-2xs);
   }
-  .desk-command-empty { padding: 18px 12px; color: var(--text-secondary); font-size: 13px; }
+  .desk-command-empty { padding: 18px 12px; color: var(--text-secondary); font-size: var(--text-sm); }
   .desk-command-foot {
     display: flex;
     gap: 16px;
     padding: 8px 14px;
     border-top: 1px solid var(--border-subtle);
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-2xs);
   }
   .desk-command-foot kbd {
     display: inline-block;
     margin-right: 3px;
     padding: 0 4px;
     border: 1px solid var(--border-strong);
-    border-radius: 3px;
+    border-radius: var(--radius-control);
     background: var(--bg-subtle);
     font: inherit;
-    font-size: 11px;
+    font-size: var(--text-2xs);
   }
   @media (max-width: 560px), (pointer: coarse) {
     .desk-command-foot { display: none; }

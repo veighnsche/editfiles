@@ -277,25 +277,24 @@
   white-space: nowrap;
 }
 .desk-tab:hover { color: var(--text-primary); }
-.desk-tab.active {
+/* The window title is plain medium-weight text, not a tab (docs/VISUAL_AUDIT.md 2.9). */
+.desk-title {
+  display: flex;
+  align-items: center;
+  padding: 0 11px 0 1px;
   color: var(--text-primary);
+  font-size: var(--text-sm);
   font-weight: 500;
+  white-space: nowrap;
 }
-.desk-tab.active::after {
-  content: "";
-  position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 0;
-  height: 2px;
-  background: var(--action-primary);
-}
-.desk-window:not(.active) .desk-tab.active { color: var(--text-secondary); }
-.desk-window:not(.active) .desk-tab.active::after { opacity: 0.22; }
+.desk-window:not(.active) .desk-title { color: var(--text-secondary); }
+.desk-more { padding: 0 10px; }
+.desk-more .ico { width: 18px; height: 18px; }
 .desk-docname {
   display: flex;
   align-items: center;
   gap: 7px;
+  flex: 1 1 auto;
   min-width: 0;
   max-width: 260px;
   align-self: center;
@@ -319,13 +318,26 @@
   height: 16px;
   flex: none;
 }
-.desk-docname span {
+/* The stem ellipsizes and the extension stays: "sample-3-pa….pdf". */
+.desk-docname .stem {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.desk-docname .ext { flex: none; margin-left: -7px; }
 .desk-docname .desk-edited {
   flex: none;
   overflow: visible;
+}
+/* The sample marker is a small muted tag inside the breadcrumb (2.9). */
+.desk-docname .desk-sample {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-control);
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
+  line-height: 18px;
 }
 .desk-docname .desk-edited::before {
   content: "\2014\00a0";
@@ -337,12 +349,6 @@
   gap: 4px;
   padding: 0 6px;
   flex: none;
-}
-.desk-saved {
-  margin: 0 5px;
-  color: var(--text-secondary);
-  font-size: 12px;
-  white-space: nowrap;
 }
 .desk-iconbtn {
   width: 30px;
@@ -402,10 +408,24 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  /* Workspace layouts answer to the window's own width (docs/VISUAL_AUDIT.md 2.3). */
+  container: workspace / inline-size;
 }
+/* Help belongs to the focused workspace; inactive wide windows drop it (2.1). */
+.desk-window:not(.active) .desk-help { visibility: hidden; }
+
+/* Compact and phone desks: every window fills the desk and one shows at a time (2.1). */
+.desk-window.filled {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  min-width: 0;
+  min-height: 0;
+}
+.desk-window.covered { visibility: hidden; }
 
 .desk-window-footer {
-  height: 30px;
+  height: var(--footer-height);
   flex: none;
   display: flex;
   align-items: center;
@@ -478,8 +498,12 @@
   padding: 28px 32px;
   background: var(--bg-canvas);
 }
-.desk-welcome {
-  padding: 30px 36px;
+/* Every page is the grey canvas with white cards (2.10). */
+.desk-welcome { padding: 30px 36px; }
+.desk-card {
+  padding: 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
   background: var(--bg-surface);
 }
 .desk-kicker {
@@ -695,49 +719,6 @@
 .desk-workspace-tools .sheet-tabs { margin-bottom: 0; }
 .desk-table-truncated { color: var(--text-secondary); font-size: 11px; }
 
-/* context menu */
-.desk-context-menu {
-  position: fixed;
-  z-index: 300;
-  min-width: 208px;
-  max-height: calc(100vh - 16px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-panel);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-float);
-}
-.desk-context-menu button {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  height: 32px;
-  padding: 0 9px;
-  border: 0;
-  border-radius: var(--radius-control);
-  background: transparent;
-  color: var(--text-primary);
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-  white-space: nowrap;
-}
-.desk-context-menu button:hover { background: var(--bg-hover); }
-.desk-context-menu button.danger { color: var(--text-danger); }
-.desk-context-menu button:disabled { color: var(--text-secondary); pointer-events: none; }
-.desk-context-menu .ico { width: 16px; height: 16px; color: var(--text-secondary); }
-.desk-context-menu kbd {
-  margin-left: auto;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 11px;
-}
-.desk-context-spacer { width: 16px; flex: none; }
-.desk-context-sep { height: 1px; margin: 4px 6px; background: var(--border-subtle); }
-
 /* dock */
 .desk-dock {
   height: 56px;
@@ -842,8 +823,8 @@
   gap: 4px;
   flex: none;
 }
-.desk-dock-status { height: 30px; padding: 0 8px; border: 0; border-radius: 4px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
-.desk-dock-status:hover { background: var(--bg-surface); color: var(--text-primary); }
+/* "Stored in this browser" is a button, so it looks like the other dock buttons (2.9). */
+.desk-dock-status { font-family: inherit; }
 .desk-dock-btn kbd { font-size: 11px; color: var(--text-secondary); }
 .desk-dock-btn {
   display: flex;
@@ -1048,8 +1029,6 @@
 }
 
 @media (max-width: 1180px) {
-  .desk-docname { max-width: 190px; }
-  .desk-saved { display: none; }
   .desk-dock-status { display: none; }
 }
 @media (max-width: 960px) {
@@ -1062,16 +1041,9 @@
   .desk-dock-home,
   .desk-dock-btn { padding: 0 8px; }
   .desk-dock-item { max-width: 160px; }
-  .desk-docname { display: none; }
-}
-@media (max-width: 560px) {
-  .desk-tab-optional { display: none; }
-  .desk-shortcuts { display: none; }
 }
 @media (max-width: 720px) {
   .desk-sponsors { display: none; }
-  .desk-window { min-width: 0; }
-  .desk-window { min-height: 0; }
   .desk-wallpaper-grid { grid-template-columns: repeat(2, 1fr); }
   .desk-feature-grid { grid-template-columns: 1fr; }
   .desk-page { padding: 20px 18px; }
@@ -1086,7 +1058,6 @@
   .desk-dropcard { padding: 14px; }
   .desk-dropcard .btn-primary { display: none; }
   .desk-dock-home span { display: none; }
-  .desk-workspace-tools { flex-wrap: wrap; }
 }
 
 .desk-root.blocked > :not(.desk-lock) { display: none !important; }
@@ -1126,18 +1097,20 @@
 }
 
 /* Selected desktop icons (click selects, double-click opens). */
+/* Selection is the wash, with no border (2.12). */
 .desk-file-icon.selected {
-  background: color-mix(in srgb, var(--action-primary) 18%, var(--bg-surface));
-  border-color: var(--action-primary);
+  background: var(--selection-bg);
+  border-color: transparent;
 }
+.desk-file-icon.selected .desk-file-art { color: var(--selection-icon); }
 .desk-file-icon.selected .desk-file-label {
   color: var(--text-primary);
   text-shadow: none;
 }
 .btn-primary.desk-danger,
 .btn-primary.desk-danger:hover {
-  background: #c62828;
-  border-color: #c62828;
+  background: var(--status-danger);
+  border-color: var(--status-danger);
 }
 
 /* Files window */
@@ -1150,12 +1123,154 @@
 .desk-files-sort { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--text-secondary); }
 .desk-files-sort select { height: 32px; max-width: 120px; padding: 0 6px; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); background: var(--bg-surface); color: var(--text-primary); font: inherit; font-size: 12px; }
 .desk-files-chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0 10px; }
-.desk-files-chips button { height: 26px; padding: 0 10px; border: 1px solid var(--border-subtle); border-radius: 999px; background: transparent; color: var(--text-secondary); font: inherit; font-size: 12px; cursor: pointer; }
-.desk-files-chips button.current { background: var(--text-primary); color: var(--bg-surface); border-color: transparent; }
 .desk-files-selection { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 8px; margin-bottom: 8px; border: 1px solid var(--border-subtle); border-radius: var(--radius-panel); background: var(--bg-surface); font-size: 12px; }
 .desk-files-selection .btn-outline { height: 28px; padding: 0 10px; font-size: 12px; }
-.desk-row.selected { background: color-mix(in srgb, var(--action-primary) 26%, transparent); box-shadow: inset 3px 0 0 var(--action-primary); }
+.desk-row.selected,
+.desk-row.selected:hover { background: var(--selection-bg); color: var(--selection-text); }
 .desk-row-side { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 .desk-tag { font-size: 12px; color: var(--text-secondary); }
 .desk-examples-toggle { margin: 8px 0 0 4px; font-size: 12px; }
 .desk-files-actions .desk-chevron-down { width: 12px; height: 12px; transform: rotate(90deg); }
+
+/* Dock window strip: an edge fade where chips run past the edge (2.1). Masks use alpha only. */
+.desk-dock-windows.fade-start { mask-image: linear-gradient(to right, transparent, #000 24px); }
+.desk-dock-windows.fade-end { mask-image: linear-gradient(to left, transparent, #000 24px); }
+.desk-dock-windows.fade-start.fade-end {
+  mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent);
+}
+
+/* Phone: one "Windows (n)" button opens a bottom sheet listing the windows (2.1 §3). */
+.desk-dock-switcher { flex: none; }
+.desk-dock .desk-dock-switcher span { display: inline; }
+.desk-dock .desk-dock-count,
+.desk-sheet .desk-dock-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-pill);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+}
+.desk-sheet-scrim {
+  position: fixed;
+  inset: 0 0 calc(56px + env(safe-area-inset-bottom)) 0;
+  z-index: 40;
+  background: var(--scrim);
+}
+.desk-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: calc(56px + env(safe-area-inset-bottom));
+  z-index: 41;
+  display: flex;
+  flex-direction: column;
+  max-height: calc((100dvh - 56px) * 0.6);
+  border-top: 1px solid var(--border-subtle);
+  border-radius: var(--radius-dialog) var(--radius-dialog) 0 0;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-float);
+}
+.desk-sheet:focus-visible { outline: none; }
+.desk-sheet-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 0 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: var(--text-sm);
+}
+.desk-sheet-head b { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.desk-sheet-list { overflow-y: auto; padding: 4px; }
+.desk-sheet-item {
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-control);
+}
+.desk-sheet-item.active { background: var(--selection-bg); }
+.desk-sheet-row {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.desk-sheet-row > .ico { width: 20px; height: 20px; flex: none; color: var(--text-secondary); }
+.desk-sheet-item.active .desk-sheet-row > .ico { color: var(--selection-icon); }
+.desk-sheet-text { min-width: 0; display: flex; flex-direction: column; }
+.desk-sheet-text b,
+.desk-sheet-text span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desk-sheet-text b { font-size: var(--text-sm); font-weight: 500; }
+.desk-sheet-text span { font-size: var(--text-xs); color: var(--text-secondary); }
+.desk-sheet-close {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.desk-sheet-close:hover { background: var(--window-close-hover); color: var(--window-close-text); }
+.desk-sheet-close .ico { width: 16px; height: 16px; }
+
+/* Phone desk: safe area, larger close target, launcher grid (2.1 §3.2, §4.2, 2.2 §5.6). */
+.desk-root[data-desk-mode="phone"] .desk-dock {
+  height: calc(56px + env(safe-area-inset-bottom));
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.desk-root[data-desk-mode="phone"] .desk-dock-windows { margin-left: 4px; }
+.desk-root[data-desk-mode="phone"] .desk-dock-empty { display: none; }
+.desk-root[data-desk-mode="phone"] .desk-controls button { width: 40px; height: 44px; }
+.desk-root[data-desk-mode="phone"] .desk-docname { margin-left: 4px; }
+.desk-root[data-desk-mode="phone"] .desk-surface {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, 88px);
+  grid-auto-rows: min-content;
+  justify-content: center;
+  align-content: start;
+  gap: 8px 4px;
+  padding: 16px 12px;
+  overflow-y: auto;
+}
+.desk-root[data-desk-mode="phone"] .desk-shortcuts,
+.desk-root[data-desk-mode="phone"] .desk-shortcuts.covered { display: contents; }
+.desk-root[data-desk-mode="phone"] .desk-shortcut,
+.desk-root[data-desk-mode="phone"] .desk-file-icon { position: static; width: 88px; }
+.desk-root[data-desk-mode="phone"] .desk-file-icon:first-of-type { grid-column-start: 1; }
+.desk-root[data-desk-mode="phone"] .desk-file-label,
+.desk-root[data-desk-mode="phone"] .desk-shortcut span {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+}
+.desk-root[data-desk-mode="phone"] .desk-file-icon { touch-action: manipulation; }
+
+/* Welcome does not stretch across a filled window. */
+.desk-window.filled .desk-welcome > * { max-width: 640px; margin-inline: auto; }
+
+/*
+ * Batch in a desk window: the window title already says "Batch" and the window's close
+ * button closes it, so the in-page H1 and the back arrow go (2.10). BatchWorkspace should
+ * take an `embedded` prop for this; until then the desk hides them here.
+ */
+.desk-window-body .batchworkspace .batchback,
+.desk-window-body .batchworkspace .batchhead h1 { display: none; }

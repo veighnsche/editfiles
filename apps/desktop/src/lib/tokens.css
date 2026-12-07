@@ -51,6 +51,7 @@
   --color-purple-600:#6b5b95;
   --color-slate-600:#4a5a6a;
   --color-amber-600:#a9771b;
+  --color-amber-700:#8a5a12;
   --color-magenta-600:#a34a7a;
   --color-violet-600:#7a4e9e;
   --color-steel-600:#4e6e8e;
@@ -60,7 +61,9 @@
   --font-ui:"Source Sans 3","Segoe UI",sans-serif;
   --font-doc:"Source Serif 4",Georgia,serif;
   --font-mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
-  --text-xs:13px;
+  /* 11px is the floor: nothing in the UI goes smaller */
+  --text-2xs:11px;
+  --text-xs:12px;
   --text-sm:14px;
   --text-base:16px;
   --text-lg:20px;
@@ -103,10 +106,45 @@
   --highlight-match:color-mix(in srgb, var(--find-highlight) 26%, transparent);
   --highlight-match-active:color-mix(in srgb, var(--find-highlight) 60%, transparent);
 
-  /* radii: controls, panels, dialogs */
+  /* radii: inline marks, controls, panels, dialogs, pills */
+  --radius-inline:2px;
   --radius-control:4px;
   --radius-panel:8px;
   --radius-dialog:12px;
+  --radius-pill:999px;
+
+  /* control scale: one height per role */
+  --control-sm:28px;   /* toolbar buttons, segmented groups, chips, rail rows */
+  --control-md:32px;   /* default buttons, inputs, dialog actions */
+  --control-lg:40px;   /* the one page-level primary */
+
+  /* workspace chrome */
+  --rail-width:208px;
+  --rail-padding:12px;
+  --footer-height:32px;
+
+  /* selection: lists, rails, tabs, icons use a wash (no stripe, no border) */
+  --selection-bg:var(--bg-hover);
+  --selection-text:var(--text-primary);
+  --selection-icon:var(--action-primary);
+  /* filled pill: filter toggles only */
+  --toggle-on-bg:var(--text-primary);
+  --toggle-on-text:var(--bg-surface);
+
+  /* status */
+  --status-success:var(--color-green-600);
+  --status-warning:var(--color-amber-700);
+  --status-danger:var(--color-red-600);
+  --status-success-bg:color-mix(in srgb, var(--status-success) 12%, transparent);
+  --status-warning-bg:color-mix(in srgb, var(--status-warning) 12%, transparent);
+  --status-danger-bg:color-mix(in srgb, var(--status-danger) 12%, transparent);
+  --warning:var(--status-warning);
+
+  /* range input */
+  --range-track:var(--border-strong);
+  --range-fill:var(--action-primary);
+  --range-thumb:var(--action-primary);
+  --range-thumb-ring:var(--bg-surface);
 
   /* document paper — stays light in both themes */
   --paper:var(--color-white);
@@ -142,7 +180,6 @@
   --file-unknown:var(--color-gray-500);
 
   /* media workspace */
-  --text-2xs:11px;
   --media-preview-bg:#0b0e10;
   --media-preview-panel:#12171a;
   --media-preview-border:#253039;
@@ -191,6 +228,12 @@
     --shadow-window-inactive:0 8px 24px rgb(0 0 0 / 35%);
     --text-danger:#e08a80;
     --action-danger:#d2584c;
+    --status-success:#7cc79a;
+    --status-warning:#e3b462;
+    --status-danger:#e08a80;
+    --status-success-bg:color-mix(in srgb, var(--status-success) 16%, transparent);
+    --status-warning-bg:color-mix(in srgb, var(--status-warning) 16%, transparent);
+    --status-danger-bg:color-mix(in srgb, var(--status-danger) 16%, transparent);
     --highlight-match:color-mix(in srgb, var(--find-highlight) 22%, transparent);
     --highlight-match-active:color-mix(in srgb, var(--find-highlight) 45%, transparent);
 
@@ -265,6 +308,12 @@
   --shadow-window-inactive:0 8px 24px rgb(0 0 0 / 35%);
   --text-danger:#e08a80;
   --action-danger:#d2584c;
+  --status-success:#7cc79a;
+  --status-warning:#e3b462;
+  --status-danger:#e08a80;
+  --status-success-bg:color-mix(in srgb, var(--status-success) 16%, transparent);
+  --status-warning-bg:color-mix(in srgb, var(--status-warning) 16%, transparent);
+  --status-danger-bg:color-mix(in srgb, var(--status-danger) 16%, transparent);
   --highlight-match:color-mix(in srgb, var(--find-highlight) 22%, transparent);
   --highlight-match-active:color-mix(in srgb, var(--find-highlight) 45%, transparent);
 

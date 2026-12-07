@@ -33,6 +33,7 @@
     MediaSnapshot,
     MediaTrimRequest,
   } from "./contracts";
+  import type { WorkspaceMenuItem } from "../contracts";
 
   type Version = {
     ref: string;
@@ -123,6 +124,14 @@
 
   let activeTool: MediaTool = "trim";
   let inspectorOpen = true;
+  let rootSection: HTMLElement | undefined;
+  let railEl: HTMLElement | undefined;
+  let playButton: HTMLButtonElement | undefined;
+  let initialFocusDone = false;
+  // Same number as COMPACT_MAX in workspaces/layout.ts: at this window width and below the
+  // inspector overlays the preview as a drawer or sheet (docs/VISUAL_AUDIT.md 2.3).
+  const COMPACT_WIDTH = 960;
+  const overlaysInspector = () => (rootSection?.clientWidth ?? Infinity) <= COMPACT_WIDTH;
   let cropRect: CropRect = { x: 0, y: 0, width: 1, height: 1 };
   let cropAspect: number | null = null;
   let resizeMode: "pixels" | "percent" = "pixels";
@@ -193,6 +202,8 @@
   $: editProgressDisplay = editProgress;
   $: if (mediaEl) mediaEl.muted = muted;
   $: onHistoryState({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0, undo: undoStack.at(-1)?.label ?? null, redo: redoStack.at(-1)?.label ?? null });
+  // The window footer owns file facts and live state (docs/VISUAL_AUDIT.md 2.6): this is
+  // the one place that says "Original untouched" and shows the selection.
   $: onStatus({
     size: formatBytes(currentBytes),
     duration: formatTimecode(duration),
@@ -200,7 +211,7 @@
     zoom: Math.round(zoom * 100),
     saved:
       versionIndex > 0
-        ? `Working copy · ${versionIndex} edit${versionIndex === 1 ? "" : "s"}`
+        ? `${versionIndex} edit${versionIndex === 1 ? "" : "s"}, original untouched`
         : "Original untouched",
     mode:
       versionIndex > 0
@@ -208,6 +219,9 @@
         : previewKind === "proxy"
           ? "Proxy preview"
           : "Original preview",
+    dimensions: info?.video && info.width ? `${info.width} × ${info.height}` : "",
+    hasRange,
+    proxy: previewKind === "proxy",
   });
 
   $: if (stageInner && !stageObserver) {
@@ -222,9 +236,24 @@
 
   $: frameSize = computeFrameSize(info, stageInnerWidth, stageInnerHeight, previewScale);
 
+  // Initial focus lands on Play once the preview can play (2.21), unless the person has
+  // already moved focus somewhere else.
+  $: if (previewUrl && playButton && !initialFocusDone) void focusPlayInitially();
+
+  async function focusPlayInitially() {
+    initialFocusDone = true;
+    await tick();
+    const active = document.activeElement;
+    const untouched =
+      !active || active === document.body || (rootSection ? active === rootSection || active.contains(rootSection) : false);
+    if (untouched) playButton?.focus({ preventScroll: true });
+  }
+
   let destroyed = false;
 
   onMount(() => {
+    // Docked by default; never open over the preview on a narrow window.
+    inspectorOpen = !overlaysInspector();
     void start();
     return () => {
       destroyed = true;
@@ -684,7 +713,7 @@
       return;
     }
     previewError =
-      "This codec could not be played in the local preview. The original is untouched.";
+      "This codec could not be played in the local preview.";
   }
 
   function handleLoadedMetadata() {
@@ -913,8 +942,17 @@
 
   function selectTool(tool: MediaTool) {
     activeTool = tool;
+    const wasOpen = inspectorOpen;
     inspectorOpen = true;
     actionError = "";
+    // Over the preview (drawer or sheet), focus moves into the panel.
+    if (!wasOpen && overlaysInspector()) {
+      void tick().then(() =>
+        rootSection
+          ?.querySelector<HTMLElement>(".inspector :is(button, input, select):not(:disabled):not(.panel-close)")
+          ?.focus(),
+      );
+    }
     if (tool === "crop") {
       try {
         mediaEl?.pause();
@@ -925,7 +963,42 @@
   }
 
   function closeInspector() {
+    const overlaid = overlaysInspector();
     inspectorOpen = false;
+    // Focus goes back to the tool that opened the panel.
+    if (overlaid) {
+      void tick().then(() =>
+        (railEl?.querySelector<HTMLElement>(".ws-rail-tool.active") ?? playButton)?.focus(),
+      );
+    }
+  }
+
+  function mediaMenu(event: MouseEvent) {
+    if (!host.showMenu || !info) return;
+    const target = event.target as HTMLElement;
+    if (target.closest("input, select, textarea")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const busy = editBusy || exportBusy || actionBusy;
+    const fullRange = !hasRange;
+    const items: WorkspaceMenuItem[] = [
+      { label: playing ? "Pause" : "Play", icon: playing ? "pause" : "play", shortcut: "Space", disabled: !previewUrl, action: togglePlay },
+      { label: muted ? "Unmute" : "Mute", shortcut: "M", action: toggleMute },
+      // A checkmark in the icon column shows the state (docs/VISUAL_AUDIT.md 2.11 R4).
+      { label: "Loop", icon: loop ? "check" : undefined, action: toggleLoop },
+    ];
+    if (isVideo) items.push({ label: "Full Screen", action: () => void toggleFullscreen() });
+    items.push(
+      { separator: true },
+      { label: "Set In Point", shortcut: "I", disabled: duration <= 0, action: () => commitIn(playhead) },
+      { label: "Set Out Point", shortcut: "O", disabled: duration <= 0, action: () => commitOut(playhead) },
+      { label: "Reset Range", disabled: fullRange, action: resetRange },
+      { separator: true },
+      { label: ACTIONS.export, icon: "export", disabled: busy || duration <= 0, action: () => void exportTrim() },
+    );
+    if (isVideo) items.push({ label: "Save Frame…", disabled: busy, action: () => void extractFrame("png") });
+    items.push({ label: ACTIONS.saveCopy, icon: "save", disabled: busy, action: () => void saveCopy() });
+    host.showMenu(event.clientX, event.clientY, items);
   }
 
   function handleCropRect(next: CropRect) {
@@ -1175,7 +1248,8 @@
     if (event.defaultPrevented) return;
     const target = event.target as HTMLElement;
     if (target.closest("input, select, textarea")) return;
-    if (target.closest("button") && !target.classList.contains("scrub-surface")) return;
+    // Play has initial focus (2.21), so the transport keys still work from there.
+    if (target.closest("button") && !target.classList.contains("scrub-surface") && target !== playButton) return;
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     if (event.key === " ") {
       event.preventDefault();
@@ -1199,117 +1273,81 @@
   class="mediaworkspace"
   class:inspector-hidden={!inspectorOpen}
   aria-label="Media workspace"
+  bind:this={rootSection}
 >
-  <aside class="media-rail" aria-label="Media tools">
-    <p class="rail-title">Media</p>
-    {#if info}
-      <div class="filemeta">
-        <b title={doc.name}>{doc.name}</b>
-        <span>{formatTimecode(duration)} · {formatBytes(currentBytes)}</span>
-        {#if info.video}
-          <span>{info.format}{info.width ? ` · ${info.width} × ${info.height}` : ""}</span>
-          {#if info.videoCodec || info.audioCodec}
-            <span>
-              {info.videoCodec ? info.videoCodec.toUpperCase() : ""}{info.videoCodec && info.audioCodec ? " · " : ""}{info.audioCodec ? info.audioCodec.toUpperCase() : ""}
-            </span>
-          {/if}
-        {:else}
-          <span>
-            {info.format}{info.audioRate ? ` · ${(info.audioRate / 1000).toFixed(1)} kHz` : ""}{info.audioChannels ? ` · ${channelsLabel(info.audioChannels)}` : ""}
-          </span>
-        {/if}
-        <div class="chips">
-          {#if info.video}<span class="chip">Video</span>{/if}
-          {#if info.audio}<span class="chip">Audio</span>{/if}
-          <span class="chip">Local</span>
-          {#if versionIndex > 0}<span class="chip">Working copy</span>{/if}
-          {#if previewKind === "proxy"}<span class="chip proxy">Proxy</span>{/if}
-        </div>
-      </div>
-    {:else if loading}
-      <p class="rail-loading">Reading media…</p>
-    {:else if infoError}
-      <p class="rail-loading">{infoError}</p>
-    {/if}
-
-    <div class="toolgroup">
-      <h2>Edit</h2>
-      <button class="rail-tool" class:active={activeTool === "trim"} type="button" onclick={() => selectTool("trim")}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-scissors" /></svg>Trim
-      </button>
-      <button class="rail-tool" class:active={activeTool === "crop"} type="button" onclick={() => selectTool("crop")} disabled={!info?.video}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-crop" /></svg>Crop
-      </button>
-      <button class="rail-tool" class:active={activeTool === "resize"} type="button" onclick={() => selectTool("resize")} disabled={!info?.video}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-resize" /></svg>Resize
-      </button>
-      <button class="rail-tool" class:active={activeTool === "rotate"} type="button" onclick={() => selectTool("rotate")} disabled={!info?.video}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-rotate" /></svg>Rotate
-      </button>
-      <button class="rail-tool" class:active={activeTool === "speed"} type="button" onclick={() => selectTool("speed")}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-speed" /></svg>Speed
-      </button>
-      <button class="rail-tool" class:active={activeTool === "compress"} type="button" onclick={() => selectTool("compress")}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
-      </button>
-      <button class="rail-tool" type="button" onclick={() => void applyEdit({ kind: "removeAudio" })}
-        disabled={!info?.video || !info?.audio || editBusy || exportBusy || actionBusy}
-        title={info?.video && !info?.audio ? "This video has no audio" : "Removes the sound; the picture is kept as it is"}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-mute" /></svg>Remove audio
-      </button>
-    </div>
-
-    <div class="toolgroup">
-      <h2>Extract</h2>
-      <button class="rail-tool" class:active={activeTool === "audio"} type="button" onclick={() => selectTool("audio")} disabled={!info?.audio}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-audio" /></svg>Audio
-      </button>
-      <button class="rail-tool" class:active={activeTool === "frame"} type="button" onclick={() => selectTool("frame")} disabled={!info?.video}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-frame" /></svg>Frame
-      </button>
-      <button class="rail-tool" class:active={activeTool === "gif"} type="button" onclick={() => selectTool("gif")} disabled={!info?.video}>
-        <svg class="ico" viewBox="0 0 24 24"><use href="#i-gif" /></svg>GIF
-      </button>
-    </div>
-
-
-    <button class="rail-copy" type="button" onclick={saveCopy} disabled={actionBusy || exportBusy || editBusy || !info}>
-      <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>{ACTIONS.saveCopy}
+  <!-- One rail spec (docs/VISUAL_AUDIT.md 2.5): tools only. File facts live in the window
+       footer, Save a Copy… in the File menu, and Export… in the inspector. Tools that can
+       never apply to this file are hidden rather than disabled. At narrow widths the rail
+       becomes a strip of icon buttons (2.3). -->
+  <aside class="media-rail side-rail ws-rail" data-narrow="strip" aria-label="Media tools" bind:this={railEl}>
+    <h2 class="side-rail-heading">Edit</h2>
+    <button class="side-rail-row ws-rail-tool" class:active={activeTool === "trim"} type="button" title="Trim" onclick={() => selectTool("trim")}>
+      <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-scissors" /></svg><span class="ws-label">Trim</span>
     </button>
-
-    {#if versionIndex > 0}
-      <button class="rail-reset" type="button" onclick={resetToOriginal}>
-        {ACTIONS.revert}
+    {#if !info || info.video}
+      <button class="side-rail-row ws-rail-tool" class:active={activeTool === "crop"} type="button" title="Crop" onclick={() => selectTool("crop")} disabled={!info}>
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-crop" /></svg><span class="ws-label">Crop</span>
+      </button>
+      <button class="side-rail-row ws-rail-tool" class:active={activeTool === "resize"} type="button" title="Resize" onclick={() => selectTool("resize")} disabled={!info}>
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-resize" /></svg><span class="ws-label">Resize</span>
+      </button>
+      <button class="side-rail-row ws-rail-tool" class:active={activeTool === "rotate"} type="button" title="Rotate" onclick={() => selectTool("rotate")} disabled={!info}>
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-rotate" /></svg><span class="ws-label">Rotate</span>
+      </button>
+    {/if}
+    <button class="side-rail-row ws-rail-tool" class:active={activeTool === "speed"} type="button" title="Speed" onclick={() => selectTool("speed")}>
+      <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-speed" /></svg><span class="ws-label">Speed</span>
+    </button>
+    <button class="side-rail-row ws-rail-tool" class:active={activeTool === "compress"} type="button" title="Compress" onclick={() => selectTool("compress")}>
+      <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-compress" /></svg><span class="ws-label">Compress</span>
+    </button>
+    {#if !info || (info.video && info.audio)}
+      <button class="side-rail-row ws-rail-tool" type="button" onclick={() => void applyEdit({ kind: "removeAudio" })}
+        disabled={!info || editBusy || exportBusy || actionBusy}
+        title="Remove Audio: the sound goes, the picture is kept as it is">
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-mute" /></svg><span class="ws-label">Remove Audio</span>
       </button>
     {/if}
 
-    <div class="rail-foot">
-      <div class="working"><span class="dot"></span>{versionIndex > 0 ? `Working copy · ${versionIndex} edit${versionIndex === 1 ? "" : "s"}` : "Original untouched"}</div>
-      Every export writes a new file where you choose.
-    </div>
+    {#if !info || info.audio || info.video}
+      <div class="ws-rail-sep" role="separator"></div>
+      <h2 class="side-rail-heading">Extract</h2>
+      {#if !info || info.audio}
+        <button class="side-rail-row ws-rail-tool" class:active={activeTool === "audio"} type="button" title="Extract audio" onclick={() => selectTool("audio")} disabled={!info}>
+          <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-audio" /></svg><span class="ws-label">Audio</span>
+        </button>
+      {/if}
+      {#if !info || info.video}
+        <button class="side-rail-row ws-rail-tool" class:active={activeTool === "frame"} type="button" title="Extract a frame" onclick={() => selectTool("frame")} disabled={!info}>
+          <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-frame" /></svg><span class="ws-label">Frame</span>
+        </button>
+        <button class="side-rail-row ws-rail-tool" class:active={activeTool === "gif"} type="button" title="Make a GIF" onclick={() => selectTool("gif")} disabled={!info}>
+          <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-gif" /></svg><span class="ws-label">GIF</span>
+        </button>
+      {/if}
+    {/if}
   </aside>
 
-  <section class="media-center">
+  <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+  <section class="media-center" oncontextmenu={mediaMenu} aria-label="Preview and timeline">
     <div class="media-preview" bind:this={previewEl}>
       <div class="preview-top">
         <span class="preview-label">Preview</span>
         <div class="preview-controls">
-          {#if versionIndex > 0}
-            <span class="badge" title="The original stays untouched; this is a cached working copy">Working copy</span>
-          {:else if previewKind === "proxy"}
+          <!-- Working copy and original state live in the footer (2.6); only a proxy, which
+               changes what you see, is flagged here. -->
+          {#if previewKind === "proxy" && versionIndex === 0}
             <span
               class="badge proxy"
               title={proxyArtifact
                 ? `Proxy ${proxyArtifact.width} × ${proxyArtifact.height}`
                 : "Building a proxy preview"}
             >Proxy preview</span>
-          {:else}
-            <span class="badge" title="Playing the original file directly">Original preview</span>
           {/if}
           {#if isVideo}
-            <div class="seg" role="group" aria-label="Preview scale">
-              <button class:active={previewScale === "fit"} type="button" onclick={() => (previewScale = "fit")}>Fit</button>
-              <button class:active={previewScale === "actual"} type="button" onclick={() => (previewScale = "actual")}>100%</button>
+            <div class="seg-group preview-seg" role="group" aria-label="Preview scale">
+              <button class:active={previewScale === "fit"} aria-pressed={previewScale === "fit"} type="button" onclick={() => (previewScale = "fit")}>Fit</button>
+              <button class:active={previewScale === "actual"} aria-pressed={previewScale === "actual"} type="button" title="Actual size" onclick={() => (previewScale = "actual")}>100%</button>
             </div>
           {/if}
         </div>
@@ -1326,7 +1364,6 @@
             <div class="preview-state error">
               <b>This media could not be opened</b>
               <span>{infoError}</span>
-              <span class="muted">The original file is untouched.</span>
             </div>
           {:else if !previewUrl && proxyState === "loading"}
             <div class="preview-state">
@@ -1412,9 +1449,11 @@
             ></audio>
           {/if}
 
-          {#if previewUrl && !playing && !loading && !infoError && activeTool !== "crop"}
+          <!-- Video only: on audio the overlay sat on the waveform next to the transport's
+               own Play (2.15). -->
+          {#if isVideo && previewUrl && !playing && !loading && !infoError && activeTool !== "crop"}
             <button class="play-overlay" type="button" aria-label="Play preview" onclick={togglePlay}>
-              <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-play" /></svg>
+              <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-play" /></svg>
             </button>
           {/if}
 
@@ -1434,15 +1473,15 @@
       <div class="transport">
         {#if isVideo}
           <button class="iconbtn" type="button" title="Previous frame" aria-label="Previous frame" onclick={() => stepFrame(-1)}>
-            <svg class="ico mirror" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-forward" /></svg>
+            <svg class="ico mirror" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-forward" /></svg>
           </button>
         {/if}
-        <button class="iconbtn playbtn" type="button" title={playing ? "Pause" : "Play"} aria-label={playing ? "Pause" : "Play"} onclick={togglePlay} disabled={!previewUrl}>
-          <svg class="ico" viewBox="0 0 24 24"><use href={playing ? "#i-pause" : "#i-play"} /></svg>
+        <button class="iconbtn playbtn" type="button" title={playing ? "Pause" : "Play"} aria-label={playing ? "Pause" : "Play"} onclick={togglePlay} disabled={!previewUrl} bind:this={playButton}>
+          <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href={playing ? "#i-pause" : "#i-play"} /></svg>
         </button>
         {#if isVideo}
           <button class="iconbtn" type="button" title="Next frame" aria-label="Next frame" onclick={() => stepFrame(1)}>
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-forward" /></svg>
+            <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-forward" /></svg>
           </button>
         {/if}
         <span class="timecode">
@@ -1450,15 +1489,14 @@
         </span>
         <span class="spacer"></span>
         <button class="tbtn" type="button" title={muted ? "Unmute" : "Mute"} aria-label="Mute" aria-pressed={muted} onclick={toggleMute}>
-          <svg class="ico" viewBox="0 0 24 24"><use href={muted ? "#i-mute" : "#i-volume"} /></svg>
+          <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href={muted ? "#i-mute" : "#i-volume"} /></svg>
         </button>
         <button class="tbtn" class:on={loop} type="button" title="Loop the selected range" aria-pressed={loop} onclick={toggleLoop}>
-          <svg class="ico" viewBox="0 0 24 24"><use href="#i-loop" /></svg>
-          Loop
+          <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-loop" /></svg><span class="ws-label">Loop</span>
         </button>
         {#if isVideo}
-          <button class="tbtn" type="button" title="Preview fullscreen" aria-label="Preview fullscreen" onclick={toggleFullscreen}>
-            <svg class="ico" viewBox="0 0 24 24"><use href="#i-full" /></svg>
+          <button class="tbtn" type="button" title="Full Screen" aria-label="Full Screen" onclick={toggleFullscreen}>
+            <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-full" /></svg>
           </button>
         {/if}
       </div>
@@ -1499,6 +1537,10 @@
   </section>
 
   {#if inspectorOpen}
+    <!-- Only shown where the inspector overlays (compact and narrow; workspaces/layout.css).
+         Escape and the panel's close button are the keyboard paths. -->
+    <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+    <div class="ws-scrim" role="presentation" onclick={closeInspector}></div>
     <MediaInspector
       {info}
       {activeTool}
@@ -1546,138 +1588,25 @@
 </section>
 
 <style>
+  /* Columns: the shared rail, the preview and the inspector (docs/VISUAL_AUDIT.md 2.5).
+     The rail and the inspector take their box from .side-rail / .ws-panel; only the grid
+     lives here. Narrow layouts follow the window's width, not the viewport's (2.3). */
   .mediaworkspace {
     position: relative;
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 220px minmax(0, 1fr) 300px;
+    grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--inspector-width, 300px);
     background: var(--bg-canvas);
     color: var(--text-primary);
   }
   .mediaworkspace.inspector-hidden {
-    grid-template-columns: 220px minmax(0, 1fr);
+    grid-template-columns: var(--rail-width) minmax(0, 1fr);
   }
   .media-rail {
+    width: auto;
     min-height: 0;
-    overflow: auto;
-    padding: 12px 10px;
-    border-right: 1px solid var(--border-subtle);
-    background: var(--bg-surface);
   }
-  .rail-title {
-    margin: 0 0 8px;
-    padding: 0 6px;
-    font-size: var(--text-2xs);
-    font-weight: 500;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
-    color: var(--text-secondary);
-  }
-  .filemeta {
-    padding: 0 6px 10px;
-    margin-bottom: 8px;
-  }
-  .filemeta b {
-    display: block;
-    margin-bottom: 2px;
-    overflow: hidden;
-    font-size: var(--text-xs);
-    font-weight: 500;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .filemeta span {
-    display: block;
-    font-size: var(--text-2xs);
-    line-height: 1.55;
-    color: var(--text-secondary);
-  }
-  .chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
-  .chip {
-    padding: 1px 5px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 3px;
-    background: var(--bg-subtle);
-    color: var(--text-secondary);
-    font-size: var(--text-2xs);
-  }
-  .chip.proxy { border-color: var(--border-strong); color: var(--media-proxy); }
-  .rail-loading { padding: 0 6px; font-size: var(--text-2xs); line-height: 1.5; color: var(--text-secondary); }
-  .toolgroup { margin: 14px 0 0; }
-  .toolgroup h2 {
-    margin: 0 0 3px;
-    padding: 0 6px;
-    font-size: var(--text-2xs);
-    font-weight: 500;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--text-secondary);
-  }
-  .rail-tool {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: 100%;
-    height: 30px;
-    padding: 0 7px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--text-primary);
-    font: inherit;
-    font-size: var(--text-2xs);
-    text-align: left;
-    cursor: pointer;
-  }
-  .rail-tool:hover:not(:disabled) { background: var(--bg-subtle); }
-  .rail-tool.active { background: var(--bg-subtle); border-color: var(--border-subtle); font-weight: 500; }
-  .rail-tool.active .ico { color: var(--action-primary); }
-  .rail-tool:disabled { opacity: 0.38; cursor: default; }
-  .rail-tool .ico { width: 15px; height: 15px; color: var(--text-secondary); }
-  .rail-copy {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    width: 100%;
-    height: 30px;
-    margin-top: 16px;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: var(--text-2xs);
-    cursor: pointer;
-  }
-  .rail-copy:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
-  .rail-copy:disabled { opacity: 0.45; cursor: default; }
-  .rail-copy .ico { width: 14px; height: 14px; }
-  .rail-reset {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 100%;
-    height: 28px;
-    margin-top: 10px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: var(--text-2xs);
-    cursor: pointer;
-  }
-  .rail-reset:hover { background: var(--bg-subtle); color: var(--text-primary); }
-  .rail-foot {
-    margin: 24px 6px 0;
-    font-size: var(--text-2xs);
-    line-height: 1.55;
-    color: var(--text-secondary);
-  }
-  .working { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; color: var(--text-primary); }
-  .dot { width: 5px; height: 5px; border-radius: 50%; background: var(--action-primary); }
   .media-center {
     min-width: 0;
     min-height: 0;
@@ -1705,36 +1634,27 @@
     gap: 12px;
     padding: 8px 12px;
   }
-  .preview-label { font-size: var(--text-2xs); letter-spacing: 0.1em; text-transform: uppercase; color: var(--media-preview-muted); }
+  .preview-label { font-size: var(--text-xs); color: var(--media-preview-muted); }
   .preview-controls { display: flex; align-items: center; gap: 8px; }
   .badge {
     padding: 0;
     border: 0;
-    color: var(--media-preview-muted);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     white-space: nowrap;
   }
   .badge.proxy { color: var(--media-proxy); }
-  .seg {
-    display: flex;
-    overflow: hidden;
-    border: 1px solid var(--media-preview-border);
-    border-radius: var(--radius-control);
+  /* The shared segmented group (app.css .seg-group) sets the size; on the dark preview
+     only its colours change. */
+  .preview-seg {
+    border-color: var(--media-preview-border);
     background: var(--media-preview-panel);
   }
-  .seg button {
-    height: 28px;
-    padding: 0 8px;
-    border: 0;
-    border-right: 1px solid var(--media-preview-border);
-    background: transparent;
+  .preview-seg > button {
+    border-right-color: var(--media-preview-border);
     color: var(--media-preview-muted);
-    font: inherit;
-    font-size: var(--text-2xs);
-    cursor: pointer;
   }
-  .seg button:last-child { border-right: 0; }
-  .seg button.active { background: var(--media-preview-border); color: var(--media-preview-text); }
+  .preview-seg > button:hover { background: var(--media-preview-border); color: var(--media-preview-text); }
+  .preview-seg > button.active { background: var(--media-preview-border); color: var(--media-preview-text); }
   .stage {
     flex: 1;
     min-height: 0;
@@ -1771,7 +1691,7 @@
     width: 100%;
     height: 100%;
     border: 1px solid var(--media-preview-border);
-    background: #050708;
+    background: var(--media-preview-bg);
   }
   .stage audio { display: none; }
   .audio-stage {
@@ -1782,10 +1702,10 @@
     background: var(--media-preview-panel);
   }
   .audio-wave { height: 112px; }
-  .audio-wait { display: grid; place-items: center; height: 100%; color: var(--media-preview-muted); font-size: var(--text-2xs); }
+  .audio-wait { display: grid; place-items: center; height: 100%; color: var(--media-preview-muted); font-size: var(--text-xs); }
   .audio-facts { display: flex; flex-direction: column; gap: 2px; margin-top: 12px; }
   .audio-facts b { font-size: var(--text-sm); font-weight: 500; }
-  .audio-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--text-2xs); color: var(--media-preview-muted); }
+  .audio-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--text-xs); color: var(--media-preview-muted); }
   .preview-state {
     display: flex;
     flex-direction: column;
@@ -1796,12 +1716,11 @@
     padding: 18px;
     text-align: center;
     color: var(--media-preview-muted);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     line-height: 1.5;
   }
   .preview-state b { font-size: var(--text-sm); font-weight: 500; color: var(--media-preview-text); }
   .preview-state.error b { color: color-mix(in srgb, var(--color-red-600) 45%, var(--media-preview-text)); }
-  .preview-state .muted { opacity: 0.8; }
   .pulse {
     width: 22px;
     height: 22px;
@@ -1821,7 +1740,7 @@
     background: transparent;
     color: var(--media-preview-text);
     font: inherit;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     cursor: pointer;
   }
   .state-cancel:hover,
@@ -1842,7 +1761,7 @@
     color: var(--media-preview-text);
     backdrop-filter: blur(10px);
     cursor: pointer;
-    box-shadow: 0 8px 24px rgb(0 0 0 / 35%);
+    box-shadow: var(--media-stage-shadow);
   }
   .play-overlay:hover { background: color-mix(in srgb, var(--action-primary) 85%, transparent); border-color: var(--action-primary); }
   .play-overlay .ico { width: 22px; height: 22px; margin-left: 2px; }
@@ -1862,11 +1781,11 @@
     background: var(--media-preview-panel);
     color: var(--media-preview-text);
     box-shadow: var(--media-stage-shadow);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
   }
   .edit-card b { display: block; font-size: var(--text-sm); font-weight: 500; }
   .edit-card > span { display: block; margin-top: 2px; color: var(--media-preview-muted); font-variant-numeric: tabular-nums; }
-  .edit-bar { height: 4px; margin-top: 8px; overflow: hidden; border-radius: 2px; background: var(--media-preview-border); }
+  .edit-bar { height: 4px; margin-top: 8px; overflow: hidden; border-radius: var(--radius-pill); background: var(--media-preview-border); }
   .edit-bar i { display: block; height: 100%; background: var(--action-primary); transition: width 120ms linear; }
   .edit-card button {
     margin-top: 9px;
@@ -1876,7 +1795,7 @@
     background: transparent;
     color: var(--media-preview-text);
     font: inherit;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     cursor: pointer;
   }
   .edit-card button:hover { background: var(--media-preview-border); }
@@ -1890,12 +1809,12 @@
     border-top: 1px solid var(--media-preview-border);
     background: var(--media-preview-panel);
   }
-  .transport .iconbtn { width: 30px; height: 30px; color: var(--media-preview-muted); }
+  .transport .iconbtn { width: var(--control-sm); height: var(--control-sm); min-width: 0; border-color: transparent; background: transparent; color: var(--media-preview-muted); }
   .transport .iconbtn:hover:not(:disabled) { background: var(--media-preview-border); color: var(--media-preview-text); }
   .transport .iconbtn:disabled { opacity: 0.35; cursor: default; }
   .transport .playbtn {
-    width: 34px;
-    height: 34px;
+    width: var(--control-md);
+    height: var(--control-md);
     margin: 0 3px;
     border-radius: 50%;
     background: var(--media-preview-text);
@@ -1904,41 +1823,41 @@
   }
   .transport .playbtn:hover:not(:disabled) { background: var(--media-preview-text); color: var(--media-preview-bg); filter: brightness(1.08); }
   .transport .playbtn .ico { width: 16px; height: 16px; }
-  .timecode { margin-left: 6px; color: var(--media-preview-text); font-size: var(--text-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .timecode { margin-left: 6px; color: var(--media-preview-text); font-size: var(--text-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .timecode span { color: var(--media-preview-muted); }
   .spacer { flex: 1; }
   .transport .tbtn {
     display: flex;
     align-items: center;
     gap: 4px;
-    height: 28px;
+    height: var(--control-sm);
     padding: 0 6px;
     border: 0;
     border-radius: var(--radius-control);
     background: transparent;
     color: var(--media-preview-muted);
     font: inherit;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     cursor: pointer;
   }
   .transport .tbtn:hover { background: var(--media-preview-border); color: var(--media-preview-text); }
   .transport .tbtn.on { color: var(--action-primary); }
   .transport .tbtn .ico { width: 16px; height: 16px; }
   .transport .ico.mirror { transform: scaleX(-1); }
-  @media (max-width: 1100px) {
-    .mediaworkspace { grid-template-columns: 200px minmax(0, 1fr) 280px; }
-    .mediaworkspace.inspector-hidden { grid-template-columns: 200px minmax(0, 1fr); }
-  }
-  @media (max-width: 960px) {
+  /* Compact: the inspector overlays as a drawer (workspaces/layout.css .ws-panel), so it
+     never takes a column. */
+  @container workspace (max-width: 960px) {
     .mediaworkspace,
-    .mediaworkspace.inspector-hidden { grid-template-columns: 190px minmax(0, 1fr); }
-    .media-center { min-width: 0; }
+    .mediaworkspace.inspector-hidden { grid-template-columns: var(--rail-width) minmax(0, 1fr); }
   }
-  @media (max-width: 720px) {
+  /* Narrow: the rail is a strip of icon buttons above the preview; the inspector is a
+     bottom sheet. */
+  @container workspace (max-width: 600px) {
     .mediaworkspace,
-    .mediaworkspace.inspector-hidden { grid-template-columns: minmax(0, 1fr); }
-    .media-rail { display: none; }
+    .mediaworkspace.inspector-hidden {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr);
+    }
     .stage { padding: 4px 12px 10px; }
-    .transport .tbtn { font-size: 0; gap: 0; padding: 0 6px; }
   }
 </style>

@@ -5,6 +5,7 @@
   import type { GeneratorHost } from "./contracts";
   import {
     CURRENCIES,
+    TEMPLATE_GROUPS,
     TEMPLATES,
     advanceNumber,
     buildSnapshot,
@@ -36,6 +37,10 @@
 
   const locale = typeof navigator === "undefined" ? "en-US" : navigator.language || "en-US";
   const web = host.surface === "web";
+  /** The window footer. The native shell has its own, so only the web desk shows this one. */
+  export let showFooter = web;
+
+  const PAPER_LABELS = { a4: "A4", "us-letter": "US Letter" } as const;
 
   function bootMode(): Mode {
     if (initialMode && isTemplateMode(initialMode)) return initialMode;
@@ -66,7 +71,6 @@
   let previewData: Uint8Array | null = null;
   let previewBytes = 0;
   let previewPages = 0;
-  let engine = "";
   let previewError = "";
   let generating = false;
   let previewCanvas: HTMLCanvasElement | undefined;
@@ -76,11 +80,23 @@
   let lastSnapshot = "";
   let resizeTimer: number | undefined;
   let previewPage = 1;
+  /** Narrow windows show the form or the preview, switched at the top. */
+  let pane: "form" | "preview" = "form";
 
   $: isDocument = isPdfMode(mode);
   $: billing = isBillingMode(mode);
   $: filled = hasContent(form, mode);
   $: onTitle(templateTitle(mode));
+  /** What the file will be: pages and size, image size, or characters. */
+  $: fileFacts = isDocument
+    ? `${previewPages} ${previewPages === 1 ? "page" : "pages"} · ${formatBytes(previewBytes)}`
+    : mode === "qr"
+      ? formatBytes(qrBytes)
+      : `${vcard.length} characters`;
+  $: liveState = isDocument
+    ? generating ? "Generating…" : previewError ? "Preview unavailable" : previewData ? "Preview ready" : ""
+    : mode === "qr" ? (qrError ? "Preview unavailable" : qrPreviewPath ? "Preview ready" : "") : "";
+  $: privacyNote = `Made on this computer; nothing is uploaded. Your draft is kept ${web ? "in this browser" : "on this computer"} and comes back next time.`;
 
   function markUnsaved(next: boolean) {
     if (unsaved === next) return;
@@ -155,12 +171,6 @@
   onMount(() => {
     refresh();
     markUnsaved(hasContent(form, mode));
-    const onResize = () => {
-      window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => void renderCanvas(), 200);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
   });
 
   onDestroy(() => {
@@ -174,6 +184,32 @@
     host.setUnsaved?.(false);
     void pdfDoc?.loadingTask.destroy().catch(() => {});
   });
+
+  /** Arrow keys move through the template list, as in any radio group. */
+  function modeKeydown(event: KeyboardEvent) {
+    const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : event.key === "ArrowUp" || event.key === "ArrowLeft" ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const index = TEMPLATES.findIndex((entry) => entry.id === mode);
+    const next = TEMPLATES[(index + step + TEMPLATES.length) % TEMPLATES.length];
+    setMode(next.id);
+    void tick().then(() =>
+      (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>(`[data-mode="${next.id}"]`)?.focus(),
+    );
+  }
+
+  /** Re-render the page whenever its column changes width (window resize, snap, sidebar). */
+  function fitWidth(node: HTMLElement) {
+    let lastWidth = node.clientWidth;
+    const observer = new ResizeObserver(() => {
+      if (!node.clientWidth || node.clientWidth === lastWidth) return;
+      lastWidth = node.clientWidth;
+      window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => void renderCanvas(), 120);
+    });
+    observer.observe(node);
+    return { destroy: () => observer.disconnect() };
+  }
 
   /** Switch template. The current form is kept as that template's draft. */
   export function setMode(next: Mode) {
@@ -247,7 +283,6 @@
       if (seq !== previewSeq) return;
       previewData = result.bytes;
       previewBytes = result.bytes.length;
-      engine = result.engine ?? "Typst";
       lastSnapshot = value;
       await loadPdf(result.bytes);
     } catch (error) {
@@ -280,9 +315,12 @@
       const targetPage = Math.max(1, Math.min(previewPage, pdfDoc.numPages));
       const page = await pdfDoc.getPage(targetPage);
       const base = page.getViewport({ scale: 1 });
-      const available = previewCanvas.parentElement?.clientWidth ?? 720;
+      // Fit the column (less its padding), up to 1.5× the page's own size.
+      const stage = previewCanvas.parentElement;
+      const padding = stage ? parseFloat(getComputedStyle(stage).paddingLeft) * 2 : 48;
+      const available = (stage?.clientWidth ?? 720) - padding;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const scale = (Math.max(320, available - 48) / base.width) * dpr;
+      const scale = (Math.min(Math.max(160, available), base.width * 1.5) / base.width) * dpr;
       const viewport = page.getViewport({ scale });
       previewCanvas.width = Math.ceil(viewport.width);
       previewCanvas.height = Math.ceil(viewport.height);
@@ -374,7 +412,7 @@
       const name = await host.saveBytes(`${fileStem(form, mode)} form.json`, bytes);
       if (!name) return;
       markUnsaved(false);
-      host.notify(web ? `Downloaded ${name}. Open form data reads it back.` : `Saved ${name}. Open form data reads it back.`);
+      host.notify(web ? `Downloaded ${name}. Open Form Data reads it back.` : `Saved ${name}. Open Form Data reads it back.`);
     } catch (error) {
       host.notify(error instanceof Error ? error.message : "The form data could not be saved.");
     }
@@ -430,23 +468,34 @@
   }
 </script>
 
-<section class="generator">
+<section class="generator" class:show-preview={pane === "preview"}>
+  <div class="seg-group gen-switch" role="tablist" aria-label="Show">
+    <button type="button" role="tab" aria-selected={pane === "form"} onclick={() => (pane = "form")}>Form</button>
+    <button type="button" role="tab" aria-selected={pane === "preview"} onclick={() => (pane = "preview")}>Preview</button>
+  </div>
+
   <aside class="gen-form" aria-label="Form" oninput={changed} onchange={changed}>
-    <div class="gen-modes" role="tablist" aria-label="Template">
-      {#each TEMPLATES as entry}
-        <button
-          type="button"
-          class="gen-mode"
-          role="tab"
-          aria-selected={mode === entry.id}
-          class:active={mode === entry.id}
-          onclick={() => setMode(entry.id)}
-        >{entry.label}</button>
+    <!-- svelte-ignore a11y_interactive_supports_focus -->
+    <div class="gen-modes" role="radiogroup" aria-label="Template" onkeydown={modeKeydown}>
+      {#each TEMPLATE_GROUPS as { group, items }}
+        <p class="side-rail-heading" aria-hidden="true">{group}</p>
+        {#each items as entry}
+          <button
+            type="button"
+            class="side-rail-row gen-mode"
+            role="radio"
+            data-mode={entry.id}
+            aria-checked={mode === entry.id}
+            class:active={mode === entry.id}
+            tabindex={mode === entry.id ? 0 : -1}
+            onclick={() => setMode(entry.id)}
+          >{entry.label}</button>
+        {/each}
       {/each}
     </div>
 
     <div class="gen-tools">
-      <button type="button" class="mini" onclick={fillExample}>Fill with example</button>
+      <button type="button" class="mini" onclick={fillExample}>Fill with Example</button>
       <button type="button" class="mini" onclick={clearForm} disabled={!filled}>Clear</button>
     </div>
 
@@ -464,7 +513,7 @@
         <label class="gfield">Summary<textarea rows="5" bind:value={form.resumeSummary} placeholder="Two or three sentences about your work"></textarea></label>
       </div>
       <div class="form-block">
-        <h3>Experience <button type="button" class="mini" onclick={addJob}>Add role</button></h3>
+        <h3>Experience <button type="button" class="mini" onclick={addJob}>Add Role</button></h3>
         {#each form.experience as job, index}
           <div class="repeat">
             <div class="repeat-head">
@@ -526,7 +575,7 @@
       </div>
 
       <div class="form-block">
-        <h3>Items <button type="button" class="mini" onclick={addItem}>Add item</button></h3>
+        <h3>Items <button type="button" class="mini" onclick={addItem}>Add Item</button></h3>
         {#each form.items as item, index}
           <div class="repeat">
             <div class="repeat-head">
@@ -573,20 +622,16 @@
   <section class="gen-stage" aria-label="Live preview">
     {#if isDocument}
       <div class="gen-bar">
-        <span>{generating ? "Generating…" : engine || "Typst"}</span>
-        <span class="gen-bar-meta">
-          {#if previewPages > 1}
-            <button type="button" class="gen-page-btn" onclick={() => stepPreviewPage(-1)} disabled={previewPage <= 1} aria-label="Previous page"><svg aria-hidden="true" class="ico flip" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
+        <span title="Paper size">{PAPER_LABELS[form.paper] ?? form.paper}</span>
+        {#if previewPages > 1}
+          <span class="gen-bar-meta">
+            <button type="button" class="btn-tool icon-only" onclick={() => stepPreviewPage(-1)} disabled={previewPage <= 1} aria-label="Previous page" title="Previous page"><svg aria-hidden="true" class="ico flip" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
             <span>Page {previewPage} of {previewPages}</span>
-            <button type="button" class="gen-page-btn" onclick={() => stepPreviewPage(1)} disabled={previewPage >= previewPages} aria-label="Next page"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
-            <span>·</span>
-          {:else}
-            <span>{previewPages} {previewPages === 1 ? "page" : "pages"} ·</span>
-          {/if}
-          <span>{formatBytes(previewBytes)}</span>
-        </span>
+            <button type="button" class="btn-tool icon-only" onclick={() => stepPreviewPage(1)} disabled={previewPage >= previewPages} aria-label="Next page" title="Next page"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg></button>
+          </span>
+        {/if}
       </div>
-      <div class="paper-stage">
+      <div class="paper-stage" use:fitWidth>
         {#if previewError}
           <div class="gen-empty">
             <b>Preview unavailable</b>
@@ -603,8 +648,7 @@
       </div>
     {:else if mode === "qr"}
       <div class="gen-bar">
-        <span>QR code</span>
-        <span>{formatBytes(qrBytes)}</span>
+        <span>{form.qrFormat.toUpperCase()}, {form.qrSize} × {form.qrSize} px</span>
       </div>
       <div class="qr-stage">
         {#if qrError}
@@ -618,7 +662,6 @@
       </div>
     {:else}
       <div class="gen-bar">
-        <span>Contact card</span>
         <span>vCard 3.0</span>
       </div>
       <div class="card-stage">
@@ -640,87 +683,82 @@
 
   <aside class="gen-export" aria-label="Save">
     <p class="rail-title">{templateTitle(mode)}</p>
+    {#if !showFooter}<p class="file-detail">{fileFacts}</p>{/if}
     {#if isDocument}
-      <p class="file-detail">{previewPages} {previewPages === 1 ? "page" : "pages"} · {formatBytes(previewBytes)}</p>
-      <button class="btn-primary btn-block" onclick={() => void savePdf()} disabled={!previewData || generating}>
+      <button class="btn-primary btn-block gen-primary" onclick={() => void savePdf()} disabled={!previewData || generating}>
         {web ? "Create PDF" : "Save PDF…"}
       </button>
     {:else if mode === "qr"}
-      <label class="gfield">Format
-        <select bind:value={form.qrFormat} onchange={changed}>
-          <option value="png">PNG</option>
-          <option value="svg">SVG</option>
-        </select>
-      </label>
-      <label class="gfield">Size
-        <select bind:value={form.qrSize} onchange={changed}>
-          <option value={256}>256 px</option>
-          <option value={512}>512 px</option>
-          <option value={1024}>1024 px</option>
-        </select>
-      </label>
-      <button class="btn-primary btn-block" onclick={() => void saveQr()} disabled={!form.qrText.trim()}>
-        {web ? "Create QR image" : "Save QR code…"}
+      <div class="gen-qr-options">
+        <label class="gfield">Format
+          <select bind:value={form.qrFormat} onchange={changed}>
+            <option value="png">PNG</option>
+            <option value="svg">SVG</option>
+          </select>
+        </label>
+        <label class="gfield">Size
+          <select bind:value={form.qrSize} onchange={changed}>
+            <option value={256}>256 px</option>
+            <option value={512}>512 px</option>
+            <option value={1024}>1024 px</option>
+          </select>
+        </label>
+      </div>
+      <button class="btn-primary btn-block gen-primary" onclick={() => void saveQr()} disabled={!form.qrText.trim()}>
+        {web ? "Create QR Image" : "Save QR Code…"}
       </button>
     {:else}
-      <p class="file-detail">vCard 3.0 · {vcard.length} characters</p>
-      <button class="btn-primary btn-block" onclick={() => void saveVcard()} disabled={!form.cardName.trim()}>
-        {web ? "Download contact card (.vcf)" : "Save contact card…"}
+      <button class="btn-primary btn-block gen-primary" onclick={() => void saveVcard()} disabled={!form.cardName.trim()}>
+        {web ? "Download Contact Card (.vcf)" : "Save Contact Card…"}
       </button>
     {/if}
-    <button type="button" class="btn-outline btn-block" onclick={() => void saveFormData()}>Save form data…</button>
-    <button type="button" class="btn-outline btn-block" onclick={() => formDataInput?.click()}>Open form data…</button>
+    <button type="button" class="btn-outline btn-block" onclick={() => void saveFormData()} title="Save Form Data…">
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg><span class="ws-label">Save Form Data…</span>
+    </button>
+    <button type="button" class="btn-outline btn-block" onclick={() => formDataInput?.click()} title="Open Form Data…">
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-open"></use></svg><span class="ws-label">Open Form Data…</span>
+    </button>
     <input bind:this={formDataInput} type="file" accept=".json,application/json" hidden onchange={openFormData} />
-    <p class="gen-note">
-      Made on this computer; nothing is uploaded. Your draft is kept {web ? "in this browser" : "on this computer"} and comes back next time.
-    </p>
+    {#if !showFooter}
+      <p class="gen-note">{privacyNote}</p>
+    {/if}
   </aside>
 </section>
+
+{#if showFooter}
+  <footer class="desk-window-footer statusbar">
+    <span class="statusbar-cell">{fileFacts}</span>
+    <span class="statusbar-cell ws-foot-opt" title={privacyNote}>Draft kept {web ? "in this browser" : "on this computer"}</span>
+    <span class="statusbar-end" role="status" aria-live="polite">{liveState}</span>
+  </footer>
+{/if}
 
 <style>
   .generator {
     flex: 1;
     display: grid;
-    grid-template-columns: 340px minmax(0, 1fr) 220px;
+    grid-template-columns: 320px minmax(0, 1fr) var(--rail-width);
+    grid-template-areas: "form stage save";
     min-height: 0;
     background: var(--bg-canvas);
   }
+  .gen-switch { display: none; grid-area: switch; }
   .gen-form {
+    grid-area: form;
     overflow: auto;
-    padding: 14px;
+    padding: var(--rail-padding);
     background: var(--bg-surface);
     border-right: 1px solid var(--border-subtle);
   }
+  /* Template list: a radio list under group headings, the selected one is the wash. */
   .gen-modes {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 3px;
     margin: 0 0 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--border-subtle);
   }
-  .gen-mode {
-    height: 30px;
-    padding: 0 4px;
-    border: 1px solid transparent;
-    border-radius: var(--radius-control);
-    background: transparent;
-    font: inherit;
-    font-size: var(--text-xs);
-    color: var(--text-secondary);
-    cursor: pointer;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .gen-mode:hover {
-    background: var(--bg-subtle);
-    color: var(--text-primary);
-  }
-  .gen-mode.active {
-    background: var(--bg-subtle);
-    border-color: var(--border-subtle);
-    color: var(--text-primary);
-    font-weight: 500;
-  }
+  .gen-modes :global(.side-rail-heading) { padding: 0 8px; }
+  .gen-modes :global(.side-rail-heading:not(:first-child)) { margin-top: 12px; }
+  .gen-mode:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
   .gen-tools {
     display: flex;
     gap: 12px;
@@ -732,7 +770,7 @@
     cursor: default;
   }
   .form-block {
-    margin: 0 0 18px;
+    margin: 0 0 16px;
   }
   .form-block h3 {
     display: flex;
@@ -754,8 +792,8 @@
   .gfield textarea,
   .gfield select {
     width: 100%;
-    height: 32px;
-    margin-top: 3px;
+    height: var(--control-md);
+    margin-top: 4px;
     padding: 0 8px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
@@ -814,13 +852,14 @@
     color: var(--text-secondary);
   }
   .gen-stage {
+    grid-area: stage;
     display: flex;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
   }
   .gen-bar {
-    height: 40px;
+    height: var(--control-lg);
     flex: none;
     display: flex;
     align-items: center;
@@ -845,9 +884,7 @@
     max-width: 100%;
     height: auto;
     background: var(--paper);
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.08),
-      0 14px 36px rgba(0, 0, 0, 0.14);
+    box-shadow: var(--shadow-window);
     transition: opacity 0.15s ease;
   }
   .preview-canvas.waiting {
@@ -891,9 +928,7 @@
     padding: 16px;
     border-radius: var(--radius-dialog);
     background: var(--paper);
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.08),
-      0 14px 36px rgba(0, 0, 0, 0.14);
+    box-shadow: var(--shadow-window);
   }
   .qr-stage p {
     max-width: 480px;
@@ -915,12 +950,10 @@
   .contact-card {
     width: min(440px, 100%);
     padding: 28px 30px;
-    border-radius: 12px;
+    border-radius: var(--radius-dialog);
     background: var(--bg-surface);
     border: 1px solid var(--border-subtle);
-    box-shadow:
-      0 1px 2px rgba(0, 0, 0, 0.06),
-      0 14px 36px rgba(0, 0, 0, 0.1);
+    box-shadow: var(--shadow-window);
   }
   .card-kicker {
     margin: 0 0 8px;
@@ -932,7 +965,7 @@
   .contact-card h2 {
     margin: 0;
     font-family: var(--font-doc);
-    font-size: 28px;
+    font-size: var(--text-xl);
     font-weight: 500;
   }
   .card-role {
@@ -962,7 +995,7 @@
     width: min(440px, 100%);
     margin: 0;
     padding: 14px;
-    border-radius: 8px;
+    border-radius: var(--radius-panel);
     background: var(--bg-surface);
     border: 1px solid var(--border-subtle);
     font: 400 var(--text-2xs)/1.6 var(--font-mono);
@@ -975,32 +1008,13 @@
     align-items: center;
     gap: 6px;
   }
-  .gen-page-btn {
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-control);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    width: 24px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    padding: 0;
-    cursor: pointer;
-  }
-  .gen-page-btn .ico {
-    width: 14px;
-    height: 14px;
-  }
-  .gen-page-btn .flip {
+  .gen-bar-meta .flip {
     transform: scaleX(-1);
   }
-  .gen-page-btn:disabled {
-    opacity: 0.4;
-    cursor: default;
-  }
   .gen-export {
+    grid-area: save;
     overflow: auto;
-    padding: 14px;
+    padding: var(--rail-padding);
     background: var(--bg-surface);
     border-left: 1px solid var(--border-subtle);
   }
@@ -1018,5 +1032,72 @@
   }
   .gen-export .btn-block {
     margin-top: 8px;
+  }
+  .gen-export .btn-outline {
+    height: var(--control-md);
+    gap: 6px;
+  }
+  .gen-export .btn-outline .ico {
+    width: 16px;
+    height: 16px;
+  }
+
+  /* Compact window (docs/VISUAL_AUDIT.md 2.3): the save rail becomes a bar under the preview. */
+  @container workspace (max-width: 960px) {
+    .generator {
+      grid-template-columns: minmax(260px, 42%) minmax(0, 1fr);
+      grid-template-rows: minmax(0, 1fr) auto;
+      grid-template-areas: "form stage" "form save";
+    }
+    .gen-export {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-left: 0;
+      border-top: 1px solid var(--border-subtle);
+    }
+    .gen-export .rail-title { display: none; }
+    .gen-export .file-detail { margin: 0 auto 0 0; }
+    .gen-export .btn-block { width: auto; margin: 0; }
+    .gen-export .gen-primary { margin-left: auto; }
+    .gen-qr-options { display: flex; gap: 8px; }
+    .gen-qr-options .gfield { display: flex; align-items: center; gap: 6px; margin: 0; }
+    .gen-qr-options .gfield select { width: auto; height: var(--control-sm); margin: 0; }
+    .gen-export .btn-outline {
+      width: var(--control-md);
+      padding: 0;
+      justify-content: center;
+    }
+    .gen-export .btn-outline .ws-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .gen-note { display: none; }
+  }
+
+  /* Narrow window: one column, Form or Preview, the save bar at the bottom. */
+  @container workspace (max-width: 600px) {
+    .generator {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, 1fr) auto;
+      grid-template-areas: "switch" "pane" "save";
+    }
+    .gen-switch {
+      display: flex;
+      margin: 8px 12px;
+    }
+    .gen-switch > button { flex: 1; }
+    .gen-form { grid-area: pane; border-right: 0; }
+    .gen-stage { grid-area: pane; display: none; }
+    .show-preview .gen-form { display: none; }
+    .show-preview .gen-stage { display: flex; }
+    .paper-stage { padding: 12px; }
+    .gen-export { flex-wrap: wrap; }
+    .gen-export .gen-primary { flex: 1; margin-left: 0; }
   }
 </style>

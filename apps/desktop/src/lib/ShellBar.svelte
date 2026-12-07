@@ -161,12 +161,6 @@
           aria-current={active === "view" ? "page" : undefined}>View</button
         >
       {/if}
-      <button
-        class="tab"
-        class:active={active === "help"}
-        onclick={onHelp}
-        aria-current={active === "help" ? "page" : undefined}>Help</button
-      >
     {:else if mode === "batch"}
       <span class="tab active static" aria-current="page">Batch</span>
       <button
@@ -175,31 +169,12 @@
         onclick={onStart}
         aria-current={active === "home" ? "page" : undefined}>Home</button
       >
-      <button
-        class="tab"
-        class:active={active === "help"}
-        onclick={onHelp}
-        aria-current={active === "help" ? "page" : undefined}>Help</button
-      >
-    {:else if mode === "generator"}
-      <button
-        class="tab"
-        class:active={active === "help"}
-        onclick={onHelp}
-        aria-current={active === "help" ? "page" : undefined}>Help</button
-      >
-    {:else}
+    {:else if mode !== "generator"}
       <button
         class="tab optional"
         class:active={active === "home"}
         onclick={onStart}
         aria-current={active === "home" ? "page" : undefined}>Home</button
-      >
-      <button
-        class="tab"
-        class:active={active === "help"}
-        onclick={onHelp}
-        aria-current={active === "help" ? "page" : undefined}>Help</button
       >
     {/if}
   </nav>
@@ -238,7 +213,8 @@
       </span>
     {/if}
 
-    <button class="iconbtn" onclick={onHelp} title="Help" aria-label="Help">
+    <!-- 2.8: "?" is the one Help entry in the native shell (F1 and the Help menu also open it). -->
+    <button class="iconbtn" class:active={active === "help"} onclick={onHelp} title="Help" aria-label="Help" aria-expanded={active === "help"}>
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-help" /></svg>
     </button>
     <button class="searchbtn" onclick={onSearch} title={`${PLACES.search} (${shortcut})`} aria-label={PLACES.search}>

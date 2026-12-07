@@ -188,6 +188,12 @@ export type MediaStatus = {
   zoom: number;
   saved: string;
   mode: string;
+  /** "1200 × 800" for video, "" for audio. */
+  dimensions?: string;
+  /** True when In/Out mark less than the whole file; the footer then shows the selection. */
+  hasRange?: boolean;
+  /** True while the preview plays a proxy rather than the file itself. */
+  proxy?: boolean;
 };
 
 export function clamp(value: number, minimum: number, maximum: number): number {

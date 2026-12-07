@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, tick } from "svelte";
   import type { PdfDoc, PdfHost, PdfSource } from "../contracts";
-  import { ACTIONS, copyName, undoLabel } from "../../vocabulary.ts";
+  import { ACTIONS, copyName } from "../../vocabulary.ts";
   import { compressPdf, extractPdfPages, mergePdfs, rotatePdfPages, splitPdf } from "../../pdf/pdfCore";
   import {
     createPdfTextLayer,
@@ -19,10 +19,24 @@
   export let host: PdfHost;
   export let showFooter = true;
 
+  /** Hosts that show the busy line in their own footer (native; see contracts.ts). */
+  type StatusHost = PdfHost & { onStatus?(text: string): void };
+
   let pdfDoc: import("pdfjs-dist").PDFDocumentProxy | null = null;
   let pdfjsModule: PdfJs | null = null;
   let page = host.initialPage ?? 1;
-  let zoom = host.initialZoom ?? 1;
+  /**
+   * Zoom (docs/VISUAL_AUDIT.md 2.15): fit the page width, fit the whole page, true size
+   * (100% = 96 CSS px per inch), or a custom scale from Zoom In and Zoom Out.
+   */
+  type ZoomMode = "width" | "page" | "actual" | "custom";
+  let zoomMode: ZoomMode = "width";
+  /** The scale on screen against true size; set by each render. */
+  let zoom = 1;
+  const CSS_PER_PT = 96 / 72;
+  const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3, 4];
+  /** Browsers refuse very large canvases (Safari: about 16.7 million pixels). */
+  const MAX_CANVAS_PIXELS = 16_000_000;
   let loading = true;
   let working = false;
   let error = "";
@@ -53,6 +67,11 @@
   let savedId = 0;
   /** What the busy line says while an operation runs, such as "Rotating…". */
   let busyLabel = "";
+  /** Narrow windows: the Pages rail is a drawer, open or shut. */
+  let pagesOpen = false;
+  let railEl: HTMLElement | undefined;
+  let thumbsEl: HTMLElement | undefined;
+  let pagesOpener: HTMLElement | null = null;
   /** Pages selected in the thumbnail rail (1-based). */
   let selection = new Set<number>();
   let anchorPage = 1;
@@ -65,6 +84,8 @@
   $: pageInput = String(page);
 
   $: printLimit = host.limits?.printPages ?? host.limits?.maxPages;
+  // The busy line lives in the footer; a host without this footer shows it in its own.
+  $: (host as StatusHost).onStatus?.(busyLabel);
 
   function formatBytes(value: number | string): string {
     if (typeof value === "string") return value;
@@ -333,12 +354,13 @@
     }
     const pages = selectedPages();
     host.showMenu(event.clientX, event.clientY, [
-      { label: "Rotate left", icon: "rotate", disabled: working, action: () => rotatePages(pages, 270) },
-      { label: "Rotate right", icon: "rotate", disabled: working, action: () => rotatePages(pages, 90) },
-      { label: pages.length === 1 ? "Delete Page" : `Delete ${pages.length} Pages`, icon: "trash", disabled: working || pages.length >= totalPages, action: () => deletePages(pages) },
+      { label: "Rotate Left", icon: "arrow-counter-clockwise", disabled: working, action: () => rotatePages(pages, 270) },
+      { label: "Rotate Right", icon: "rotate", disabled: working, action: () => rotatePages(pages, 90) },
       { separator: true },
-      { label: "Extract pages…", icon: "export", disabled: working, action: () => void extractPages(pages) },
-      { label: "Insert pages from file…", icon: "plus", disabled: working, action: () => void insertPages() },
+      { label: "Extract Pages…", disabled: working, action: () => void extractPages(pages) },
+      { label: "Insert Pages from File…", icon: "file-plus", disabled: working, action: () => void insertPages() },
+      { separator: true },
+      { label: pages.length === 1 ? "Delete Page" : `Delete ${pages.length} Pages`, icon: "trash", danger: true, disabled: working || pages.length >= totalPages, action: () => deletePages(pages) },
     ]);
   }
 
@@ -354,12 +376,24 @@
     try {
       const pdfPage = await pdfDoc.getPage(number);
       if (seq !== token) return;
-      const available = Math.max(280, canvasArea.clientWidth - 40);
-      const fitWidth = Math.max(280, Math.min(720, available));
-      const display = Math.max(280, Math.round(fitWidth * zoom));
-      const rendered = await renderPdfPageCanvas(pdfPage, display);
+      const base = pdfPage.getViewport({ scale: 1 });
+      const trueWidth = base.width * CSS_PER_PT;
+      const style = getComputedStyle(canvasArea);
+      const findBar = findOpen ? canvasArea.querySelector<HTMLElement>(".desk-pdf-find") : null;
+      // The page has a 1px border on each side.
+      const availableWidth = Math.max(80, canvasArea.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - 2);
+      const availableHeight = Math.max(80, canvasArea.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - (findBar ? findBar.offsetHeight + 10 : 0) - 2);
+      let display =
+        zoomMode === "width" ? availableWidth
+        : zoomMode === "page" ? Math.min(availableWidth, availableHeight * (base.width / base.height))
+        : trueWidth * (zoomMode === "actual" ? 1 : zoom);
+      display = Math.max(80, Math.round(display));
+      const displayHeight = display * (base.height / base.width);
+      const dprCap = Math.max(0.5, Math.min(2, Math.sqrt(MAX_CANVAS_PIXELS / (display * displayHeight))));
+      const rendered = await renderPdfPageCanvas(pdfPage, display, dprCap);
       if (seq !== token) return;
       page = number;
+      zoom = display / trueWidth;
       if (renderEl && textLayerEl) {
         renderEl.style.width = `${display}px`;
         renderEl.style.height = `${Math.round(display * (rendered.base.height / rendered.base.width))}px`;
@@ -410,9 +444,19 @@
     void renderPage(page);
   }
 
-  function setZoom(next: number) {
-    zoom = Math.min(2, Math.max(0.5, next));
+  function setZoomMode(mode: ZoomMode, scale?: number) {
+    zoomMode = mode;
+    if (mode === "actual") zoom = 1;
+    else if (mode === "custom" && scale !== undefined) zoom = Math.min(ZOOM_STEPS[ZOOM_STEPS.length - 1], Math.max(ZOOM_STEPS[0], scale));
     void renderPage(page);
+  }
+
+  /** Zoom In / Zoom Out: the next step up or down from the scale on screen. */
+  function stepZoom(direction: 1 | -1) {
+    const next = direction > 0
+      ? ZOOM_STEPS.find((step) => step > zoom + 0.005) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1]
+      : [...ZOOM_STEPS].reverse().find((step) => step < zoom - 0.005) ?? ZOOM_STEPS[0];
+    setZoomMode("custom", next);
   }
 
   function pageCanvas(): HTMLCanvasElement | null {
@@ -648,17 +692,17 @@
     event.stopPropagation();
     const selected = window.getSelection()?.toString() ?? "";
     host.showMenu(event.clientX, event.clientY, [
-      { label: "Copy selected text", icon: "copy", disabled: !selected, action: () => void navigator.clipboard.writeText(selected).then(() => host.notify("Copied.")).catch(() => host.notify("The clipboard is not available.")) },
-      { label: "Select all text", disabled: !textLayerEl, action: () => { const range = document.createRange(); if (!textLayerEl) return; range.selectNodeContents(textLayerEl); const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); } },
-      { label: "Copy all text", icon: "copy", disabled: !pdfDoc, action: () => void copyAllText() },
+      { label: "Copy", icon: "copy", shortcut: "⌘C", disabled: !selected, action: () => void navigator.clipboard.writeText(selected).then(() => host.notify("Copied.")).catch(() => host.notify("The clipboard is not available.")) },
+      { label: "Select All Text", disabled: !textLayerEl, action: () => { const range = document.createRange(); if (!textLayerEl) return; range.selectNodeContents(textLayerEl); const selection = window.getSelection(); selection?.removeAllRanges(); selection?.addRange(range); } },
+      { label: "Copy All Text", disabled: !pdfDoc, action: () => void copyAllText() },
       { separator: true },
-      { label: "Rotate left", icon: "rotate", disabled: working, action: () => rotatePages([page], 270) },
-      { label: "Rotate right", icon: "rotate", disabled: working, action: () => rotatePages([page], 90) },
-      { label: ACTIONS.print, icon: "print", action: () => void printPdf() },
+      { label: "Rotate Page Left", icon: "arrow-counter-clockwise", disabled: working, action: () => rotatePages([page], 270) },
+      { label: "Rotate Page Right", icon: "rotate", disabled: working, action: () => rotatePages([page], 90) },
+      { label: ACTIONS.print, icon: "print", shortcut: "⌘P", action: () => void printPdf() },
       { separator: true },
-      { label: "Fit page", icon: "fit", action: () => setZoom(1) },
-      { label: "Zoom in", icon: "zoom", action: () => setZoom(zoom + 0.25) },
-      { label: "Zoom out", icon: "zoom", action: () => setZoom(zoom - 0.25) },
+      { label: "Fit Page", icon: "fit", action: () => setZoomMode("page") },
+      { label: "Zoom In", icon: "zoom", action: () => stepZoom(1) },
+      { label: "Zoom Out", icon: "magnifying-glass-minus", action: () => stepZoom(-1) },
     ]);
   }
 
@@ -767,6 +811,11 @@
       closeFind();
       return;
     }
+    if (event.key === "Escape" && pagesOpen && railEl?.contains(document.activeElement)) {
+      event.preventDefault();
+      closePages();
+      return;
+    }
     if (!host.isActive || !host.isActive()) return;
     const mod = event.metaKey || event.ctrlKey;
     if (!mod) return;
@@ -802,13 +851,36 @@
     await openFind();
   }
   export function zoomIn() {
-    setZoom(zoom + 0.25);
+    stepZoom(1);
   }
   export function zoomOut() {
-    setZoom(zoom - 0.25);
+    stepZoom(-1);
   }
+  /** Zoom to Fit: the whole page in the window. */
   export function fit() {
-    setZoom(1);
+    setZoomMode("page");
+  }
+  export function fitWidth() {
+    setZoomMode("width");
+  }
+  /** Actual Size: the page at its printed size. */
+  export function actualSize() {
+    setZoomMode("actual");
+  }
+  /** View > Pages: open the Pages drawer (narrow windows) and move to the thumbnails. */
+  export async function showPages(opener?: HTMLElement | null) {
+    pagesOpener = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    pagesOpen = true;
+    await tick();
+    (thumbsEl?.querySelector<HTMLElement>("[aria-current='page']") ?? thumbsEl ?? railEl)?.focus();
+  }
+
+  function closePages() {
+    if (!pagesOpen) return;
+    pagesOpen = false;
+    const back = pagesOpener?.isConnected ? pagesOpener : canvasArea;
+    pagesOpener = null;
+    back?.focus();
   }
   export async function print() {
     await printPdf();
@@ -908,13 +980,13 @@
       return;
     }
     host.showMenu(x, y, [
-      { label: "PDF…", icon: "file", action: () => void download() },
-      { label: `Page ${page} as PNG…`, icon: "image", disabled: !pdfDoc, action: () => void exportPage("png") },
-      { label: `Page ${page} as JPEG…`, icon: "image", disabled: !pdfDoc, action: () => void exportPage("jpeg") },
-      { label: "All text (TXT)…", icon: "file", disabled: !pdfDoc, action: () => void saveTextCopy() },
+      { label: "PDF…", action: () => void download() },
+      { label: `Page ${page} as PNG…`, disabled: !pdfDoc, action: () => void exportPage("png") },
+      { label: `Page ${page} as JPEG…`, disabled: !pdfDoc, action: () => void exportPage("jpeg") },
+      { label: "All Text as TXT…", disabled: !pdfDoc, action: () => void saveTextCopy() },
       { separator: true },
-      { label: "Copy page image", icon: "copy", disabled: !pdfDoc, action: () => void copyPageImage() },
-      { label: "Copy all text", icon: "copy", disabled: !pdfDoc, action: () => void copyAllText() },
+      { label: "Copy Page Image", disabled: !pdfDoc, action: () => void copyPageImage() },
+      { label: "Copy All Text", disabled: !pdfDoc, action: () => void copyAllText() },
     ]);
   }
   /** Runs a Tools menu command; TOOL_IDS.pdf in capabilities.ts lists them. */
@@ -943,6 +1015,7 @@
   onDestroy(() => {
     // The window no longer shows this document, so it has nothing unsaved.
     host.onHistory?.({ edited: false, undo: null, redo: null });
+    (host as StatusHost).onStatus?.("");
     observer?.disconnect();
     activeTextLayer?.cancel();
     void pdfDoc?.cleanup().catch(() => {});
@@ -952,12 +1025,22 @@
 <svelte:window on:keydown={onWindowKeydown} />
 
 <div class="desk-pdf">
-  <aside class="desk-pdf-rail">
+  {#if pagesOpen}
+    <!-- svelte-ignore a11y_click_events_have_key_events -->
+    <div class="ws-scrim ws-scrim-narrow" role="presentation" onclick={closePages}></div>
+  {/if}
+  <aside class="desk-pdf-rail side-rail ws-rail" class:open={pagesOpen} data-narrow="drawer" aria-label="Pages" bind:this={railEl}>
+    <div class="pdf-drawer-head ws-narrow-only">
+      <span class="side-rail-heading">Pages</span>
+      <button type="button" class="btn-tool icon-only" aria-label="Close" title="Close" onclick={closePages}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
+      </button>
+    </div>
     {#if loading}
       <p class="desk-rail-note">Reading…</p>
     {:else if pdfDoc}
       <!-- svelte-ignore a11y_interactive_supports_focus -->
-      <div class="desk-pdf-thumbs" role="listbox" aria-multiselectable="true" aria-label="Pages" tabindex="-1" onkeydown={onRailKeydown}>
+      <div class="desk-pdf-thumbs" role="listbox" aria-multiselectable="true" aria-label="Pages" tabindex="-1" onkeydown={onRailKeydown} bind:this={thumbsEl}>
         {#each Array.from({ length: pdfDoc.numPages }, (_, index) => index + 1) as number (number)}
           <button
             type="button"
@@ -986,35 +1069,28 @@
       </div>
     {/if}
 
-    <p class="desk-rail-title tools">Pages</p>
-    <button type="button" class="desk-rail-tool" onclick={() => rotatePages(selectedPages(), 270)} disabled={working}>
-      <svg aria-hidden="true" class="ico mirror" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate left
+    <p class="side-rail-heading">Selected pages</p>
+    <button type="button" class="side-rail-row" onclick={() => rotatePages(selectedPages(), 270)} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-arrow-counter-clockwise"></use></svg>Rotate Left
     </button>
-    <button type="button" class="desk-rail-tool" onclick={() => rotatePages(selectedPages(), 90)} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate right
+    <button type="button" class="side-rail-row" onclick={() => rotatePages(selectedPages(), 90)} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg>Rotate Right
     </button>
-    <button type="button" class="desk-rail-tool" onclick={() => deletePages(selectedPages())} disabled={working || totalPages < 2}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-trash"></use></svg>Delete pages
+    <button type="button" class="side-rail-row" onclick={() => deletePages(selectedPages())} disabled={working || totalPages < 2}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-trash"></use></svg>Delete Pages
     </button>
-    <button type="button" class="desk-rail-tool" onclick={insertPages} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-plus"></use></svg>Insert from file…
+    <button type="button" class="side-rail-row" onclick={insertPages} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-file-plus"></use></svg>Insert Pages from File…
     </button>
-    <p class="desk-rail-title tools">New file</p>
-    <button type="button" class="desk-rail-tool" onclick={() => void extractPages()} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Extract pages…
+    <p class="side-rail-heading">New file</p>
+    <button type="button" class="side-rail-row" onclick={() => void extractPages()} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg>Extract Pages…
     </button>
-    <button type="button" class="desk-rail-tool" onclick={splitEveryPage} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Split into pages…
+    <button type="button" class="side-rail-row" onclick={splitEveryPage} disabled={working}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-split"></use></svg>Split into Pages…
     </button>
-    <button type="button" class="desk-rail-tool" onclick={compress} disabled={working}>
+    <button type="button" class="side-rail-row" onclick={compress} disabled={working}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress…
-    </button>
-    <p class="desk-rail-title tools">Document</p>
-    <button type="button" class="desk-rail-tool" onclick={openFind}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-search"></use></svg>Find…
-    </button>
-    <button type="button" class="desk-rail-tool" onclick={printPdf} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-print"></use></svg>Print…
     </button>
   </aside>
 
@@ -1041,17 +1117,11 @@
         <button type="button" class="close" aria-label="Close find" onclick={closeFind}><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg></button>
       </div>
     {/if}
-    <div class="desk-docbar">
-      <span><b>{totalPages} {totalPages === 1 ? "page" : "pages"}</b>{#if selection.size > 1} · {selection.size} selected{/if}</span>
-      {#if busyLabel}<span aria-live="polite">{busyLabel}</span>{/if}
-      {#if error}<span class="desk-error">{error}</span>{/if}
-      <span class="desk-docbar-note">
-        {#if undoStack.length}<button type="button" class="desk-docbar-btn" disabled={working} onclick={() => void stepHistory("undo")}>{undoLabel("undo", undoStack.at(-1)?.label)}</button>{/if}
-        {#if redoStack.length}<button type="button" class="desk-docbar-btn" disabled={working} onclick={() => void stepHistory("redo")}>{undoLabel("redo", redoStack.at(-1)?.label)}</button>{/if}
-      </span>
-    </div>
+    {#if error && !pdfDoc && !loading}
+      <p class="desk-pdf-error" role="alert">{error}</p>
+    {/if}
     <div class="desk-pdf-page-wrap">
-      <div class="desk-pdf-page" bind:this={pageEl} role="region" aria-label={`Page ${page}`} oncontextmenu={pageMenu}>
+      <div class="desk-pdf-page" class:loading bind:this={pageEl} role="region" aria-label={`Page ${page}`} oncontextmenu={pageMenu}>
         {#if loading}
           <div class="desk-pdf-skeleton">
             <span></span><span></span><span></span><span></span>
@@ -1067,9 +1137,12 @@
 </div>
 
 {#if showFooter}
-<footer class="desk-window-footer">
-  <span class="desk-page-field">
-    Page
+<footer class="statusbar desk-pdf-footer">
+  <button type="button" class="btn-tool icon-only ws-narrow-only" aria-label="Pages" title="Pages" aria-expanded={pagesOpen} onclick={(event) => void showPages(event.currentTarget)}>
+    <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-list"></use></svg>
+  </button>
+  <span class="statusbar-cell desk-page-field">
+    <span class="ws-foot-opt">Page</span>
     <input
       type="text"
       inputmode="numeric"
@@ -1080,41 +1153,39 @@
     />
     of {totalPages}
   </span>
-  <span>{formatBytes(current?.byteLength ?? doc.size)}</span>
-  <span class="desk-footer-right">
-    <button type="button" onclick={() => setZoom(zoom - 0.25)} aria-label="Zoom out"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-zoom-out"></use></svg></button>
-    <span>{Math.round(zoom * 100)}%</span>
-    <button type="button" onclick={() => setZoom(zoom + 0.25)} aria-label="Zoom in"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-zoom"></use></svg></button>
-    <button type="button" onclick={() => setZoom(1)} aria-label="Fit page">Fit</button>
+  {#if selection.size > 1}<span class="statusbar-cell">{selection.size} selected</span>{/if}
+  <span class="statusbar-cell ws-foot-opt">{formatBytes(current?.byteLength ?? doc.size)}</span>
+  <span class="statusbar-end">
+    {#if error && pdfDoc}
+      <span class="statusbar-cell danger" role="alert">{error}</span>
+    {/if}
+    <span class="statusbar-cell" aria-live="polite">{busyLabel}</span>
+    <span class="statusbar-cell desk-pdf-zoom">
+      <button type="button" class="btn-tool icon-only ws-foot-opt" onclick={() => stepZoom(-1)} aria-label="Zoom Out" title="Zoom Out"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-magnifying-glass-minus"></use></svg></button>
+      <span class="desk-pdf-zoom-value">{Math.round(zoom * 100)}%</span>
+      <button type="button" class="btn-tool icon-only ws-foot-opt" onclick={() => stepZoom(1)} aria-label="Zoom In" title="Zoom In"><svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-zoom"></use></svg></button>
+    </span>
+    <span class="seg-group" role="group" aria-label="Zoom">
+      <button type="button" aria-pressed={zoomMode === "width"} onclick={() => setZoomMode("width")}>Fit width</button>
+      <button type="button" aria-pressed={zoomMode === "page"} onclick={() => setZoomMode("page")}>Fit page</button>
+      <button type="button" aria-pressed={zoomMode === "actual"} onclick={() => setZoomMode("actual")} title="Actual size">100%</button>
+    </span>
   </span>
 </footer>
 {/if}
 
-
 <style>
 
   .desk-pdf {
+    position: relative;
     flex: 1;
     min-height: 0;
     display: flex;
     background: var(--bg-canvas);
   }
-  .desk-pdf-rail {
-    width: 180px;
-    flex: none;
-    overflow: auto;
-    padding: 12px;
-    background: var(--bg-surface);
-    border-right: 1px solid var(--border-subtle);
-  }
-  .desk-rail-title {
-    margin: 0 0 8px;
-    color: var(--text-secondary);
-    font-size: 12px;
-    font-weight: 500;
-  }
-  .desk-rail-title.tools { margin-top: 16px; }
-  .desk-rail-note { color: var(--text-secondary); font-size: 12px; }
+  .pdf-drawer-head { width: 100%; align-items: center; justify-content: space-between; margin: 0 0 8px; }
+  .pdf-drawer-head .side-rail-heading { margin: 0; }
+  .desk-rail-note { margin: 0 8px 8px; color: var(--text-secondary); font-size: var(--text-xs); }
   .desk-pdf-thumbs {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1130,10 +1201,10 @@
     padding: 4px;
     overflow: hidden;
     border: 1px solid var(--border-subtle);
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: var(--paper);
     cursor: pointer;
-    font-size: 11px;
+    font-size: var(--text-2xs);
     color: var(--paper-muted);
   }
   .desk-thumb:hover { border-color: var(--text-secondary); }
@@ -1141,32 +1212,21 @@
   .desk-thumb.selected { border-color: var(--action-primary); box-shadow: 0 0 0 1px var(--action-primary); }
   .desk-thumb.drop-before { box-shadow: -3px 0 0 var(--action-primary); }
   .desk-thumb.drop-after { box-shadow: 3px 0 0 var(--action-primary); }
-  .desk-docbar-btn {
-    height: 24px;
-    padding: 0 8px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-primary);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-  }
-  .desk-docbar-btn:disabled { opacity: 0.5; cursor: default; }
-  .desk-docbar-note { display: flex; gap: 6px; }
-  .desk-page-field { display: inline-flex; align-items: center; gap: 4px; }
+  .desk-pdf-footer { padding-right: 24px; }
+  .desk-page-field { gap: 4px; overflow: visible; }
   .desk-page-field input {
     width: 38px;
-    height: 20px;
+    height: 22px;
     padding: 0 4px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 3px;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-control);
     background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
-    font-size: 12px;
     text-align: center;
   }
+  .desk-pdf-zoom { gap: 2px; overflow: visible; }
+  .desk-pdf-zoom-value { min-width: 38px; text-align: center; }
   .desk-thumb.selected::before {
     content: "✓";
     position: absolute;
@@ -1177,10 +1237,10 @@
     height: 15px;
     display: grid;
     place-items: center;
-    border-radius: 3px;
+    border-radius: var(--radius-control);
     background: var(--action-primary);
     color: var(--text-on-action);
-    font-size: 10px;
+    font-size: var(--text-2xs);
     line-height: 1;
   }
   .desk-thumb img { width: 100%; height: auto; object-fit: contain; display: block; }
@@ -1189,50 +1249,23 @@
     right: 5px;
     bottom: 3px;
     padding: 0 3px;
-    border-radius: 2px;
+    border-radius: var(--radius-inline);
     background: var(--paper);
     color: var(--paper-muted);
-    font-size: 11px;
+    font-size: var(--text-2xs);
   }
-  .desk-rail-tool {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    width: calc(100% + 16px);
-    margin: 0 -8px 1px;
-    padding: 4px 8px;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--text-primary);
-    font-size: 12px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .desk-rail-tool:hover { background: var(--bg-subtle); }
-  .desk-rail-tool .ico { width: 16px; height: 16px; color: var(--text-secondary); }
-  .desk-rail-tool:disabled { opacity: 0.45; cursor: default; }
   .desk-pdf-stage {
     flex: 1;
     min-width: 0;
     overflow: auto;
+    scrollbar-gutter: stable;
     padding: 16px 20px 24px;
   }
   .desk-pdf-stage:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -2px;
   }
-  .desk-docbar {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin: 0 0 12px;
-    color: var(--text-secondary);
-    font-size: 12px;
-  }
-  .desk-docbar b { color: var(--text-primary); font-weight: 500; }
-  .desk-docbar-note { margin-left: auto; }
-  .desk-error { color: var(--color-red-600); }
+  .desk-pdf-error { margin: 0 0 12px; color: var(--status-danger); font-size: var(--text-xs); }
   .desk-pdf-page-wrap {
     display: flex;
     justify-content: safe center;
@@ -1240,8 +1273,7 @@
   }
   .desk-pdf-page {
     flex: none;
-    max-width: 100%;
-    min-height: 400px;
+    max-width: none;
     background: var(--paper);
     border: 1px solid var(--border-strong);
     line-height: 0;
@@ -1262,10 +1294,9 @@
   .desk-pdf-skeleton span:nth-child(2) { width: 70%; }
   .desk-pdf-skeleton span:nth-child(3) { width: 52%; }
   .desk-pdf-skeleton span:nth-child(4) { width: 64%; margin-bottom: 22px; }
-  .desk-pdf-skeleton p { margin: 22px 0 0; font-size: 12px; color: var(--paper-muted); }
-  .desk-pdf-page {
-    position: relative;
-  }
+  .desk-pdf-skeleton p { margin: 22px 0 0; font-size: var(--text-xs); color: var(--paper-muted); }
+  .desk-pdf-page { position: relative; }
+  .desk-pdf-page.loading { min-height: 400px; max-width: 100%; }
   .desk-pdf-render {
     position: relative;
     max-width: none;
@@ -1321,7 +1352,7 @@
     margin: 0 0 10px;
     padding: 5px 6px 5px 9px;
     border: 1px solid var(--control-border);
-    border-radius: 6px;
+    border-radius: var(--radius-control);
     background: var(--bg-surface);
     color: var(--text-secondary);
   }
@@ -1334,22 +1365,22 @@
     background: transparent;
     color: var(--text-primary);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--text-xs);
     outline: none;
   }
   .desk-pdf-find input:focus-visible {
     outline: 2px solid var(--focus-ring);
     outline-offset: -1px;
   }
-  .desk-pdf-find-count { font-size: 11px; white-space: nowrap; }
+  .desk-pdf-find-count { font-size: var(--text-2xs); white-space: nowrap; }
   .desk-pdf-find button {
     width: 26px;
     height: 26px;
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 13px;
+    font-size: var(--text-xs);
     cursor: pointer;
   }
   .desk-pdf-find button:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
@@ -1358,14 +1389,18 @@
   .desk-pdf-find button .ico { width: 14px; height: 14px; }
   .desk-pdf-find .ico.up { transform: rotate(-90deg); }
   .desk-pdf-find .ico.down { transform: rotate(90deg); }
-  .desk-window-footer button .ico { width: 14px; height: 14px; display: block; }
   :global(.pdf-find-hit) {
-    background: color-mix(in srgb, #f1b33d 34%, transparent);
-    border-radius: 2px;
+    background: var(--highlight-match);
+    border-radius: var(--radius-inline);
   }
   :global(.pdf-find-active) {
-    background: color-mix(in srgb, #f1b33d 70%, transparent);
-    outline: 1px solid #f1b33d;
+    background: var(--highlight-match-active);
+    outline: 1px solid var(--find-highlight);
   }
-  .desk-rail-tool .ico.mirror { transform: scaleX(-1); }
+
+  /* 2.3 narrow: the rail is a Pages drawer (workspaces/layout.css), the page uses the width */
+  @container workspace (max-width: 600px) {
+    .desk-pdf-stage { padding: 12px; }
+    .desk-pdf-footer { gap: 12px; padding: 0 12px; }
+  }
 </style>

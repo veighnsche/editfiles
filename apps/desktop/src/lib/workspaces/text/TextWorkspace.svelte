@@ -6,6 +6,7 @@
   import { copyName } from "../../vocabulary";
   import { countText, findAll, findPattern, isCodeExt, type TextDescription } from "./textFormat";
   import TransformPanel from "../TransformPanel.svelte";
+  import FindBar from "../FindBar.svelte";
   import {
     TEXT_CONVERSIONS,
     firstOption,
@@ -32,7 +33,7 @@
   let editor: HTMLTextAreaElement | undefined;
   let mirror: HTMLDivElement | undefined;
   let gutter: HTMLDivElement | undefined;
-  let findInput: HTMLInputElement | undefined;
+  let findBar: { focus: () => Promise<void>; focusQuery: () => void } | undefined;
   let description: TextDescription | null = null;
 
   const code = isCodeExt(doc.ext);
@@ -103,8 +104,7 @@
       if (!selected.includes("\n")) query = selected;
     }
     await tick();
-    findInput?.focus();
-    findInput?.select();
+    await findBar?.focus();
   }
 
   function closeFind() {
@@ -172,7 +172,7 @@
       editor?.setSelectionRange(matches[current][0], matches[current][1]);
       scrollToOffset(matches[current][0]);
     }
-    findInput?.focus();
+    findBar?.focusQuery();
   }
 
   async function replaceAll() {
@@ -188,20 +188,7 @@
     insertAt(0, text.length, next);
     await tick();
     host.notify(`Replaced ${count} ${count === 1 ? "match" : "matches"}.`);
-    findInput?.focus();
-  }
-
-  function findKeydown(event: KeyboardEvent) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      stepFind(event.shiftKey ? -1 : 1);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      closeFind();
-    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "g") {
-      event.preventDefault();
-      stepFind(event.shiftKey ? -1 : 1);
-    }
+    findBar?.focusQuery();
   }
 
   // ---- Saving ----
@@ -523,30 +510,52 @@
     document.execCommand(kind);
   }
 
+  /**
+   * A menu row that opens a submenu (docs/VISUAL_AUDIT.md 2.11). A menu with submenus opens
+   * `items`; elsewhere `action` reopens the menu in place with the child rows.
+   */
+  type MenuRow = WorkspaceMenuItem & { items?: WorkspaceMenuItem[] };
+
+  function transformRows(ids: string[]): WorkspaceMenuItem[] {
+    return ids.flatMap((id): WorkspaceMenuItem[] => {
+      if (id === "-") return [{ separator: true }];
+      const def = transformById(id);
+      return def ? [{ label: def.label, action: () => runTransform(id) }] : [];
+    });
+  }
+
   function openEditorMenu(x: number, y: number) {
     if (!host.showMenu) return;
+    const show = host.showMenu;
     const hasSelection = Boolean(selection());
-    const items: WorkspaceMenuItem[] = [
-      { label: "Undo", icon: "undo", action: () => history("undo") },
-      { label: "Redo", icon: "redo", action: () => history("redo") },
+    const submenu = (label: string, children: WorkspaceMenuItem[]): MenuRow => ({
+      label,
+      items: children,
+      action: () => show(x, y, children),
+    });
+    const items: MenuRow[] = [
+      { label: "Undo", icon: "undo", shortcut: "⌘Z", action: () => history("undo") },
+      { label: "Redo", icon: "redo", shortcut: "⇧⌘Z", action: () => history("redo") },
       { separator: true },
-      { label: "Cut", icon: "scissors", disabled: !hasSelection, action: () => void copySelection(true) },
-      { label: "Copy", icon: "copy", disabled: !hasSelection, action: () => void copySelection(false) },
-      { label: "Paste", icon: "file", action: () => void paste() },
-      { label: "Select All", action: () => { editor?.focus(); editor?.select(); } },
+      { label: "Cut", icon: "scissors", shortcut: "⌘X", disabled: !hasSelection, action: () => void copySelection(true) },
+      { label: "Copy", icon: "copy", shortcut: "⌘C", disabled: !hasSelection, action: () => void copySelection(false) },
+      { label: "Paste", icon: "clipboard-text", shortcut: "⌘V", action: () => void paste() },
+      { label: "Select All", shortcut: "⌘A", action: () => { editor?.focus(); editor?.select(); } },
       { separator: true },
-      { label: "Find…", icon: "search", action: () => void find() },
-      { label: "Find and Replace…", icon: "search", action: () => void find(true) },
+      { label: "Find…", icon: "search", shortcut: "⌘F", action: () => void find() },
+      { label: "Find and Replace…", shortcut: "⌥⌘F", action: () => void find(true) },
     ];
     if (hasSelection && host.transformText) {
-      // The selected text: change its case, sort its lines, encode or decode it.
-      items.push({ separator: true });
-      for (const id of ["upper-case", "lower-case", "title-case", "sort-lines", "base64-encode", "base64-decode", "url-encode", "url-decode"]) {
-        const def = transformById(id);
-        if (def) items.push({ label: def.label, icon: "wand", action: () => runTransform(id) });
-      }
+      // The selected text: change its case, sort its lines, encode or decode it. Transform
+      // rows carry no icon: the wand marks the Transform menu, not its items (2.11 R3).
+      items.push(
+        { separator: true },
+        submenu("Change Case", transformRows(["upper-case", "lower-case", "title-case"])),
+        ...transformRows(["sort-lines"]),
+        submenu("Encode and Decode", transformRows(["base64-encode", "base64-decode", "-", "url-encode", "url-decode"])),
+      );
     }
-    host.showMenu(x, y, items);
+    show(x, y, items);
   }
 
   function editorMenu(event: MouseEvent) {
@@ -638,13 +647,16 @@
 <div class="desk-text-shell">
 <div class="desk-text">
   <div class="desk-workspace-tools">
-    <label class="toggle"><input type="checkbox" bind:checked={wrap} /> Wrap lines</label>
-    <label class="toggle" title={wrap ? "Line numbers show when lines don't wrap" : ""}>
-      <input type="checkbox" bind:checked={lineNumbers} disabled={wrap} /> Line numbers
+    <label class="toggle" title={wrap ? "Line numbers show when lines don't wrap" : undefined}>
+      <input type="checkbox" bind:checked={wrap} /> Wrap lines
     </label>
+    {#if !wrap}
+      <!-- Wrapped lines can't be numbered in this editor, so the option shows only while lines don't wrap. -->
+      <label class="toggle"><input type="checkbox" bind:checked={lineNumbers} /> Line numbers</label>
+    {/if}
     <span class="tools-end">
       {#if markdown && host.markdownHtml}
-        <label class="toggle">Preview
+        <label class="toggle"><span class="preview-word">Preview</span>
           <select bind:value={previewMode} aria-label="Markdown preview">
             <option value="off">Off</option>
             <option value="side">Side by side</option>
@@ -652,49 +664,31 @@
           </select>
         </label>
       {/if}
-      <button type="button" class="tool" onclick={() => void find()}>Find…</button>
+      <button type="button" class="btn-tool" title="⌘F" onclick={() => void find()}>Find…</button>
     </span>
   </div>
 
   {#if findOpen}
-    <div class="find-bar" role="search">
-      <div class="find-row">
-        <input
-          bind:this={findInput}
-          bind:value={query}
-          type="search"
-          placeholder="Find"
-          aria-label="Find"
-          onkeydown={findKeydown}
-          oninput={() => (current = -1)}
-        />
-        <span class="count" aria-live="polite">
-          {#if patternError}<span class="pattern-error" title={patternError}>Not a valid pattern</span>{:else if query}{matches.length ? `${current < 0 ? 0 : current + 1} of ${matches.length}` : "No matches"}{/if}
-        </span>
-        <button type="button" class="tool" aria-label="Previous match" disabled={!matches.length} onclick={() => stepFind(-1)}>‹</button>
-        <button type="button" class="tool" aria-label="Next match" disabled={!matches.length} onclick={() => stepFind(1)}>›</button>
-        <label class="toggle"><input type="checkbox" bind:checked={matchCase} /> Match case</label>
-        <label class="toggle" title="Use a regular expression. Replace with $1, $2… for its groups."><input type="checkbox" bind:checked={useRegex} aria-label="Regular expression" oninput={() => (current = -1)} /> <code>.*</code></label>
-        <button type="button" class="tool" onclick={() => (replaceOpen = !replaceOpen)}>{replaceOpen ? "Hide Replace" : "Replace…"}</button>
-        <button type="button" class="tool" title="Close Find" onclick={closeFind}>Done</button>
-      </div>
-      {#if replaceOpen}
-        <div class="find-row">
-          <input
-            bind:value={replacement}
-            type="text"
-            placeholder="Replace with"
-            aria-label="Replace with"
-            onkeydown={(event) => {
-              if (event.key === "Enter") { event.preventDefault(); void replaceOne(); }
-              else if (event.key === "Escape") { event.preventDefault(); closeFind(); }
-            }}
-          />
-          <button type="button" class="tool" disabled={!matches.length} onclick={() => void replaceOne()}>Replace</button>
-          <button type="button" class="tool" disabled={!matches.length} onclick={() => void replaceAll()}>Replace All</button>
-        </div>
-      {/if}
-    </div>
+    <FindBar
+      bind:this={findBar}
+      bind:query
+      bind:matchCase
+      bind:useRegex
+      bind:replaceOpen
+      bind:replacement
+      current={current}
+      total={matches.length}
+      error={patternError ? "Not a valid pattern" : ""}
+      errorDetail={patternError}
+      caseOption
+      regexOption
+      replaceOption
+      onStep={stepFind}
+      onClose={closeFind}
+      onQueryChange={() => (current = -1)}
+      onReplace={() => void replaceOne()}
+      onReplaceAll={() => void replaceAll()}
+    />
   {/if}
 
   {#if loading}
@@ -740,6 +734,9 @@
   {/if}
 </div>
 {#if panelDef}
+  <!-- Below 960px the panel overlays the editor; a click on the scrim closes it (2.3). -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="ws-scrim" role="presentation" onclick={() => { panelDef = null; editor?.focus(); }}></div>
   <TransformPanel
     def={panelDef}
     settings={panelSettings}
@@ -759,18 +756,23 @@
 </div>
 
 {#if showFooter}
-<footer class="desk-window-footer">
-  <span>Line {caret.line}, column {caret.column}</span>
-  <span>{format(lineCount)} {lineCount === 1 ? "line" : "lines"}</span>
-  <span>{format(counts.words)} {counts.words === 1 ? "word" : "words"} · {format(counts.characters)} {counts.characters === 1 ? "character" : "characters"}</span>
-  {#if selectedCounts}<span>Selected: {format(selectedCounts.words)} {selectedCounts.words === 1 ? "word" : "words"} · {format(selectedCounts.characters)} {selectedCounts.characters === 1 ? "character" : "characters"}</span>{/if}
-  <span>{doc.ext.toUpperCase()}</span>
-  {#if shownDescription}<span title={Object.keys(saveFormat).length ? "Save changes the file to this encoding and these line endings" : "Save keeps this encoding and these line endings"}>{shownDescription.encoding} · {shownDescription.lineEnding}{Object.keys(saveFormat).length ? " (on Save)" : ""}</span>{/if}
+<!-- File facts on the left, live state on the right (docs/VISUAL_AUDIT.md 2.6). At narrow
+     widths the ws-foot-opt cells drop, leaving encoding, words and the caret (2.3). -->
+<footer class="desk-window-footer statusbar">
+  <span class="statusbar-cell ws-foot-opt">{doc.ext.toUpperCase()}</span>
+  {#if shownDescription}<span class="statusbar-cell" title={Object.keys(saveFormat).length ? "Save changes the file to this encoding and these line endings" : "Save keeps this encoding and these line endings"}>{shownDescription.encoding} · {shownDescription.lineEnding}{Object.keys(saveFormat).length ? " (on Save)" : ""}</span>{/if}
+  <span class="statusbar-end">
+    {#if selectedCounts}<span class="statusbar-cell">Selected: {format(selectedCounts.words)} {selectedCounts.words === 1 ? "word" : "words"}, {format(selectedCounts.characters)} {selectedCounts.characters === 1 ? "character" : "characters"}</span>{/if}
+    <span class="statusbar-cell ws-foot-opt">{format(lineCount)} {lineCount === 1 ? "line" : "lines"}</span>
+    <span class="statusbar-cell" class:ws-foot-opt={!!selectedCounts}>{format(counts.words)} {counts.words === 1 ? "word" : "words"}</span>
+    <span class="statusbar-cell ws-foot-opt">{format(counts.characters)} {counts.characters === 1 ? "character" : "characters"}</span>
+    <span class="statusbar-cell">Line {caret.line}, column {caret.column}</span>
+  </span>
 </footer>
 {/if}
 
 <style>
-  .desk-text-shell { flex: 1; min-height: 0; display: flex; }
+  .desk-text-shell { position: relative; flex: 1; min-height: 0; display: flex; }
   .desk-text {
     flex: 1;
     min-width: 0;
@@ -780,71 +782,31 @@
     padding: 12px 16px 0;
     background: var(--bg-canvas);
   }
-  .desk-workspace-tools,
-  .find-row {
+  /* One row at every width (2.3): nothing here wraps. */
+  .desk-workspace-tools {
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 12px;
     flex: none;
+    min-width: 0;
+    margin-bottom: 8px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-xs);
+    white-space: nowrap;
   }
-  .desk-workspace-tools { margin-bottom: 8px; }
   .tools-end { margin-left: auto; display: flex; align-items: center; gap: 12px; }
   .toggle { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
-  .toggle:has(input:disabled) { opacity: 0.55; cursor: default; }
-  .tool {
-    height: 28px;
-    padding: 0 10px;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: 12px;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .tool:disabled {
-    border-color: var(--border-subtle);
-    background: transparent;
-    color: var(--text-secondary);
-    cursor: default;
-  }
   .desk-workspace-tools select {
-    height: 28px;
+    height: var(--control-sm);
     padding: 0 6px;
     border: 1px solid var(--border-strong);
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
-  .find-bar {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    margin-bottom: 8px;
-    padding: 8px 10px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 8px;
-    background: var(--bg-subtle);
-  }
-  .find-row input[type="search"],
-  .find-row input[type="text"] {
-    width: 220px;
-    padding: 4px 8px;
-    border: 1px solid var(--control-border);
-    border-radius: 6px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: 13px;
-  }
-  .count { min-width: 74px; font-variant-numeric: tabular-nums; }
-  .pattern-error { color: var(--file-pdf); }
-  .toggle code { font-size: 11px; }
   .editor-row { flex: 1; min-height: 0; display: flex; gap: 12px; }
   .editor-frame.hidden { display: none; }
   .md-preview {
@@ -853,33 +815,33 @@
     margin-bottom: 16px;
     padding: 16px 24px;
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
+    border-radius: var(--radius-panel);
     background: var(--bg-surface);
     color: var(--text-primary);
     overflow: auto;
-    font: 400 14px/1.6 var(--font-ui);
+    font: 400 var(--text-sm)/1.6 var(--font-ui);
   }
   .md-preview :global(h1), .md-preview :global(h2), .md-preview :global(h3) { line-height: 1.25; margin: 1.2em 0 0.5em; }
   .md-preview :global(:first-child) { margin-top: 0; }
-  .md-preview :global(pre) { padding: 10px 12px; border-radius: 6px; background: var(--bg-subtle); overflow: auto; }
-  .md-preview :global(code) { font: 12.5px/1.5 var(--font-mono); }
+  .md-preview :global(pre) { padding: 8px 12px; border-radius: var(--radius-control); background: var(--bg-subtle); overflow: auto; }
+  .md-preview :global(code) { font: var(--text-xs)/1.5 var(--font-mono); }
   .md-preview :global(blockquote) { margin: 0; padding-left: 12px; border-left: 3px solid var(--border-subtle); color: var(--text-secondary); }
   .md-preview :global(table) { border-collapse: collapse; }
-  .md-preview :global(th), .md-preview :global(td) { padding: 4px 10px; border: 1px solid var(--border-subtle); }
+  .md-preview :global(th), .md-preview :global(td) { padding: 4px 8px; border: 1px solid var(--border-subtle); }
   .md-preview :global(img) { max-width: 100%; }
-  .md-preview :global(a) { color: var(--text-link, #2563eb); }
+  .md-preview :global(a) { color: var(--action-primary); }
   .editor-frame {
     flex: 1;
     min-height: 0;
     display: flex;
     margin-bottom: 16px;
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
+    border-radius: var(--radius-panel);
     background: var(--bg-surface);
     overflow: hidden;
-    --editor-font: 400 14px/1.65 var(--font-ui);
+    --editor-font: 400 var(--text-sm)/1.65 var(--font-ui);
   }
-  .editor-frame.mono { --editor-font: 400 13px/1.6 var(--font-mono); }
+  .editor-frame.mono { --editor-font: 400 var(--text-sm)/1.6 var(--font-mono); }
   .editor-frame:focus-within { outline: 1px solid var(--focus-ring); outline-offset: -1px; }
   .gutter {
     flex: none;
@@ -925,11 +887,14 @@
     color: transparent;
     pointer-events: none;
   }
-  .mirror mark { color: transparent; border-radius: 2px; background: var(--highlight-match); }
+  .mirror mark { color: transparent; border-radius: var(--radius-inline); background: var(--highlight-match); }
   .mirror mark.active { background: var(--highlight-match-active); }
-  .desk-empty { padding: 18px; color: var(--text-secondary); font-size: 13px; }
-  @media (max-width: 720px) {
-    .desk-workspace-tools,
-    .find-row { flex-wrap: wrap; }
+  .desk-empty { padding: 16px; color: var(--text-secondary); font-size: var(--text-sm); }
+  @container workspace (max-width: 600px) {
+    .desk-text { padding: 8px 12px 0; }
+    /* The select keeps its accessible name; the row scrolls rather than wraps if it still can't fit. */
+    .preview-word { display: none; }
+    .desk-workspace-tools { overflow-x: auto; scrollbar-width: none; padding: 2px; margin: -2px -2px 6px; }
+    .editor-frame, .md-preview { margin-bottom: 12px; }
   }
 </style>

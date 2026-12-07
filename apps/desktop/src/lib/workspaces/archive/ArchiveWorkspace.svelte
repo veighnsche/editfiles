@@ -19,7 +19,10 @@
   let anchor = -1;
 
   $: count = selected.size;
-  $: extractLabel = count ? `Extract ${count} selected` : "Extract all";
+  $: extractLabel = count ? `Extract ${count} Selected` : "Extract All";
+  $: entryCount = `${entries.length}${truncated ? "+" : ""} ${entries.length === 1 ? "entry" : "entries"}`;
+  /** The footer's live cell: a result or progress message, else how to use the list. */
+  const hint = "Double-click a file to open it. Click, Shift-click or ⌘-click to choose what to extract.";
 
   function formatBytes(bytes: number): string {
     if (bytes < 1024) return `${bytes} B`;
@@ -154,21 +157,17 @@
 </script>
 
 <div class="desk-archive">
-  <div class="desk-workspace-tools archive-tools">
-    <span>{format}</span>
-    <span>{entries.length}{truncated ? "+" : ""} entries{count ? ` · ${count} selected` : ""}</span>
-    <span class="archive-actions">
-      <button type="button" class="btn-primary" onclick={() => void extract(false)} disabled={!!busy || loading || !!error}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
-        {busy === "extract" ? "Extracting…" : extractLabel}
-      </button>
-      <button type="button" class="btn-outline" onclick={() => void extract(true)} disabled={!!busy || loading || !!error}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>Extract to…
-      </button>
-      <button type="button" class="btn-outline" onclick={() => void saveCopy()}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg>{ACTIONS.saveCopy}
-      </button>
-    </span>
+  <div class="desk-workspace-tools archive-tools" role="toolbar" aria-label="Archive">
+    <button type="button" class="btn-tool primary" onclick={() => void extract(false)} disabled={!!busy || loading || !!error} title={extractLabel}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>
+      <span class="ws-label">{busy === "extract" ? "Extracting…" : extractLabel}</span>
+    </button>
+    <button type="button" class="btn-tool" onclick={() => void extract(true)} disabled={!!busy || loading || !!error} title={ACTIONS.extractTo}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg><span class="ws-label">{ACTIONS.extractTo}</span>
+    </button>
+    <button type="button" class="btn-tool" onclick={() => void saveCopy()} title={ACTIONS.saveCopy}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-save"></use></svg><span class="ws-label">{ACTIONS.saveCopy}</span>
+    </button>
   </div>
 
   {#if loading}
@@ -213,18 +212,21 @@
       <p class="archive-note">Showing the first 1,000 entries.</p>
     {/if}
 
-    <p class="archive-status" role="status" aria-live="polite">
-      {status || "Double-click a file to open it. Click, Shift-click or ⌘-click to choose what to extract."}
-    </p>
+    {#if !showFooter}
+      <p class="archive-status" role="status" aria-live="polite">{status || hint}</p>
+    {/if}
   {/if}
 </div>
 
 {#if showFooter}
-  <footer class="desk-window-footer">
-    <span>{format}</span>
-    <span>{entries.length}{truncated ? "+" : ""} entries</span>
-    <span>Local only</span>
-    <span class="desk-footer-right">{busy ? "Working…" : "Ready"}</span>
+  <footer class="desk-window-footer statusbar">
+    <span class="statusbar-cell ws-foot-opt">{format}</span>
+    <span class="statusbar-cell">{entryCount}</span>
+    {#if count}<span class="statusbar-cell">{count} selected</span>{/if}
+    <span class="statusbar-cell ws-foot-opt">Local only</span>
+    <span class="statusbar-end archive-live" role="status" aria-live="polite" title={status || hint}>
+      {busy && !status ? "Working…" : status || (loading || error ? "" : hint)}
+    </span>
   </footer>
 {/if}
 
@@ -234,30 +236,16 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: 12px 16px 0;
+    padding: 12px 16px;
     background: var(--bg-canvas);
   }
   .desk-workspace-tools {
     display: flex;
     align-items: center;
-    gap: 12px;
+    justify-content: flex-end;
+    gap: 6px;
     flex: none;
     margin-bottom: 8px;
-    color: var(--text-secondary);
-    font-size: 12px;
-  }
-  .archive-tools { flex-wrap: wrap; }
-  .archive-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
-  .archive-actions .btn-outline,
-  .archive-actions .btn-primary {
-    height: 32px;
-    gap: 6px;
-    padding: 0 12px;
-    font-size: var(--text-xs);
-  }
-  .archive-actions .ico { width: 16px; height: 16px; }
-  @media (max-width: 520px) {
-    .archive-actions { margin-left: 0; width: 100%; }
   }
   .archive-scroll {
     flex: 1;
@@ -280,12 +268,12 @@
   .archive-list li { cursor: default; user-select: none; }
   .archive-list li:hover { background: var(--bg-subtle); }
   .archive-list li.selected,
-  .archive-list li.selected:hover { background: var(--bg-hover); }
+  .archive-list li.selected:hover { background: var(--selection-bg); color: var(--selection-text); }
   .archive-list .ico { width: 16px; height: 16px; color: var(--text-secondary); }
   .entry-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .entry-size { flex: none; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
-  .archive-note { margin: 6px 0 0; color: var(--text-secondary); font-size: 11px; }
-  .archive-status { margin: 8px 0 12px; min-height: 16px; font-size: 12px; color: var(--text-secondary); }
-  .desk-empty { color: var(--text-secondary); font-size: 13px; }
-  .desk-footer-right { margin-left: auto; }
+  .archive-note { margin: 6px 0 0; color: var(--text-secondary); font-size: var(--text-2xs); }
+  .archive-status { margin: 8px 0 0; min-height: 16px; font-size: var(--text-xs); color: var(--text-secondary); }
+  .desk-empty { color: var(--text-secondary); font-size: var(--text-xs); }
+  .archive-live { display: block; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 </style>

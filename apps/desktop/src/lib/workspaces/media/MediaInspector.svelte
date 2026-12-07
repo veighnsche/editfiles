@@ -287,11 +287,26 @@
   }
 </script>
 
-<aside class="inspector" aria-label="Media inspector">
+<!-- Docked at wide widths; a drawer, then a bottom sheet, on narrower windows
+     (workspaces/layout.css .ws-panel, docs/VISUAL_AUDIT.md 2.3). The footer holds the one
+     action and stays pinned while the body scrolls. -->
+<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+<aside
+  class="inspector ws-panel"
+  aria-label="Media inspector"
+  onkeydown={(event) => {
+    // In a field, Escape puts the value back instead (see the In/Out fields).
+    const inField = (event.target as HTMLElement).closest("input, select, textarea");
+    if (event.key === "Escape" && !event.defaultPrevented && !inField) {
+      event.preventDefault();
+      onClose();
+    }
+  }}
+>
   <div class="inspector-head">
     <h2>{title}</h2>
-    <button class="panel-close" type="button" title="Close panel" aria-label="Close panel" onclick={onClose}>
-      <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close" /></svg>
+    <button class="panel-close" type="button" title="Close" aria-label="Close" onclick={onClose}>
+      <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-close" /></svg>
     </button>
   </div>
 
@@ -301,9 +316,9 @@
     {:else if activeTool === "trim"}
       <section class="section">
         <h3>Cut mode</h3>
-        <div class="segwide" role="group" aria-label="Cut mode">
-          <button class:active={settings.mode === "copy"} type="button" onclick={() => selectMode("copy")}>Fast copy</button>
-          <button class:active={settings.mode === "accurate"} type="button" onclick={() => selectMode("accurate")}>Accurate</button>
+        <div class="seg-group segwide" role="group" aria-label="Cut mode">
+          <button class:active={settings.mode === "copy"} aria-pressed={settings.mode === "copy"} type="button" onclick={() => selectMode("copy")}>Fast copy</button>
+          <button class:active={settings.mode === "accurate"} aria-pressed={settings.mode === "accurate"} type="button" onclick={() => selectMode("accurate")}>Accurate</button>
         </div>
         <p class="hint">
           {#if fastCopy}
@@ -356,7 +371,6 @@
             />
           </label>
         </div>
-        <div class="summary"><span>Selected duration</span><b>{formatTimecode(selectionDuration)}</b></div>
         <button class="textbtn" type="button" onclick={onResetRange}>Reset to the full file</button>
       </section>
 
@@ -477,15 +491,15 @@
           <button type="button" class:active={cropAspect === 4 / 3} onclick={() => chooseCropAspect(4 / 3)}>4:3</button>
         </div>
         <div class="summary"><span>Frame</span><b>{info.width} × {info.height}</b></div>
-        <p class="hint">The crop is saved as a cached working copy. The original is untouched.</p>
+        <p class="hint">The crop is saved as a cached working copy.</p>
       </section>
 
     {:else if activeTool === "resize"}
       <section class="section">
         <h3>Size</h3>
-        <div class="segwide">
-          <button type="button" class:active={resizeMode === "pixels"} onclick={() => (resizeMode = "pixels")}>Pixels</button>
-          <button type="button" class:active={resizeMode === "percent"} onclick={() => (resizeMode = "percent")}>Percent</button>
+        <div class="seg-group segwide" role="group" aria-label="Resize by">
+          <button type="button" class:active={resizeMode === "pixels"} aria-pressed={resizeMode === "pixels"} onclick={() => (resizeMode = "pixels")}>Pixels</button>
+          <button type="button" class:active={resizeMode === "percent"} aria-pressed={resizeMode === "percent"} onclick={() => (resizeMode = "percent")}>Percent</button>
         </div>
         {#if resizeMode === "pixels"}
           <div class="two">
@@ -498,7 +512,7 @@
         <label class="checkline"><input type="checkbox" bind:checked={resizePreserve} />Keep proportions</label>
         <label class="checkline"><input type="checkbox" bind:checked={resizeAllowUpscale} />Allow upscaling</label>
         <div class="summary"><span>Current</span><b>{info.width} × {info.height}</b></div>
-        <p class="hint">Resizing re-encodes the video. The original is untouched.</p>
+        <p class="hint">Resizing re-encodes the video.</p>
       </section>
 
     {:else if activeTool === "rotate"}
@@ -610,9 +624,9 @@
     {/if}
 
     {#if ["crop", "resize", "rotate", "speed", "compress"].includes(activeTool)}
-      <p class="note">Each edit makes a working copy you can undo. Many edits in a row can lower quality a little each time; the original file isn't changed.</p>
+      <p class="note">Each edit makes a working copy you can undo. Many edits in a row can lower quality a little each time.</p>
     {:else}
-      <p class="note">A new file is written where you choose. The original file stays untouched.</p>
+      <p class="note">A new file is written where you choose.</p>
     {/if}
 
     {#if workingCopyCount > 0}
@@ -626,12 +640,12 @@
     <div class="history">
       <div class="history-head">
         <h3>History</h3>
-        <div class="history-actions">
+        <div class="seg-group" role="group" aria-label="History">
           <button type="button" title={undoText} aria-label={undoText} disabled={!canUndo} onclick={onUndo}>
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-undo" /></svg>
+            <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-undo" /></svg>
           </button>
           <button type="button" title={redoText} aria-label={redoText} disabled={!canRedo} onclick={onRedo}>
-            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-redo" /></svg>
+            <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-redo" /></svg>
           </button>
         </div>
       </div>
@@ -659,74 +673,69 @@
 
     {#if activeTool === "trim"}
       <button class="primary" type="button" onclick={onExport} disabled={busy || duration <= 0 || selectionDuration <= 0}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-export" /></svg>
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-export" /></svg>
         {ACTIONS.export}
       </button>
       {#if info?.video}
         <button class="secondary" type="button" onclick={() => onFrame(frameFormat)} disabled={busy}>
-          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-frame" /></svg>
-          Save a frame instead
+          <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-frame" /></svg>
+          Save a Frame Instead
         </button>
       {/if}
     {:else if activeTool === "crop"}
       <button class="primary" type="button" onclick={applyCrop} disabled={busy || !info?.video || cropIsFull}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-crop" /></svg>
-        Apply crop to working copy
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-crop" /></svg>
+        Apply Crop
       </button>
       <button class="secondary" type="button" onclick={() => { onCropAspect(null); onCropRect({ x: 0, y: 0, width: 1, height: 1 }); }} disabled={busy || cropIsFull}>
-        Reset crop
+        Reset Crop
       </button>
     {:else if activeTool === "resize"}
       <button class="primary" type="button" onclick={applyResize} disabled={busy || !info?.video}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-resize" /></svg>
-        Apply resize
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-resize" /></svg>
+        Apply Resize
       </button>
     {:else if activeTool === "rotate"}
       <button class="primary" type="button" onclick={applyRotate} disabled={busy || !info?.video || (rotateQuarterTurns === 0 && !rotateFlipH && !rotateFlipV)}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-rotate" /></svg>
-        Apply rotation
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-rotate" /></svg>
+        Apply Rotation
       </button>
     {:else if activeTool === "speed"}
       <button class="primary" type="button" onclick={applySpeed} disabled={busy}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-speed" /></svg>
-        Apply speed
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-speed" /></svg>
+        Apply Speed
       </button>
     {:else if activeTool === "compress"}
       <button class="primary" type="button" onclick={applyCompress} disabled={busy}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-compress" /></svg>
-        Compress working copy
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-compress" /></svg>
+        Compress
       </button>
     {:else if activeTool === "audio"}
       <button class="primary" type="button" onclick={() => onExtractAudio(audioFormat)} disabled={busy || !info?.audio}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-audio" /></svg>
-        Extract audio copy
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-audio" /></svg>
+        Extract Audio
       </button>
     {:else if activeTool === "frame"}
       <button class="primary" type="button" onclick={() => onFrame(frameFormat)} disabled={busy || !info?.video}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-frame" /></svg>
-        Save frame
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-frame" /></svg>
+        Save Frame
       </button>
     {:else if activeTool === "gif"}
       <button class="primary" type="button" onclick={onGif} disabled={busy || !info?.video}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gif" /></svg>
-        Make a GIF copy
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-gif" /></svg>
+        Make GIF
       </button>
     {/if}
   </div>
 </aside>
 
 <style>
+  /* Box, position, border and background come from .ws-panel (workspaces/layout.css). */
   .inspector {
     min-width: 0;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
-    border-left: 1px solid var(--border-subtle);
-    background: var(--bg-surface);
   }
   .inspector-head {
-    height: 42px;
+    height: 40px;
     flex: none;
     display: flex;
     align-items: center;
@@ -736,8 +745,8 @@
   }
   .inspector-head h2 { flex: 1; margin: 0; font-size: var(--text-sm); font-weight: 500; }
   .panel-close {
-    width: 30px;
-    height: 30px;
+    width: var(--control-sm);
+    height: var(--control-sm);
     display: grid;
     place-items: center;
     border: 0;
@@ -751,43 +760,24 @@
   .inspector-body { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
   .inspector-foot { flex: none; padding: 10px 14px 12px; border-top: 1px solid var(--border-subtle); background: var(--bg-surface); }
   .section { margin: 0 0 18px; }
+  /* Sentence-case headings, like the rails (2.5, 2.13). */
   .section h3 {
     margin: 0 0 8px;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     font-weight: 500;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
     color: var(--text-secondary);
   }
-  .segwide {
-    display: flex;
-    width: 100%;
-    margin-bottom: 8px;
-    overflow: hidden;
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-control);
-  }
-  .segwide button {
-    flex: 1;
-    height: 30px;
-    border: 0;
-    border-right: 1px solid var(--border-subtle);
-    background: transparent;
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: var(--text-2xs);
-    cursor: pointer;
-  }
-  .segwide button:last-child { border-right: 0; }
-  .segwide button.active { background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; }
-  .hint { margin: 0 0 10px; font-size: var(--text-2xs); line-height: 1.5; color: var(--text-secondary); }
-  .hint.warning { color: var(--media-proxy); }
+  /* A full-width .seg-group (app.css). */
+  .segwide { display: flex; width: 100%; margin-bottom: 8px; }
+  .segwide > button { flex: 1; }
+  .hint { margin: 0 0 10px; font-size: var(--text-xs); line-height: 1.5; color: var(--text-secondary); }
+  .hint.warning { color: var(--status-warning); }
   .field { display: block; margin: 0 0 10px; }
-  .field > span { display: block; margin-bottom: 4px; font-size: var(--text-2xs); color: var(--text-secondary); }
+  .field > span { display: block; margin-bottom: 4px; font-size: var(--text-xs); color: var(--text-secondary); }
   .field input,
   .field select {
     width: 100%;
-    height: 34px;
+    height: var(--control-md);
     padding: 0 9px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
@@ -803,18 +793,19 @@
   .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .aspects { display: flex; flex-wrap: wrap; gap: 4px; margin: 2px 0 10px; }
   .aspects button {
-    height: 26px;
-    padding: 0 7px;
+    height: var(--control-sm);
+    padding: 0 8px;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-control);
     background: transparent;
     color: var(--text-secondary);
     font: inherit;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     cursor: pointer;
   }
   .aspects button:hover { background: var(--bg-subtle); color: var(--text-primary); }
-  .aspects button.active { border-color: var(--action-primary); background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; }
+  /* One "selected" language (2.12): the wash, no border. */
+  .aspects button.active { background: var(--selection-bg); color: var(--selection-text); font-weight: 500; }
   .summary {
     display: flex;
     align-items: baseline;
@@ -824,7 +815,7 @@
     margin: 6px 0 10px;
     border-radius: var(--radius-control);
     background: var(--bg-subtle);
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     color: var(--text-secondary);
   }
   .summary b { font-size: var(--text-xs); font-weight: 500; color: var(--text-primary); font-variant-numeric: tabular-nums; }
@@ -834,15 +825,16 @@
     background: none;
     color: var(--action-primary);
     font: inherit;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     text-decoration: underline;
     text-underline-offset: 2px;
     cursor: pointer;
   }
+  .textbtn:disabled { color: var(--text-secondary); cursor: default; }
   .textbtn:hover { color: var(--action-primary-hover); }
   .primary {
     width: 100%;
-    height: 38px;
+    height: var(--control-md);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -861,7 +853,7 @@
   .primary .ico { width: 16px; height: 16px; }
   .secondary {
     width: 100%;
-    height: 34px;
+    height: var(--control-md);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -872,59 +864,32 @@
     background: transparent;
     color: var(--text-secondary);
     font: inherit;
-    font-size: var(--text-2xs);
+    font-size: var(--text-xs);
     cursor: pointer;
   }
   .secondary:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
   .secondary:disabled { opacity: 0.45; cursor: default; }
   .secondary .ico { width: 15px; height: 15px; }
-  .note { margin: 12px 0 0; font-size: var(--text-2xs); line-height: 1.55; color: var(--text-secondary); }
-  .error { margin: 8px 0 10px; padding: 8px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); color: var(--file-pdf); font-size: var(--text-2xs); line-height: 1.45; }
+  .note { margin: 12px 0 0; font-size: var(--text-xs); line-height: 1.55; color: var(--text-secondary); }
+  .error { margin: 8px 0 10px; padding: 8px 9px; border: 1px solid var(--border-strong); border-radius: var(--radius-control); color: var(--status-danger); font-size: var(--text-xs); line-height: 1.45; }
   .job { margin: 8px 0 10px; padding: 8px 9px; border-radius: var(--radius-control); background: var(--bg-subtle); }
-  .job-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--text-2xs); color: var(--text-secondary); }
+  .job-line { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--text-xs); color: var(--text-secondary); }
   .job-line b { color: var(--text-primary); font-variant-numeric: tabular-nums; }
-  .cancel-job { margin-left: 4px; padding: 0; border: 0; background: none; color: var(--action-primary); font: inherit; font-size: var(--text-2xs); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
-  .bar { height: 4px; margin-top: 6px; overflow: hidden; border-radius: 2px; background: var(--border-subtle); }
+  .cancel-job { margin-left: 4px; padding: 0; border: 0; background: none; color: var(--action-primary); font: inherit; font-size: var(--text-xs); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+  .bar { height: 4px; margin-top: 6px; overflow: hidden; border-radius: var(--radius-pill); background: var(--border-subtle); }
   .bar i { display: block; height: 100%; background: var(--action-primary); transition: width 120ms linear; }
   .history { margin-top: 24px; }
   .history-head { display: flex; align-items: center; gap: 8px; }
+  .history-head { margin-bottom: 6px; }
   .history-head h3 {
     flex: 1;
-    margin: 0 0 6px;
-    font-size: var(--text-2xs);
+    margin: 0;
+    font-size: var(--text-xs);
     font-weight: 500;
-    letter-spacing: 0.07em;
-    text-transform: uppercase;
     color: var(--text-secondary);
   }
-  .history-actions { display: flex; gap: 2px; margin-bottom: 6px; }
-  .history-actions button {
-    width: 26px;
-    height: 24px;
-    display: grid;
-    place-items: center;
-    border: 1px solid transparent;
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--text-secondary);
-    cursor: pointer;
-  }
-  .history-actions button:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
-  .history-actions button:disabled { opacity: 0.35; cursor: default; }
-  .history-actions .ico { width: 14px; height: 14px; }
-  .history-row { display: flex; align-items: flex-start; gap: 7px; padding: 4px 0; font-size: var(--text-2xs); line-height: 1.4; color: var(--text-secondary); }
+  .history-row { display: flex; align-items: flex-start; gap: 7px; padding: 4px 0; font-size: var(--text-xs); line-height: 1.4; color: var(--text-secondary); }
   .history-row .dot { width: 5px; height: 5px; flex: none; margin-top: 5px; border-radius: 50%; background: var(--border-strong); }
   .history-row.now { color: var(--text-primary); }
   .history-row.now .dot { background: var(--action-primary); }
-  @media (max-width: 960px) {
-    .inspector {
-      position: absolute;
-      top: 0;
-      right: 0;
-      bottom: 0;
-      z-index: 20;
-      width: min(320px, 90vw);
-      box-shadow: var(--shadow-float);
-    }
-  }
 </style>

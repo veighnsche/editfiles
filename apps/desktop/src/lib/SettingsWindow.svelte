@@ -54,38 +54,41 @@
   <div class="settings-drag" data-tauri-drag-region></div>
   <h1>Settings</h1>
 
-  <fieldset>
-    <legend>{APPEARANCE.label}</legend>
-    {#each [["system", APPEARANCE.system], ["light", APPEARANCE.light], ["dark", APPEARANCE.dark]] as [id, label]}
-      <label class="choice">
-        <input
-          type="radio"
-          name="appearance"
-          value={id}
-          checked={appearance === id}
-          onchange={() => setAppearance(id as Appearance)}
-        />
-        {label}
-      </label>
-    {/each}
+  <!-- 2.8: grouped sections, the same anatomy as the desk's Settings dialog. -->
+  <fieldset class="settings-section">
+    <legend class="settings-section-title">{APPEARANCE.label}</legend>
+    <div class="settings-choices">
+      {#each [["system", APPEARANCE.system], ["light", APPEARANCE.light], ["dark", APPEARANCE.dark]] as [id, label]}
+        <label>
+          <input
+            type="radio"
+            name="appearance"
+            value={id}
+            checked={appearance === id}
+            onchange={() => setAppearance(id as Appearance)}
+          />
+          {label}
+        </label>
+      {/each}
+    </div>
   </fieldset>
 
-  <fieldset>
-    <legend>Default folder for new files</legend>
+  <section class="settings-section" aria-labelledby="settings-folder">
+    <h2 class="settings-section-title" id="settings-folder">Default folder for new files</h2>
     <p class="folder" title={folder}>{folder || "The folder the system suggests (usually Documents)"}</p>
-    <div class="row">
-      <button type="button" onclick={chooseFolder}>Choose…</button>
-      {#if folder}<button type="button" onclick={resetFolder}>Use the system default</button>{/if}
+    <div class="settings-row">
+      <button type="button" class="btn2" onclick={chooseFolder}>Choose…</button>
+      {#if folder}<button type="button" class="btn2" onclick={resetFolder}>Use the system default</button>{/if}
     </div>
-    <p class="hint">Save panels for new documents and templates open here first.</p>
-  </fieldset>
+    <p class="settings-section-note">Save panels for new documents and templates open here first.</p>
+  </section>
 </div>
 
 <style>
   .settings {
     height: 100vh;
     overflow: auto;
-    padding: 36px 28px 24px;
+    padding: 36px 24px 24px;
     background: var(--bg-surface);
     color: var(--text-primary);
   }
@@ -95,53 +98,15 @@
     height: 30px;
   }
   h1 {
-    margin: 0 0 18px;
-    font-size: var(--text-lg, 17px);
-    font-weight: 500;
-  }
-  fieldset {
     margin: 0 0 20px;
-    padding: 0;
-    border: 0;
-  }
-  legend {
-    margin: 0 0 8px;
-    padding: 0;
-    font-size: var(--text-sm, 13px);
+    font-size: var(--text-lg);
     font-weight: 500;
-  }
-  .choice {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 3px 0;
-    font-size: var(--text-sm, 13px);
   }
   .folder {
     margin: 0 0 8px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    font-size: var(--text-sm, 13px);
-  }
-  .row {
-    display: flex;
-    gap: 8px;
-  }
-  .row button {
-    height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--control-border, var(--border-subtle));
-    border-radius: var(--radius-control, 6px);
-    background: transparent;
-    color: var(--text-primary);
-    font: inherit;
-    font-size: var(--text-sm, 13px);
-    cursor: pointer;
-  }
-  .hint {
-    margin: 8px 0 0;
-    font-size: var(--text-xs, 12px);
-    color: var(--text-secondary);
+    font-size: var(--text-sm);
   }
 </style>

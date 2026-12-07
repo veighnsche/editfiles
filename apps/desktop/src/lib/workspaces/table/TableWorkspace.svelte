@@ -8,9 +8,10 @@
     WorkspaceMenuItem,
   } from "../contracts";
   import SheetGrid from "./SheetGrid.svelte";
-  import { copyName, undoLabel } from "../../vocabulary";
+  import { copyName } from "../../vocabulary";
   import SheetTabs from "./SheetTabs.svelte";
   import TransformPanel from "../TransformPanel.svelte";
+  import FindBar from "../FindBar.svelte";
   import InspectPanel from "./InspectPanel.svelte";
   import {
     initialSettings,
@@ -120,7 +121,7 @@
   // ---- Find ----
   let findOpen = false;
   let findQuery = "";
-  let findInput: HTMLInputElement | undefined;
+  let findBar: { focus: () => Promise<void> } | undefined;
   let findIndex = 0;
   $: findList = findQuery.trim() ? matchesFor(rows, findQuery.trim().toLowerCase(), version) : [];
   $: matchSet = new Set(findList);
@@ -137,8 +138,7 @@
   export async function find() {
     findOpen = true;
     await tick();
-    findInput?.focus();
-    findInput?.select();
+    await findBar?.focus();
   }
 
   function stepFind(delta: number) {
@@ -148,15 +148,9 @@
     document.querySelector(`.desk-table [data-r="${r}"][data-c="${c}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
-  function findKeydown(event: KeyboardEvent) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      findOpen = false;
-      findQuery = "";
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      stepFind(event.shiftKey ? -1 : 1);
-    }
+  function closeFind() {
+    findOpen = false;
+    findQuery = "";
   }
 
   // ---- Rows, columns and sorting ----
@@ -274,24 +268,28 @@
     };
     const dataRow = rowIndex >= (header ? 1 : 0);
     const sort = (descending: boolean) => runTransform("sort-rows", { keys: [{ column, descending }] }, true);
-    const items: WorkspaceMenuItem[] = [
-      ...(cell ? [{ label: "Copy", icon: "copy", action: () => void copyCell() }, { separator: true }] : []),
-      { label: "Sort A to Z", icon: "list", action: () => sort(false) },
-      { label: "Sort Z to A", icon: "list", action: () => sort(true) },
-      { label: "Filter Rows…", icon: "funnel", action: () => runTransform("filter-rows", { column, value: rowIndex >= (header ? 1 : 0) ? (rows[rowIndex]?.[column] ?? "") : "" }) },
-      { label: "Split Column…", icon: "split", action: () => runTransform("split-column", { column }) },
-      { label: "Change Case…", icon: "wand", action: () => runTransform("change-case", { column }) },
+    // Three groups (docs/VISUAL_AUDIT.md 2.11): this cell, sort and reshape, insert and delete.
+    // Icons only where the glyph tells a row apart; Split Column and Change Case get a spacer.
+    const first: WorkspaceMenuItem[] = [
+      ...(cell ? [{ label: "Copy", icon: "copy", shortcut: "⌘C", action: () => void copyCell() }] : []),
       ...(header ? [{ label: "Rename Column", icon: "tag", action: () => void grid?.focusCell(0, column) }] : []),
+    ];
+    const items: WorkspaceMenuItem[] = [
+      ...(first.length ? [...first, { separator: true }] : []),
+      { label: "Sort A to Z", icon: "sort-ascending", action: () => sort(false) },
+      { label: "Sort Z to A", icon: "sort-descending", action: () => sort(true) },
+      { label: "Filter Rows…", icon: "funnel", action: () => runTransform("filter-rows", { column, value: rowIndex >= (header ? 1 : 0) ? (rows[rowIndex]?.[column] ?? "") : "" }) },
+      { label: "Split Column…", action: () => runTransform("split-column", { column }) },
+      { label: "Change Case…", action: () => runTransform("change-case", { column }) },
       { separator: true },
       ...(dataRow
         ? [
-            { label: "Insert Row Above", icon: "plus", action: () => addRow(rowIndex) },
-            { label: "Insert Row Below", icon: "plus", action: () => addRow(rowIndex + 1) },
+            { label: "Insert Row Above", icon: "rows-plus-top", action: () => addRow(rowIndex) },
+            { label: "Insert Row Below", icon: "rows-plus-bottom", action: () => addRow(rowIndex + 1) },
           ]
         : []),
-      { label: "Insert Column Left", icon: "plus", action: () => addColumn(column) },
-      { label: "Insert Column Right", icon: "plus", action: () => addColumn(column + 1) },
-      { separator: true },
+      { label: "Insert Column Left", icon: "columns-plus-left", action: () => addColumn(column) },
+      { label: "Insert Column Right", icon: "columns-plus-right", action: () => addColumn(column + 1) },
       ...(dataRow ? [{ label: "Delete Row", icon: "trash", danger: true, action: () => removeRow(rowIndex) }] : []),
       { label: "Delete Column", icon: "trash", danger: true, action: () => removeColumn(column) },
     ];
@@ -729,37 +727,30 @@
 
 <div class="desk-table-shell">
 <div class="desk-table">
+  <!-- Actions only (2.6): sheet tabs sit under the grid (2.16) and Undo and Redo live in the
+       Edit menu and ⌘Z / ⇧⌘Z (2.7). One row at every width (2.3). -->
   <div class="desk-workspace-tools">
-    <SheetTabs {sheets} active={activeSheet} onSelect={switchSheet} compact />
     <label class="desk-table-header"><input type="checkbox" bind:checked={header} onchange={() => (version += 1)} /> First row is a header</label>
-    {#if sheets[activeSheet]?.truncated}
-      <span class="desk-table-truncated">Showing the first 200 rows and 30 columns. Saving keeps every row and column.</span>
-    {/if}
     <span class="desk-table-actions">
-      <button type="button" disabled={!undoStack.length} onclick={() => step("undo")} title="⌘Z">{undoLabel("undo", undoStack.at(-1)?.label)}</button>
-      <button type="button" disabled={!redoStack.length} onclick={() => step("redo")} title="⇧⌘Z">{undoLabel("redo", redoStack.at(-1)?.label)}</button>
-      <button type="button" onclick={() => void find()} title="⌘F">Find…</button>
+      <button type="button" class="btn-tool" onclick={() => void find()} title="⌘F">Find…</button>
       {#if sheets.length > 1 && host.exportAllCsv}
-        <button type="button" onclick={() => void exportAllCsv()} title="One CSV file for each sheet">Export All Sheets…</button>
+        <button type="button" class="btn-tool" onclick={() => void exportAllCsv()} title="Export All Sheets: one CSV file for each sheet">
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg><span class="ws-label">Export All Sheets…</span>
+        </button>
       {/if}
     </span>
   </div>
   {#if findOpen}
-    <div class="desk-table-find">
-      <input
-        bind:this={findInput}
-        bind:value={findQuery}
-        type="search"
-        placeholder="Find in this sheet"
-        aria-label="Find in this sheet"
-        oninput={() => (findIndex = 0)}
-        onkeydown={findKeydown}
-      />
-      <span aria-live="polite">{findList.length ? `${findIndex + 1} of ${findList.length}` : findQuery.trim() ? "No matches" : ""}</span>
-      <button type="button" aria-label="Previous match" disabled={!findList.length} onclick={() => stepFind(-1)}>↑</button>
-      <button type="button" aria-label="Next match" disabled={!findList.length} onclick={() => stepFind(1)}>↓</button>
-      <button type="button" aria-label="Close find" onclick={() => { findOpen = false; findQuery = ""; }}>×</button>
-    </div>
+    <FindBar
+      bind:this={findBar}
+      bind:query={findQuery}
+      placeholder="Find in this sheet"
+      current={findList.length ? findIndex : -1}
+      total={findList.length}
+      onStep={stepFind}
+      onClose={closeFind}
+      onQueryChange={() => (findIndex = 0)}
+    />
   {/if}
   {#if loading}
     <p class="desk-empty">Reading the table…</p>
@@ -784,10 +775,17 @@
         cellMenu(rowIndex < 0 ? null : (event.currentTarget as HTMLElement), Math.max(rowIndex, 0), column, event.clientX, event.clientY)}
       onCellKeydown={(event, rowIndex, column) =>
         cellKeydown(event, event.currentTarget as HTMLElement, rowIndex, column)}
+      attached={sheets.length > 1}
     />
+    <SheetTabs {sheets} active={activeSheet} onSelect={switchSheet} showMenu={host.showMenu} />
     </div>
   {/if}
 </div>
+{#if panelDef || inspectOpen}
+  <!-- Below 960px the panel overlays the grid; a click on the scrim closes it (2.3). -->
+  <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+  <div class="ws-scrim" role="presentation" onclick={() => { panelDef = null; inspectOpen = false; }}></div>
+{/if}
 {#if panelDef}
   <TransformPanel
     def={panelDef}
@@ -820,15 +818,22 @@
 </div>
 
 {#if showFooter}
-<footer class="desk-window-footer">
-  <span>{Math.max(0, rows.length - (header ? 1 : 0))} rows · {(rows[0] ?? []).length} columns</span>
-  <span>{format}</span>
-  <span>{sheets.length} {sheets.length === 1 ? "sheet" : "sheets"}</span>
+<!-- File facts on the left, live state on the right (2.6); ws-foot-opt cells drop when narrow (2.3). -->
+<footer class="desk-window-footer statusbar">
+  <span class="statusbar-cell ws-foot-opt">{format}</span>
+  {#if sheets.length > 1}<span class="statusbar-cell ws-foot-opt">{sheets.length} sheets</span>{/if}
+  <span class="statusbar-end">
+    <span class="statusbar-cell">{Math.max(0, rows.length - (header ? 1 : 0)).toLocaleString("en-US")} rows</span>
+    <span class="statusbar-cell">{(rows[0] ?? []).length.toLocaleString("en-US")} columns</span>
+    {#if sheets[activeSheet]?.truncated}
+      <span class="statusbar-cell truncated" title="Showing the first 200 rows and 30 columns. Saving keeps every row and column.">Showing first 200 rows, 30 columns</span>
+    {/if}
+  </span>
 </footer>
 {/if}
 
 <style>
-  .desk-table-shell { flex: 1; height: 100%; min-height: 0; display: flex; }
+  .desk-table-shell { position: relative; flex: 1; height: 100%; min-height: 0; display: flex; }
   .desk-table {
     flex: 1;
     min-width: 0;
@@ -841,62 +846,29 @@
   }
   .desk-workspace-tools {
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 12px;
     flex: none;
+    min-width: 0;
     margin-bottom: 8px;
     color: var(--text-secondary);
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
-  .desk-table-truncated { color: var(--text-secondary); font-size: 11px; }
   .desk-table-actions {
     margin-left: auto;
     display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 8px;
   }
-  .desk-table-actions button,
-  .desk-table-find button {
-    height: 28px;
-    padding: 0 10px;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: 12px;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .desk-table-actions button:disabled,
-  .desk-table-find button:disabled {
-    border-color: var(--border-subtle);
-    background: transparent;
-    color: var(--text-secondary);
-    cursor: default;
-  }
-  .desk-table-header { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-  .desk-table-find {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
-    font-size: 12px;
-    color: var(--text-secondary);
-  }
-  .desk-table-find input {
-    flex: 1;
-    height: 28px;
-    padding: 0 8px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 4px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: 12px;
-  }
+  .desk-table-header { display: inline-flex; align-items: center; gap: 4px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .desk-table-grid { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-bottom: 16px; }
-  .desk-empty { color: var(--text-secondary); font-size: 13px; }
+  .desk-empty { color: var(--text-secondary); font-size: var(--text-sm); }
+  .statusbar-end { min-width: 0; }
+  .truncated { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  @container workspace (max-width: 600px) {
+    .desk-table { padding: 8px 12px 0; }
+    .desk-table-grid { margin-bottom: 12px; }
+  }
 </style>

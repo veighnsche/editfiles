@@ -6,6 +6,7 @@ import type {
   TrimFormat,
   TrimQuality,
 } from "../../media/media";
+import type { WorkspaceMenuItem } from "../contracts";
 
 export type {
   CropRect,
@@ -154,6 +155,8 @@ export interface MediaHost {
   /** Release preview URLs, cancel jobs and clear platform caches. */
   dispose(): void | Promise<void>;
   cleanCache?(): Promise<void>;
+  /** Show a context menu for the preview and timeline. Without it the shell's menu shows. */
+  showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
   limits?: MediaLimits;
   capabilities?: MediaCapabilities;
 }

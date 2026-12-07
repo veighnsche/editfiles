@@ -92,7 +92,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside class="transform-panel" aria-label={`${title} settings`} onkeydown={keydown}>
+<aside class="transform-panel ws-panel" aria-label={`${title} settings`} onkeydown={keydown}>
   <header>
     <h2>{title}</h2>
     <button type="button" class="close" aria-label="Close" onclick={onClose}>×</button>
@@ -120,9 +120,9 @@
               </div>
             {/each}
             {#if setting.multiple || !files.length}
-              <button type="button" class="pick" onclick={() => onPickFiles(setting.key, !!setting.multiple)}>{files.length ? "Add files…" : setting.multiple ? "Choose files…" : "Choose a file…"}</button>
+              <button type="button" class="btn-tool pick" onclick={() => onPickFiles(setting.key, !!setting.multiple)}>{files.length ? "Add Files…" : setting.multiple ? "Choose Files…" : "Choose a File…"}</button>
             {:else}
-              <button type="button" class="pick" onclick={() => onPickFiles(setting.key, false)}>Choose another file…</button>
+              <button type="button" class="btn-tool pick" onclick={() => onPickFiles(setting.key, false)}>Choose Another File…</button>
             {/if}
           </fieldset>
         {:else if setting.type === "other-column"}
@@ -293,30 +293,25 @@
 </aside>
 
 <style>
+  /* Width, border, background and the drawer/sheet behaviour come from .ws-panel (layout.css, 2.3). */
   .transform-panel {
-    width: 300px;
-    flex: none;
     display: flex;
     flex-direction: column;
     gap: 12px;
     padding: 12px 14px;
-    border-left: 1px solid var(--border-subtle);
-    background: var(--bg-surface);
     color: var(--text-primary);
-    font-size: 12px;
-    min-height: 0;
-    overflow: auto;
+    font-size: var(--text-xs);
   }
   header { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 0; font-size: 13px; font-weight: 500; }
+  h2 { margin: 0; font-size: var(--text-sm); font-weight: 500; }
   .close {
-    width: 24px;
-    height: 24px;
+    width: var(--control-sm);
+    height: var(--control-sm);
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 16px;
+    font-size: var(--text-base);
     cursor: pointer;
   }
   .close:hover { background: var(--bg-hover); }
@@ -329,10 +324,10 @@
   .field span { color: var(--text-secondary); }
   select,
   input[type="text"] {
-    height: 26px;
+    height: var(--control-sm);
     padding: 0 6px;
     border: 1px solid var(--border-subtle);
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: var(--bg-canvas);
     color: var(--text-primary);
     font: inherit;
@@ -341,7 +336,7 @@
   fieldset.list { flex-direction: column; gap: 6px; flex-wrap: nowrap; }
   .column-list { display: flex; flex-direction: column; gap: 4px; max-height: 160px; overflow: auto; }
   .sort-key { display: grid; grid-template-columns: 30px 1fr 76px 22px; gap: 4px; align-items: center; }
-  .then { color: var(--text-secondary); font-size: 11px; }
+  .then { color: var(--text-secondary); font-size: var(--text-2xs); }
   .sort-key .remove,
   .add {
     border: 0;
@@ -352,7 +347,7 @@
     padding: 2px 0;
     text-align: left;
   }
-  .sort-key .remove { font-size: 15px; text-align: center; }
+  .sort-key .remove { font-size: var(--text-base); text-align: center; }
   .sort-key .remove:hover,
   .add:hover { color: var(--text-primary); }
   .preview { display: flex; flex-direction: column; gap: 4px; flex: none; }
@@ -363,7 +358,7 @@
     table-layout: fixed;
     border-collapse: collapse;
     font-family: var(--font-mono);
-    font-size: 11px;
+    font-size: var(--text-2xs);
     border: 1px solid var(--border-subtle);
     background: var(--bg-canvas);
   }
@@ -377,31 +372,18 @@
   }
   tr:last-child td { border-bottom: 0; }
   td.changed { background: color-mix(in srgb, var(--action-primary) 16%, transparent); }
-  .note { margin: 0; color: var(--text-secondary); font-size: 11px; }
+  .note { margin: 0; color: var(--text-secondary); font-size: var(--text-2xs); }
   .result-scroll { overflow-x: auto; border: 1px solid var(--border-subtle); }
   table.result { width: max-content; min-width: 100%; table-layout: auto; border: 0; }
   table.result td { max-width: 120px; }
   .picked { display: grid; grid-template-columns: 1fr 22px; align-items: center; gap: 4px; }
   .picked span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .picked .remove { border: 0; background: transparent; color: var(--text-secondary); font-size: 15px; cursor: pointer; }
+  .picked .remove { border: 0; background: transparent; color: var(--text-secondary); font-size: var(--text-base); cursor: pointer; }
   .picked .remove:hover { color: var(--text-primary); }
-  .pick {
-    align-self: flex-start;
-    height: 28px;
-    padding: 0 10px;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: 12px;
-    white-space: nowrap;
-    cursor: pointer;
-  }
-  .pick:hover { background: var(--bg-hover); }
-  .notes { margin: 0; padding: 6px 8px 6px 22px; border-radius: 4px; background: color-mix(in srgb, var(--color-amber-600) 12%, transparent); font-size: 11px; line-height: 1.4; }
+  .pick { align-self: flex-start; }
+  .notes { margin: 0; padding: 6px 8px 6px 22px; border-radius: var(--radius-control); background: var(--status-warning-bg); font-size: var(--text-2xs); line-height: 1.4; }
   .outputs { margin: 0; padding: 0; list-style: none; border: 1px solid var(--border-subtle); background: var(--bg-canvas); max-height: 240px; overflow: auto; }
-  .outputs li { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 3px 6px; border-bottom: 1px solid var(--border-subtle); font-size: 11px; }
+  .outputs li { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 3px 6px; border-bottom: 1px solid var(--border-subtle); font-size: var(--text-2xs); }
   .outputs li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .outputs li:last-child { border-bottom: 0; }
   .outputs .count { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
@@ -413,7 +395,7 @@
     border: 1px solid var(--border-subtle);
     background: var(--bg-canvas);
     font-family: var(--font-mono);
-    font-size: 10.5px;
+    font-size: var(--text-2xs);
     line-height: 1.4;
     white-space: pre;
   }
@@ -429,11 +411,11 @@
     background: var(--bg-surface);
   }
   .summary { margin: 0; min-height: 16px; color: var(--text-secondary); }
-  .error { color: var(--file-pdf); }
+  .error { color: var(--text-danger); }
   .run {
-    height: 30px;
+    height: var(--control-md);
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: var(--action-primary);
     color: var(--text-on-action);
     font: inherit;

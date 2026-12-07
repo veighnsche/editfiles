@@ -69,7 +69,7 @@
     align-items: center;
     gap: 9px;
     color: var(--text-primary);
-    font-size: 15px;
+    font-size: var(--text-base);
     font-weight: 500;
     text-decoration: none;
     letter-spacing: -0.1px;
@@ -94,8 +94,8 @@
   }
   .public-head nav {
     display: flex;
-    gap: 18px;
-    font-size: 12px;
+    gap: 16px;
+    font-size: var(--text-xs);
   }
   .public-head nav a {
     color: var(--text-secondary);
@@ -117,7 +117,7 @@
     justify-content: space-between;
     gap: 8px 20px;
     color: var(--text-secondary);
-    font-size: 11px;
+    font-size: var(--text-xs);
   }
   @media (max-width: 620px) {
     .public-page { padding: 0 16px 30px; }

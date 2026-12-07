@@ -37,20 +37,27 @@
   }
 </script>
 
-<dialog class="prompt" bind:this={dialogEl} aria-labelledby="prompt-title" onclose={onClose}>
+<dialog class="modal prompt" bind:this={dialogEl} aria-labelledby="prompt-title" onclose={onClose}>
   <form method="dialog" onsubmit={(event) => { event.preventDefault(); confirm(); }}>
-    <h2 id="prompt-title">{title}</h2>
-    <label>
-      <span>{label}</span>
-      {#if inputType === "number"}
-        <input bind:this={inputEl} type="number" {min} {max} bind:value />
-      {:else}
-        <input bind:this={inputEl} type="text" bind:value spellcheck="false" autocomplete="off" />
-      {/if}
-    </label>
-    <div class="prompt-actions">
-      <button type="button" class="prompt-cancel" onclick={() => dialogEl?.close()}>Cancel</button>
-      <button type="submit" class="prompt-confirm" disabled={!String(value).trim()}>{confirmLabel}</button>
+    <header class="modal-head">
+      <h2 class="modal-title" id="prompt-title">{title}</h2>
+      <button type="button" class="modal-close" aria-label="Close" title="Close" onclick={() => dialogEl?.close()}>
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-close" /></svg>
+      </button>
+    </header>
+    <div class="modal-body">
+      <label>
+        <span>{label}</span>
+        {#if inputType === "number"}
+          <input bind:this={inputEl} type="number" {min} {max} bind:value />
+        {:else}
+          <input bind:this={inputEl} type="text" bind:value spellcheck="false" autocomplete="off" />
+        {/if}
+      </label>
+    </div>
+    <div class="modal-actions">
+      <button type="button" class="btn2" onclick={() => dialogEl?.close()}>Cancel</button>
+      <button type="submit" class="btn2 primary" disabled={!String(value).trim()}>{confirmLabel}</button>
     </div>
   </form>
 </dialog>
@@ -58,65 +65,26 @@
 <style>
   .prompt {
     width: min(380px, calc(100vw - 32px));
-    padding: 20px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-dialog, 10px);
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    box-shadow: var(--shadow-float);
-    font: inherit;
-  }
-  .prompt::backdrop {
-    background: var(--scrim);
-  }
-  h2 {
-    margin: 0 0 12px;
-    font-size: var(--text-lg, 17px);
-    font-weight: 500;
   }
   label {
     display: flex;
     flex-direction: column;
     gap: 6px;
-    font-size: var(--text-xs, 12px);
+    font-size: var(--text-xs);
     color: var(--text-secondary);
   }
   input {
-    height: 32px;
+    height: var(--control-md);
     padding: 0 10px;
-    border: 1px solid var(--control-border, var(--border-subtle));
-    border-radius: var(--radius-control, 6px);
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-control);
     background: var(--bg-canvas);
     color: var(--text-primary);
     font: inherit;
-    font-size: var(--text-sm, 13px);
+    font-size: var(--text-sm);
   }
-  .prompt-actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 8px;
-    margin-top: 16px;
-  }
-  .prompt-actions button {
-    height: 30px;
-    padding: 0 14px;
-    border-radius: var(--radius-control, 6px);
-    font: inherit;
-    font-size: var(--text-sm, 13px);
-    cursor: pointer;
-  }
-  .prompt-cancel {
-    border: 1px solid var(--control-border, var(--border-subtle));
-    background: transparent;
-    color: var(--text-primary);
-  }
-  .prompt-confirm {
-    border: 0;
-    background: var(--action-primary);
-    color: var(--text-on-action);
-  }
-  .prompt-confirm:disabled {
-    opacity: 0.5;
-    cursor: default;
+  input:focus {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: -1px;
   }
 </style>

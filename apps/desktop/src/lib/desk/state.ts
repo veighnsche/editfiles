@@ -1,4 +1,4 @@
-import { get, writable } from "svelte/store";
+import { derived, get, writable } from "svelte/store";
 import { browser } from "$app/environment";
 import type { Bounds, DeskWin, Doc, DocKind, PageKind, Point, Prefs } from "./types";
 import { WALLPAPERS, DEFAULT_WALLPAPER } from "./sponsors";
@@ -8,6 +8,7 @@ import {
 } from "./storage";
 import { kindForExtension } from "./fileTypes";
 import { initEdited, setEdited } from "./edited";
+import { deskModeFor, REF_DESK } from "./layout";
 
 const PREFS_KEY = "ef-desk-prefs";
 const SAMPLE_DOCS: Doc[] = [
@@ -86,6 +87,8 @@ export const activeId = writable<string | null>(null);
 export const prefs = writable<Prefs>(defaultPrefs());
 export const booted = writable(false);
 export const deskMetrics = writable({ w: 1024, h: 768 });
+/** wide, compact or phone, from the desk area's size (docs/VISUAL_AUDIT.md 2.1). Stored nowhere. */
+export const deskMode = derived(deskMetrics, ({ w, h }) => deskModeFor(w, h));
 
 let cascade = 0;
 let saveTimer: number | undefined;
@@ -179,38 +182,49 @@ function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
-function pageBounds(page: PageKind, deskW: number, deskH: number): Bounds {
-  const size = PAGE_SIZES[page];
-  if (page === "welcome" && deskW < 1320) {
-    const width = deskW >= 960
-      ? Math.min(640, deskW - 440)
-      : deskW >= 720
-        ? Math.min(640, deskW - 318)
-        : Math.min(640, Math.max(280, deskW - 32));
-    const height = deskW < 720
-      ? Math.min(688, Math.max(300, deskH - 100))
-      : Math.min(size.h, Math.max(300, deskH - 140));
-    return { x: deskW >= 960 ? 120 : 16, y: 96, w: width, h: height };
-  }
+/** Windows opened outside wide mode get natural bounds, sized for a desktop-sized desk. */
+function referenceDesk(deskW: number, deskH: number): { w: number; h: number } {
+  if (deskModeFor(deskW, deskH) === "wide") return { w: deskW, h: deskH };
+  return { w: Math.max(deskW, REF_DESK.w), h: Math.max(deskH, REF_DESK.h) };
+}
+
+/** The left edge of the free area right of the desktop shortcuts and icons. */
+function freeAreaLeft(): number {
+  const right = Object.values(get(icons)).reduce((edge, point) => Math.max(edge, point.x + 88), 102);
+  return right + 16;
+}
+
+/**
+ * New windows open in the free area right of the icon grid, clamped to the desk with
+ * 16px margins (docs/VISUAL_AUDIT.md 2.1 option b, 2.10).
+ */
+function placeBounds(size: { w: number; h: number }, offset: number, deskW: number, deskH: number): Bounds {
+  const desk = referenceDesk(deskW, deskH);
+  const w = Math.min(size.w, Math.max(288, desk.w - 32));
+  const h = Math.min(size.h, Math.max(300, desk.h - 32));
   return {
-    x: Math.max(8, Math.round((deskW - size.w) / 2)),
-    y: Math.max(16, Math.round((deskH - size.h) / 2) - 48),
-    w: Math.min(size.w, Math.max(288, deskW - 24)),
-    h: Math.min(size.h, Math.max(300, deskH - 64)),
+    x: clamp(freeAreaLeft() + offset, 16, Math.max(16, desk.w - w - 16)),
+    y: clamp(24 + offset, 16, Math.max(16, desk.h - h - 16)),
+    w,
+    h,
   };
 }
 
+function pageBounds(page: PageKind, deskW: number, deskH: number): Bounds {
+  return placeBounds(PAGE_SIZES[page], 0, deskW, deskH);
+}
+
 function docBounds(kind: DocKind, deskW: number, deskH: number): Bounds {
-  const size = DOC_SIZES[kind];
   const offset = (cascade++ % 6) * 28;
-  const width = Math.min(size.w, Math.max(288, deskW - 24));
-  const height = Math.min(size.h, Math.max(300, deskH - 64));
-  return {
-    x: clamp(32 + offset, 0, Math.max(0, deskW - width)),
-    y: clamp(28 + offset, 0, Math.max(0, deskH - height)),
-    w: width,
-    h: height,
-  };
+  return placeBounds(DOC_SIZES[kind], offset, deskW, deskH);
+}
+
+/** Page windows opened this session, waiting to fit their height to their content once. */
+const pendingFit = new Set<string>();
+
+/** True once for a page window that was just opened: it may shrink to its content height. */
+export function takeFit(id: string): boolean {
+  return pendingFit.delete(id);
 }
 
 export function focusWindow(id: string) {
@@ -289,8 +303,10 @@ export function openPage(
     bounds.x = Math.min(Math.max(0, deskW - bounds.w), bounds.x + 28 * others);
     bounds.y = Math.min(Math.max(0, deskH - bounds.h), bounds.y + 28 * others);
   }
+  const id = createId("win");
+  if (page === "welcome" || page === "files" || page === "download") pendingFit.add(id);
   const win: DeskWin = {
-    id: createId("win"),
+    id,
     docId,
     kind: "page",
     page,
@@ -566,10 +582,16 @@ export function clampIcons(deskW: number, deskH: number) {
 export function setDeskMetrics(deskW: number, deskH: number) {
   deskMetrics.set({ w: deskW, h: deskH });
   clampAllWindows(deskW, deskH);
-  clampIcons(deskW, deskH);
+  // Saved icon positions are never rewritten at narrow sizes (docs/VISUAL_AUDIT.md 2.1).
+  if (deskModeFor(deskW, deskH) === "wide") clampIcons(deskW, deskH);
 }
 
+/**
+ * Fit saved window bounds to the desk. Outside wide mode windows are drawn filling the
+ * desk and nothing is written, so a phone visit never shrinks the desktop layout.
+ */
 export function clampAllWindows(deskW: number, deskH: number) {
+  if (deskModeFor(deskW, deskH) !== "wide") return;
   windows.update((list) => list.map((win) => {
     if (win.maximized) return { ...win, bounds: { x: 0, y: 0, w: deskW, h: deskH } };
     const width = Math.min(win.bounds.w, Math.max(280, deskW - 16));

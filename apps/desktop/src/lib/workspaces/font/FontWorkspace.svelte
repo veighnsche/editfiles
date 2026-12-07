@@ -1,11 +1,15 @@
 <script lang="ts">
   import { onDestroy, onMount } from "svelte";
-  import type { FontDoc, FontHost } from "../contracts";
+  import type { FontDoc, FontHost, WorkspaceMenuItem } from "../contracts";
   import { readFontInfo, type FontInfo } from "./fontInfo";
 
   export let doc: FontDoc;
   export let host: FontHost;
   export let showFooter = true;
+
+  /** Hosts that can show a context menu (the desk and native shells add this; see contracts.ts). */
+  type MenuHost = FontHost & { showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void };
+  let sampleInput: HTMLInputElement | undefined;
 
   let family = "";
   let fontUrl = "";
@@ -71,6 +75,42 @@
     }
   }
 
+  $: sizeProgress = `${Math.round(((sampleSize - 24) / (140 - 24)) * 100)}%`;
+
+  function setSampleSize(next: number) {
+    sampleSize = Math.min(140, Math.max(24, next));
+  }
+
+  async function copyGlyph(glyph: string) {
+    try {
+      await navigator.clipboard.writeText(glyph);
+      host.notify(`Copied “${glyph}”.`);
+    } catch {
+      host.notify("The clipboard is not available.");
+    }
+  }
+
+  /** The specimen's own menu (docs/VISUAL_AUDIT.md 2.11). */
+  function stageMenu(event: MouseEvent) {
+    const menuHost = host as MenuHost;
+    if (!menuHost.showMenu) return;
+    event.preventDefault();
+    const cell = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-glyph]") : null;
+    const glyph = cell?.dataset.glyph;
+    const items: WorkspaceMenuItem[] = [];
+    if (glyph) items.push({ label: `Copy “${glyph}”`, icon: "copy", action: () => void copyGlyph(glyph) }, { separator: true });
+    if (host.install) items.push({ label: installed ? "Installed" : "Install Font", icon: "install", disabled: installing || !loaded || !!installed, action: () => void install() });
+    if (host.reveal) items.push({ label: host.revealLabel ?? "Show in Finder", icon: "folder", action: () => void run(() => host.reveal!(), "The font file could not be shown.") });
+    if (host.download) items.push({ label: "Download", icon: "download", action: () => void run(() => host.download!(), "The font could not be downloaded.") });
+    if (items.length && !items.at(-1)?.separator) items.push({ separator: true });
+    items.push(
+      { label: "Edit Sample Text", action: () => { sampleInput?.focus(); sampleInput?.select(); } },
+      { label: "Larger Text", disabled: sampleSize >= 140, action: () => setSampleSize(sampleSize + 8) },
+      { label: "Smaller Text", disabled: sampleSize <= 24, action: () => setSampleSize(sampleSize - 8) },
+    );
+    menuHost.showMenu(event.clientX, event.clientY, items);
+  }
+
   onDestroy(() => {
     if (face) document.fonts.delete(face);
     if (fontUrl) host.releaseUrl?.(fontUrl);
@@ -78,47 +118,37 @@
 </script>
 
 <div class="desk-font">
-  <aside class="font-rail">
-    <p class="desk-rail-title">Font</p>
+  <aside class="font-rail side-rail ws-rail" data-narrow="stack" aria-label="Font">
+    <p class="side-rail-heading">Font</p>
     <dl class="desk-facts">
       {#if info?.family}<div><dt>Family</dt><dd>{info.family}</dd></div>{/if}
       {#if info?.style}<div><dt>Style</dt><dd>{info.style}</dd></div>{/if}
       {#if info?.version}<div><dt>Version</dt><dd>{info.version}</dd></div>{/if}
       {#if info?.glyphs}<div><dt>Glyphs</dt><dd>{info.glyphs.toLocaleString()}</dd></div>{/if}
-      <div><dt>Format</dt><dd>{info?.format ?? doc.ext.toUpperCase()}</dd></div>
-      <div><dt>File size</dt><dd>{formatBytes(doc.size)}</dd></div>
     </dl>
-    <div class="font-actions">
-      {#if host.install}
-        <button type="button" class="btn-primary" onclick={() => void install()} disabled={installing || !loaded || !!installed}>
+    {#if host.install}
+      <div class="font-actions">
+        <button type="button" class="btn-tool primary" onclick={() => void install()} disabled={installing || !loaded || !!installed}>
           <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-install"></use></svg>
           {installed ? "Installed" : installing ? "Installing…" : "Install Font"}
         </button>
-      {/if}
-      {#if host.reveal}
-        <button type="button" class="btn-outline" onclick={() => void run(() => host.reveal!(), "The font file could not be shown.")}>
-          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-folder"></use></svg>{host.revealLabel ?? "Show in Finder"}
-        </button>
-      {/if}
-      {#if host.download}
-        <button type="button" class="btn-outline" onclick={() => void run(() => host.download!(), "The font could not be downloaded.")}>
-          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-download"></use></svg>Download
-        </button>
-      {/if}
+      </div>
+    {/if}
+    <p class="side-rail-heading">Preview</p>
+    <div class="font-fields">
+      <label class="font-field">Sample text
+        <input bind:this={sampleInput} bind:value={sample} maxlength="120" />
+      </label>
+      <label class="font-field">
+        <span class="font-field-head">Text size<span>{sampleSize}px</span></span>
+        <input type="range" min="24" max="140" step="2" bind:value={sampleSize} style:--range-progress={sizeProgress} />
+      </label>
     </div>
-    <p class="desk-rail-title tools">Preview</p>
-    <label class="font-field">Sample text
-      <input bind:value={sample} maxlength="120" />
-    </label>
-    <label class="font-field">
-      <span class="font-field-head">Text size<span>{sampleSize}px</span></span>
-      <input type="range" min="24" max="140" step="2" bind:value={sampleSize} />
-    </label>
     {#if installed}<p class="rail-note">{installed}</p>{/if}
   </aside>
 
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-  <section class="font-stage" tabindex="0" aria-label="Font preview">
+  <section class="font-stage" tabindex="0" aria-label="Font preview" oncontextmenu={stageMenu}>
     {#if error}
       <p class="desk-empty">{error}</p>
     {:else}
@@ -131,7 +161,7 @@
       {#if info?.fullName}<p class="font-status">{info.fullName}</p>{/if}
       {#if loaded}
         <div class="glyph-grid" style:font-family={family} aria-label="Glyphs">
-          {#each GLYPHS as glyph}<span>{glyph}</span>{/each}
+          {#each GLYPHS as glyph}<span data-glyph={glyph}>{glyph}</span>{/each}
         </div>
       {:else}
         <p class="font-status" role="status">Loading the font…</p>
@@ -141,36 +171,28 @@
 </div>
 
 {#if showFooter}
-<footer class="desk-window-footer">
-  <span>{doc.ext.toUpperCase()}</span>
-  <span>{formatBytes(doc.size)}</span>
-  <span>Local only</span>
-  <span class="desk-footer-right">{loaded ? "Preview ready" : "Loading"}</span>
+<footer class="statusbar desk-font-footer">
+  <span class="statusbar-cell ws-foot-opt">{info?.format ?? doc.ext.toUpperCase()}</span>
+  <span class="statusbar-cell">{formatBytes(doc.size)}</span>
+  <span class="statusbar-cell ws-foot-opt">Local only</span>
+  <span class="statusbar-end"><span class="statusbar-cell" role="status">{error ? "Not loaded" : loaded ? "Preview ready" : "Loading"}</span></span>
 </footer>
 {/if}
 
 <style>
   .desk-font { flex: 1; min-height: 0; display: flex; }
-  .font-rail {
-    width: 220px;
-    flex: none;
-    overflow: auto;
-    padding: 12px;
-    border-right: 1px solid var(--border-subtle);
-    background: var(--bg-surface);
-  }
-  .font-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; color: var(--text-secondary); font-size: 11px; }
+  .font-fields { padding: 0 8px; }
+  .font-field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 12px; color: var(--text-secondary); font-size: var(--text-2xs); }
   .font-field input:not([type="range"]) {
-    height: 30px;
-    padding: 0 7px;
+    height: var(--control-sm);
+    padding: 0 8px;
     border: 1px solid var(--control-border);
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: var(--bg-surface);
     color: var(--text-primary);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
-  .font-field input[type="range"] { width: 100%; }
   .font-field-head { display: flex; justify-content: space-between; }
   .font-field-head span { color: var(--text-primary); font-variant-numeric: tabular-nums; }
   .font-stage {
@@ -200,37 +222,43 @@
     text-wrap: balance;
   }
   .font-sample.loading { opacity: 0.45; }
-  .font-status { margin: 0; color: var(--text-secondary); font-size: 12px; }
-  .font-actions { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
-  .font-actions button { height: 30px; font-size: 12px; justify-content: center; }
+  .font-status { margin: 0; color: var(--text-secondary); font-size: var(--text-xs); }
+  .font-actions { display: flex; flex-direction: column; gap: 8px; margin: 0 0 4px; }
+  .font-actions .btn-tool { width: 100%; }
+  /* 2.15: no cell lines, a hover wash only */
   .glyph-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(44px, 1fr));
-    gap: 1px;
+    gap: 2px;
     width: 100%;
     max-width: 720px;
-    border: 1px solid var(--border-subtle);
-    background: var(--border-subtle);
   }
   .glyph-grid span {
     display: flex;
     align-items: center;
     justify-content: center;
     height: 48px;
-    background: var(--bg-surface);
+    border-radius: var(--radius-control);
     color: var(--text-primary);
     font-size: 24px;
   }
-  .rail-note { margin-top: 16px; color: var(--text-secondary); font-size: 11px; line-height: 1.5; }
-  .desk-rail-title { margin: 0 0 8px; color: var(--text-secondary); font-size: 12px; font-weight: 500; }
-  .desk-rail-title.tools { margin-top: 16px; }
-  .desk-facts { display: grid; gap: 8px; margin: 0 0 14px; }
-  .desk-facts > div { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; }
-  .desk-facts dt { color: var(--text-secondary); }
-  .desk-facts dd { margin: 0; }
-  .desk-empty { color: var(--text-secondary); font-size: 13px; }
-  .desk-footer-right { margin-left: auto; }
-  @media (max-width: 720px) {
-    .font-rail { width: 170px; }
+  .glyph-grid span:hover { background: var(--bg-hover); }
+  .rail-note { margin: 16px 8px 0; color: var(--text-secondary); font-size: var(--text-2xs); line-height: 1.5; }
+  .desk-facts { display: grid; gap: 8px; margin: 4px 0 16px; padding: 0 8px; }
+  .desk-facts:empty { display: none; }
+  .desk-facts > div { display: flex; justify-content: space-between; gap: 8px; min-width: 0; font-size: var(--text-xs); }
+  .desk-facts dt { flex: none; color: var(--text-secondary); }
+  .desk-facts dd { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .desk-empty { color: var(--text-secondary); font-size: var(--text-sm); }
+  .desk-font-footer { padding-right: 24px; }
+
+  /* 2.3 narrow: the rail stacks above the specimen and the window scrolls as one column */
+  @container workspace (max-width: 600px) {
+    .desk-font { flex-direction: column; overflow: auto; }
+    .font-stage { flex: none; overflow: visible; padding: 16px; }
+    .desk-facts { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+    .font-actions { flex-direction: row; }
+    .font-actions .btn-tool { width: auto; }
+    .font-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   }
 </style>

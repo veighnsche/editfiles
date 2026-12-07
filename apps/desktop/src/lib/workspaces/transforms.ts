@@ -200,8 +200,16 @@ export const CONVERT_EXTENSIONS: Record<ConvertFormat, string> = {
 export interface TransformDef {
   id: string;
   kind: TransformKind;
-  /** The menu group, such as "Clean up" or "Lines". */
+  /**
+   * The menu group, such as "Clean up" or "Order lines": a separator goes between groups.
+   * Inside a submenu it groups the submenu's rows. It is also the item's hint in Search.
+   */
   group: string;
+  /**
+   * The Title Case submenu the item sits in, such as "Change Case" (docs/VISUAL_AUDIT.md 2.11).
+   * "Lines" items are inline unless the file has two or more Structured items.
+   */
+  submenu?: string;
   /** The menu label. An ellipsis means the Transform panel opens first. */
   label: string;
   /** The verb an Undo step is named after: "Undo Trim Spaces". */
@@ -255,7 +263,7 @@ function counted(verb: string, summary: TransformSummary | null, one: string, ma
   return summary.changed === 1 ? `${verb} 1 ${one}` : `${verb} ${summary.changed.toLocaleString("en-US")} ${many}`;
 }
 
-export const TRANSFORMS: TransformDef[] = [
+const DEFS: TransformDef[] = [
   {
     id: "trim-spaces",
     kind: "table",
@@ -343,8 +351,8 @@ export const TRANSFORMS: TransformDef[] = [
     id: "sort-rows",
     kind: "table",
     group: "Reshape",
-    label: "Sort…",
-    undo: "Sort",
+    label: "Sort Rows…",
+    undo: "Sort Rows",
     settings: [{ key: "keys", label: "Sort by", type: "sort-keys", initial: [{ column: 0, descending: false }] }],
     op: (settings, context) => ({ kind: "sort-rows", header: headerOf(context), keys: sortKeysOf(settings.keys) }),
     button: (summary) => (summary?.changed === 0 ? "Already in order" : "Sort rows"),
@@ -441,7 +449,7 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "convert",
     kind: "table",
-    group: "Convert",
+    group: "New files",
     label: "Convert to…",
     undo: "Convert",
     mode: "convert",
@@ -472,7 +480,7 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "append-files",
     kind: "table",
-    group: "Combine",
+    group: "New files",
     label: "Append Files…",
     undo: "Append Files",
     mode: "combine",
@@ -489,7 +497,7 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "merge-file",
     kind: "table",
-    group: "Combine",
+    group: "New files",
     label: "Merge with File…",
     undo: "Merge with File",
     mode: "combine",
@@ -520,7 +528,7 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "split-file",
     kind: "table",
-    group: "Combine",
+    group: "New files",
     label: "Split File…",
     undo: "Split File",
     mode: "combine",
@@ -549,7 +557,7 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "inspect-columns",
     kind: "table",
-    group: "Inspect",
+    group: "Clean up",
     label: "Inspect Columns…",
     undo: "Inspect Columns",
     mode: "inspect",
@@ -558,7 +566,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "sort-lines",
     kind: "text",
-    group: "Lines",
+    group: "Order lines",
+    submenu: "Lines",
     label: "Sort Lines…",
     undo: "Sort Lines",
     settings: [
@@ -580,7 +589,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "remove-duplicate-lines",
     kind: "text",
-    group: "Lines",
+    group: "Remove lines",
+    submenu: "Lines",
     label: "Remove Duplicate Lines…",
     undo: "Remove Duplicate Lines",
     settings: [{ key: "ignoreCase", label: "Ignore upper and lower case", type: "checkbox", initial: false }],
@@ -590,7 +600,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "reverse-lines",
     kind: "text",
-    group: "Lines",
+    group: "Order lines",
+    submenu: "Lines",
     label: "Reverse Lines",
     undo: "Reverse Lines",
     op: () => ({ kind: "reverse-lines" }),
@@ -599,7 +610,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "shuffle-lines",
     kind: "text",
-    group: "Lines",
+    group: "Order lines",
+    submenu: "Lines",
     label: "Shuffle Lines",
     undo: "Shuffle Lines",
     op: () => ({ kind: "shuffle-lines", seed: Math.floor(Math.random() * 2 ** 32) }),
@@ -608,7 +620,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "number-lines",
     kind: "text",
-    group: "Lines",
+    group: "Order lines",
+    submenu: "Lines",
     label: "Number Lines…",
     undo: "Number Lines",
     settings: [
@@ -637,7 +650,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "remove-trailing-spaces",
     kind: "text",
-    group: "Lines",
+    group: "Remove lines",
+    submenu: "Lines",
     label: "Remove Trailing Spaces",
     undo: "Remove Trailing Spaces",
     op: () => ({ kind: "remove-trailing-spaces" }),
@@ -646,7 +660,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "remove-empty-lines",
     kind: "text",
-    group: "Lines",
+    group: "Remove lines",
+    submenu: "Lines",
     label: "Remove Empty Lines",
     undo: "Remove Empty Lines",
     op: () => ({ kind: "remove-empty-lines" }),
@@ -662,7 +677,8 @@ export const TRANSFORMS: TransformDef[] = [
   ).map(([id, label, value]): TransformDef => ({
     id,
     kind: "text",
-    group: "Case and characters",
+    group: "Change case",
+    submenu: "Change Case",
     label,
     undo: label === "Make Slug" ? "Make Slug" : `Change to ${label}`,
     range: "selection",
@@ -672,7 +688,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "tabs-to-spaces",
     kind: "text",
-    group: "Case and characters",
+    group: "Spaces and characters",
+    submenu: "Spaces and Characters",
     label: "Tabs to Spaces…",
     undo: "Tabs to Spaces",
     settings: [{ key: "width", label: "Tab width", type: "choice", options: TAB_WIDTHS, initial: "4" }],
@@ -682,7 +699,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "spaces-to-tabs",
     kind: "text",
-    group: "Case and characters",
+    group: "Spaces and characters",
+    submenu: "Spaces and Characters",
     label: "Spaces to Tabs…",
     undo: "Spaces to Tabs",
     settings: [{ key: "width", label: "Spaces per tab", type: "choice", options: TAB_WIDTHS, initial: "4" }],
@@ -692,7 +710,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "remove-invisible",
     kind: "text",
-    group: "Case and characters",
+    group: "Spaces and characters",
+    submenu: "Spaces and Characters",
     label: "Remove Invisible Characters…",
     undo: "Remove Invisible Characters",
     range: "selection",
@@ -719,7 +738,8 @@ export const TRANSFORMS: TransformDef[] = [
   ).map(([id, label, undo]): TransformDef => ({
     id,
     kind: "text",
-    group: "Encode",
+    group: id.startsWith("base64") ? "Base64" : "URL",
+    submenu: "Encode and Decode",
     label,
     undo,
     range: "selection",
@@ -796,7 +816,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "convert-utf8",
     kind: "text",
-    group: "Encoding and line endings",
+    group: "Encoding",
+    submenu: "Line Endings and UTF-8",
     label: "Convert to UTF-8",
     undo: "Convert to UTF-8",
     mode: "format",
@@ -806,7 +827,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "line-endings-lf",
     kind: "text",
-    group: "Encoding and line endings",
+    group: "Line endings",
+    submenu: "Line Endings and UTF-8",
     label: "Use LF Line Endings",
     undo: "Use LF Line Endings",
     mode: "format",
@@ -816,7 +838,8 @@ export const TRANSFORMS: TransformDef[] = [
   {
     id: "line-endings-crlf",
     kind: "text",
-    group: "Encoding and line endings",
+    group: "Line endings",
+    submenu: "Line Endings and UTF-8",
     label: "Use CRLF Line Endings",
     undo: "Use CRLF Line Endings",
     mode: "format",
@@ -824,6 +847,31 @@ export const TRANSFORMS: TransformDef[] = [
     button: () => "Use CRLF",
   },
 ];
+
+/**
+ * Menu order (docs/VISUAL_AUDIT.md 2.11). Spreadsheet: look, then clean up; sort and reshape;
+ * the jobs that write new files. Text: the structured items, the line items, then the
+ * submenus. The native menu (menu.rs TRANSFORM_ITEMS) lists the same ids in the same order.
+ */
+const MENU_ORDER = [
+  "inspect-columns", "trim-spaces", "remove-empty-rows", "remove-duplicate-rows", "remove-empty-columns", "even-out-rows", "change-case",
+  "sort-rows", "filter-rows", "split-column", "join-columns", "transpose",
+  "convert", "append-files", "merge-file", "split-file",
+  "pretty-print", "minify", "validate", "convert-text",
+  "sort-lines", "reverse-lines", "shuffle-lines", "number-lines",
+  "remove-duplicate-lines", "remove-empty-lines", "remove-trailing-spaces",
+  "upper-case", "lower-case", "title-case", "slug-case",
+  "tabs-to-spaces", "spaces-to-tabs", "remove-invisible",
+  "base64-encode", "base64-decode", "url-encode", "url-decode",
+  "convert-utf8", "line-endings-lf", "line-endings-crlf",
+];
+
+export const TRANSFORMS: TransformDef[] = MENU_ORDER.map((id) => {
+  const def = DEFS.find((item) => item.id === id);
+  if (!def) throw new Error(`No transform ${id}`);
+  return def;
+});
+if (TRANSFORMS.length !== DEFS.length) throw new Error("A transform is missing from MENU_ORDER");
 
 /** Transform menu ids by workspace kind, in menu order. */
 export const TRANSFORM_IDS: Record<string, string[]> = {
@@ -859,21 +907,62 @@ export function needsPanel(def: TransformDef): boolean {
 }
 
 /**
- * Menu items grouped with separators between groups, for the desk window menu, the native
- * shell tab and context menus.
+ * The Transform menu for a file (docs/VISUAL_AUDIT.md 2.11), for the desk window menu, the
+ * native shell tab and context menus: a separator between groups, and one level of
+ * submenus through `submenu`. Without `submenu` the submenus' rows come inline, each
+ * submenu as its own group, as before.
+ *
+ * Text: with two or more Structured items (JSON, XML…) they lead and the line items go into a
+ * Lines submenu; otherwise the line items lead and a single Structured item (Markdown's
+ * Convert to…) heads the submenu group.
  */
 export function transformMenu<T>(
   kind: string | undefined,
   item: (def: TransformDef) => T,
   separator: () => T,
   ext?: string,
+  submenu?: (label: string, children: T[]) => T,
 ): T[] {
-  const out: T[] = [];
-  let group = "";
-  for (const def of transformsFor(kind, ext)) {
-    if (group && def.group !== group) out.push(separator());
-    group = def.group;
-    out.push(item(def));
+  const defs = transformsFor(kind, ext);
+  const structured = defs.filter((def) => def.group === "Structured");
+  const linesInline = structured.length < 2;
+  const inline = (def: TransformDef) => !def.submenu || (def.submenu === "Lines" && linesInline);
+
+  /** Rows with a separator wherever the group changes. */
+  const grouped = (list: TransformDef[]): T[] => {
+    const out: T[] = [];
+    let group = "";
+    for (const def of list) {
+      if (group && def.group !== group) out.push(separator());
+      group = def.group;
+      out.push(item(def));
+    }
+    return out;
+  };
+
+  // Submenus in menu order, each with its rows.
+  const submenus: { label: string; defs: TransformDef[] }[] = [];
+  for (const def of defs) {
+    if (inline(def)) continue;
+    const label = def.submenu!;
+    const entry = submenus.find((sub) => sub.label === label) ?? submenus[submenus.push({ label, defs: [] }) - 1];
+    entry.defs.push(def);
   }
+
+  const lead = defs.filter((def) => inline(def) && (!linesInline || def.group !== "Structured"));
+  const tail = linesInline ? structured : [];
+  const out = grouped(lead);
+  if (!submenu) {
+    // Flat: the trailing Structured item, then each submenu as a group.
+    for (const list of [tail, ...submenus.map((sub) => sub.defs)]) {
+      if (!list.length) continue;
+      if (out.length) out.push(separator());
+      out.push(...grouped(list));
+    }
+    return out;
+  }
+  if ((tail.length || submenus.length) && out.length) out.push(separator());
+  out.push(...tail.map(item));
+  for (const sub of submenus) out.push(submenu(sub.label, grouped(sub.defs)));
   return out;
 }

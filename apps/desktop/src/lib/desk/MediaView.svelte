@@ -57,9 +57,16 @@
   />
 {/key}
 
-<footer class="desk-window-footer">
-  <span>{status.duration}</span>
-  <span>{formatBytes(doc.size)}</span>
-  <span>{doc.ext.toUpperCase()}</span>
-  <span class="desk-footer-right">{status.saved}</span>
+<!-- The one footer for this window (docs/VISUAL_AUDIT.md 2.6): file facts on the left, live
+     state on the right. Static facts drop at narrow widths (ws-foot-opt, 2.3). -->
+<footer class="desk-window-footer statusbar">
+  <span class="statusbar-cell">{status.duration}</span>
+  {#if status.dimensions}<span class="statusbar-cell ws-foot-opt">{status.dimensions}</span>{/if}
+  <span class="statusbar-cell ws-foot-opt">{status.size}</span>
+  <span class="statusbar-cell ws-foot-opt">{doc.ext.toUpperCase()}</span>
+  <span class="statusbar-end">
+    {#if status.hasRange}<span class="statusbar-cell">Selection {status.selection}</span>{/if}
+    {#if status.proxy}<span class="statusbar-cell warning ws-foot-opt">Proxy preview</span>{/if}
+    <span class="statusbar-cell">{status.saved}</span>
+  </span>
 </footer>

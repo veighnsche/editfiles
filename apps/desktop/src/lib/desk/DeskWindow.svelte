@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { onMount, tick } from "svelte";
   import type { Bounds, DeskWin } from "./types";
-  import { docs, minimizeWindow, closeWindow, toggleMaximize, updateWindowBounds, focusWindow } from "./state";
-  import { openMenu } from "./menu";
+  import { docs, minimizeWindow, closeWindow, toggleMaximize, updateWindowBounds, focusWindow, takeFit } from "./state";
+  import { openMenu, type MenuItem } from "./menu";
+  import { titleBarLayout, type DeskMode, type MenuId } from "./layout";
   import { openHelp } from "./ui";
   import { downloadOriginal } from "./files";
   import { editMenuItems } from "./editMenu";
@@ -10,7 +12,6 @@
   import { ACTIONS, PLACES, workspaceName } from "../vocabulary";
   import { capabilitiesFor, TOOL_IDS, TOOL_LABELS } from "../workspaces/capabilities";
   import { transformMenu } from "../workspaces/transforms";
-  import type { MenuItem } from "./types";
   import { fileMenuItems, renameFile, showInfo } from "./fileActions";
   import PageView from "./PageView.svelte";
   import { docIcon, pageIcon } from "./labels";
@@ -27,6 +28,10 @@
   export let active = false;
   export let deskW = 1024;
   export let deskH = 768;
+  /** The desk mode (layout.ts). Outside wide, every window is drawn filling the desk. */
+  export let mode: DeskMode = "wide";
+  /** Another window is on top in compact or phone mode: stay mounted, but hidden and inert. */
+  export let covered = false;
 
   let x = win.bounds.x;
   let y = win.bounds.y;
@@ -50,6 +55,23 @@
   $: transforms = caps?.transforms ?? [];
   $: helpTopic = win.kind === "page" ? win.page ?? null : doc?.kind ?? null;
   $: iconName = win.kind === "page" ? pageIcon(win.page) : docIcon(doc?.kind, doc?.ext);
+  $: filled = mode !== "wide";
+  /** Fixed in place: no drag, resize, snap or arrow-key move. */
+  $: pinned = filled || win.maximized;
+  $: menuIds = [
+    "edit",
+    ...(transforms.length ? ["transform"] : []),
+    "view",
+    ...(tools.length ? ["tools"] : []),
+  ] as MenuId[];
+  $: effW = pinned ? deskW : w;
+  $: layout = titleBarLayout(effW, menuIds, mode, win.kind === "page");
+  $: dot = win.title.lastIndexOf(".");
+  $: stem = win.kind === "doc" && dot > 0 ? win.title.slice(0, dot) : win.title;
+  $: ext = win.kind === "doc" && dot > 0 ? win.title.slice(dot) : "";
+  $: frameStyle = filled
+    ? `left:0;top:0;width:100%;height:100%;z-index:${win.z}`
+    : `left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${win.z}`;
 
   function bounds(): Bounds {
     return { x, y, w, h };
@@ -59,7 +81,7 @@
     if (event.button !== 0) return;
     if (event.target instanceof Element && event.target.closest("button, input, textarea, select, a, [contenteditable]")) return;
     focusWindow(win.id);
-    if (win.maximized) return;
+    if (pinned) return;
     event.preventDefault();
     dragging = true;
     moved = false;
@@ -79,7 +101,10 @@
   }
 
   function onHeaderPointerUp(event: PointerEvent) {
-    if (!dragging) return;
+    if (!dragging || pinned) {
+      dragging = false;
+      return;
+    }
     dragging = false;
     if (!moved) return;
     const pointerX = event.clientX;
@@ -96,7 +121,7 @@
   }
 
   function onResizeStart(event: PointerEvent, direction: string) {
-    if (event.button !== 0 || win.maximized) return;
+    if (event.button !== 0 || pinned) return;
     event.preventDefault();
     event.stopPropagation();
     focusWindow(win.id);
@@ -139,7 +164,7 @@
 
   function onHeaderKeydown(event: KeyboardEvent) {
     if (event.target !== event.currentTarget) return;
-    if (win.maximized) return;
+    if (pinned) return;
     const directions = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
     if (!directions.includes(event.key)) return;
     event.preventDefault();
@@ -168,106 +193,198 @@
     return [rect.left, rect.bottom + 4];
   }
 
-  /** File: Save · Download · Download original · Export… · Print… · Rename… · Revert · Get info · Close. */
-  function fileMenu(event: MouseEvent) {
-    const [left, top] = below(event);
+  // ---- Menus (docs/VISUAL_AUDIT.md 2.11 §4). Each builder returns rows; the openers show them. ----
+
+  /** File: Save · Download · Download Original · Export… · Print… · — · Rename… · Revert · Get Info · — · Close Window. */
+  function fileItems(): MenuItem[] {
     const edited = Boolean(doc && $editedDocs.has(doc.id));
     const command = (name: DocCommand) => () => runDocCommand(name);
-    openMenu(left, top, [
+    return [
       ...(doc
         ? [
             { label: ACTIONS.save, icon: "save", shortcut: "⌘S", action: command("save") },
             { label: ACTIONS.download, icon: "download", action: command("download") },
-            ...(edited ? [{ label: ACTIONS.downloadOriginal, icon: "download", action: () => doc && downloadOriginal(doc) }] : []),
+            ...(edited ? [{ label: ACTIONS.downloadOriginal, action: () => doc && downloadOriginal(doc) }] : []),
             ...(caps?.export ? [{ label: ACTIONS.export, icon: "export", action: command("export") }] : []),
             ...(doc.kind === "pdf" ? [{ label: ACTIONS.print, icon: "print", shortcut: "⌘P", action: command("print") }] : []),
             { separator: true },
             { label: ACTIONS.rename, icon: "tag", disabled: doc.source === "sample", action: () => doc && renameFile(doc) },
-            ...(edited ? [{ label: "Revert to original", icon: "undo", action: command("revert") }] : []),
+            ...(edited ? [{ label: ACTIONS.revert, action: command("revert") }] : []),
             { label: ACTIONS.getInfo, icon: "info", action: () => doc && showInfo(doc) },
             { separator: true },
           ]
         : []),
       { label: ACTIONS.closeWindow, icon: "close", shortcut: "Alt W", action: () => closeWindow(win.id) },
-    ]);
+    ];
   }
 
-  /** Edit: the browser's own editing commands on whatever has focus in this window. */
-  function editMenu(event: MouseEvent) {
-    const [left, top] = below(event);
+  /** The last control in the body that had focus: a click on a menu button moves focus to the header. */
+  let lastBodyFocus: HTMLElement | null = null;
+  function onBodyFocusIn(event: FocusEvent) {
+    if (event.target instanceof HTMLElement) lastBodyFocus = event.target;
+  }
+
+  /** Edit: the browser's own editing commands on whatever had focus in this window, then Find…. */
+  function editItems(): MenuItem[] {
     const body = document.querySelector(`[data-win-id="${win.id}"] .desk-window-body`);
-    const focused = document.activeElement instanceof HTMLElement && body?.contains(document.activeElement) ? document.activeElement : null;
-    openMenu(left, top, [
-      ...(focused ? editMenuItems(focused) : [
-        { label: ACTIONS.undo, icon: "undo", disabled: true, action: () => {} },
-        { label: ACTIONS.redo, icon: "redo", disabled: true, action: () => {} },
-      ]),
-      ...(doc?.kind === "pdf" || doc?.kind === "table" || doc?.kind === "text"
-        ? [{ separator: true }, { label: ACTIONS.find, icon: "search", shortcut: "⌘F", action: () => runDocCommand("find") }]
-        : []),
-    ]);
+    const active = document.activeElement instanceof HTMLElement && body?.contains(document.activeElement) ? document.activeElement : null;
+    const remembered = lastBodyFocus?.isConnected && body?.contains(lastBodyFocus) ? lastBodyFocus : null;
+    const focused = active ?? remembered;
+    const find: MenuItem[] = doc?.kind === "pdf" || doc?.kind === "table" || doc?.kind === "text"
+      ? [{ label: ACTIONS.find, icon: "search", shortcut: "⌘F", action: () => runDocCommand("find") }]
+      : [];
+    if (focused) return editMenuItems(focused, { tail: find });
+    return [
+      { label: ACTIONS.undo, icon: "undo", shortcut: "⌘Z", disabled: true, action: () => {} },
+      { label: ACTIONS.redo, icon: "redo", shortcut: "⇧⌘Z", disabled: true, action: () => {} },
+      ...(find.length ? [{ separator: true }, ...find] : []),
+    ];
   }
 
   function runDocCommand(name: DocCommand) {
     if (doc) void runCommand(doc, name);
   }
 
-  function viewAction(action: "fit" | "actual" | "in" | "out") {
+  function viewAction(action: "fit" | "actual" | "in" | "out" | "pages") {
     window.dispatchEvent(new CustomEvent("desk:view", { detail: { winId: win.id, docId: doc?.id, action } }));
   }
 
-  /** View: zoom where the window supports it, greyed elsewhere. */
-  function viewMenu(event: MouseEvent) {
-    const [left, top] = below(event);
+  /** View: the zoom commands this window supports, in one group. Maximize lives on the title bar. */
+  function viewItems(): MenuItem[] {
     const image = doc?.kind === "image";
     const pdf = doc?.kind === "pdf";
-    openMenu(left, top, [
-      { label: "Actual size", icon: "zoom", disabled: !image, action: () => viewAction("actual") },
-      { label: "Zoom in", icon: "zoom", disabled: !pdf, action: () => viewAction("in") },
-      { label: "Zoom out", icon: "zoom-out", disabled: !pdf, action: () => viewAction("out") },
-      { label: "Zoom to fit", icon: "fit", disabled: !image && !pdf, action: () => viewAction("fit") },
-      { separator: true },
-      { label: win.maximized ? "Restore window" : "Maximize window", icon: "full", action: () => toggleMaximize(win.id, deskW, deskH) },
-    ]);
+    const rows: MenuItem[] = [
+      ...(image ? [{ label: "Actual Size", action: () => viewAction("actual") }] : []),
+      ...(image || pdf ? [{ label: "Zoom to Fit", icon: "fit", action: () => viewAction("fit") }] : []),
+      ...(pdf
+        ? [
+            { label: "Zoom In", icon: "zoom", action: () => viewAction("in") },
+            { label: "Zoom Out", icon: "magnifying-glass-minus", action: () => viewAction("out") },
+            { separator: true },
+            { label: "Pages", icon: "list", action: () => viewAction("pages") },
+          ]
+        : []),
+    ];
+    if (rows.length) return rows;
+    return [
+      { label: "Zoom to Fit", icon: "fit", disabled: true, action: () => {} },
+      { label: "Zoom In", icon: "zoom", disabled: true, action: () => {} },
+      { label: "Zoom Out", icon: "magnifying-glass-minus", disabled: true, action: () => {} },
+    ];
   }
 
-  function toolsMenu(event: MouseEvent) {
-    const [left, top] = below(event);
-    openMenu(left, top, tools.map((id) => ({
-      label: TOOL_LABELS[id] ?? id,
-      icon: id.startsWith("rotate") ? "rotate" : id === "crop" ? "crop" : id === "resize" ? "resize" : id === "convert" ? "convert" : id === "compress" ? "compress" : id === "split" ? "split" : id === "extract" ? "download" : id === "extract-to" ? "folder" : "file",
-      action: () => runDocCommand(`tool:${id}`),
-    })));
+  /** Tools, grouped by job; "|" marks a separator. Icons only where the glyph means the command. */
+  const TOOL_LAYOUT: Record<string, string[]> = {
+    pdf: ["rotate-left", "rotate-right", "|", "insert-pages", "extract-page", "split", "compress", "|", "delete-pages"],
+    image: ["rotate-left", "rotate-right", "flip-horizontal", "flip-vertical", "|", "resize", "crop", "|", "compress", "strip-metadata"],
+    archive: ["extract", "extract-to"],
+  };
+  const TOOL_ICON: Record<string, string> = {
+    "rotate-left": "arrow-counter-clockwise",
+    "rotate-right": "rotate",
+    "flip-horizontal": "flip-horizontal",
+    "flip-vertical": "flip-vertical",
+    "insert-pages": "file-plus",
+    split: "split",
+    compress: "compress",
+    resize: "resize",
+    crop: "crop",
+    "delete-pages": "trash",
+    extract: "box-arrow-up",
+  };
+  const TOOL_LABEL_OVERRIDES: Record<string, string> = { extract: "Extract All", "extract-to": "Extract To…" };
+
+  function toolsItems(): MenuItem[] {
+    const order = [...(TOOL_LAYOUT[doc?.kind ?? ""] ?? []), ...tools.filter((id) => !(TOOL_LAYOUT[doc?.kind ?? ""] ?? []).includes(id))];
+    const rows: MenuItem[] = [];
+    for (const id of order) {
+      if (id === "|") {
+        if (rows.length && !rows[rows.length - 1].separator) rows.push({ separator: true });
+        continue;
+      }
+      if (!tools.includes(id)) continue;
+      rows.push({
+        label: TOOL_LABEL_OVERRIDES[id] ?? TOOL_LABELS[id] ?? id,
+        icon: TOOL_ICON[id],
+        danger: id === "delete-pages",
+        action: () => runDocCommand(`tool:${id}`),
+      });
+    }
+    if (rows[rows.length - 1]?.separator) rows.pop();
+    return rows;
   }
 
-  /** Transform: the spreadsheet and text clean-ups and conversions (docs/REDESIGN.md 9). */
-  function transformsMenu(event: MouseEvent) {
-    const [left, top] = below(event);
-    openMenu(left, top, transformMenu<MenuItem>(
+  /** Transform: the spreadsheet and text clean-ups and conversions. Rows carry no icons (2.11 R3). */
+  function transformItems(): MenuItem[] {
+    return transformMenu<MenuItem>(
       doc?.kind,
-      (def) => ({ label: def.label, icon: "wand", action: () => runDocCommand(`transform:${def.id}`) }),
+      (def) => ({ label: def.label, action: () => runDocCommand(`transform:${def.id}`) }),
       () => ({ separator: true }),
       doc?.ext ?? "",
-    ));
+    );
   }
 
-  /** The document name opens the same file menu as its icon and its row in Files. */
-  function nameMenu(event: MouseEvent) {
+  const MENU_LABELS: Record<MenuId, string> = { edit: "Edit", transform: PLACES.transform, view: "View", tools: "Tools" };
+  const BUILDERS: Record<MenuId, () => MenuItem[]> = {
+    edit: editItems,
+    transform: transformItems,
+    view: viewItems,
+    tools: toolsItems,
+  };
+
+  function show(event: MouseEvent, items: MenuItem[]) {
     const [left, top] = below(event);
-    if (doc) openMenu(left, top, fileMenuItems(doc).filter((item) => item.label !== ACTIONS.openFile));
+    openMenu(left, top, items);
   }
+
+  /** "⋯": the menus that don't fit, as submenus, then help and (on a phone) Minimize. */
+  function moreItems(): MenuItem[] {
+    const rows: MenuItem[] = layout.overflow.map((id) => ({ label: MENU_LABELS[id], items: BUILDERS[id]() }));
+    const tail: MenuItem[] = [
+      ...(!layout.helpInline ? [{ label: `${workspaceLabel} Help`, icon: "help", shortcut: "?", action: () => openHelp(helpTopic) }] : []),
+      ...(mode === "phone" ? [{ label: "Minimize", icon: "minus", shortcut: "Alt M", action: () => minimizeWindow(win.id) }] : []),
+    ];
+    if (rows.length && tail.length) rows.push({ separator: true });
+    return [...rows, ...tail];
+  }
+
+  /** The document name opens the same file menu as its icon and its row in Files, without Open. */
+  function nameMenu(event: MouseEvent) {
+    if (doc) show(event, fileMenuItems(doc, { open: false }));
+  }
+
+  /** Page windows fit their height to their content once, when they open (2.10). */
+  onMount(() => {
+    if (win.kind !== "page" || !takeFit(win.id)) return;
+    void tick().then(() => requestAnimationFrame(() => {
+      if (filled || win.maximized) return;
+      const page = document.querySelector<HTMLElement>(`[data-win-id="${win.id}"] .desk-window-body > .desk-page`);
+      if (!page) return;
+      const flex = page.style.flex;
+      page.style.flex = "none";
+      const content = page.scrollHeight;
+      page.style.flex = flex;
+      const header = 45;
+      const next = Math.min(h, Math.max(240, content + header + 2), Math.max(240, deskH - y - 16));
+      if (next < h - 4) updateWindowBounds(win.id, { x, y, w, h: next });
+    }));
+  });
 </script>
 
 <section
   class="desk-window"
   class:active
   class:maximized={win.maximized}
+  class:filled
+  class:covered
   class:dragging
   class:resizing
-  style={`left:${x}px;top:${y}px;width:${w}px;height:${h}px;z-index:${win.z}`}
+  style={frameStyle}
   data-win-id={win.id}
   data-doc-id={win.docId}
   aria-label={`${win.title} window`}
+  aria-hidden={covered ? "true" : undefined}
+  inert={covered}
   onpointerdown={() => focusWindow(win.id)}
   onfocusin={() => { if (!active) focusWindow(win.id); }}
 >
@@ -276,68 +393,72 @@
     role="toolbar"
     tabindex="0"
     aria-label="Window"
-    title="Arrow keys move this window; Shift plus arrow resizes it"
-    aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown"
+    title={pinned ? undefined : "Arrow keys move this window; Shift plus arrow resizes it"}
+    aria-keyshortcuts={pinned ? undefined : "ArrowLeft ArrowRight ArrowUp ArrowDown Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown"}
     onkeydown={onHeaderKeydown}
     onpointerdown={onHeaderPointerDown}
     onpointermove={onHeaderPointerMove}
     onpointerup={onHeaderPointerUp}
     onpointercancel={onHeaderPointerUp}
-    ondblclick={() => toggleMaximize(win.id, deskW, deskH)}
+    ondblclick={() => { if (!filled) toggleMaximize(win.id, deskW, deskH); }}
   >
     <nav class="desk-tabs" aria-label="Menus">
-      {#if win.kind === "page"}
-        <span class="desk-tab active" aria-current="true">{win.title}</span>
-      {:else}
-        <span class="desk-tab active" aria-current="true">{workspaceLabel}</span>
-        <button type="button" class="desk-tab" aria-haspopup="menu" onclick={fileMenu}>File</button>
-        <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={editMenu}>Edit</button>
-        {#if transforms.length}
-          <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={transformsMenu}>{PLACES.transform}</button>
-        {/if}
-        <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={viewMenu}>View</button>
-        {#if tools.length}
-          <button type="button" class="desk-tab desk-tab-optional" aria-haspopup="menu" onclick={toolsMenu}>Tools</button>
-        {/if}
+      {#if layout.showLabel}
+        <span class="desk-title">{workspaceLabel}</span>
+      {/if}
+      {#if win.kind === "doc"}
+        <button type="button" class="desk-tab" aria-haspopup="menu" onclick={(event) => show(event, fileItems())}>File</button>
+        {#each layout.inline as id (id)}
+          <button type="button" class="desk-tab" aria-haspopup="menu" onclick={(event) => show(event, BUILDERS[id]())}>{MENU_LABELS[id]}</button>
+        {/each}
+      {/if}
+      {#if layout.more}
+        <button type="button" class="desk-tab desk-more" aria-haspopup="menu" aria-label="More menus" title="More menus" onclick={(event) => show(event, moreItems())}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-dots-three"></use></svg>
+        </button>
       {/if}
     </nav>
 
     {#if win.kind === "doc"}
       <button type="button" class="desk-docname" aria-haspopup="menu" title="File options" onclick={nameMenu}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${iconName}`}></use></svg>
-        <span>{win.title}</span>
+        <span class="stem">{stem}</span>{#if ext}<span class="ext">{ext}</span>{/if}
         {#if doc && $editedDocs.has(doc.id)}<span class="desk-edited">Edited</span>{/if}
+        {#if doc?.source === "sample" && layout.showExample}<span class="desk-sample">Example</span>{/if}
         <svg aria-hidden="true" class="ico desk-docname-chevron" viewBox="0 0 256 256"><use href="#i-chevron"></use></svg>
       </button>
     {/if}
 
     <div class="desk-shell-actions">
-      {#if win.kind === "doc"}
-        {#if doc?.source === "sample"}<span class="desk-saved">Example</span>{/if}
+      {#if layout.helpInline}
+        <button type="button" class="desk-iconbtn desk-help" title="Help" aria-label="Help" onclick={() => openHelp(helpTopic)}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
+        </button>
       {/if}
-      <button type="button" class="desk-iconbtn" title="Help" aria-label="Help" onclick={() => openHelp(helpTopic)}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-help"></use></svg>
-      </button>
     </div>
 
     <div class="desk-controls">
-      <button type="button" aria-label="Minimize" title="Minimize" onclick={(e) => { e.stopPropagation(); minimizeWindow(win.id); }}>
-        <svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 5h6"/></svg>
-      </button>
-      <button type="button" aria-label={win.maximized ? "Restore" : "Maximize"} title={win.maximized ? "Restore" : "Maximize"} onclick={(e) => { e.stopPropagation(); toggleMaximize(win.id, deskW, deskH); }}>
-        {#if win.maximized}
-          <svg aria-hidden="true" viewBox="0 0 10 10"><rect x="1.5" y="3.5" width="5" height="5"/><path d="M3.5 3.5V1.5h5v5h-2"/></svg>
-        {:else}
-          <svg aria-hidden="true" viewBox="0 0 10 10"><rect x="2" y="2" width="6" height="6"/></svg>
-        {/if}
-      </button>
+      {#if layout.controls.includes("min")}
+        <button type="button" aria-label="Minimize" title="Minimize" onclick={(e) => { e.stopPropagation(); minimizeWindow(win.id); }}>
+          <svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 5h6"/></svg>
+        </button>
+      {/if}
+      {#if layout.controls.includes("max")}
+        <button type="button" aria-label={win.maximized ? "Restore" : "Maximize"} title={win.maximized ? "Restore" : "Maximize"} onclick={(e) => { e.stopPropagation(); toggleMaximize(win.id, deskW, deskH); }}>
+          {#if win.maximized}
+            <svg aria-hidden="true" viewBox="0 0 10 10"><rect x="1.5" y="3.5" width="5" height="5"/><path d="M3.5 3.5V1.5h5v5h-2"/></svg>
+          {:else}
+            <svg aria-hidden="true" viewBox="0 0 10 10"><rect x="2" y="2" width="6" height="6"/></svg>
+          {/if}
+        </button>
+      {/if}
       <button type="button" class="close" aria-label="Close" title="Close" onclick={(e) => { e.stopPropagation(); closeWindow(win.id); }}>
         <svg aria-hidden="true" viewBox="0 0 10 10"><path d="M2 2l6 6M8 2l-6 6"/></svg>
       </button>
     </div>
   </header>
 
-  <div class="desk-window-body">
+  <div class="desk-window-body" onfocusin={onBodyFocusIn}>
     {#if win.kind === "page"}
       <PageView {win} />
     {:else if doc?.kind === "pdf"}
@@ -361,12 +482,14 @@
     {/if}
   </div>
 
-  <div class="desk-resize n" role="separator" aria-label="Resize n" onpointerdown={(event) => onResizeStart(event, "n")}></div>
-  <div class="desk-resize s" role="separator" aria-label="Resize s" onpointerdown={(event) => onResizeStart(event, "s")}></div>
-  <div class="desk-resize e" role="separator" aria-label="Resize e" onpointerdown={(event) => onResizeStart(event, "e")}></div>
-  <div class="desk-resize w" role="separator" aria-label="Resize w" onpointerdown={(event) => onResizeStart(event, "w")}></div>
-  <div class="desk-resize ne" role="separator" aria-label="Resize ne" onpointerdown={(event) => onResizeStart(event, "ne")}></div>
-  <div class="desk-resize nw" role="separator" aria-label="Resize nw" onpointerdown={(event) => onResizeStart(event, "nw")}></div>
-  <div class="desk-resize se" role="separator" aria-label="Resize se" onpointerdown={(event) => onResizeStart(event, "se")}></div>
-  <div class="desk-resize sw" role="separator" aria-label="Resize sw" onpointerdown={(event) => onResizeStart(event, "sw")}></div>
+  {#if !pinned}
+    <div class="desk-resize n" role="separator" aria-label="Resize n" onpointerdown={(event) => onResizeStart(event, "n")}></div>
+    <div class="desk-resize s" role="separator" aria-label="Resize s" onpointerdown={(event) => onResizeStart(event, "s")}></div>
+    <div class="desk-resize e" role="separator" aria-label="Resize e" onpointerdown={(event) => onResizeStart(event, "e")}></div>
+    <div class="desk-resize w" role="separator" aria-label="Resize w" onpointerdown={(event) => onResizeStart(event, "w")}></div>
+    <div class="desk-resize ne" role="separator" aria-label="Resize ne" onpointerdown={(event) => onResizeStart(event, "ne")}></div>
+    <div class="desk-resize nw" role="separator" aria-label="Resize nw" onpointerdown={(event) => onResizeStart(event, "nw")}></div>
+    <div class="desk-resize se" role="separator" aria-label="Resize se" onpointerdown={(event) => onResizeStart(event, "se")}></div>
+    <div class="desk-resize sw" role="separator" aria-label="Resize sw" onpointerdown={(event) => onResizeStart(event, "sw")}></div>
+  {/if}
 </section>

@@ -1676,8 +1676,9 @@
             <button class="btn-secondary" onclick={openNew}>
               <svg class="ico" viewBox="0 0 24 24"><use href="#i-plus" /></svg>{ACTIONS.new}
             </button>
-            <span class="home-drop">Drop files anywhere in this window</span>
           </div>
+          <p class="home-drop">Drop files anywhere in this window</p>
+          <button type="button" class="home-formats" onclick={openFormats}>Supported file types</button>
 
           <div class="section">
             <div class="section-head">
@@ -1720,9 +1721,6 @@
               <button class="home-tool" onclick={compressFiles}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>{ACTIONS.compressFiles}
               </button>
-              <button class="home-tool" onclick={openFormats}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-list" /></svg>Supported file types
-              </button>
             </div>
           </div>
         </div>
@@ -1754,6 +1752,8 @@
     {/if}
   </main>
 
+  <!-- 2.6: Home has no file facts or live state, so it has no status bar. -->
+  {#if batchMode || generatorMode || mode !== "start"}
   <footer class="footer">
     {#if doc?.kind === "media" && mode === "media"}
       <span class="fcell"><b>Media</b></span>
@@ -1773,6 +1773,7 @@
       </span>
     {/if}
   </footer>
+  {/if}
 
   {#if filePanelOpen}
     <div class="filepanel">

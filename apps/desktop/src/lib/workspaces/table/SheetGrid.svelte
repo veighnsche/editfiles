@@ -25,6 +25,8 @@
   export let onAddColumn: (() => void) | null = null;
   /** Dragging a header's grip onto another header moves the column there. */
   export let onMoveColumn: ((from: number, to: number) => void) | null = null;
+  /** Sheet tabs hang from the grid's bottom edge (docs/VISUAL_AUDIT.md 2.16): square bottom corners. */
+  export let attached = false;
 
   let scrollEl: HTMLDivElement | undefined;
   let editStart = "";
@@ -162,7 +164,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-<div class="sheet-scroll" role="region" aria-label={label} tabindex="0" bind:this={scrollEl}>
+<div class="sheet-scroll" class:attached role="region" aria-label={label} tabindex="0" bind:this={scrollEl}>
   {#key version}
     <table>
       <thead>
@@ -252,13 +254,14 @@
     min-height: 0;
     overflow: auto;
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
+    border-radius: var(--radius-panel);
     background: var(--bg-surface);
   }
+  .sheet-scroll.attached { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13px;
+    font-size: var(--text-sm);
     line-height: 1.45;
   }
   th,
@@ -306,7 +309,7 @@
     width: 100%;
     height: 18px;
     padding: 0;
-    font-size: 16px;
+    font-size: var(--text-base);
     line-height: 18px;
   }
   th.add button:hover,
@@ -317,7 +320,7 @@
     /* Past the 44px row-number column and its 1px border, so the text starts with the first column's. */
     padding: 8px 8px 8px calc(44px + 1px + 8px);
     text-align: left;
-    font-size: 12px;
+    font-size: var(--text-xs);
   }
   tbody tr:hover td { background: var(--bg-hover); }
   .rowno {

@@ -40,6 +40,11 @@
   export let host: BatchHost;
   export let onHome: () => void = () => {};
   export let onBusyChange: (busy: boolean) => void = () => {};
+  /** The window footer. The native shell draws its own, so it passes false. */
+  export let showFooter = true;
+
+  const KIND_ICONS = { images: "#i-image", media: "#i-waveform", data: "#i-table" } as const;
+  const KINDS: BatchKind[] = ["images", "media", "data"];
 
   type Stage = "setup" | "running" | "results";
 
@@ -164,6 +169,10 @@
     : failed
       ? "Batch finished with errors"
       : "Batch complete";
+  $: kindCounts = { images: imageCount, media: mediaCount, data: dataCount };
+  $: liveState = stage === "running"
+    ? canceling ? "Canceling…" : overallProgressLabel || "Preparing…"
+    : stage === "results" ? resultTitle : startEnabled ? "Ready" : "";
   $: resultSummary = `${written} of ${results.length} files written${skippedCount ? ` · ${skippedCount} skipped` : ""}${failed ? ` · ${failed} failed` : ""}${canceled ? " · canceled" : ""}.`;
 
   let destroyed = false;
@@ -503,38 +512,25 @@
         <p>One setting, many files. Originals stay untouched.</p>
       </div>
     </div>
-    <div class="batchtabs" role="tablist" aria-label="Batch type">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeKind === "images"}
-        class:active={activeKind === "images"}
-        disabled={busy}
-        onclick={() => chooseKind("images")}
-      >
-        Images <span>{imageCount}</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeKind === "media"}
-        class:active={activeKind === "media"}
-        disabled={busy}
-        onclick={() => chooseKind("media")}
-      >
-        Video & audio <span>{mediaCount}</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={activeKind === "data"}
-        class:active={activeKind === "data"}
-        disabled={busy}
-        onclick={() => chooseKind("data")}
-      >
-        Text & spreadsheets <span>{dataCount}</span>
-      </button>
-    </div>
+    {#if activeKind}
+      <div class="seg-group batchtabs" role="tablist" aria-label="Batch type">
+        {#each KINDS as tabKind}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeKind === tabKind}
+            aria-label={`${KIND_TITLES[tabKind]}, ${kindCounts[tabKind]}`}
+            title={KIND_TITLES[tabKind]}
+            disabled={busy}
+            onclick={() => chooseKind(tabKind)}
+          >
+            <svg aria-hidden="true" class="ico" viewBox="0 0 24 24"><use href={KIND_ICONS[tabKind]} /></svg>
+            <span class="tab-label">{KIND_TITLES[tabKind]}</span>
+            <span class="tab-count">{kindCounts[tabKind]}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
   </header>
 
   {#if !activeKind}
@@ -569,9 +565,12 @@
           <svg class="ico" viewBox="0 0 24 24"><use href="#i-arrow-right" /></svg>
         </button>
       </div>
-      <div class="batchchooser-foot">
-        <button class="batchlink" type="button" onclick={addFiles} disabled={busy}>Add files…</button>
-        <button class="batchlink" type="button" onclick={addFolder} disabled={busy}>Add folder…</button>
+      <div class="batchchooser-drop">
+        <span>Or add files now and choose the kind after. You can also drop files or a folder on this window.</span>
+        <span class="batchchooser-drop-actions">
+          <button class="batchbtn" type="button" onclick={addFiles} disabled={busy}>Add Files…</button>
+          <button class="batchbtn" type="button" onclick={addFolder} disabled={busy}>Add Folder…</button>
+        </span>
       </div>
     </div>
   {:else if stage === "results"}
@@ -592,7 +591,7 @@
             <button class="batchbtn" type="button" onclick={() => void act(() => host.downloadAll!(writtenResults))}>Download All (.zip)</button>
           {/if}
           {#if failed}
-            <button class="batchbtn" type="button" onclick={retryFailed}>Retry failed</button>
+            <button class="batchbtn" type="button" onclick={retryFailed}>Retry Failed</button>
           {/if}
         </div>
       </div>
@@ -653,8 +652,8 @@
           <span>{isDefaultDestination ? destination : `Saved in ${destination}`}</span>
         </div>
         <div class="batchaction-buttons">
-          <button class="batchbtn" type="button" onclick={startAnother} title="Keeps this queue. Running again writes new copies; it doesn't replace these.">Change settings and run again</button>
-          <button class="batchbtn" type="button" onclick={newBatch}>New batch</button>
+          <button class="batchbtn" type="button" onclick={startAnother} title="Keeps this queue. Running again writes new copies; it doesn't replace these.">Change Settings and Run Again</button>
+          <button class="batchbtn" type="button" onclick={newBatch}>New Batch</button>
           <button class="batchbtn primary" type="button" onclick={onHome}>Done</button>
         </div>
       </footer>
@@ -669,8 +668,8 @@
             <span>Drop files or a folder on the window, or choose them here.</span>
           </div>
           <div class="batchdrop-actions">
-            <button class="batchbtn" type="button" onclick={addFiles} disabled={busy}>Add files…</button>
-            <button class="batchbtn" type="button" onclick={addFolder} disabled={busy}>Add folder…</button>
+            <button class="batchbtn" type="button" onclick={addFiles} disabled={busy}>Add Files…</button>
+            <button class="batchbtn" type="button" onclick={addFolder} disabled={busy}>Add Folder…</button>
             {#if host.listStored}
               <button class="batchbtn" type="button" onclick={() => void openStored()} disabled={busy}>Add from Files…</button>
             {/if}
@@ -752,7 +751,7 @@
             </label>
             <p class="batchhint">{dataOperationInfo(dataOperation).hint}</p>
           {:else if activeKind === "images"}
-            <div class="batchops" role="group" aria-label="Image operation">
+            <div class="seg-group batchops" role="group" aria-label="Image operation">
               {#each [
                 ["resize", "Resize"],
                 ["convert", "Convert"],
@@ -761,7 +760,7 @@
               ] as [value, label]}
                 <button
                   type="button"
-                  class:active={imageOperation === value}
+                  aria-pressed={imageOperation === value}
                   disabled={busy}
                   onclick={() => (imageOperation = value as BatchImageOperation)}
                 >{label}</button>
@@ -769,9 +768,9 @@
             </div>
 
             {#if imageOperation === "resize"}
-              <div class="batchseg" role="group" aria-label="Resize mode">
-                <button type="button" class:active={imageResizeMode === "pixels"} disabled={busy} onclick={() => (imageResizeMode = "pixels")}>Pixels</button>
-                <button type="button" class:active={imageResizeMode === "percent"} disabled={busy} onclick={() => (imageResizeMode = "percent")}>Percent</button>
+              <div class="seg-group batchseg" role="group" aria-label="Resize mode">
+                <button type="button" aria-pressed={imageResizeMode === "pixels"} disabled={busy} onclick={() => (imageResizeMode = "pixels")}>Pixels</button>
+                <button type="button" aria-pressed={imageResizeMode === "percent"} disabled={busy} onclick={() => (imageResizeMode = "percent")}>Percent</button>
               </div>
               {#if imageResizeMode === "pixels"}
                 <div class="batchtwo">
@@ -812,13 +811,13 @@
               </label>
               {#if ["source", "jpeg", "webp", "avif"].includes(imageFormat)}
                 <label class="bfield"><span>Quality <em>{imageQuality}%</em></span>
-                  <input type="range" min="1" max="100" bind:value={imageQuality} disabled={busy} />
+                  <input type="range" min="1" max="100" bind:value={imageQuality} disabled={busy} style:--range-progress={`${((imageQuality - 1) / 99) * 100}%`} />
                 </label>
               {/if}
               <p class="batchhint">{["png", "bmp", "tiff"].includes(imageFormat) ? "PNG, TIFF and BMP are lossless, so files can get larger. Choose JPEG, WebP or AVIF to make them smaller." : "Lower quality makes smaller files. HEIC and SVG become PNG when keeping the original."}</p>
             {/if}
           {:else}
-            <div class="batchops" role="group" aria-label="Media operation">
+            <div class="seg-group batchops" role="group" aria-label="Media operation">
               {#each [
                 ["compress", "Compress"],
                 ["resize", "Resize"],
@@ -828,7 +827,7 @@
               ] as [value, label]}
                 <button
                   type="button"
-                  class:active={mediaOperation === value}
+                  aria-pressed={mediaOperation === value}
                   disabled={busy}
                   onclick={() => (mediaOperation = value as BatchMediaOperation)}
                 >{label}</button>
@@ -861,9 +860,9 @@
                 </select>
               </label>
             {:else if mediaOperation === "resize"}
-              <div class="batchseg" role="group" aria-label="Resize mode">
-                <button type="button" class:active={mediaResizeMode === "pixels"} disabled={busy} onclick={() => (mediaResizeMode = "pixels")}>Pixels</button>
-                <button type="button" class:active={mediaResizeMode === "percent"} disabled={busy} onclick={() => (mediaResizeMode = "percent")}>Percent</button>
+              <div class="seg-group batchseg" role="group" aria-label="Resize mode">
+                <button type="button" aria-pressed={mediaResizeMode === "pixels"} disabled={busy} onclick={() => (mediaResizeMode = "pixels")}>Pixels</button>
+                <button type="button" aria-pressed={mediaResizeMode === "percent"} disabled={busy} onclick={() => (mediaResizeMode = "percent")}>Percent</button>
               </div>
               {#if mediaResizeMode === "pixels"}
                 <div class="batchtwo">
@@ -918,7 +917,7 @@
           <h2>Output</h2>
           <div class="batchfolder">
             <span title={destination}>{destination}</span>
-            <button class="batchlink" type="button" onclick={chooseDestination} disabled={busy}>Choose a folder…</button>
+            <button class="batchlink" type="button" onclick={chooseDestination} disabled={busy}>Choose a Folder…</button>
           </div>
           {#if !isDefaultDestination}
             <button class="batchlink" type="button" onclick={useDefaultDestination} disabled={busy}>Use {host.defaultDestination().label.toLowerCase()} instead</button>
@@ -945,8 +944,10 @@
 
     <footer class="batchaction">
       <div class="batchaction-summary">
-        <b>{visibleFiles.length} file{visibleFiles.length === 1 ? "" : "s"}</b>
-        <span>{visibleFiles.length ? formatBytes(sourceBytes) : "No files selected"}</span>
+        {#if !showFooter}
+          <b>{visibleFiles.length} file{visibleFiles.length === 1 ? "" : "s"}</b>
+          <span>{visibleFiles.length ? formatBytes(sourceBytes) : "No files selected"}</span>
+        {/if}
         {#if startReason}<span class="batchreason">{startReason}</span>{/if}
       </div>
       <div class="batchaction-buttons">
@@ -959,15 +960,30 @@
   {/if}
 </section>
 
+{#if showFooter}
+  <footer class="desk-window-footer statusbar">
+    {#if activeKind}
+      <span class="statusbar-cell">{visibleFiles.length} file{visibleFiles.length === 1 ? "" : "s"}</span>
+      {#if sourceBytes}<span class="statusbar-cell">{formatBytes(sourceBytes)}</span>{/if}
+      <span class="statusbar-cell ws-foot-opt" title={destination}>{isDefaultDestination ? destination : `Saved in ${destination}`}</span>
+    {:else}
+      <span class="statusbar-cell">{files.length} file{files.length === 1 ? "" : "s"}</span>
+    {/if}
+    <span class="statusbar-end">
+      {activeKind ? liveState : "Choose what to batch"}{#if stage === "running" && progress !== null} · {Math.round(progress)}%{/if}
+    </span>
+  </footer>
+{/if}
+
 <style>
-  .batchgrew { color: var(--warning, #c98a1b); }
+  .batchgrew { color: var(--status-warning); }
   .batchrowactions { white-space: nowrap; text-align: right; }
   .batchrowactions .batchlink + .batchlink { margin-left: 10px; }
   .batchstored {
     margin: 10px 0;
     padding: 10px;
     border: 1px solid var(--border-subtle);
-    border-radius: 8px;
+    border-radius: var(--radius-panel);
     background: var(--bg-surface);
   }
   .batchstored ul { list-style: none; margin: 0 0 8px; padding: 0; max-height: 220px; overflow: auto; }
@@ -987,7 +1003,7 @@
     display: flex;
     align-items: center;
     gap: 18px;
-    padding: 18px 24px 16px;
+    padding: 16px 24px;
     border-bottom: 1px solid var(--border-subtle);
     background: var(--bg-surface);
   }
@@ -998,8 +1014,8 @@
     min-width: 0;
   }
   .batchback {
-    width: 32px;
-    height: 32px;
+    width: var(--control-md);
+    height: var(--control-md);
     display: grid;
     place-items: center;
     flex: none;
@@ -1013,34 +1029,9 @@
   .batchback:disabled { opacity: 0.4; cursor: default; }
   .batchhead h1 { margin: 0 0 2px; font-size: var(--text-xl); font-weight: 500; letter-spacing: -0.2px; }
   .batchhead p { margin: 0; font-size: var(--text-xs); color: var(--text-secondary); }
-  .batchtabs {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    margin-left: auto;
-    padding: 2px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-control);
-    background: var(--bg-subtle);
-  }
-  .batchtabs button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    height: 28px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: calc(var(--radius-control) - 2px);
-    background: transparent;
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: var(--text-xs);
-    cursor: pointer;
-  }
-  .batchtabs button:hover:not(:disabled) { color: var(--text-primary); }
-  .batchtabs button.active { background: var(--bg-surface); color: var(--text-primary); font-weight: 500; box-shadow: 0 0 0 1px var(--border-subtle); }
-  .batchtabs button:disabled { opacity: 0.55; cursor: default; }
-  .batchtabs span { color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+  .batchtabs { margin-left: auto; }
+  .batchtabs .ico { width: 14px; height: 14px; }
+  .batchtabs .tab-count { color: var(--text-secondary); font-weight: 400; font-variant-numeric: tabular-nums; }
   .batchchooser {
     flex: 1;
     overflow: auto;
@@ -1083,7 +1074,21 @@
   .batchchoice-main b { display: block; font-size: var(--text-base); font-weight: 500; }
   .batchchoice-main span { display: block; max-width: 60ch; margin-top: 3px; color: var(--text-secondary); font-size: var(--text-xs); line-height: 1.45; text-wrap: pretty; }
   .batchchoice > .ico { align-self: center; color: var(--text-secondary); }
-  .batchchooser-foot { display: flex; gap: 16px; }
+  /* Landing drop zone: the files can come first, and pick the kind. */
+  .batchchooser-drop {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    width: min(640px, 100%);
+    padding: 16px;
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius-panel);
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    line-height: 1.45;
+  }
+  .batchchooser-drop > span:first-child { flex: 1; min-width: 0; }
+  .batchchooser-drop-actions { display: flex; gap: 6px; flex: none; }
   .batchbody {
     flex: 1;
     min-height: 0;
@@ -1102,8 +1107,8 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 14px;
-    margin-bottom: 22px;
+    padding: 12px 16px;
+    margin-bottom: 24px;
     border: 1px dashed var(--border-strong);
     border-radius: var(--radius-panel);
     background: var(--bg-surface);
@@ -1127,7 +1132,7 @@
     gap: 12px;
     margin-bottom: 8px;
   }
-  .batchqueuehead h2, .batchsection h2 { margin: 0; font-size: var(--text-2xs); font-weight: 500; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-secondary); }
+  .batchqueuehead h2, .batchsection h2 { margin: 0; font-size: var(--text-xs); font-weight: 500; color: var(--text-secondary); }
   .batchqueuehead span { display: block; margin-top: 3px; color: var(--text-secondary); font-size: var(--text-xs); }
   .batchlist {
     list-style: none;
@@ -1161,32 +1166,15 @@
   .batchempty { margin: 0; padding: 20px 8px; color: var(--text-secondary); font-size: var(--text-xs); }
   .batchsection { margin-bottom: 24px; }
   .batchsection h2 { margin-bottom: 8px; }
-  .batchops { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
-  .batchops button, .batchseg button {
-    height: 30px;
-    padding: 0 9px;
-    border: 1px solid var(--border-subtle);
-    border-radius: var(--radius-control);
-    background: transparent;
-    color: var(--text-secondary);
-    font: inherit;
-    font-size: var(--text-xs);
-    cursor: pointer;
-  }
-  .batchops button:hover:not(:disabled), .batchseg button:hover:not(:disabled) { background: var(--bg-subtle); color: var(--text-primary); }
-  .batchops button.active, .batchseg button.active { border-color: var(--action-primary); background: var(--bg-subtle); color: var(--text-primary); font-weight: 500; }
-  .batchseg button.active { background: var(--bg-hover); box-shadow: inset 0 0 0 1px var(--action-primary); }
-  .batchops button:disabled, .batchseg button:disabled { opacity: 0.5; cursor: default; }
-  .batchseg { display: flex; overflow: hidden; margin-bottom: 10px; border: 1px solid var(--border-subtle); border-radius: var(--radius-control); }
-  .batchseg button { flex: 1; border: 0; border-right: 1px solid var(--border-subtle); border-radius: 0; }
-  .batchseg button:last-child { border-right: 0; }
+  .batchops, .batchseg { display: flex; width: 100%; margin-bottom: 8px; }
+  .batchops > button, .batchseg > button { flex: 1 1 auto; padding: 0 8px; }
   .batchtwo { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .bfield { display: block; margin: 8px 0; }
   .bfield > span { display: block; margin-bottom: 4px; color: var(--text-secondary); font-size: var(--text-2xs); }
   .bfield > span em { float: right; font-style: normal; font-variant-numeric: tabular-nums; }
   .bfield input, .bfield select {
     width: 100%;
-    height: 32px;
+    height: var(--control-md);
     padding: 0 8px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
@@ -1203,7 +1191,7 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 34px;
+    min-height: var(--control-md);
     padding: 4px 8px;
     border: 1px solid var(--border-subtle);
     border-radius: var(--radius-control);
@@ -1214,9 +1202,9 @@
   .batchprogressline { display: flex; align-items: center; gap: 8px; color: var(--text-secondary); font-size: var(--text-xs); }
   .batchprogressline span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .batchprogressline b { color: var(--text-primary); font-weight: 500; font-variant-numeric: tabular-nums; }
-  .batchbar { height: 4px; margin-top: 7px; overflow: hidden; border-radius: 2px; background: var(--border-subtle); }
+  .batchbar { height: 4px; margin-top: 8px; overflow: hidden; border-radius: var(--radius-pill); background: var(--border-subtle); }
   .batchbar i { display: block; height: 100%; background: var(--action-primary); transition: width 120ms linear; }
-  .batcherror { flex: none; margin: 0; padding: 9px 24px; border-top: 1px solid var(--border-subtle); color: var(--file-pdf); background: var(--bg-surface); font-size: var(--text-xs); }
+  .batcherror { flex: none; margin: 0; padding: 9px 24px; border-top: 1px solid var(--border-subtle); color: var(--status-danger); background: var(--status-danger-bg); font-size: var(--text-xs); }
   .batchaction {
     flex: none;
     display: flex;
@@ -1231,7 +1219,7 @@
   .batchreason { color: var(--text-secondary); }
   .batchaction-buttons { display: flex; gap: 8px; flex: none; }
   .batchbtn {
-    height: 32px;
+    height: var(--control-md);
     padding: 0 12px;
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-control);
@@ -1279,32 +1267,50 @@
   }
   .batchtable td { padding: 9px 12px; vertical-align: top; }
   .batchtable tbody tr:hover:not(.failed) td { background: var(--bg-subtle); }
-  .batchtable tr.failed td { background: color-mix(in srgb, var(--file-pdf) 4%, transparent); }
+  .batchtable tr.failed td { background: var(--status-danger-bg); }
   .batchfilecell { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .batchoutput { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); }
   .batchdetail { color: var(--text-secondary); }
   .batchstatus { display: inline-flex; align-items: center; height: 20px; padding: 0 6px; border-radius: var(--radius-control); font-size: var(--text-2xs); font-weight: 500; white-space: nowrap; }
-  .batchstatus.ok { background: color-mix(in srgb, var(--action-primary) 12%, transparent); color: var(--action-primary); }
-  .batchstatus.bad { background: color-mix(in srgb, var(--file-pdf) 12%, transparent); color: var(--file-pdf); }
-  @media (max-width: 980px) {
-    .batchbody { grid-template-columns: minmax(0, 1fr) 320px; }
-    .batchleft { padding: 16px 18px 20px; }
-    .batchright { padding: 16px; }
-    .batchhead { padding: 14px 18px; }
-  }
-  @media (max-width: 820px) {
-    .batchbody { grid-template-columns: 1fr; overflow: auto; }
+  .batchstatus.ok { background: var(--status-success-bg); color: var(--status-success); }
+  .batchstatus.bad { background: var(--status-danger-bg); color: var(--status-danger); }
+  /* Window widths (docs/VISUAL_AUDIT.md 2.3): compact stacks into one column. */
+  @container workspace (max-width: 960px) {
+    .batchhead { padding: 12px 16px; }
+    .batchbody { grid-template-columns: minmax(0, 1fr); overflow: auto; }
     .batchleft, .batchright { overflow: visible; }
-    .batchright { border-left: 0; border-top: 1px solid var(--border-subtle); }
-    .batchchoices { grid-template-columns: 1fr; }
-    .batchhead { align-items: flex-start; flex-direction: column; gap: 10px; }
-    .batchtabs { margin-left: 0; }
-    .batchaction { align-items: flex-start; flex-direction: column; }
-    .batchaction-buttons { width: 100%; justify-content: flex-end; }
+    .batchleft { padding: 16px; }
+    .batchright { padding: 16px; border-left: 0; border-top: 1px solid var(--border-subtle); }
+    .batchaction {
+      position: sticky;
+      bottom: 0;
+      padding: 8px 16px;
+    }
+    .batchresults { padding: 16px; }
     .batchresults-head { flex-direction: column; }
     .batchresults-actions { justify-content: flex-start; }
     .batchdrop { flex-wrap: wrap; }
     .batchdrop-copy { flex: 1 1 200px; }
-    .batchdrop-actions { width: 100%; flex-wrap: wrap; }
+    .batchdrop-actions { flex-wrap: wrap; }
+  }
+  /* Narrow: tabs keep their icon and count; only the active one shows its name. */
+  @container workspace (max-width: 600px) {
+    .batchhead { flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
+    .batchtabs { width: 100%; margin-left: 0; }
+    .batchtabs > button { flex: 1 1 auto; }
+    .batchhead p { display: none; }
+    .batchhead h1 { font-size: var(--text-lg); }
+    .batchtabs > button[aria-selected="false"] .tab-label {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+    .batchchooser { padding: 24px 16px; justify-content: flex-start; }
+    .batchchooser-drop { flex-direction: column; align-items: stretch; }
+    .batchaction { flex-wrap: wrap; }
+    .batchaction-buttons { width: 100%; justify-content: flex-end; }
   }
 </style>

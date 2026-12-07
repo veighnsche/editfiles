@@ -5,13 +5,13 @@ export const COPY = {
     body: "Open a PDF, image, spreadsheet or text file. Make your changes, convert it, and save a copy. Everything stays on this computer.",
     primary: "Go to Files",
     secondary: "Help",
-    download: "Get the Mac app",
+    download: "Get the Mac App",
   },
   files: {
     title: "Files",
     body: "Every file in EditFiles, kept in this browser. Drop files here to open them.",
     open: "Open…",
-    add: "Add files to desktop…",
+    add: "Add Files to Desktop…",
     empty: "No files match.",
   },
   download: {
@@ -31,6 +31,5 @@ export const COPY = {
       "No browser storage limits.",
       "macOS 14.4+ on Apple Silicon today. Windows is configured but not verified.",
     ],
-    both: "Both versions: no account, no upload. Your files stay on your computer.",
   },
 };

@@ -9,17 +9,26 @@ export interface TemplateInfo {
   label: string;
   /** The window title while making one. */
   title: string;
+  /** The heading it sits under in the template list. */
+  group: TemplateGroup;
 }
 
+export type TemplateGroup = "Billing" | "Documents" | "Cards and codes";
+
 export const TEMPLATES: TemplateInfo[] = [
-  { id: "invoice", label: "Invoice", title: "New invoice" },
-  { id: "quote", label: "Quote", title: "New quote" },
-  { id: "receipt", label: "Receipt", title: "New receipt" },
-  { id: "resume", label: "Résumé", title: "New résumé" },
-  { id: "document", label: "PDF document", title: "New PDF document" },
-  { id: "qr", label: "QR code", title: "New QR code" },
-  { id: "vcard", label: "Contact card", title: "New contact card" },
+  { id: "invoice", label: "Invoice", title: "New invoice", group: "Billing" },
+  { id: "quote", label: "Quote", title: "New quote", group: "Billing" },
+  { id: "receipt", label: "Receipt", title: "New receipt", group: "Billing" },
+  { id: "resume", label: "Résumé", title: "New résumé", group: "Documents" },
+  { id: "document", label: "PDF document", title: "New PDF document", group: "Documents" },
+  { id: "qr", label: "QR code", title: "New QR code", group: "Cards and codes" },
+  { id: "vcard", label: "Contact card", title: "New contact card", group: "Cards and codes" },
 ];
+
+/** TEMPLATES under their headings, in list order. */
+export const TEMPLATE_GROUPS: { group: TemplateGroup; items: TemplateInfo[] }[] = (
+  ["Billing", "Documents", "Cards and codes"] as TemplateGroup[]
+).map((group) => ({ group, items: TEMPLATES.filter((entry) => entry.group === group) }));
 
 export function isTemplateMode(value: unknown): value is TemplateMode {
   return TEMPLATES.some((entry) => entry.id === value);

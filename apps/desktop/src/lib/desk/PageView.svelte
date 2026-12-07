@@ -12,8 +12,6 @@
   import BatchView from "./BatchView.svelte";
   import { docIcon, docKindLabel, formatBytes } from "./labels";
   import { editedDocs } from "./edited";
-  import { createNew, openNewChooser } from "./create";
-  import { BLANK_OPTIONS, TEMPLATE_OPTIONS } from "../newChoices";
   import { ACTIONS } from "../vocabulary.ts";
   import {
     combinePdfs,
@@ -21,6 +19,8 @@
     confirmDelete,
     downloadFiles,
     fileMenuItems,
+    multiFileMenuItems,
+    newMenuItems,
     openFile,
     openFiles,
     originTag,
@@ -149,29 +149,12 @@
   }
 
   function multiMenuItems() {
-    const list = selectedList;
-    return [
-      { label: ACTIONS.openFile, icon: "open", action: () => openFiles(list) },
-      { label: ACTIONS.download, icon: "download", action: () => void downloadFiles(list) },
-      { label: ACTIONS.batch, icon: "list", action: () => startBatch(list) },
-      { label: ACTIONS.combinePdfs, icon: "combine", disabled: list.filter((doc) => doc.kind === "pdf").length < 2, action: () => void combinePdfs(list) },
-      { label: "Compress…", icon: "compress", action: () => void compressFiles(list) },
-      { separator: true },
-      { label: ACTIONS.deleteFromEditFiles, icon: "trash", danger: true, action: () => confirmDelete(list) },
-    ];
+    return multiFileMenuItems(selectedList);
   }
 
   function newMenu(event: MouseEvent) {
     const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    openMenu(rect.left, rect.bottom + 4, [
-      { label: ACTIONS.new, icon: "plus", shortcut: "Alt N", action: openNewChooser },
-      { separator: true },
-      ...[...BLANK_OPTIONS, ...TEMPLATE_OPTIONS].map((option) => ({
-        label: option.label,
-        icon: option.icon,
-        action: () => void createNew(option.id),
-      })),
-    ]);
+    openMenu(rect.left, rect.bottom + 4, newMenuItems());
   }
 
   function shortDate(time: number | undefined): string {
@@ -201,7 +184,7 @@
     <h1>{COPY.landing.headline}</h1>
     <p class="desk-lede">{COPY.landing.body}</p>
 
-    <div class="desk-feature-grid">
+    <div class="desk-feature-grid desk-card">
       {#each features as [iconName, title, copy]}
         <div class="desk-feature">
           <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href={`#i-${iconName}`}></use></svg>
@@ -229,10 +212,7 @@
 {:else if win.page === "files"}
   <div class="desk-page desk-files-page" role="region" aria-label="Files" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
     <div class="desk-files-head">
-      <div>
-        <h1>{COPY.files.title}</h1>
-        <p class="desk-lede">{COPY.files.body}</p>
-      </div>
+      <p class="desk-lede">{COPY.files.body}</p>
       <div class="desk-files-actions">
         <button type="button" class="btn-primary" onclick={() => void pickFiles("open")}>
           <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-open"></use></svg>{COPY.files.open}
@@ -259,7 +239,7 @@
     </div>
     <div class="desk-files-chips" role="group" aria-label="Show">
       {#each FILTERS as [value, label]}
-        <button type="button" class:current={filter === value} aria-pressed={filter === value} onclick={() => (filter = value)}>{label}</button>
+        <button type="button" class="chip-toggle" aria-pressed={filter === value} onclick={() => (filter = value)}>{label}</button>
       {/each}
     </div>
 

@@ -136,14 +136,17 @@
     <header class="help-head">
       <div>
         <h2>EditFiles help</h2>
-        <p>One window per file. Everything stays on this computer.</p>
+        <p>
+          One window per file. Everything stays on this computer.
+          <button type="button" class="linkbtn" onclick={onOpenFormats}>See all 57 file types</button>
+        </p>
       </div>
-      <button type="button" class="iconbtn" aria-label="Close help" onclick={onClose}>
+      <button type="button" class="iconbtn" aria-label="Close help" title="Close" onclick={onClose}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close" /></svg>
       </button>
     </header>
 
-    <div class="help-tabs" role="tablist" aria-label="Help sections">
+    <div class="help-tabs topic-list" role="tablist" aria-label="Help sections">
       <button type="button" role="tab" aria-selected={section === "guide"} class:active={section === "guide"} onclick={() => (section = "guide")}>Workspaces</button>
       <button type="button" role="tab" aria-selected={section === "shortcuts"} class:active={section === "shortcuts"} onclick={() => (section = "shortcuts")}>Keyboard shortcuts</button>
       <button type="button" role="tab" aria-selected={section === "limits"} class:active={section === "limits"} onclick={() => (section = "limits")}>Known limits</button>
@@ -179,11 +182,6 @@
         </dl>
       {/if}
     </div>
-
-    <footer class="help-foot">
-      <button type="button" class="linkbtn" onclick={onOpenFormats}>See all 57 file types</button>
-      <button type="button" class="btn2" onclick={onClose}>Close</button>
-    </footer>
   </div>
 </div>
 
@@ -215,7 +213,8 @@
     display: flex;
     align-items: flex-start;
     gap: 12px;
-    padding: 16px 16px 14px 20px;
+    padding: 16px;
+    border-bottom: 1px solid var(--border-subtle);
   }
   .help-head h2 {
     margin: 0 0 2px;
@@ -227,49 +226,23 @@
     font-size: var(--text-xs);
     color: var(--text-secondary);
   }
+  .help-head .linkbtn {
+    margin-left: 4px;
+    font-size: inherit;
+  }
   .help-head .iconbtn {
     margin-left: auto;
   }
   .help-tabs {
     flex: none;
-    display: flex;
-    gap: 4px;
-    padding: 0 8px;
-    background: var(--bg-subtle);
+    padding: 8px 12px;
     border-bottom: 1px solid var(--border-subtle);
-  }
-  .help-tabs button {
-    position: relative;
-    height: 38px;
-    padding: 0 12px;
-    border: 0;
-    background: transparent;
-    font: inherit;
-    font-size: var(--text-sm);
-    color: var(--text-secondary);
-    cursor: pointer;
-  }
-  .help-tabs button:hover {
-    color: var(--text-primary);
-  }
-  .help-tabs button.active {
-    color: var(--text-primary);
-    font-weight: 500;
-  }
-  .help-tabs button.active::after {
-    content: "";
-    position: absolute;
-    left: 12px;
-    right: 12px;
-    bottom: 0;
-    height: 2px;
-    background: var(--action-primary);
   }
   .help-body {
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 18px 20px 20px;
+    padding: 16px;
   }
   .help-list {
     margin: 0;
@@ -322,15 +295,6 @@
     margin: 0;
     font-size: var(--text-sm);
     color: var(--text-secondary);
-  }
-  .help-foot {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 20px 16px;
-    background: var(--bg-surface);
   }
   @media (max-width: 560px) {
     .help-scrim {

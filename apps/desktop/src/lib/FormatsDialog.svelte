@@ -155,7 +155,7 @@
         <h2>Supported file types</h2>
         <p>{totalCount} listed formats. Each opens in the workspace named beside it, and nothing is uploaded.</p>
       </div>
-      <button type="button" class="iconbtn" aria-label="Close formats" onclick={onClose}>
+      <button type="button" class="iconbtn" aria-label="Close formats" title="Close" onclick={onClose}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-close" /></svg>
       </button>
     </header>
@@ -214,10 +214,6 @@
         DOC and PPT open with a notice for now. RAR archives can be opened and extracted but not made.
       </p>
     </div>
-
-    <footer class="sheet-foot">
-      <button type="button" class="btn2" onclick={onClose}>Close</button>
-    </footer>
   </div>
 </div>
 
@@ -248,7 +244,7 @@
     display: flex;
     align-items: flex-start;
     gap: 12px;
-    padding: 16px 16px 14px 20px;
+    padding: 16px;
   }
   .sheet-head h2 {
     margin: 0 0 2px;
@@ -268,14 +264,14 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 12px 20px;
+    padding: 12px 16px;
     background: var(--bg-subtle);
     border-bottom: 1px solid var(--border-subtle);
   }
   .sheet-search {
     flex: 1;
     max-width: 420px;
-    height: 38px;
+    height: var(--control-md);
     display: flex;
     align-items: center;
     gap: 8px;
@@ -312,7 +308,7 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 18px 20px 20px;
+    padding: 16px;
   }
   .sheet-groups {
     display: grid;
@@ -386,17 +382,6 @@
     margin: 24px 0 0;
     font-size: var(--text-xs);
     line-height: 1.55;
-    color: var(--text-secondary);
-  }
-  .sheet-foot {
-    flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 12px;
-    padding: 12px 20px 16px;
-    background: var(--bg-surface);
-    font-size: var(--text-xs);
     color: var(--text-secondary);
   }
   @media (max-width: 760px) {

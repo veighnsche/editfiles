@@ -13,6 +13,10 @@
         zoomIn: () => void;
         zoomOut: () => void;
         fit: () => void;
+        actualSize: () => void;
+        showPages: () => Promise<void>;
+        undo: () => void;
+        redo: () => void;
         find: () => Promise<void>;
         print: () => Promise<void>;
         saveCopy: () => Promise<void>;
@@ -56,8 +60,10 @@
       const detail = (event as CustomEvent<{ winId: string; action: string }>).detail;
       if (detail?.winId !== win.id) return;
       if (detail.action === "fit") workspace?.fit();
+      else if (detail.action === "actual") workspace?.actualSize();
       else if (detail.action === "in") workspace?.zoomIn();
       else if (detail.action === "out") workspace?.zoomOut();
+      else if (detail.action === "pages") void workspace?.showPages();
     };
     window.addEventListener("desk:view", onView);
     // File, Edit and Tools menu commands from this window.
@@ -76,6 +82,9 @@
         const rect = document.querySelector(`[data-win-id="${win.id}"]`)?.getBoundingClientRect();
         workspace.exportMenu((rect?.left ?? 0) + 24, (rect?.top ?? 0) + 44);
       } else if (command.startsWith("tool:")) workspace.runTool(command.slice(5));
+      // Edit > Undo / Redo for page edits (docs/VISUAL_AUDIT.md 2.6), once the Edit menu sends them.
+      else if ((command as string) === "undo") workspace.undo();
+      else if ((command as string) === "redo") workspace.redo();
       else return false;
     });
     return () => {

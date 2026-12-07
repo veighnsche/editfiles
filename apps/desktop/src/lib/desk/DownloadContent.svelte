@@ -10,7 +10,22 @@
   let installNote = "";
   // Read after mount: this page is prerendered, and the server cannot know how it was opened.
   let standalone = false;
-  onMount(() => (standalone = isStandalone()));
+  /** Which row gets the one filled button: the Mac build on a Mac, the web app elsewhere. */
+  let platform: "mac" | "other" | null = null;
+  onMount(() => {
+    standalone = isStandalone();
+    platform = detectMac() ? "mac" : "other";
+  });
+
+  function detectMac(): boolean {
+    const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+    const name = nav.userAgentData?.platform || nav.platform || nav.userAgent;
+    // iPadOS reports a Mac; a touch screen gives it away.
+    return /mac/i.test(name) && !/iphone|ipad|ipod/i.test(nav.userAgent) && nav.maxTouchPoints < 2;
+  }
+
+  $: macPrimary = platform === "mac";
+  $: webPrimary = platform === "other";
 
   const release = RELEASE.page;
   const repo = RELEASE.repo;
@@ -28,19 +43,6 @@
     <p class="dl-lede">Both versions edit and convert files without an account or an upload. One opens in this browser; the other installs on your computer and works with real folders.</p>
   </header>
 
-  <div class="dl-compare">
-    <section>
-      <h2>{COPY.download.browserTitle}</h2>
-      <ul>{#each COPY.download.browserLines as line}<li>{line}</li>{/each}</ul>
-    </section>
-    <section>
-      <h2>{COPY.download.nativeTitle}</h2>
-      <ul>{#each COPY.download.nativeLines as line}<li>{line}</li>{/each}</ul>
-    </section>
-  </div>
-
-  <p class="dl-note">{COPY.download.both}</p>
-
   <div class="dl-platforms">
     <div class="dl-platform">
       <div class="dl-platform-copy">
@@ -48,8 +50,22 @@
         <span>Apple Silicon · macOS 14.4+ · {RELEASE.version.replace(/-unsigned$/, "")} · unsigned, not notarized</span>
       </div>
       <div class="dl-platform-actions">
-        <a class="btn-primary" href={RELEASE.dmg} target="_blank" rel="noopener noreferrer">Download DMG</a>
+        <a class={macPrimary ? "btn-primary" : "btn-outline"} href={RELEASE.dmg} target="_blank" rel="noopener noreferrer">Download DMG</a>
         <a class="btn-outline" href={RELEASE.zip} target="_blank" rel="noopener noreferrer">ZIP</a>
+      </div>
+    </div>
+
+    <div class="dl-platform">
+      <div class="dl-platform-copy"><b>Web app</b><span>{standalone ? "Installed on this device" : "Runs in this browser"}</span></div>
+      <div class="dl-platform-actions">
+        {#if onOpenFiles}
+          <button type="button" class={webPrimary && !$installPrompt ? "btn-primary" : "btn-outline"} onclick={onOpenFiles}>Go to Files</button>
+        {:else}
+          <a class={webPrimary && !$installPrompt ? "btn-primary" : "btn-outline"} href="/desk">Open the Web App</a>
+        {/if}
+        {#if $installPrompt}
+          <button type="button" class={webPrimary ? "btn-primary" : "btn-outline"} onclick={install}>Install App</button>
+        {/if}
       </div>
     </div>
 
@@ -62,20 +78,6 @@
       <div class="dl-platform-copy"><b>Linux</b><span>No build yet</span></div>
       <span class="dl-status">Not supported</span>
     </div>
-
-    <div class="dl-platform">
-      <div class="dl-platform-copy"><b>Web app</b><span>{standalone ? "Installed on this device" : "Runs in this browser"}</span></div>
-      <div class="dl-platform-actions">
-        {#if onOpenFiles}
-          <button type="button" class="btn-outline" onclick={onOpenFiles}>Go to Files</button>
-        {:else}
-          <a class="btn-outline" href="/desk">Open the web app</a>
-        {/if}
-        {#if $installPrompt}
-          <button type="button" class="btn-primary" onclick={install}>Install app</button>
-        {/if}
-      </div>
-    </div>
   </div>
 
   {#if installNote}<p class="dl-note" role="status">{installNote}</p>{/if}
@@ -85,6 +87,17 @@
   {/if}
 
   <p class="dl-note">The macOS build is unsigned. On first launch, right-click the app and choose Open, or use System Settings → Privacy &amp; Security → Open Anyway. Check the release page for SHA-256 sums before installing.</p>
+
+  <div class="dl-compare">
+    <section>
+      <h2>{COPY.download.browserTitle}</h2>
+      <ul>{#each COPY.download.browserLines as line}<li>{line}</li>{/each}</ul>
+    </section>
+    <section>
+      <h2>{COPY.download.nativeTitle}</h2>
+      <ul>{#each COPY.download.nativeLines as line}<li>{line}</li>{/each}</ul>
+    </section>
+  </div>
 
   <div class="dl-links">
     <a href={release} target="_blank" rel="noopener noreferrer">Release notes</a>
@@ -100,7 +113,7 @@
     font-family: var(--font-ui);
   }
   .dl-head {
-    margin-bottom: 28px;
+    margin-bottom: 24px;
   }
   h1 {
     margin: 0 0 8px;
@@ -119,8 +132,10 @@
   .dl-compare {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 28px;
-    margin-bottom: 28px;
+    gap: 24px;
+    margin-top: 32px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border-subtle);
   }
   .dl-compare h2 {
     margin: 0 0 8px;
@@ -129,7 +144,7 @@
   }
   .dl-compare ul {
     margin: 0;
-    padding-left: 17px;
+    padding-left: 16px;
     color: var(--text-secondary);
     font-size: var(--text-xs);
     line-height: 1.6;
@@ -142,16 +157,14 @@
     font-size: var(--text-xs);
     line-height: 1.6;
   }
-  .dl-platforms {
-    margin-top: 24px;
-  }
   .dl-platform {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 18px;
+    gap: 16px;
     padding: 12px 0;
   }
+  .dl-platform + .dl-platform { border-top: 1px solid var(--border-subtle); }
   .dl-platform b {
     display: block;
     font-size: var(--text-sm);
@@ -172,7 +185,7 @@
   }
   .dl-platform-actions .btn-primary,
   .dl-platform-actions .btn-outline {
-    height: 32px;
+    height: var(--control-md);
     font-size: var(--text-sm);
     text-decoration: none;
   }
@@ -184,8 +197,8 @@
   .dl-links {
     display: flex;
     flex-wrap: wrap;
-    gap: 14px;
-    margin-top: 18px;
+    gap: 16px;
+    margin-top: 24px;
     font-size: var(--text-xs);
   }
   .dl-links a {
@@ -195,7 +208,7 @@
   }
   @media (max-width: 760px) {
     h1 { font-size: var(--text-xl); }
-    .dl-compare { grid-template-columns: 1fr; gap: 14px; }
+    .dl-compare { grid-template-columns: 1fr; gap: 16px; }
     .dl-platform { align-items: flex-start; flex-direction: column; gap: 8px; }
     .dl-platform-actions { justify-content: flex-start; }
   }

@@ -170,7 +170,14 @@
 </div>
 
 <style>
+  /* The one crop overlay style, used by video and image crop (docs/VISUAL_AUDIT.md 2.15).
+     It sits on a picture, so its colours are fixed rather than themed. */
   .crop-root {
+    --crop-line: color-mix(in srgb, var(--color-white) 80%, transparent);
+    --crop-third: color-mix(in srgb, var(--color-white) 24%, transparent);
+    --crop-shade: color-mix(in srgb, var(--color-gray-900) 52%, transparent);
+    --crop-label: color-mix(in srgb, var(--color-gray-900) 65%, transparent);
+    --crop-edge: color-mix(in srgb, var(--color-gray-900) 55%, transparent);
     position: absolute;
     inset: 0;
     z-index: 4;
@@ -179,8 +186,8 @@
   }
   .crop-box {
     position: absolute;
-    box-shadow: 0 0 0 9999px rgb(0 0 0 / 52%);
-    border: 1px solid rgb(255 255 255 / 80%);
+    box-shadow: 0 0 0 9999px var(--crop-shade);
+    border: 1px solid var(--crop-line);
     cursor: move;
     touch-action: none;
     pointer-events: auto;
@@ -188,7 +195,7 @@
   .crop-box:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
   .third {
     position: absolute;
-    background: rgb(255 255 255 / 24%);
+    background: var(--crop-third);
     pointer-events: none;
   }
   .third.v { top: 0; bottom: 0; width: 1px; }
@@ -202,9 +209,9 @@
     left: 6px;
     top: 6px;
     padding: 2px 5px;
-    border-radius: 2px;
-    background: rgb(8 11 13 / 65%);
-    color: var(--media-preview-text);
+    border-radius: var(--radius-inline);
+    background: var(--crop-label);
+    color: var(--color-white);
     font-size: var(--text-2xs);
     font-variant-numeric: tabular-nums;
     pointer-events: none;
@@ -215,9 +222,9 @@
     width: 14px;
     height: 14px;
     padding: 0;
-    border: 1px solid rgb(9 13 16 / 55%);
-    border-radius: 2px;
-    background: var(--media-preview-text);
+    border: 1px solid var(--crop-edge);
+    border-radius: var(--radius-inline);
+    background: var(--color-white);
     transform: translate(-50%, -50%);
     cursor: nwse-resize;
     touch-action: none;

@@ -47,7 +47,7 @@ pub const TOOL_ITEMS: &[(&str, &str, Option<&str>)] = &[
     ("flip-horizontal", "Flip Horizontal", None),
     ("flip-vertical", "Flip Vertical", None),
     ("extract", "Extract", None),
-    ("extract-to", "Extract to…", None),
+    ("extract-to", "Extract To…", None),
 ];
 
 /// Transform menu items (docs/REDESIGN.md 9): (id, label, kind, group). The same ids and

@@ -4,14 +4,14 @@
   import type { DeskWin, Doc, Point } from "./types";
   import { SPONSORS, WALLPAPERS, wallpaperFile } from "./sponsors";
   import {
-    docs, windows, icons, activeId, prefs,
+    docs, windows, icons, activeId, prefs, deskMode,
     initDesk, setDeskMetrics, openDoc, openPage, closeWindow, minimizeWindow,
     placeIcon, showDesktop, clearDesktop, arrangeIcons,
     setWallpaper, setAppearance, followSystemTheme, focusWindow, importFiles, importSummary, persistWorkspace,
     tileWindows, cascadeWindows, claimDeskWriter, takeOverDeskWriter, LOST_WRITER_EVENT,
   } from "./state";
-  import { ACTIONS, APPEARANCE, PLACES } from "../vocabulary.ts";
-  import { fileMenuItems, removeFromDesktop, renameFile } from "./fileActions";
+  import { ACTIONS, APPEARANCE, PLACES, workspaceName } from "../vocabulary.ts";
+  import { fileMenuItems, newMenuItems, removeFromDesktop, renameFile } from "./fileActions";
   import PromptDialog from "../PromptDialog.svelte";
   import { pickFiles, selectFiles } from "./files";
   import { docIcon, formatBytes, pageIcon } from "./labels";
@@ -23,13 +23,12 @@
     type WorkspaceBackup,
   } from "./backup";
   import { requestPersistentStorage, storageEstimate } from "./storage";
-  import { closeMenu, openMenu } from "./menu";
+  import { closeMenu, openMenu, type MenuItem } from "./menu";
   import { editMenuItems } from "./editMenu";
   import { runDocCommand } from "./commands";
   import { transformsFor } from "../workspaces/transforms";
   import { createNew, openNewChooser } from "./create";
   import NewChooser from "../NewChooser.svelte";
-  import { BLANK_OPTIONS, TEMPLATE_OPTIONS } from "../newChoices";
   import { linkMenuItems, windowMenuItems } from "./menus";
   import {
     newOpen, commandOpen, helpOpen, helpTopic, wallpaperOpen, settingsOpen, deskPrompt, deskConfirm, askConfirm,
@@ -55,6 +54,13 @@
   let selected = new Set<string>();
   /** The pointer type of the last press, so a touch tap opens an icon in one go. */
   let lastPointer = "mouse";
+  /** Phone: the "Windows (n)" sheet (docs/VISUAL_AUDIT.md 2.1 §3.3). */
+  let switcherOpen = false;
+  let switcherButton: HTMLButtonElement | undefined;
+  let sheetEl: HTMLDivElement | undefined;
+  let dockWindowsEl: HTMLDivElement | undefined;
+  let fadeStart = false;
+  let fadeEnd = false;
 
   async function readStorage() {
     const estimate = await storageEstimate();
@@ -74,12 +80,17 @@
   $: if (started && deskW && deskH) setDeskMetrics(deskW, deskH);
   $: wallpaperUrl = wallpaperFile($prefs.wallpaper, $prefs.theme);
   $: visibleWindows = $windows.filter((win) => !win.minimized).sort((a, b) => a.z - b.z);
-  $: shortcutsCovered = $windows.some((win) => {
+  $: wide = $deskMode === "wide";
+  $: phone = $deskMode === "phone";
+  /** Compact and phone show one window at a time: the top one. */
+  $: topId = visibleWindows.at(-1)?.id;
+  // A filled window covers everything on a compact or phone desk.
+  $: shortcutsCovered = !wide ? visibleWindows.length > 0 : $windows.some((win) => {
     if (win.minimized) return false;
     const bounds = win.bounds;
     return bounds.x < 112 && bounds.y < 300 && bounds.x + bounds.w > 20 && bounds.y + bounds.h > 24;
   });
-  $: sponsorsCovered =
+  $: sponsorsCovered = !wide ? visibleWindows.length > 0 :
     deskW > 0 &&
     $windows.some((win) => {
       if (win.minimized) return false;
@@ -94,6 +105,29 @@
   $: desktopFiles = Object.entries($icons)
     .map(([docId, position]) => ({ doc: $docs.find((item) => item.id === docId), position, docId }))
     .filter((entry): entry is { doc: Doc; position: Point; docId: string } => !!entry.doc);
+  /** Phone: icons flow into a centred grid in desktop reading order. Saved positions stay untouched. */
+  $: launcherFiles = [...desktopFiles].sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x);
+  $: shownFiles = phone ? launcherFiles : desktopFiles;
+  /** Compact: icons are clamped where they are drawn; nothing is written back. */
+  function displayPos(position: Point): Point {
+    if (wide) return position;
+    return {
+      x: Math.min(Math.max(position.x, 112), Math.max(112, deskW - 100)),
+      y: Math.min(Math.max(position.y, 24), Math.max(24, deskH - 116)),
+    };
+  }
+  $: if (!phone && switcherOpen) switcherOpen = false;
+  $: if (switcherOpen && !$windows.length) closeSwitcher(false);
+  $: sheetWindows = [...$windows].sort((a, b) => b.z - a.z);
+  // Keep the active dock chip in view.
+  $: if ($activeId && dockWindowsEl) {
+    const id = $activeId;
+    void tick().then(() => {
+      dockWindowsEl?.querySelector(`.desk-dock-item[data-win-id="${id}"]`)?.scrollIntoView({ inline: "nearest", block: "nearest" });
+      updateDockFade();
+    });
+  }
+  $: if (dockWindowsEl && ($windows.length || deskW)) void tick().then(updateDockFade);
   // The front window's Transform items, by name ("Remove Empty Rows").
   $: frontDoc = (() => {
     const win = $windows.find((item) => item.id === $activeId);
@@ -111,26 +145,26 @@
     ...transformItems,
     { label: PLACES.files, icon: "folder", run: () => shortcut("files") },
     { label: ACTIONS.open, icon: "open", hint: "⌘O", run: () => void pickFiles("open") },
-    { label: "Add files to desktop…", icon: "plus", run: () => void pickFiles("desktop") },
+    { label: "Add Files to Desktop…", run: () => void pickFiles("desktop") },
     { label: ACTIONS.new, icon: "plus", hint: "Alt N", run: openNewChooser },
-    { label: PLACES.templates, icon: "wand", run: () => shortcut("generator") },
-    { label: ACTIONS.batch, icon: "list", run: () => shortcut("batch") },
-    { label: "Show desktop", icon: "window", run: showDesktop },
-    ...(deskW >= 720
+    { label: PLACES.templates, icon: "layout", run: () => shortcut("generator") },
+    { label: ACTIONS.batch, icon: "stack", run: () => shortcut("batch") },
+    { label: "Show Desktop", icon: "window", run: showDesktop },
+    ...(wide
       ? [
-          { label: "Tile windows", icon: "window", run: tile },
-          { label: "Cascade windows", icon: "window", run: () => cascadeWindows(deskW, deskH) },
+          { label: "Tile Windows", run: tile },
+          { label: "Cascade Windows", run: () => cascadeWindows(deskW, deskH) },
         ]
       : []),
     { label: "Wallpaper…", icon: "image", run: openWallpaperPicker },
-    { label: `${APPEARANCE.label}: ${APPEARANCE.system}`, icon: "window", run: () => setAppearance("system") },
+    { label: `${APPEARANCE.label}: ${APPEARANCE.system}`, run: () => setAppearance("system") },
     { label: `${APPEARANCE.label}: ${APPEARANCE.light}`, icon: "sun", run: () => setAppearance("light") },
     { label: `${APPEARANCE.label}: ${APPEARANCE.dark}`, icon: "moon", run: () => setAppearance("dark") },
     { label: PLACES.settings, icon: "sliders", run: () => settingsOpen.set(true) },
     { label: ACTIONS.backUp, icon: "download", run: exportBackup },
     { label: ACTIONS.restore, icon: "open", run: chooseBackup },
     ...(!isStandalone() ? [{ label: "Install EditFiles", icon: "install", run: installApp }] : []),
-    { label: "Get the Mac app", icon: "download", run: () => shortcut("download") },
+    { label: "Get the Mac App", run: () => shortcut("download") },
     { label: PLACES.help, icon: "help", hint: "?", run: () => openHelp() },
     ...$docs.map((doc) => ({ label: doc.name, icon: docIcon(doc.kind, doc.ext), hint: "File", run: () => openFile(doc.id) })),
   ];
@@ -202,7 +236,7 @@
       renameFile(doc);
       return;
     }
-    if (!event.shiftKey) return;
+    if (!event.shiftKey || phone) return;
     const directions = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"];
     if (!directions.includes(event.key)) return;
     const current = $icons[docId];
@@ -244,7 +278,8 @@
 
   function startIconDrag(event: PointerEvent, docId: string, button: HTMLElement) {
     lastPointer = event.pointerType;
-    if (event.button !== 0) return;
+    // Phone icons sit in a grid: a touch long press opens the icon menu instead.
+    if (event.button !== 0 || phone) return;
     event.preventDefault();
     button.focus();
     const startX = event.clientX;
@@ -297,17 +332,14 @@
   }
 
   function windowMenu(win: DeskWin, x: number, y: number) {
-    openMenu(x, y, windowMenuItems(win, deskW, deskH, { snap: true }));
+    openMenu(x, y, windowMenuItems(win, deskW, deskH, { snap: true, compact: !wide }));
   }
 
+  /** Rails, footers and toolbars of a document window: the file menu without Open (2.11 §5). */
   function docMenu(win: DeskWin, x: number, y: number) {
     const doc = win.docId ? docById(win.docId) : undefined;
     if (!doc) return;
-    openMenu(x, y, [
-      ...fileMenuItems(doc).filter((item) => item.label !== ACTIONS.openFile),
-      { separator: true },
-      { label: ACTIONS.closeWindow, icon: "close", action: () => closeWindow(win.id) },
-    ]);
+    openMenu(x, y, fileMenuItems(doc, { open: false }));
   }
 
   function pageMenu(win: DeskWin, x: number, y: number) {
@@ -315,25 +347,12 @@
       ...(win.page === "files"
         ? [
             { label: ACTIONS.open, icon: "open", action: () => void pickFiles("open") },
-            { label: "Add files to desktop…", icon: "plus", action: () => void pickFiles("desktop") },
+            { label: "Add Files to Desktop…", action: () => void pickFiles("desktop") },
             { separator: true },
           ]
         : []),
-      { label: ACTIONS.closeWindow, icon: "close", action: () => closeWindow(win.id) },
       { label: PLACES.help, icon: "help", action: () => openHelp(win.page ?? null) },
     ]);
-  }
-
-  function newMenuItems() {
-    return [
-      { label: ACTIONS.new, icon: "plus", shortcut: "Alt N", action: openNewChooser },
-      { separator: true },
-      ...[...BLANK_OPTIONS, ...TEMPLATE_OPTIONS].map((option) => ({
-        label: option.label,
-        icon: option.icon,
-        action: () => void createNew(option.id),
-      })),
-    ];
   }
 
   function shortcutMenu(page: "files" | "new" | "batch", x: number, y: number) {
@@ -345,14 +364,14 @@
     }
     if (page === "files") {
       openMenu(x, y, [
-        { label: ACTIONS.openFile, icon: "open", action: () => openPage("files", w, h) },
+        { label: ACTIONS.openFile, action: () => openPage("files", w, h) },
         { label: ACTIONS.open, icon: "open", action: () => void pickFiles("open") },
-        { label: "Add files to desktop…", icon: "plus", action: () => void pickFiles("desktop") },
+        { label: "Add Files to Desktop…", action: () => void pickFiles("desktop") },
       ]);
       return;
     }
     openMenu(x, y, [
-      { label: ACTIONS.openFile, icon: "open", action: () => openPage("batch", w, h) },
+      { label: ACTIONS.openFile, action: () => openPage("batch", w, h) },
       { label: PLACES.help, icon: "help", action: () => openHelp("batch") },
     ]);
   }
@@ -361,55 +380,133 @@
     if (!tileWindows(deskW, deskH)) showToast("Too many windows to tile at this size. Use Cascade instead.");
   }
 
-  function appearanceItems() {
+  const APPEARANCE_MENU: Record<"system" | "light" | "dark", string> = {
+    system: "Match System",
+    light: APPEARANCE.light,
+    dark: APPEARANCE.dark,
+  };
+
+  function appearanceItems(): MenuItem[] {
     const current = $prefs.appearance;
     return (["system", "light", "dark"] as const).map((value) => ({
-      label: APPEARANCE[value],
-      icon: current === value ? "check" : undefined,
+      label: APPEARANCE_MENU[value],
+      role: "radio" as const,
+      checked: current === value,
       action: () => setAppearance(value),
     }));
   }
 
   function dockChipMenu(item: DeskWin, x: number, y: number) {
-    openMenu(x, y, windowMenuItems(item, deskW, deskH, { focus: true, showInFiles: item.kind === "doc" }));
+    openMenu(x, y, windowMenuItems(item, deskW, deskH, { focus: true, compact: !wide, showInFiles: item.kind === "doc" }));
   }
 
+  /** Desktop background, 3 groups (2.11 §7). */
   function openDesktopMenu(x: number, y: number) {
     const { w, h } = metrics();
     openMenu(x, y, [
       ...newMenuItems().slice(0, 1),
       { label: ACTIONS.open, icon: "open", shortcut: "⌘O", action: () => void pickFiles("open") },
-      { label: "Add files to desktop…", icon: "plus", action: () => void pickFiles("desktop") },
+      { label: "Add Files to Desktop…", action: () => void pickFiles("desktop") },
       { separator: true },
-      { label: "Clean up", icon: "frame", action: () => arrangeIcons("cleanup", w, h) },
-      { label: "Sort icons by name", icon: "list", action: () => arrangeIcons("name", w, h) },
-      { label: "Sort icons by kind", icon: "list", action: () => arrangeIcons("kind", w, h) },
-      { label: "Sort icons by date", icon: "list", action: () => arrangeIcons("date", w, h) },
-      ...(deskW >= 720
+      { label: "Clean Up", action: () => arrangeIcons("cleanup", w, h) },
+      {
+        label: "Sort Icons By",
+        items: [
+          { label: "Name", action: () => arrangeIcons("name", w, h) },
+          { label: "Kind", action: () => arrangeIcons("kind", w, h) },
+          { label: "Date", action: () => arrangeIcons("date", w, h) },
+        ],
+      },
+      ...(wide
         ? [
-            { separator: true },
-            { label: "Tile windows", icon: "window", action: tile },
-            { label: "Cascade windows", icon: "window", action: () => cascadeWindows(w, h) },
+            { label: "Tile Windows", action: tile },
+            { label: "Cascade Windows", action: () => cascadeWindows(w, h) },
           ]
-        : [{ separator: true }]),
-      { label: "Show desktop", icon: "window", action: showDesktop },
+        : []),
+      { label: "Show Desktop", icon: "window", action: showDesktop },
       { separator: true },
       { label: "Wallpaper…", icon: "image", action: openWallpaperPicker },
-      ...appearanceItems(),
-      { separator: true },
+      { label: APPEARANCE.label, items: appearanceItems() },
       { label: PLACES.help, icon: "help", action: () => openHelp() },
     ]);
   }
 
+  /** Dock bar: Files · Show Desktop · — · Settings · Get the Mac App · Help. */
   function dockMenu(x: number, y: number) {
     const { w, h } = metrics();
     openMenu(x, y, [
       { label: PLACES.files, icon: "folder", action: () => openPage("files", w, h) },
-      { label: "Show desktop", icon: "window", action: showDesktop },
+      { label: "Show Desktop", icon: "window", action: showDesktop },
+      { separator: true },
       { label: PLACES.settings, icon: "sliders", action: () => settingsOpen.set(true) },
-      { label: "Get the Mac app", icon: "download", action: () => openPage("download", w, h) },
+      { label: "Get the Mac App", action: () => openPage("download", w, h) },
       { label: PLACES.help, icon: "help", action: () => openHelp() },
     ]);
+  }
+
+  /** Bring a window forward; on a compact or phone desk, move focus into it so it is announced. */
+  function switchTo(id: string) {
+    focusWindow(id);
+    if (wide) return;
+    void tick().then(() => document.querySelector<HTMLElement>(`[data-win-id="${id}"] .desk-shell`)?.focus());
+  }
+
+  function openSwitcher() {
+    closeMenu();
+    switcherOpen = true;
+    void tick().then(() => {
+      const rows = sheetEl?.querySelectorAll<HTMLButtonElement>(".desk-sheet-row");
+      (sheetEl?.querySelector<HTMLButtonElement>('.desk-sheet-row[aria-current="true"]') ?? rows?.[0])?.focus();
+    });
+  }
+
+  function closeSwitcher(restore = true) {
+    switcherOpen = false;
+    if (restore) void tick().then(() => switcherButton?.focus());
+  }
+
+  function pickFromSheet(id: string) {
+    switcherOpen = false;
+    switchTo(id);
+  }
+
+  function onSheetKeydown(event: KeyboardEvent) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeSwitcher();
+      return;
+    }
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    const rows = [...(sheetEl?.querySelectorAll<HTMLButtonElement>(".desk-sheet-row") ?? [])];
+    const index = rows.indexOf(document.activeElement as HTMLButtonElement);
+    event.preventDefault();
+    rows[(index + (event.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length]?.focus();
+  }
+
+  function sheetRowMenu(event: MouseEvent, win: DeskWin) {
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu(event.clientX, event.clientY, windowMenuItems(win, deskW, deskH, { focus: true, compact: true, showInFiles: win.kind === "doc" }));
+  }
+
+  function updateDockFade() {
+    const el = dockWindowsEl;
+    if (!el) return;
+    fadeStart = el.scrollLeft > 1;
+    fadeEnd = el.scrollLeft + el.clientWidth < el.scrollWidth - 1;
+  }
+
+  /** The skip link lands on the window layer; forward focus to the active window's title bar. */
+  function onWindowsFocus(event: FocusEvent) {
+    if (event.target !== event.currentTarget) return;
+    const id = get(activeId) ?? visibleWindows.at(-1)?.id;
+    const shell = id ? document.querySelector<HTMLElement>(`[data-win-id="${id}"] .desk-shell`) : null;
+    shell?.focus();
+  }
+
+  function winIcon(win: DeskWin): string {
+    return win.kind === "page" ? pageIcon(win.page) : docIcon(win.docKind, $docs.find((doc) => doc.id === win.docId)?.ext);
   }
 
   function onContextMenu(event: MouseEvent) {
@@ -456,7 +553,13 @@
       return;
     }
 
+    if (target.closest(".desk-dock-switcher")) {
+      // The switcher's own menu: the dock menu (it never offers Tile or Cascade).
+      dockMenu(event.clientX, event.clientY);
+      return;
+    }
     if (target.closest(".desk-dock")) { dockMenu(event.clientX, event.clientY); return; }
+    if (target.closest(".desk-sheet")) return;
     if (target.closest(".desk-dialog")) { openMenu(event.clientX, event.clientY, [{ label: "Close", icon: "close", action: () => { closeHelp(); closeWallpaperPicker(); settingsOpen.set(false); } }]); return; }
     openDesktopMenu(event.clientX, event.clientY);
   }
@@ -729,6 +832,7 @@
 <div
   class="desk-root"
   class:blocked
+  data-desk-mode={$deskMode}
   role="region"
   aria-label="EditFiles desk"
   data-wallpaper={$prefs.wallpaper}
@@ -762,19 +866,19 @@
           <span>New</span>
         </button>
         <button type="button" class="desk-shortcut" data-page="batch" onclick={() => shortcut("batch")}>
-          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-list"></use></svg>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-stack"></use></svg>
           <span>Batch</span>
         </button>
       </nav>
 
-      {#each desktopFiles as entry (entry.docId)}
+      {#each shownFiles as entry (entry.docId)}
         <button
           type="button"
           class="desk-file-icon"
           class:selected={selected.has(entry.docId)}
           aria-pressed={selected.has(entry.docId)}
           data-doc-id={entry.docId}
-          style={`left:${entry.position.x}px;top:${entry.position.y}px`}
+          style={phone ? undefined : `left:${displayPos(entry.position).x}px;top:${displayPos(entry.position).y}px`}
           title={`${entry.doc.name}. Double-click or Enter opens it.`}
           aria-keyshortcuts="Enter F2 Delete Shift+ArrowLeft Shift+ArrowRight Shift+ArrowUp Shift+ArrowDown"
           ondblclick={() => openFile(entry.docId)}
@@ -805,9 +909,16 @@
       </section>
     </main>
 
-    <div class="desk-windows" id="desk-active" role="region" tabindex="-1" aria-label="Open windows">
+    <div class="desk-windows" id="desk-active" role="region" tabindex="-1" aria-label="Open windows" onfocus={onWindowsFocus}>
       {#each visibleWindows as win (win.id)}
-        <DeskWindow win={win} active={win.id === $activeId} deskW={deskW} deskH={deskH} />
+        <DeskWindow
+          win={win}
+          active={win.id === $activeId}
+          deskW={deskW}
+          deskH={deskH}
+          mode={$deskMode}
+          covered={!wide && win.id !== topId}
+        />
       {/each}
     </div>
 
@@ -834,8 +945,30 @@
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-search"></use></svg><span>{PLACES.search}</span><kbd>⌘K</kbd>
     </button>
     <span class="desk-dock-divider"></span>
-    <div class="desk-dock-windows">
-      {#if !$windows.length}
+    <div
+      class="desk-dock-windows"
+      class:fade-start={!phone && fadeStart}
+      class:fade-end={!phone && fadeEnd}
+      bind:this={dockWindowsEl}
+      onscroll={updateDockFade}
+    >
+      {#if phone}
+        {#if $windows.length}
+          <button
+            type="button"
+            class="desk-dock-btn desk-dock-switcher"
+            bind:this={switcherButton}
+            aria-haspopup="dialog"
+            aria-expanded={switcherOpen}
+            aria-label={`Windows, ${$windows.length} open`}
+            onclick={() => (switcherOpen ? closeSwitcher() : openSwitcher())}
+          >
+            <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-window"></use></svg>
+            <span>Windows</span>
+            <span class="desk-dock-count">{$windows.length}</span>
+          </button>
+        {/if}
+      {:else if !$windows.length}
         <span class="desk-dock-empty">No windows open</span>
       {:else}
         {#each $windows as win (win.id)}
@@ -846,8 +979,8 @@
             data-win-id={win.id}
             title={win.title}
           >
-            <button type="button" class="desk-dock-focus" aria-current={win.id === $activeId ? "true" : undefined} onclick={() => focusWindow(win.id)}>
-              <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${win.kind === "page" ? pageIcon(win.page) : docIcon(win.docKind, $docs.find((doc) => doc.id === win.docId)?.ext)}`}></use></svg>
+            <button type="button" class="desk-dock-focus" aria-current={win.id === $activeId ? "true" : undefined} onclick={() => switchTo(win.id)}>
+              <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${winIcon(win)}`}></use></svg>
               <span>{win.title}</span>
             </button>
             <button type="button" class="desk-dock-close" aria-label={`Close ${win.title}`} onclick={() => closeWindow(win.id)}>
@@ -858,7 +991,7 @@
       {/if}
     </div>
     <div class="desk-dock-actions">
-      <button type="button" class="desk-dock-status" title="Where your files are kept" onclick={() => openHelp("storage")}>Stored in this browser</button>
+      <button type="button" class="desk-dock-btn desk-dock-status" title="Where your files are kept" onclick={() => openHelp("storage")}>Stored in this browser</button>
       <button type="button" class="desk-dock-btn icon-only" title={PLACES.settings} aria-label={PLACES.settings} onclick={() => settingsOpen.set(true)}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-sliders"></use></svg>
       </button>
@@ -867,6 +1000,49 @@
       </button>
     </div>
   </nav>
+
+  {#if switcherOpen}
+    <!-- svelte-ignore a11y_click_events_have_key_events a11y_no_static_element_interactions -->
+    <div class="desk-sheet-scrim" onclick={() => closeSwitcher()}></div>
+    <div
+      class="desk-sheet"
+      bind:this={sheetEl}
+      role="dialog"
+      aria-modal="true"
+      aria-label="Open windows"
+      tabindex="-1"
+      onkeydown={onSheetKeydown}
+    >
+      <div class="desk-sheet-head">
+        <b>Windows <span class="desk-dock-count">{$windows.length}</span></b>
+        <button type="button" class="desk-sheet-close" aria-label="Close" onclick={() => closeSwitcher()}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
+        </button>
+      </div>
+      <div class="desk-sheet-list">
+        {#each sheetWindows as win (win.id)}
+          <div class="desk-sheet-item" class:active={win.id === $activeId && !win.minimized}>
+            <button
+              type="button"
+              class="desk-sheet-row"
+              aria-current={win.id === $activeId && !win.minimized ? "true" : undefined}
+              onclick={() => pickFromSheet(win.id)}
+              oncontextmenu={(event) => sheetRowMenu(event, win)}
+            >
+              <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={`#i-${winIcon(win)}`}></use></svg>
+              <span class="desk-sheet-text">
+                <b>{win.title}</b>
+                <span>{win.minimized ? "Minimized" : win.kind === "page" ? win.title : workspaceName(win.docKind)}</span>
+              </span>
+            </button>
+            <button type="button" class="desk-sheet-close" aria-label={`Close ${win.title}`} onclick={() => closeWindow(win.id)}>
+              <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-close"></use></svg>
+            </button>
+          </div>
+        {/each}
+      </div>
+    </div>
+  {/if}
 
   <CommandPalette items={commandItems} />
   {#if $newOpen}
@@ -882,7 +1058,7 @@
   <h2>Edit and convert files in this browser.</h2>
   <nav class="desk-help-topics" aria-label="Help topics">
     {#each HELP_TOPICS as topic (topic.id)}
-      <button type="button" class:current={helpSection === topic.id} onclick={() => (helpSection = topic.id)}>{topic.label}</button>
+      <button type="button" class:current={helpSection === topic.id} aria-current={helpSection === topic.id ? "true" : undefined} onclick={() => (helpSection = topic.id)}>{topic.label}</button>
     {/each}
   </nav>
 
@@ -1052,28 +1228,30 @@
     gap: 8px;
     margin-top: 8px;
   }
-  .desk-backup-actions .btn-outline { height: 34px; font-size: 12px; }
+  .desk-backup-actions .btn-outline { height: var(--control-md); font-size: var(--text-xs); }
   .desk-help-topics {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
     margin: 4px 0 12px;
   }
+  /* Topics are navigation, so the current one takes the selection wash (2.12), not a filled pill. */
   .desk-help-topics button {
-    height: 26px;
+    height: var(--control-sm);
     padding: 0 10px;
-    border: 1px solid var(--border-subtle);
-    border-radius: 999px;
+    border: 0;
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--text-secondary);
     font: inherit;
-    font-size: 12px;
+    font-size: var(--text-xs);
     cursor: pointer;
   }
+  .desk-help-topics button:hover { color: var(--text-primary); }
   .desk-help-topics button.current {
-    background: var(--text-primary);
-    color: var(--bg-surface);
-    border-color: transparent;
+    background: var(--selection-bg);
+    color: var(--selection-text);
+    font-weight: 500;
   }
   .desk-settings-group {
     display: flex;

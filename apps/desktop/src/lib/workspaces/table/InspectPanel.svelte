@@ -32,7 +32,7 @@
 </script>
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-<aside class="inspect-panel" aria-label="Inspect columns" onkeydown={keydown}>
+<aside class="inspect-panel ws-panel" aria-label="Inspect columns" onkeydown={keydown}>
   <header>
     <h2>Inspect Columns</h2>
     <button type="button" class="close" aria-label="Close" onclick={onClose}>×</button>
@@ -71,42 +71,37 @@
   {/if}
   <footer>
     <p class="note">{scope ? `Counts ${scope}.` : ""}</p>
-    <button type="button" class="refresh" disabled={!stats && !error} onclick={onRefresh}>Count again</button>
+    <button type="button" class="btn-tool refresh" disabled={!stats && !error} onclick={onRefresh}>Count Again</button>
   </footer>
 </aside>
 
 <style>
+  /* Width, border, background and the drawer/sheet behaviour come from .ws-panel (layout.css, 2.3). */
   .inspect-panel {
-    width: 300px;
-    flex: none;
     display: flex;
     flex-direction: column;
     gap: 10px;
     padding: 12px 14px;
-    border-left: 1px solid var(--border-subtle);
-    background: var(--bg-surface);
     color: var(--text-primary);
-    font-size: 12px;
-    min-height: 0;
-    overflow: auto;
+    font-size: var(--text-xs);
   }
   header { display: flex; align-items: center; justify-content: space-between; }
-  h2 { margin: 0; font-size: 13px; font-weight: 500; }
+  h2 { margin: 0; font-size: var(--text-sm); font-weight: 500; }
   .close {
-    width: 24px;
-    height: 24px;
+    width: var(--control-sm);
+    height: var(--control-sm);
     border: 0;
-    border-radius: 4px;
+    border-radius: var(--radius-control);
     background: transparent;
     color: var(--text-secondary);
-    font-size: 16px;
+    font-size: var(--text-base);
     cursor: pointer;
   }
   .close:hover { background: var(--bg-hover); }
   .columns { display: flex; flex-direction: column; gap: 16px; }
   section { padding: 0; border: 0; background: none; }
-  h3 { margin: 0; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .kind { margin: 2px 0 6px; color: var(--text-secondary); font-size: 11px; }
+  h3 { margin: 0; font-size: var(--text-xs); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .kind { margin: 2px 0 6px; color: var(--text-secondary); font-size: var(--text-2xs); }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; margin: 0; }
   dt { color: var(--text-secondary); }
   dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -119,8 +114,8 @@
     text-decoration: underline;
     cursor: pointer;
   }
-  .note { margin: 0; color: var(--text-secondary); font-size: 11px; }
-  .error { margin: 0; color: var(--file-pdf); }
+  .note { margin: 0; color: var(--text-secondary); font-size: var(--text-2xs); }
+  .error { margin: 0; color: var(--text-danger); }
   footer {
     position: sticky;
     bottom: -12px;
@@ -133,17 +128,4 @@
     border-top: 1px solid var(--border-subtle);
     background: var(--bg-surface);
   }
-  .refresh {
-    height: 28px;
-    padding: 0 10px;
-    border: 1px solid var(--border-strong);
-    border-radius: 4px;
-    background: var(--bg-surface);
-    color: var(--text-primary);
-    font: inherit;
-    font-size: 12px;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .refresh:disabled { border-color: var(--border-subtle); background: transparent; color: var(--text-secondary); cursor: default; }
 </style>
