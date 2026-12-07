@@ -57,6 +57,8 @@ encoding_rs = "0.8"
 chardetng = "0.1"
 img-parts = "0.4"
 duckdb = { version = "1.20001.0", default-features = false, features = ["bundled"] }
+fs4 = "1.1.1"
+sysinfo = "0.40.5"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -44,6 +44,9 @@ importers:
       '@tauri-apps/plugin-dialog':
         specifier: ^2.9.0
         version: 2.9.0
+      '@zip.js/zip.js':
+        specifier: ^2.25.1
+        version: 2.25.1
       heic2any:
         specifier: 0.0.4
         version: 0.0.4
@@ -66,9 +69,6 @@ importers:
       '@tauri-apps/cli':
         specifier: ^2
         version: 2.13.0
-      '@zip.js/zip.js':
-        specifier: ^2.25.1
-        version: 2.25.1
       axe-core:
         specifier: 4.14.1
         version: 4.14.1
