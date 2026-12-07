@@ -44,6 +44,8 @@ pub const TOOL_ITEMS: &[(&str, &str, Option<&str>)] = &[
     ("strip-metadata", "Strip Metadata", None),
     ("flip-horizontal", "Flip Horizontal", None),
     ("flip-vertical", "Flip Vertical", None),
+    ("extract", "Extract", None),
+    ("extract-to", "Extract to…", None),
 ];
 
 /// Ids sent to the focused window as a "shell-menu" event.

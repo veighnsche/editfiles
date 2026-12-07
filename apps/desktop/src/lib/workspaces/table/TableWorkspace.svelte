@@ -357,6 +357,22 @@
     }
   }
 
+  /** Export every sheet as CSV, one file each. */
+  export async function exportAllCsv() {
+    if (!host.exportAllCsv || sheets.length < 2) return exportCsv();
+    if (sheets[activeSheet]) sheets[activeSheet] = { ...sheets[activeSheet], rows };
+    const stem = doc.name.replace(/\.[^.]+$/, "");
+    try {
+      await host.exportAllCsv(sheets.map((sheet, index) => ({
+        name: `${stem} ${sheet.name.replace(/[\\/:*?"<>|]+/g, "-")}.csv`,
+        rows: sheet.rows,
+        sheet: sheet.truncated ? index : undefined,
+      })));
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "The sheets could not be exported."));
+    }
+  }
+
   onMount(() => {
     const onVisibility = () => {
       if (document.visibilityState === "hidden") flushSave();
@@ -404,6 +420,9 @@
       <button type="button" disabled={!undoStack.length} onclick={() => step("undo")} title="⌘Z">{undoLabel("undo", undoStack.at(-1)?.label)}</button>
       <button type="button" disabled={!redoStack.length} onclick={() => step("redo")} title="⇧⌘Z">{undoLabel("redo", redoStack.at(-1)?.label)}</button>
       <button type="button" onclick={() => void find()} title="⌘F">Find…</button>
+      {#if sheets.length > 1 && host.exportAllCsv}
+        <button type="button" onclick={() => void exportAllCsv()} title="One CSV file for each sheet">Export All Sheets…</button>
+      {/if}
     </span>
   </div>
   {#if findOpen}

@@ -48,6 +48,7 @@ export interface WorkspaceCapabilities {
  */
 export const TOOL_IDS: Record<string, string[]> = {
   pdf: ["rotate-left", "rotate-right", "delete-pages", "insert-pages", "extract-page", "split", "compress"],
+  archive: ["extract", "extract-to"],
   image: ["rotate-left", "rotate-right", "resize", "crop", "flip-horizontal", "flip-vertical", "compress", "strip-metadata"],
 };
 
@@ -65,6 +66,8 @@ export const TOOL_LABELS: Record<string, string> = {
   "strip-metadata": "Strip Metadata",
   "flip-horizontal": "Flip Horizontal",
   "flip-vertical": "Flip Vertical",
+  extract: "Extract",
+  "extract-to": "Extract to…",
 };
 
 /** What a toast or result offers next, such as Open or Show in Finder. */

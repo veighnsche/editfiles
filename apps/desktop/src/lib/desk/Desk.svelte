@@ -911,7 +911,7 @@
     <ul>
       <li><b>File</b> holds {ACTIONS.save}, {ACTIONS.download}, {ACTIONS.export}, {ACTIONS.print}, {ACTIONS.rename} and {ACTIONS.revert}. <b>Tools</b> lists what this kind of file can do.</li>
       <li><b>Save</b> (<kbd>⌘S</kbd>) keeps your edits in this browser. A file with unsaved or kept edits shows “Edited”.</li>
-      <li><kbd>⌘F</kbd> finds text in a PDF, spreadsheet or text file. <kbd>⌘Z</kbd> undoes the last edit, and the Edit menu names it.</li>
+      <li><kbd>⌘F</kbd> finds text in a PDF, spreadsheet or text file. <kbd>⌘Z</kbd> undoes the last edit; the Undo button in the window names it, such as “Undo Crop”.</li>
       <li>Archives: double-click a file inside to open it, or select files and choose <b>{ACTIONS.extract}</b> to add them to Files.</li>
       <li><kbd>Alt W</kbd> closes the focused window and <kbd>Alt M</kbd> minimizes it.</li>
     </ul>

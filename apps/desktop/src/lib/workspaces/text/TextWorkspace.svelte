@@ -181,7 +181,10 @@
       return false;
     }
     try {
-      return await host.save(text);
+      const saved = await host.save(text);
+      // A save can change the encoding (to UTF-8): read the status again from the file.
+      if (saved && host.describeText) description = (await host.describeText().catch(() => null)) ?? description;
+      return saved;
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The file could not be saved."));
       return false;

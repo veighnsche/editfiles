@@ -38,7 +38,26 @@
     } finally {
       loading = false;
     }
+    if (!error) void openOnlyFile();
   });
+
+  /**
+   * A single-file .gz, or an archive with one file in it, opens that file directly
+   * (once per file: a restored window doesn't open it again).
+   */
+  async function openOnlyFile() {
+    const files = entries.filter((entry) => !entry.is_dir);
+    if (files.length !== 1 || truncated || !host.openEntry) return;
+    const key = `editfiles.archive.opened:${doc.id}`;
+    try {
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+    } catch {
+      // No session storage: open it anyway.
+    }
+    await openEntry(files[0]);
+    if (!status) status = `Opened ${files[0].name.split("/").pop()}, the only file in this archive.`;
+  }
 
   function select(event: MouseEvent, index: number) {
     const name = entries[index].name;
@@ -97,6 +116,12 @@
     } finally {
       busy = "";
     }
+  }
+
+  /** Tools menu: Extract (the selection, or everything) and Extract to…. */
+  export function runTool(id: string) {
+    if (id === "extract") void extract(false);
+    else if (id === "extract-to") void extract(true);
   }
 
   async function saveCopy() {

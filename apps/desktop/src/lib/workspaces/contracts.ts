@@ -45,6 +45,11 @@ export interface TableHost {
    */
   exportCsv(rows: string[][], delimiter: string, suggestedName: string, sheet?: number): Promise<boolean | void>;
   /**
+   * Export every sheet as its own CSV, named "<file> <sheet>.csv". `sheet` is set on
+   * sheets that were only partly loaded. Native asks for a folder; web adds them to Files.
+   */
+  exportAllCsv?(sheets: { name: string; rows: string[][]; sheet?: number }[]): Promise<boolean | void>;
+  /**
    * Save the edits into the open file (native CSV/TSV) or confirm they are kept (web).
    * Resolves true when saved. `sheet` is set when that sheet was only partly loaded.
    */

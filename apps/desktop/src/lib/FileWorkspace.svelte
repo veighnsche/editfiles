@@ -58,7 +58,7 @@
   }
   export let onNotify: (message: string, actions?: ToastAction[]) => void = () => {};
   /** Image Undo/Redo and edited state, for the menu bar. */
-  export let onHistory: (state: { undo: boolean; redo: boolean; edited: boolean }) => void = () => {};
+  export let onHistory: (state: { undo: string | null; redo: string | null; edited: boolean }) => void = () => {};
 
   /** Toast actions after writing `path`: Open and Show in Finder. */
   const after = (path: string) => writtenFileActions(path, { onError: (message) => onNotify(message) });
@@ -67,6 +67,7 @@
   let tableWorkspace:
     | (Saveable & { exportCsv: (name?: string) => Promise<void>; undo: () => void; redo: () => void; find: () => Promise<void> })
     | undefined;
+  let archiveWorkspace: { runTool: (id: string) => void } | undefined;
   let documentWorkspace: { exportText: () => Promise<void> } | undefined;
   let textWorkspace: (Saveable & { find: (replace?: boolean) => Promise<void> }) | undefined;
   let imageWorkspace:
@@ -367,6 +368,21 @@
       tableBaseline = tableCurrent;
       setUnsaved("table", false);
       onNotify(`Exported ${describeWrite(destination)} (${formatBytes(bytes)}).`, after(destination));
+      return true;
+    },
+    async exportAllCsv(list) {
+      const { open } = await import("@tauri-apps/plugin-dialog");
+      const folder = await open({ directory: true, defaultPath: folderOf(doc.path) || undefined, title: "Export every sheet as CSV into…" });
+      if (typeof folder !== "string") return false;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const { join } = await import("@tauri-apps/api/path");
+      let first = "";
+      for (const item of list) {
+        const destination = await invoke<string>("available_file_path", { path: await join(folder, item.name) });
+        await invoke<number>("write_table_csv", { destination, rows: item.rows, source: doc.path, sheet: item.sheet ?? null });
+        first ||= destination;
+      }
+      onNotify(`Exported ${list.length} CSV files to ${describeWrite(first).replace(/^.* in /, "")}.`, after(first));
       return true;
     },
     async save(rows, _delimiter, sheet) {
@@ -672,6 +688,7 @@
 
   export function runTool(id: string) {
     if (doc.kind === "image") imageWorkspace?.runTool(id);
+    else if (doc.kind === "archive") archiveWorkspace?.runTool(id);
   }
 
   /** View > Actual Size / Zoom to Fit, where the workspace supports them. */
@@ -720,6 +737,7 @@
       />
     {:else if doc.kind === "archive"}
       <ArchiveWorkspace
+        bind:this={archiveWorkspace}
         doc={{ id: doc.path || doc.name, name: doc.name, ext }}
         host={archiveHost}
         showFooter={false}

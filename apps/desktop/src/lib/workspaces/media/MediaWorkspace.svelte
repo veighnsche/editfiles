@@ -53,7 +53,7 @@
   export let host: MediaHost;
   export let onNotify: (message: string) => void = () => {};
   export let onStatus: (status: MediaStatus) => void = () => {};
-  export let onHistoryState: (state: { canUndo: boolean; canRedo: boolean }) => void = () => {};
+  export let onHistoryState: (state: { canUndo: boolean; canRedo: boolean; undo?: string | null; redo?: string | null }) => void = () => {};
 
   function computeFrameSize(
     media: MediaInfo | null,
@@ -187,7 +187,7 @@
   $: minimumRange = Math.max(frameDuration(info?.fps ?? 0), 0.01);
   $: editProgressDisplay = editProgress;
   $: if (mediaEl) mediaEl.muted = muted;
-  $: onHistoryState({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0 });
+  $: onHistoryState({ canUndo: undoStack.length > 0, canRedo: redoStack.length > 0, undo: undoStack.at(-1)?.label ?? null, redo: redoStack.at(-1)?.label ?? null });
   $: onStatus({
     size: formatBytes(currentBytes),
     duration: formatTimecode(duration),

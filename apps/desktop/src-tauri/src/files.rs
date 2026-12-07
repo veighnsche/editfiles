@@ -333,8 +333,42 @@ pub fn copy_file(source: &Path, destination: &Path) -> Result<u64, String> {
     finish_atomic(&temp, destination)
 }
 
+/// `path` if nothing is there yet, else "<stem> 2.<ext>", "<stem> 3.<ext>"… in the same folder.
+pub fn available_path(path: &Path) -> PathBuf {
+    if !path.exists() {
+        return path.to_path_buf();
+    }
+    let stem = path.file_stem().map(|stem| stem.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = path.extension().map(|ext| format!(".{}", ext.to_string_lossy())).unwrap_or_default();
+    let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    (2..)
+        .map(|n| folder.join(format!("{stem} {n}{ext}")))
+        .find(|candidate| !candidate.exists())
+        .expect("an unused name")
+}
+
+/// A name for a new file that leaves every existing file alone.
+#[tauri::command]
+pub fn available_file_path(path: String) -> String {
+    available_path(Path::new(&path)).to_string_lossy().to_string()
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn available_path_skips_existing_names() {
+        let dir = std::env::temp_dir().join(format!("editfiles-available-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let first = dir.join("Book Sheet1.csv");
+        assert_eq!(available_path(&first), first);
+        fs::write(&first, "a").unwrap();
+        assert_eq!(available_path(&first), dir.join("Book Sheet1 2.csv"));
+        fs::write(dir.join("Book Sheet1 2.csv"), "a").unwrap();
+        assert_eq!(available_path(&first), dir.join("Book Sheet1 3.csv"));
+        let _ = fs::remove_dir_all(&dir);
+    }
     use super::*;
 
     fn fixture() -> PathBuf {

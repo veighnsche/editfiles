@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import type { Doc } from "./types";
   import ArchiveWorkspace from "../workspaces/archive/ArchiveWorkspace.svelte";
   import { createWebArchiveHost } from "../platform/web/archiveHost";
+  import { onDocCommand } from "./commands";
 
   export let doc: Doc;
   $: archiveDoc = { id: doc.id, name: doc.name, ext: doc.ext, size: doc.size };
@@ -12,6 +14,16 @@
     hostDocId = doc.id;
     host = createWebArchiveHost(doc);
   }
+
+  let workspace: { runTool: (id: string) => void } | undefined;
+
+  // Tools menu: Extract and Extract to….
+  onMount(() =>
+    onDocCommand(() => doc.id, (command) => {
+      if (!workspace || !command.startsWith("tool:")) return false;
+      workspace.runTool(command.slice(5));
+    }),
+  );
 </script>
 
-<ArchiveWorkspace doc={archiveDoc} {host} />
+<ArchiveWorkspace bind:this={workspace} doc={archiveDoc} {host} />

@@ -840,6 +840,7 @@ pub fn run() {
             reveal::reveal_in_finder,
             reveal::open_with_default_app,
             fonts::install_font,
+            files::available_file_path,
             save_in_place::save_text_in_place,
             save_in_place::describe_text_file,
             save_in_place::save_pdf_in_place,

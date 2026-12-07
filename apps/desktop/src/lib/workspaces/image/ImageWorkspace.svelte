@@ -13,7 +13,7 @@
   export let host: ImageHost;
   export let showFooter = true;
   /** Told whenever Undo, Redo or the edited state change, for menu enabled states. */
-  export let onHistory: (state: { undo: boolean; redo: boolean; edited: boolean }) => void = () => {};
+  export let onHistory: (state: { undo: string | null; redo: string | null; edited: boolean }) => void = () => {};
 
   const FORMATS = [
     { ext: "png", label: "PNG" },
@@ -478,7 +478,8 @@
     redo();
   }
 
-  $: onHistory({ undo: history.length > 0, redo: future.length > 0, edited: Boolean(state && initial && state !== initial) });
+  // Labels ("Crop") reach the Mac menu bar; "" means a step with no name, null none.
+  $: onHistory({ undo: history.length ? history.at(-1)?.label ?? "" : null, redo: future.length ? future[0]?.label ?? "" : null, edited: Boolean(state && initial && state !== initial) });
 
   /** Runs a Tools menu command; TOOL_IDS.image in capabilities.ts lists them. */
   export function runTool(id: string) {

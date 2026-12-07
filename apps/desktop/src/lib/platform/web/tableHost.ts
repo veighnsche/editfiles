@@ -1,4 +1,6 @@
+import { get } from "svelte/store";
 import type { Doc } from "../../desk/types";
+import { addGeneratedDoc, deskMetrics, openPage } from "../../desk/state";
 import { loadWorking, readDocBytes, saveWorking } from "../../desk/storage";
 import { openMenu } from "../../desk/menu";
 import { showToast } from "../../desk/ui";
@@ -13,13 +15,17 @@ import type {
 } from "../../workspaces/contracts";
 import { ACTIONS, exportName } from "../../vocabulary.ts";
 
-function downloadCsv(rows: string[][], delimiter: string, name: string) {
-  const text = rows.map((row) => row.map((cell) => {
+function csvText(rows: string[][], delimiter: string): string {
+  return rows.map((row) => row.map((cell) => {
     const value = String(cell ?? "");
     return value.includes(delimiter) || /["\n\r]/.test(value) || /^\s|\s$/.test(value)
       ? `"${value.replaceAll('"', '""')}"`
       : value;
   }).join(delimiter)).join("\r\n");
+}
+
+function downloadCsv(rows: string[][], delimiter: string, name: string) {
+  const text = csvText(rows, delimiter);
   const blob = new Blob([text], {
     type: delimiter === "\t" ? "text/tab-separated-values" : "text/csv",
   });
@@ -93,6 +99,18 @@ export function createWebTableHost(doc: Doc): TableHost {
         ? rows
         : await rowsForExport(await readDocBytes(doc), doc.ext, sheet, rows);
       downloadCsv(full, delimiter, suggestedName);
+      return true;
+    },
+
+    async exportAllCsv(list) {
+      const bytes = list.length ? await readDocBytes(doc) : null;
+      for (const item of list) {
+        const full = item.sheet === undefined || !bytes ? item.rows : await rowsForExport(bytes, doc.ext, item.sheet, item.rows);
+        await addGeneratedDoc(item.name, new Blob([csvText(full, ",")], { type: "text/csv" }), "table", "csv");
+      }
+      showToast(`Added ${list.length} CSV files from ${doc.name} to Files.`, [
+        { label: ACTIONS.showInFiles, run: () => { const { w, h } = get(deskMetrics); openPage("files", w, h); } },
+      ]);
       return true;
     },
 

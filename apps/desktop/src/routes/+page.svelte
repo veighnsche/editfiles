@@ -277,9 +277,13 @@
     mediaStatus = next;
   }
 
-  function handleMediaHistory(next: { canUndo: boolean; canRedo: boolean }) {
+  let mediaUndoName: string | null = null;
+  let mediaRedoName: string | null = null;
+  function handleMediaHistory(next: { canUndo: boolean; canRedo: boolean; undo?: string | null; redo?: string | null }) {
     mediaCanUndo = next.canUndo;
     mediaCanRedo = next.canRedo;
+    mediaUndoName = next.canUndo ? next.undo ?? "" : null;
+    mediaRedoName = next.canRedo ? next.redo ?? "" : null;
   }
 
   function handleMediaUndo() {
@@ -1239,6 +1243,8 @@
     convert: "convert",
     "flip-horizontal": "rotate",
     "flip-vertical": "rotate",
+    extract: "download",
+    "extract-to": "folder",
   };
 
   function toolsFor(kind: string | undefined): string[] {
@@ -1247,15 +1253,15 @@
 
   function runTool(id: string) {
     if (doc?.kind === "pdf") pdfWorkspace?.runTool(id);
-    else if (doc?.kind === "image") fileWorkspace?.runTool(id);
+    else if (doc?.kind === "image" || doc?.kind === "archive") fileWorkspace?.runTool(id);
   }
 
   // ---- Menu bar enabled states: sent whenever this window is focused or changes ----
 
   let windowFocused = false;
-  let imageHistory = { undo: false, redo: false, edited: false };
+  let imageHistory: { undo: string | null; redo: string | null; edited: boolean } = { undo: null, redo: null, edited: false };
 
-  $: menuState = buildMenuState(doc, mode, batchMode, $unsavedState, doc?.kind === "pdf" ? { undo: !!pdfHistory.undo, redo: !!pdfHistory.redo, edited: pdfHistory.edited } : imageHistory, mediaCanUndo, mediaCanRedo);
+  $: menuState = buildMenuState(doc, mode, batchMode, $unsavedState, doc?.kind === "pdf" ? pdfHistory : imageHistory, mediaUndoName, mediaRedoName);
   $: if (windowFocused) void sendMenuState(menuState);
 
   function buildMenuState(
@@ -1264,15 +1270,14 @@
     batching: boolean,
     unsaved: boolean,
     image: typeof imageHistory,
-    mediaUndo: boolean,
-    mediaRedo: boolean,
+    mediaUndo: string | null,
+    mediaRedo: string | null,
   ) {
     const caps = current ? capabilitiesFor(current.kind, current.ext) : generatorMode ? capabilitiesFor("generator") : null;
     const real = !!current?.path && !current.untitled;
     const pdf = current?.kind === "pdf";
     const textual = current?.kind === "text" || current?.kind === "table" || generatorMode;
-    const edited = unsaved || image.edited || mediaUndo;
-    const history = (available: boolean) => (available ? "" : null);
+    const edited = unsaved || image.edited || mediaUndo !== null;
     return {
       home: currentMode === "start" && !batching && !generatorMode,
       save: !!caps && caps.save !== "none",
@@ -1288,8 +1293,9 @@
       goToPage: pdf,
       zoom: pdf ? ["in", "out", "fit"] : current?.kind === "image" ? ["actual", "fit"] : [],
       // Text fields keep their own Undo, so Undo stays available wherever you can type.
-      undo: textual ? "" : current?.kind === "image" || pdf ? history(image.undo) : current?.kind === "media" ? history(mediaUndo) : null,
-      redo: textual ? "" : current?.kind === "image" || pdf ? history(image.redo) : current?.kind === "media" ? history(mediaRedo) : null,
+      // The step's name ("Crop") makes the menu read "Undo Crop".
+      undo: textual ? "" : current?.kind === "image" || pdf ? image.undo : current?.kind === "media" ? mediaUndo : null,
+      redo: textual ? "" : current?.kind === "image" || pdf ? image.redo : current?.kind === "media" ? mediaRedo : null,
       tools: toolsFor(current?.kind),
     };
   }

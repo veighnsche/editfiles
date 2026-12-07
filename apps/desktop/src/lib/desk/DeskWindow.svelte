@@ -232,7 +232,7 @@
     const [left, top] = below(event);
     openMenu(left, top, tools.map((id) => ({
       label: TOOL_LABELS[id] ?? id,
-      icon: id.startsWith("rotate") ? "rotate" : id === "crop" ? "crop" : id === "resize" ? "resize" : id === "convert" ? "convert" : id === "compress" ? "compress" : id === "split" ? "split" : "file",
+      icon: id.startsWith("rotate") ? "rotate" : id === "crop" ? "crop" : id === "resize" ? "resize" : id === "convert" ? "convert" : id === "compress" ? "compress" : id === "split" ? "split" : id === "extract" ? "download" : id === "extract-to" ? "folder" : "file",
       action: () => runDocCommand(`tool:${id}`),
     })));
   }
