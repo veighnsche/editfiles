@@ -47,8 +47,7 @@ export type MediaTool =
   | "compress"
   | "audio"
   | "frame"
-  | "gif"
-  | "format";
+  | "gif";
 
 export type CropRect = { x: number; y: number; width: number; height: number };
 

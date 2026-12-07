@@ -802,7 +802,7 @@
                   <select bind:value={compressQuality} disabled={busy}>
                     <option value="smaller">Smaller file</option>
                     <option value="balanced">Balanced</option>
-                    <option value="best">Best quality</option>
+                    <option value="better">Best quality</option>
                   </select>
                 </label>
                 <label class="bfield"><span>Max height</span>

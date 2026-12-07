@@ -50,7 +50,6 @@
   export let hasRange = false;
   export let onGif: () => void = () => {};
   export let onExtractAudio: (format: string) => void = () => {};
-  export let onConvert: (format: string) => void = () => {};
   export let onCancel: () => void = () => {};
   export let onUndo: () => void = () => {};
   export let onRedo: () => void = () => {};
@@ -63,7 +62,6 @@
   let outText = formatTimecode(outPoint);
   let audioFormat = "m4a";
   let frameFormat: "png" | "jpg" = "png";
-  let convertFormat = "mp4";
   let cropX = 0;
   let cropY = 0;
   let cropW = 1;
@@ -87,7 +85,6 @@
   $: if (!editingIn) inText = formatTimecode(inPoint);
   $: if (!editingOut) outText = formatTimecode(outPoint);
   $: if (info) {
-    convertFormat = info.video ? "mp4" : "mp3";
     audioFormat = info.video ? "m4a" : "mp3";
     const sizeKey = `${info.width}x${info.height}`;
     if (sizeKey !== lastSizeKey) {
@@ -134,9 +131,7 @@
                   ? "Extract audio"
                   : activeTool === "frame"
                     ? "Extract frame"
-                    : activeTool === "gif"
-                      ? "Make a GIF"
-                      : "Convert";
+                    : "Make a GIF";
   $: cropIsFull =
     cropRect.x <= 0.001 &&
     cropRect.y <= 0.001 &&
@@ -549,7 +544,7 @@
           <select bind:value={compressQuality}>
             <option value="smaller">Smaller file</option>
             <option value="balanced">Balanced</option>
-            <option value="best">Best quality</option>
+            <option value="better">Best quality</option>
           </select>
         </label>
         <div class="two">
@@ -611,24 +606,6 @@
         <h3>Make a GIF</h3>
         <p class="hint">Writes a looping GIF at 12 frames per second, 640 pixels wide{hasRange ? ", from In to Out" : ", of the whole clip"}. Best for short clips.</p>
         <div class="summary"><span>Source</span><b>{hasRange ? `In to Out · ${formatTimecode(selectionDuration)}` : "Full file"}</b></div>
-      </section>
-    {:else}
-      <section class="section">
-        <h3>Convert</h3>
-        <p class="hint">Writes the whole file in another format. The original stays untouched.</p>
-        <label class="field">
-          <span>Format</span>
-          <select bind:value={convertFormat}>
-            {#if info.video}
-              <option value="mp4">MP4 · H.264</option>
-              <option value="webm">WebM · VP9</option>
-            {:else}
-              <option value="mp3">MP3</option>
-              <option value="wav">WAV</option>
-            {/if}
-          </select>
-        </label>
-        <div class="summary"><span>Source</span><b>Full file</b></div>
       </section>
     {/if}
 
@@ -731,11 +708,6 @@
       <button class="primary" type="button" onclick={onGif} disabled={busy || !info?.video}>
         <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-gif" /></svg>
         Make a GIF copy
-      </button>
-    {:else}
-      <button class="primary" type="button" onclick={() => onConvert(convertFormat)} disabled={busy}>
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-convert" /></svg>
-        Convert a copy
       </button>
     {/if}
   </div>

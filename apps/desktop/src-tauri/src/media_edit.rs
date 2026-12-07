@@ -216,7 +216,8 @@ fn compress_settings(
     let (crf, default_bitrate) = match quality {
         "smaller" => ("28", 128),
         "balanced" => ("23", 160),
-        "best" => ("18", 192),
+        // "better" is the value the app sends (TrimQuality); "best" is kept for older callers.
+        "better" | "best" => ("18", 192),
         _ => return Err("Choose Smaller, Balanced or Best.".into()),
     };
     let bitrate = audio_bitrate.unwrap_or(default_bitrate);
@@ -709,7 +710,8 @@ mod tests {
     #[test]
     fn validates_compress_quality_and_bitrate() {
         assert_eq!(compress_settings("smaller", None).unwrap(), ("28", 128));
-        assert_eq!(compress_settings("best", Some(256)).unwrap(), ("18", 256));
+        assert_eq!(compress_settings("better", Some(256)).unwrap(), ("18", 256));
+        assert_eq!(compress_settings("best", None).unwrap(), ("18", 192));
         assert!(compress_settings("tiny", None).is_err());
         assert!(compress_settings("balanced", Some(20)).is_err());
     }

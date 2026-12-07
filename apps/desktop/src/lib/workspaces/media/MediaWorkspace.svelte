@@ -1059,29 +1059,6 @@
     }
   }
 
-  async function convertCopy(format: string) {
-    if (actionBusy || exportBusy || editBusy) return;
-    try {
-      actionBusy = true;
-      actionError = "";
-      const result = await host.convert(
-        workingRef,
-        format,
-        `${fileStem(doc.name)}-converted.${format}`,
-      );
-      if (!result) return;
-      recordingHistory(`Converted to ${format.toUpperCase()}`);
-      onNotify(
-        `Converted a ${format.toUpperCase()} copy (${formatBytes(result.bytes)}). The original is untouched.`,
-      );
-    } catch (error) {
-      actionError = errorMessage(error, "The converted copy could not be written.");
-      onNotify(actionError);
-    } finally {
-      actionBusy = false;
-    }
-  }
-
   async function makeGif() {
     if (actionBusy || exportBusy || editBusy) return;
     try {
@@ -1530,7 +1507,6 @@
       onFrame={extractFrame}
       onGif={makeGif}
       onExtractAudio={extractAudio}
-      onConvert={convertCopy}
       onCancel={() => {
         if (editBusy) cancelEdit();
         else if (exportBusy) exportAbort?.abort();
