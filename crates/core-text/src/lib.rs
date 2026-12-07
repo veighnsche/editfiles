@@ -4,6 +4,7 @@
 mod wasm;
 pub mod batch;
 pub mod encoding;
+pub mod index;
 pub mod markdown;
 pub mod structured;
 

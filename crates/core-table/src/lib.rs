@@ -8,6 +8,7 @@ use serde::Serialize;
 use std::io::Cursor;
 
 pub mod batch;
+pub mod index;
 mod combine;
 mod stats;
 pub use combine::{

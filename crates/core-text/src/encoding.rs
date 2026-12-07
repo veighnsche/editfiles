@@ -1,7 +1,7 @@
 //! How a text file is stored: its encoding, byte-order mark and line endings, so a
 //! changed text is written back the way the file was (Save, Batch).
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TextEncoding {
     Utf8 { bom: bool },
     Utf16 { little_endian: bool },
