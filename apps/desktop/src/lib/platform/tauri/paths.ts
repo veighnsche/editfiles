@@ -32,6 +32,26 @@ export function besideSource(source: string | undefined | null, name: string): s
   return folder.endsWith(separator) ? `${folder}${name}` : `${folder}${separator}${name}`;
 }
 
+/** Where Settings keeps the default folder for new files. */
+export const DEFAULT_FOLDER_KEY = "editfiles.settings.defaultFolder";
+
+/** The folder new files are saved to first (Settings), or "" for the system default. */
+export function defaultFolder(): string {
+  try {
+    return localStorage.getItem(DEFAULT_FOLDER_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** A save-panel default path for a new file: `name` in the default folder when one is set. */
+export function inDefaultFolder(name: string): string {
+  const folder = defaultFolder();
+  if (!folder) return name;
+  const separator = separatorOf(folder);
+  return folder.endsWith(separator) ? `${folder}${name}` : `${folder}${separator}${name}`;
+}
+
 function currentPlatform(): string {
   if (typeof document === "undefined") return "macos";
   return document.documentElement.dataset.os ?? "macos";

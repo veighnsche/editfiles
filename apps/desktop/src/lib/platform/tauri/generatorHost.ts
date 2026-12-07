@@ -3,7 +3,7 @@ import type { GeneratorHost, GeneratorMode } from "../../workspaces/generator/co
 import type { TemplateStorage } from "../../workspaces/generator/templates";
 import type { ToastAction } from "../../workspaces/capabilities";
 import { setUnsaved as markUnsaved } from "./closeGuard";
-import { writtenFileActions } from "./paths";
+import { inDefaultFolder, writtenFileActions } from "./paths";
 
 type PreviewResult = {
   path: string;
@@ -71,7 +71,7 @@ export function createTauriGeneratorHost(notify: (message: string, actions?: Toa
     async saveQr(text, format, size, suggestedName) {
       const { save } = await import("@tauri-apps/plugin-dialog");
       const destination = await save({
-        defaultPath: suggestedName,
+        defaultPath: inDefaultFolder(suggestedName),
         filters: [
           format === "svg"
             ? { name: "SVG", extensions: ["svg"] }
@@ -94,7 +94,7 @@ export function createTauriGeneratorHost(notify: (message: string, actions?: Toa
       const { save } = await import("@tauri-apps/plugin-dialog");
       const extension = extensionOf(suggestedName);
       const destination = await save({
-        defaultPath: suggestedName,
+        defaultPath: inDefaultFolder(suggestedName),
         filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
       });
       if (typeof destination !== "string") return "";

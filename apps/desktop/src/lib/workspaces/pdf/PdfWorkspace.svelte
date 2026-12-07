@@ -595,6 +595,41 @@
   export async function saveCopy() {
     await download();
   }
+  /** Find Next / Find Previous (⌘G, ⇧⌘G): opens Find when there is no search yet. */
+  export async function findStep(delta: 1 | -1) {
+    if (!findOpen || !findQuery.trim()) {
+      await openFind();
+      return;
+    }
+    if (findHits.length) stepFind(delta);
+    else await runFind();
+  }
+  export function goToPage(number: number) {
+    setPage(number);
+  }
+  export function pageInfo(): { page: number; pages: number } {
+    return { page, pages: pdfDoc?.numPages ?? doc.pages ?? 1 };
+  }
+  /** Export… : another format, chosen from a short menu at (x, y). */
+  export function exportMenu(x: number, y: number) {
+    if (!host.showMenu) {
+      void exportPage();
+      return;
+    }
+    host.showMenu(x, y, [
+      { label: `Page ${page} as image (PNG)…`, icon: "image", disabled: !pdfDoc, action: () => void exportPage() },
+      { label: "All text (TXT)…", icon: "file", disabled: !pdfDoc, action: () => void saveTextCopy() },
+      { label: ACTIONS.saveCopy, icon: "save", action: () => void download() },
+    ]);
+  }
+  /** Runs a Tools menu command; TOOL_IDS.pdf in capabilities.ts lists them. */
+  export function runTool(id: string) {
+    if (id === "rotate-left") void rotate([page], 270);
+    else if (id === "rotate-right") void rotate([page], 90);
+    else if (id === "extract-page") void extractPage();
+    else if (id === "split") void splitEveryPage();
+    else if (id === "compress") void compress();
+  }
 
   let observer: ResizeObserver | undefined;
 

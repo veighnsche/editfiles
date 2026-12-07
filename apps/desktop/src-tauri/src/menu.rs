@@ -1,0 +1,384 @@
+// The macOS menu bar (docs/REDESIGN.md 1.1). Items are enabled from the focused window's
+// capabilities, which each window sends with `set_menu_state` when it gains focus or when
+// what it can do changes. Open Recent is rebuilt whenever the recent files change.
+
+use serde::Deserialize;
+
+/// What the focused window can do right now. Everything defaults to off, so a window that
+/// sends nothing (or Home) gets only the always-available items.
+#[derive(Debug, Default, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MenuState {
+    pub home: bool,
+    pub save: bool,
+    pub save_copy: bool,
+    pub export: bool,
+    pub revert: bool,
+    pub print: bool,
+    pub rename: bool,
+    pub reveal: bool,
+    pub find: bool,
+    pub find_step: bool,
+    pub go_to_page: bool,
+    /// Which of "actual", "in", "out" and "fit" the workspace supports.
+    pub zoom: Vec<String>,
+    /// "Crop" for "Undo Crop"; None disables Undo.
+    pub undo: Option<String>,
+    pub redo: Option<String>,
+    /// Ids of the Tools menu items that apply, without the "tool:" prefix.
+    pub tools: Vec<String>,
+}
+
+/// Tools menu items: (id, label, accelerator). Shared ids (rotate) serve PDF and Image.
+pub const TOOL_ITEMS: &[(&str, &str, Option<&str>)] = &[
+    ("rotate-left", "Rotate Left", Some("CmdOrCtrl+L")),
+    ("rotate-right", "Rotate Right", Some("CmdOrCtrl+R")),
+    ("extract-page", "Extract Page…", None),
+    ("split", "Split into Pages…", None),
+    ("compress", "Compress…", None),
+    ("resize", "Adjust Size…", None),
+    ("crop", "Crop…", None),
+    ("convert", "Convert…", None),
+    ("flip-horizontal", "Flip Horizontal", None),
+    ("flip-vertical", "Flip Vertical", None),
+];
+
+/// Ids sent to the focused window as a "shell-menu" event.
+pub fn routes_to_window(id: &str) -> bool {
+    matches!(
+        id,
+        "new"
+            | "open"
+            | "save"
+            | "save-copy"
+            | "export"
+            | "revert"
+            | "print"
+            | "close-file"
+            | "rename"
+            | "reveal"
+            | "combine"
+            | "batch"
+            | "compress-files"
+            | "undo"
+            | "redo"
+            | "find"
+            | "find-next"
+            | "find-previous"
+            | "zoom-actual"
+            | "zoom-in"
+            | "zoom-out"
+            | "zoom-fit"
+            | "go-to-page"
+            | "search"
+            | "help"
+            | "shortcuts"
+            | "formats"
+    ) || id.starts_with("tool:")
+}
+
+/// "Undo Crop", or "Undo" when there is nothing to name.
+pub fn history_label(verb: &str, action: Option<&str>) -> String {
+    match action {
+        Some(action) if !action.is_empty() => format!("{verb} {action}"),
+        _ => verb.to_string(),
+    }
+}
+
+/// Recent file menu titles: the name, with the folder added when two names collide.
+pub fn recent_titles(paths: &[String]) -> Vec<String> {
+    let name_of = |path: &str| {
+        std::path::Path::new(path)
+            .file_name()
+            .map(|name| name.to_string_lossy().to_string())
+            .unwrap_or_else(|| path.to_string())
+    };
+    let names: Vec<String> = paths.iter().map(|path| name_of(path)).collect();
+    paths
+        .iter()
+        .zip(names.iter())
+        .map(|(path, name)| {
+            if names.iter().filter(|other| *other == name).count() > 1 {
+                let folder = std::path::Path::new(path)
+                    .parent()
+                    .and_then(|parent| parent.file_name())
+                    .map(|folder| folder.to_string_lossy().to_string())
+                    .unwrap_or_default();
+                if folder.is_empty() {
+                    name.clone()
+                } else {
+                    format!("{name} — {folder}")
+                }
+            } else {
+                name.clone()
+            }
+        })
+        .collect()
+}
+
+#[cfg(target_os = "macos")]
+pub use native::*;
+
+#[cfg(target_os = "macos")]
+mod native {
+    use super::*;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+    use tauri::menu::{
+        AboutMetadata, MenuBuilder, MenuItem, MenuItemBuilder, PredefinedMenuItem, Submenu,
+        SubmenuBuilder,
+    };
+    use tauri::{AppHandle, Manager, Wry};
+
+    pub struct MenuHandles {
+        items: HashMap<String, MenuItem<Wry>>,
+        tools_menu: Submenu<Wry>,
+        recent_menu: Submenu<Wry>,
+        recent_paths: Mutex<Vec<String>>,
+    }
+
+    impl MenuHandles {
+        /// The path behind an Open Recent item id such as "recent:3".
+        pub fn recent_path(&self, id: &str) -> Option<String> {
+            let index: usize = id.strip_prefix("recent:")?.parse().ok()?;
+            self.recent_paths.lock().ok()?.get(index).cloned()
+        }
+    }
+
+    fn item(
+        app: &AppHandle,
+        items: &mut HashMap<String, MenuItem<Wry>>,
+        id: &str,
+        label: &str,
+        accelerator: Option<&str>,
+    ) -> tauri::Result<MenuItem<Wry>> {
+        let mut builder = MenuItemBuilder::with_id(id, label);
+        if let Some(accelerator) = accelerator {
+            builder = builder.accelerator(accelerator);
+        }
+        let built = builder.build(app)?;
+        items.insert(id.to_string(), built.clone());
+        Ok(built)
+    }
+
+    pub fn install(app: &AppHandle) -> tauri::Result<()> {
+        let mut items: HashMap<String, MenuItem<Wry>> = HashMap::new();
+        let about = AboutMetadata {
+            name: Some("EditFiles".into()),
+            version: Some(env!("CARGO_PKG_VERSION").into()),
+            ..Default::default()
+        };
+
+        let settings = item(app, &mut items, "settings", "Settings…", Some("CmdOrCtrl+,"))?;
+        let quit = item(app, &mut items, "quit", "Quit EditFiles", Some("CmdOrCtrl+Q"))?;
+        let app_menu = SubmenuBuilder::new(app, "EditFiles")
+            .about(Some(about))
+            .separator()
+            .item(&settings)
+            .separator()
+            .services()
+            .separator()
+            .hide()
+            .hide_others()
+            .show_all()
+            .separator()
+            .item(&quit)
+            .build()?;
+
+        let recent_menu = SubmenuBuilder::new(app, "Open Recent").build()?;
+        let file_menu = SubmenuBuilder::new(app, "File")
+            .item(&item(app, &mut items, "new", "New…", Some("CmdOrCtrl+N"))?)
+            .item(&item(app, &mut items, "open", "Open…", Some("CmdOrCtrl+O"))?)
+            .item(&recent_menu)
+            .separator()
+            .item(&item(app, &mut items, "close-file", "Close Window", Some("CmdOrCtrl+W"))?)
+            .item(&item(app, &mut items, "save", "Save", Some("CmdOrCtrl+S"))?)
+            .item(&item(app, &mut items, "save-copy", "Save a Copy…", Some("CmdOrCtrl+Shift+S"))?)
+            .item(&item(app, &mut items, "export", "Export…", Some("CmdOrCtrl+Shift+E"))?)
+            .item(&item(app, &mut items, "revert", "Revert to Original", None)?)
+            .separator()
+            .item(&item(app, &mut items, "rename", "Rename…", None)?)
+            .item(&item(app, &mut items, "reveal", "Show in Finder", None)?)
+            .separator()
+            .item(&item(app, &mut items, "combine", "Combine PDFs…", None)?)
+            .item(&item(app, &mut items, "batch", "Batch…", None)?)
+            .item(&item(app, &mut items, "compress-files", "Compress Files…", None)?)
+            .separator()
+            .item(&item(app, &mut items, "print", "Print…", Some("CmdOrCtrl+P"))?)
+            .build()?;
+
+        let find_menu = SubmenuBuilder::new(app, "Find")
+            .item(&item(app, &mut items, "find", "Find…", Some("CmdOrCtrl+F"))?)
+            .item(&item(app, &mut items, "find-next", "Find Next", Some("CmdOrCtrl+G"))?)
+            .item(&item(app, &mut items, "find-previous", "Find Previous", Some("CmdOrCtrl+Shift+G"))?)
+            .build()?;
+        let edit_menu = SubmenuBuilder::new(app, "Edit")
+            .item(&item(app, &mut items, "undo", "Undo", Some("CmdOrCtrl+Z"))?)
+            .item(&item(app, &mut items, "redo", "Redo", Some("CmdOrCtrl+Shift+Z"))?)
+            .separator()
+            .cut()
+            .copy()
+            .paste()
+            .select_all()
+            .separator()
+            .item(&find_menu)
+            .build()?;
+
+        let view_menu = SubmenuBuilder::new(app, "View")
+            .item(&item(app, &mut items, "zoom-actual", "Actual Size", Some("CmdOrCtrl+0"))?)
+            .item(&item(app, &mut items, "zoom-in", "Zoom In", Some("CmdOrCtrl+="))?)
+            .item(&item(app, &mut items, "zoom-out", "Zoom Out", Some("CmdOrCtrl+-"))?)
+            .item(&item(app, &mut items, "zoom-fit", "Zoom to Fit", Some("CmdOrCtrl+9"))?)
+            .separator()
+            .item(&item(app, &mut items, "go-to-page", "Go to Page…", Some("CmdOrCtrl+Alt+G"))?)
+            .separator()
+            .item(&item(app, &mut items, "search", "Search…", Some("CmdOrCtrl+K"))?)
+            .separator()
+            .fullscreen()
+            .build()?;
+
+        let mut tools_builder = SubmenuBuilder::new(app, "Tools");
+        for (id, label, accelerator) in TOOL_ITEMS {
+            let full_id = format!("tool:{id}");
+            tools_builder = tools_builder.item(&item(app, &mut items, &full_id, label, *accelerator)?);
+        }
+        let tools_menu = tools_builder.build()?;
+
+        let window_menu = SubmenuBuilder::new(app, "Window")
+            .minimize()
+            .maximize()
+            .separator()
+            .item(&item(app, &mut items, "home", "Home", Some("CmdOrCtrl+Shift+H"))?)
+            .bring_all_to_front()
+            .build()?;
+        window_menu.set_as_windows_menu_for_nsapp()?;
+
+        let help_menu = SubmenuBuilder::new(app, "Help")
+            .item(&item(app, &mut items, "help", "EditFiles Help", None)?)
+            .item(&item(app, &mut items, "shortcuts", "Keyboard Shortcuts", None)?)
+            .item(&item(app, &mut items, "formats", "Supported File Types", None)?)
+            .build()?;
+
+        let menu = MenuBuilder::new(app)
+            .items(&[
+                &app_menu,
+                &file_menu,
+                &edit_menu,
+                &view_menu,
+                &tools_menu,
+                &window_menu,
+                &help_menu,
+            ])
+            .build()?;
+        app.set_menu(menu)?;
+
+        app.manage(MenuHandles {
+            items,
+            tools_menu,
+            recent_menu,
+            recent_paths: Mutex::new(Vec::new()),
+        });
+        apply(app, &MenuState { home: true, ..Default::default() });
+        Ok(())
+    }
+
+    /// Enable the items the focused window can use.
+    pub fn apply(app: &AppHandle, state: &MenuState) {
+        let Some(handles) = app.try_state::<MenuHandles>() else {
+            return;
+        };
+        let set = |id: &str, enabled: bool| {
+            if let Some(item) = handles.items.get(id) {
+                let _ = item.set_enabled(enabled);
+            }
+        };
+        set("save", state.save);
+        set("save-copy", state.save_copy);
+        set("export", state.export);
+        set("revert", state.revert);
+        set("print", state.print);
+        set("rename", state.rename);
+        set("reveal", state.reveal);
+        set("find", state.find);
+        set("find-next", state.find_step);
+        set("find-previous", state.find_step);
+        set("go-to-page", state.go_to_page);
+        set("close-file", true);
+        for (id, key) in [("zoom-actual", "actual"), ("zoom-in", "in"), ("zoom-out", "out"), ("zoom-fit", "fit")] {
+            set(id, state.zoom.iter().any(|value| value == key));
+        }
+        for (id, verb, action) in [("undo", "Undo", &state.undo), ("redo", "Redo", &state.redo)] {
+            if let Some(item) = handles.items.get(id) {
+                let _ = item.set_text(history_label(verb, action.as_deref()));
+                let _ = item.set_enabled(action.is_some());
+            }
+        }
+        for (id, _, _) in TOOL_ITEMS {
+            set(&format!("tool:{id}"), state.tools.iter().any(|tool| tool == id));
+        }
+        let _ = handles.tools_menu.set_enabled(!state.home && !state.tools.is_empty());
+    }
+
+    /// Rebuild File > Open Recent from `paths`, newest first.
+    pub fn set_recent(app: &AppHandle, paths: Vec<String>) {
+        let Some(handles) = app.try_state::<MenuHandles>() else {
+            return;
+        };
+        let menu = &handles.recent_menu;
+        if let Ok(existing) = menu.items() {
+            for entry in existing {
+                let _ = menu.remove(&entry);
+            }
+        }
+        for (index, title) in recent_titles(&paths).into_iter().enumerate() {
+            if let Ok(entry) = MenuItemBuilder::with_id(format!("recent:{index}"), title).build(app) {
+                let _ = menu.append(&entry);
+            }
+        }
+        if !paths.is_empty() {
+            if let Ok(separator) = PredefinedMenuItem::separator(app) {
+                let _ = menu.append(&separator);
+            }
+        }
+        if let Ok(clear) = MenuItemBuilder::with_id("clear-recents", "Clear Menu")
+            .enabled(!paths.is_empty())
+            .build(app)
+        {
+            let _ = menu.append(&clear);
+        }
+        if let Ok(mut stored) = handles.recent_paths.lock() {
+            *stored = paths;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_history_items() {
+        assert_eq!(history_label("Undo", Some("Crop")), "Undo Crop");
+        assert_eq!(history_label("Redo", None), "Redo");
+        assert_eq!(history_label("Undo", Some("")), "Undo");
+    }
+
+    #[test]
+    fn adds_the_folder_when_recent_names_collide() {
+        let titles = recent_titles(&[
+            "/Users/a/Finance/Budget.csv".into(),
+            "/Users/a/Old/Budget.csv".into(),
+            "/Users/a/Contract.pdf".into(),
+        ]);
+        assert_eq!(titles, vec!["Budget.csv — Finance", "Budget.csv — Old", "Contract.pdf"]);
+    }
+
+    #[test]
+    fn reads_a_partial_menu_state() {
+        let state: MenuState = serde_json::from_str(r#"{"save":true,"zoom":["fit"],"undo":"Crop"}"#).unwrap();
+        assert!(state.save && !state.export);
+        assert_eq!(state.zoom, vec!["fit"]);
+        assert_eq!(state.undo.as_deref(), Some("Crop"));
+        assert!(routes_to_window("tool:crop") && routes_to_window("save") && !routes_to_window("quit"));
+    }
+}

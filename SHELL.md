@@ -35,8 +35,6 @@ undo stack and File panel. This is the Office model: one document, one window, o
 - The Window menu lists every open document by its native title.
 - Closing a document closes that window. The Start window stays available for the next file.
 - New document windows use the same shell and the same platform chrome as the home window.
-- In the browser preview, `?doc=invoice-march` or `?doc=signed-contract` loads a document
-  state in one tab. The real app uses one window per document.
 
 ## Why one bar
 

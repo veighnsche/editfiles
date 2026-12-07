@@ -10,6 +10,7 @@ mod media_batch;
 mod media_edit;
 mod media_jobs;
 mod media_preview;
+mod menu;
 mod office;
 mod recents;
 mod reveal;
@@ -163,14 +164,6 @@ fn build_document_window(
 }
 
 fn document_script(payload: &serde_json::Value) -> String {
-    #[cfg(debug_assertions)]
-    if let Ok(tool) = std::env::var("EF_PDF_TOOL") {
-        if matches!(tool.as_str(), "combine" | "split" | "rotate") {
-            return format!(
-                "window.__EF_DOC = {payload}; window.__EF_PDF_TOOL = {tool:?};"
-            );
-        }
-    }
     format!("window.__EF_DOC = {payload};")
 }
 
@@ -231,7 +224,7 @@ fn adopt_untitled(
     window: tauri::WebviewWindow,
     path: String,
 ) -> Result<FileInfo, String> {
-    use tauri::{Emitter, Manager};
+    use tauri::Manager;
     let info: FileInfo = files::inspect_file(Path::new(&path))?;
     files::protect_original(Path::new(&info.path));
     let _ = app.asset_protocol_scope().allow_file(Path::new(&info.path));
@@ -240,32 +233,12 @@ fn adopt_untitled(
     if let Ok(mut connection) = state.db.lock() {
         let _ = recents::record_meta(&mut connection, &info.path, &info.name, info.size, info.pages);
     }
-    let _ = app.emit("recents-updated", ());
+    recents_changed(&app);
     Ok(info)
 }
 
-fn open_sample(app: &tauri::AppHandle, doc: &str) -> Result<(), String> {
-    if doc.is_empty()
-        || doc.len() > 64
-        || !doc
-            .chars()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-    {
-        return Err("Invalid document id".into());
-    }
-
-    let label = format!("doc-{doc}");
-    if focus_existing(app, &label) {
-        return Ok(());
-    }
-
-    let payload = serde_json::json!({ "kind": "sample", "id": doc });
-    let script = document_script(&payload);
-    build_document_window(app, label, format!("EditFiles: {doc}"), script)
-}
-
 fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<(), String> {
-    use tauri::{Emitter, Manager};
+    use tauri::Manager;
 
     let info: FileInfo = files::inspect_file(path)?;
     files::protect_original(Path::new(&info.path));
@@ -302,7 +275,7 @@ fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<()
             info.pages,
         );
     }
-    let _ = app.emit("recents-updated", ());
+    recents_changed(app);
     Ok(())
 }
 
@@ -310,15 +283,153 @@ fn open_file(app: &tauri::AppHandle, state: &AppState, path: &Path) -> Result<()
 fn open_document(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
-    doc: Option<String>,
-    path: Option<String>,
+    path: String,
 ) -> Result<(), String> {
-    if let Some(path) = path {
-        open_file(&app, state.inner(), Path::new(&path))
-    } else if let Some(doc) = doc {
-        open_sample(&app, &doc)
+    open_file(&app, state.inner(), Path::new(&path))
+}
+
+/// Tell every window, and File > Open Recent, that the recent files changed.
+fn recents_changed(app: &tauri::AppHandle) {
+    use tauri::{Emitter, Manager};
+    let _ = app.emit("recents-updated", ());
+    #[cfg(target_os = "macos")]
+    if let Some(state) = app.try_state::<AppState>() {
+        let paths = state
+            .db
+            .lock()
+            .ok()
+            .and_then(|connection| recents::list(&connection).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|recent| recent.path)
+            .collect();
+        menu::set_recent(app, paths);
+    }
+}
+
+#[tauri::command]
+fn remove_recent(app: tauri::AppHandle, state: tauri::State<'_, AppState>, path: String) -> Result<(), String> {
+    {
+        let connection = state.db.lock().map_err(|_| "Recent files are unavailable.".to_string())?;
+        recents::remove(&connection, &path).map_err(|error| error.to_string())?;
+    }
+    recents_changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+fn clear_recents(app: tauri::AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    {
+        let connection = state.db.lock().map_err(|_| "Recent files are unavailable.".to_string())?;
+        recents::clear(&connection).map_err(|error| error.to_string())?;
+    }
+    recents_changed(&app);
+    Ok(())
+}
+
+/// Rename the window's file on disk, in the same folder, like Rename… in a Mac app's title
+/// menu. Refuses names that would replace another file.
+#[tauri::command]
+fn rename_file(
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+    window: tauri::WebviewWindow,
+    path: String,
+    name: String,
+) -> Result<FileInfo, String> {
+    use tauri::Manager;
+    let name = name.trim();
+    if name.is_empty() || name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return Err("Use a name without slashes.".into());
+    }
+    let from = Path::new(&path);
+    let to = from.with_file_name(name);
+    if to == from {
+        return files::inspect_file(from);
+    }
+    if to.exists() {
+        return Err(format!("A file named “{name}” is already in that folder."));
+    }
+    std::fs::rename(from, &to).map_err(|_| "The file could not be renamed.".to_string())?;
+    let info: FileInfo = files::inspect_file(&to)?;
+    files::protect_original(Path::new(&info.path));
+    let _ = app.asset_protocol_scope().allow_file(Path::new(&info.path));
+    let _ = window.set_title(&info.name);
+    macos_window::set_represented_file(&window, &info.path);
+    if let Ok(connection) = state.db.lock() {
+        let _ = recents::rename(&connection, &path, &info.path, &info.name);
+    }
+    recents_changed(&app);
+    Ok(info)
+}
+
+/// The focused window's capabilities, for the menu bar's enabled states.
+#[tauri::command]
+fn set_menu_state(app: tauri::AppHandle, state: menu::MenuState) {
+    #[cfg(target_os = "macos")]
+    menu::apply(&app, &state);
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, state);
+}
+
+/// The Settings window (⌘,): one at a time.
+#[tauri::command]
+fn open_settings(app: tauri::AppHandle) -> Result<(), String> {
+    if focus_existing(&app, "settings") {
+        return Ok(());
+    }
+    let mut config = document_window_config(&app, "settings".into(), "Settings".into())?;
+    config.width = 480.0;
+    config.height = 380.0;
+    config.min_width = Some(420.0);
+    config.min_height = Some(320.0);
+    config.center = true;
+    tauri::WebviewWindowBuilder::from_config(&app, &config)
+        .map_err(|error| error.to_string())?
+        .initialization_script("window.__EF_SETTINGS = true;")
+        .build()
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+/// A Home action waiting for a Home window that is still opening: (id, paths).
+static PENDING_HOME_ACTION: Mutex<Option<(String, Vec<String>)>> = Mutex::new(None);
+
+/// Run `id` (such as "batch" or "open") in the Home window, opening Home first if it is
+/// closed. Document windows use this for work that replaces a window's content.
+fn queue_home_action(app: &tauri::AppHandle, id: &str, paths: Vec<String>) {
+    use tauri::{Emitter, Manager};
+    if app.get_webview_window("main").is_some() {
+        show_home(app);
+        let _ = app.emit_to("main", "home-action", (id, paths));
     } else {
-        Err("No document specified.".into())
+        if let Ok(mut pending) = PENDING_HOME_ACTION.lock() {
+            *pending = Some((id.to_string(), paths));
+        }
+        show_home(app);
+    }
+}
+
+#[tauri::command]
+fn home_action(app: tauri::AppHandle, id: String, paths: Vec<String>) {
+    queue_home_action(&app, &id, paths);
+}
+
+/// Called by a Home window when it opens: the action it was opened for, if any.
+#[tauri::command]
+fn take_home_action() -> Option<(String, Vec<String>)> {
+    PENDING_HOME_ACTION.lock().ok().and_then(|mut pending| pending.take())
+}
+
+/// Window > Home: bring the Home window forward, or open a new one.
+fn show_home(app: &tauri::AppHandle) {
+    if focus_existing(app, "main") {
+        return;
+    }
+    if let Ok(config) = document_window_config(app, "main".into(), "EditFiles".into()) {
+        if let Ok(builder) = tauri::WebviewWindowBuilder::from_config(app, &config) {
+            let _ = builder.build();
+        }
     }
 }
 
@@ -630,123 +741,6 @@ fn list_recents(state: tauri::State<'_, AppState>) -> Result<Vec<recents::Recent
     recents::list(&connection).map_err(|error| error.to_string())
 }
 
-#[cfg(target_os = "macos")]
-fn install_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
-    use tauri::menu::{AboutMetadata, MenuBuilder, MenuItemBuilder, SubmenuBuilder};
-
-    let about = AboutMetadata {
-        name: Some("EditFiles".into()),
-        version: Some(env!("CARGO_PKG_VERSION").into()),
-        ..Default::default()
-    };
-
-    let new_item = MenuItemBuilder::with_id("new", "New…")
-        .accelerator("CmdOrCtrl+N")
-        .build(app)?;
-    let open = MenuItemBuilder::with_id("open", "Open…")
-        .accelerator("CmdOrCtrl+O")
-        .build(app)?;
-    let save = MenuItemBuilder::with_id("save", "Save")
-        .accelerator("CmdOrCtrl+S")
-        .build(app)?;
-    let save_copy = MenuItemBuilder::with_id("save-copy", "Save a Copy…")
-        .accelerator("CmdOrCtrl+Shift+S")
-        .build(app)?;
-    let export = MenuItemBuilder::with_id("export", "Export…")
-        .accelerator("CmdOrCtrl+Shift+E")
-        .build(app)?;
-    let revert = MenuItemBuilder::with_id("revert", "Revert to Original").build(app)?;
-    let print = MenuItemBuilder::with_id("print", "Print…")
-        .accelerator("CmdOrCtrl+P")
-        .build(app)?;
-    let close_file = MenuItemBuilder::with_id("close-file", "Close Window")
-        .accelerator("CmdOrCtrl+W")
-        .build(app)?;
-    let undo = MenuItemBuilder::with_id("undo", "Undo")
-        .accelerator("CmdOrCtrl+Z")
-        .build(app)?;
-    let redo = MenuItemBuilder::with_id("redo", "Redo")
-        .accelerator("CmdOrCtrl+Shift+Z")
-        .build(app)?;
-    let search = MenuItemBuilder::with_id("search", "Search…")
-        .accelerator("CmdOrCtrl+K")
-        .build(app)?;
-    let theme = MenuItemBuilder::with_id("toggle-theme", "Appearance").build(app)?;
-    let help = MenuItemBuilder::with_id("help", "EditFiles help").build(app)?;
-    let shortcuts = MenuItemBuilder::with_id("shortcuts", "Keyboard shortcuts").build(app)?;
-    let quit = MenuItemBuilder::with_id("quit", "Quit EditFiles")
-        .accelerator("CmdOrCtrl+Q")
-        .build(app)?;
-
-    let app_menu = SubmenuBuilder::new(app, "EditFiles")
-        .about(Some(about))
-        .separator()
-        .services()
-        .separator()
-        .hide()
-        .hide_others()
-        .show_all()
-        .separator()
-        .item(&quit)
-        .build()?;
-
-    let file_menu = SubmenuBuilder::new(app, "File")
-        .item(&new_item)
-        .item(&open)
-        .item(&save)
-        .item(&save_copy)
-        .item(&export)
-        .item(&revert)
-        .separator()
-        .item(&print)
-        .separator()
-        .item(&close_file)
-        .build()?;
-
-    let edit_menu = SubmenuBuilder::new(app, "Edit")
-        .item(&undo)
-        .item(&redo)
-        .separator()
-        .cut()
-        .copy()
-        .paste()
-        .select_all()
-        .build()?;
-
-    let view_menu = SubmenuBuilder::new(app, "View")
-        .item(&search)
-        .item(&theme)
-        .separator()
-        .fullscreen()
-        .build()?;
-
-    let window_menu = SubmenuBuilder::new(app, "Window")
-        .minimize()
-        .maximize()
-        .separator()
-        .bring_all_to_front()
-        .build()?;
-
-    let help_menu = SubmenuBuilder::new(app, "Help")
-        .item(&help)
-        .item(&shortcuts)
-        .build()?;
-
-    let menu = MenuBuilder::new(app)
-        .items(&[
-            &app_menu,
-            &file_menu,
-            &edit_menu,
-            &view_menu,
-            &window_menu,
-            &help_menu,
-        ])
-        .build()?;
-
-    app.set_menu(menu)?;
-    Ok(())
-}
-
 #[tauri::command]
 fn print_window(window: tauri::WebviewWindow) -> Result<(), String> {
     window
@@ -793,6 +787,13 @@ pub fn run() {
             open_generator,
             new_untitled,
             adopt_untitled,
+            remove_recent,
+            clear_recents,
+            rename_file,
+            set_menu_state,
+            open_settings,
+            home_action,
+            take_home_action,
             generator::generate_preview,
             generator::generate_qr,
             generator::preview_qr,
@@ -895,7 +896,8 @@ pub fn run() {
             open_paths(app.handle(), &pending);
 
             #[cfg(target_os = "macos")]
-            install_menu(app.handle())?;
+            menu::install(app.handle())?;
+            recents_changed(app.handle());
 
             #[cfg(debug_assertions)]
             if std::env::var("EF_GENERATOR_TEST").is_ok() {
@@ -960,10 +962,6 @@ pub fn run() {
                 });
             }
 
-            #[cfg(debug_assertions)]
-            if let Ok(doc) = std::env::var("EF_OPEN_DOC") {
-                let _ = open_sample(app.handle(), &doc);
-            }
             #[cfg(debug_assertions)]
             if let Ok(source) = std::env::var("EF_MEDIA_TEST") {
                 let handle = app.handle().clone();
@@ -1240,19 +1238,6 @@ pub fn run() {
                 }
             }
 
-            #[cfg(debug_assertions)]
-            if let Ok(query) = std::env::var("EF_PDF_SEARCH") {
-                let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    std::thread::sleep(std::time::Duration::from_secs(5));
-                    let payload = serde_json::to_string(&query).unwrap_or_else(|_| "\"\"".into());
-                    for window in handle.webview_windows().into_values() {
-                        let _ = window.eval(&format!(
-                            "window.__EF_PDF_SEARCH && window.__EF_PDF_SEARCH({payload});"
-                        ));
-                    }
-                });
-            }
 
             open_argument_files(app.handle());
 
@@ -1264,35 +1249,45 @@ pub fn run() {
                 use tauri::{Emitter, Manager};
 
                 let id = event.id().as_ref();
-                if id == "quit" {
-                    request_quit(app);
-                    return;
-                }
-                if matches!(
-                    id,
-                    "new"
-                        | "open"
-                        | "save"
-                        | "save-copy"
-                        | "export"
-                        | "revert"
-                        | "print"
-                        | "close-file"
-                        | "undo"
-                        | "redo"
-                        | "search"
-                        | "toggle-theme"
-                        | "help"
-                        | "shortcuts"
-                ) {
-                    let target = app
-                        .webview_windows()
-                        .into_values()
-                        .find(|window| window.is_focused().unwrap_or(false))
-                        .or_else(|| app.get_webview_window("main"));
-                    if let Some(window) = target {
-                        let _ = app.emit_to(window.label(), "shell-menu", id);
+                match id {
+                    "quit" => request_quit(app),
+                    "settings" => {
+                        let _ = open_settings(app.clone());
                     }
+                    "home" => show_home(app),
+                    "clear-recents" => {
+                        if let Some(state) = app.try_state::<AppState>() {
+                            if let Ok(connection) = state.db.lock() {
+                                let _ = recents::clear(&connection);
+                            }
+                        }
+                        recents_changed(app);
+                    }
+                    _ if id.starts_with("recent:") => {
+                        let path = app
+                            .try_state::<menu::MenuHandles>()
+                            .and_then(|handles| handles.recent_path(id));
+                        if let (Some(path), Some(state)) = (path, app.try_state::<AppState>()) {
+                            let _ = open_file(app, state.inner(), Path::new(&path));
+                        }
+                    }
+                    _ if menu::routes_to_window(id) => {
+                        let target = app
+                            .webview_windows()
+                            .into_values()
+                            .find(|window| window.is_focused().unwrap_or(false) && window.label() != "settings")
+                            .or_else(|| app.get_webview_window("main"));
+                        match target {
+                            Some(window) => {
+                                let _ = app.emit_to(window.label(), "shell-menu", id);
+                            }
+                            None if matches!(id, "new" | "open" | "combine" | "batch" | "compress-files") => {
+                                queue_home_action(app, id, Vec::new());
+                            }
+                            None => {}
+                        }
+                    }
+                    _ => {}
                 }
             }
 

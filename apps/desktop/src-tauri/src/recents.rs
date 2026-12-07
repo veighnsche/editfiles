@@ -100,6 +100,26 @@ pub fn list(connection: &Connection) -> rusqlite::Result<Vec<RecentDoc>> {
     rows.collect()
 }
 
+pub fn remove(connection: &Connection, path: &str) -> rusqlite::Result<()> {
+    connection.execute("DELETE FROM recents WHERE path = ?1", params![path])?;
+    Ok(())
+}
+
+pub fn clear(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute("DELETE FROM recents", [])?;
+    Ok(())
+}
+
+/// After a rename on disk: keep the entry and its date under the new path and name.
+pub fn rename(connection: &Connection, from: &str, to: &str, name: &str) -> rusqlite::Result<()> {
+    connection.execute("DELETE FROM recents WHERE path = ?1", params![to])?;
+    connection.execute(
+        "UPDATE recents SET path = ?2, name = ?3 WHERE path = ?1",
+        params![from, to, name],
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,5 +155,19 @@ mod tests {
             .expect("record");
         }
         assert_eq!(list(&connection).expect("list").len(), 20);
+    }
+
+    #[test]
+    fn removes_renames_and_clears() {
+        let mut connection = open_memory_db().expect("memory database");
+        record_meta(&mut connection, "/tmp/a.pdf", "a.pdf", 1, 1).expect("record");
+        record_meta(&mut connection, "/tmp/b.pdf", "b.pdf", 1, 1).expect("record");
+        rename(&connection, "/tmp/a.pdf", "/tmp/c.pdf", "c.pdf").expect("rename");
+        let names: Vec<String> = list(&connection).expect("list").into_iter().map(|row| row.name).collect();
+        assert!(names.contains(&"c.pdf".to_string()) && !names.contains(&"a.pdf".to_string()));
+        remove(&connection, "/tmp/b.pdf").expect("remove");
+        assert_eq!(list(&connection).expect("list").len(), 1);
+        clear(&connection).expect("clear");
+        assert!(list(&connection).expect("list").is_empty());
     }
 }

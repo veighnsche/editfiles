@@ -59,5 +59,4 @@ pnpm tauri build --debug --bundles app
 
 - The app is unsigned. Local builds run; distribution needs signing/notarization.
 - The UI uses WebKit on macOS. Test the same flows in the browser preview if something looks different from the design.
-- The PDF is a sample; real PDF rendering comes with the PDFium engine.
-- In dev only, `/?shell=windows` or `/?shell=linux` forces the Windows/Linux chrome in the browser preview. `/?doc=invoice-march` or `/?doc=signed-contract` opens a document state. Release builds ignore both.
+- In dev only, `/?shell=windows` or `/?shell=linux` forces the Windows/Linux chrome in the browser preview. Release builds ignore it.

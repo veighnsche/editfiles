@@ -7,14 +7,6 @@
   import NewChooser from "../lib/NewChooser.svelte";
   import type { NewChoice } from "../lib/newChoices";
   import { createTauriGeneratorHost } from "../lib/platform/tauri/generatorHost";
-  import {
-    createPdfTextLayer,
-    highlightPdfTextLayer,
-    loadPdfJs,
-    renderPdfPageDataUrl,
-    renderPdfThumbnail,
-    searchPdfText,
-  } from "../lib/pdf/pdfjs";
   import BatchWorkspace from "../lib/workspaces/batch/BatchWorkspace.svelte";
   import { createTauriBatchHost } from "../lib/platform/tauri/batchHost";
   import FormatsDialog from "../lib/FormatsDialog.svelte";
@@ -22,9 +14,12 @@
   import MediaWorkspace from "../lib/workspaces/media/MediaWorkspace.svelte";
   import { createTauriMediaHost } from "../lib/platform/tauri/mediaHost";
   import { addCloseGuard, confirmDiscard, setSaveHandler, unsavedState } from "../lib/platform/tauri/closeGuard";
-  import { besideSource, folderOf, revealPath, writtenFileActions } from "../lib/platform/tauri/paths";
-  import { ACTIONS, revealLabel } from "../lib/vocabulary";
-  import type { ToastAction } from "../lib/workspaces/capabilities";
+  import { besideSource, describeWrite, folderOf, revealPath, writtenFileActions } from "../lib/platform/tauri/paths";
+  import { ACTIONS, APPEARANCE, PLACES, revealLabel, workspaceName } from "../lib/vocabulary";
+  import { TOOL_IDS, capabilitiesFor, type ToastAction } from "../lib/workspaces/capabilities";
+  import PromptDialog from "../lib/PromptDialog.svelte";
+  import CombinePdfs from "../lib/CombinePdfs.svelte";
+  import SettingsWindow from "../lib/SettingsWindow.svelte";
   import type { MediaHost } from "../lib/workspaces/media/contracts";
   import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
   import { createTauriPdfHost } from "../lib/platform/tauri/pdfHost";
@@ -38,12 +33,6 @@
     type BatchScan,
   } from "../lib/batch/batch";
 
-  type Op =
-    | { type: "compress"; from: string; to: string }
-    | { type: "sign" }
-    | { type: "export"; format: string; size: string };
-  type Entry = Op | { type: "open" };
-  type ExportOption = { id: string; format: string; size: string; desc: string };
   type Section = "file" | "home" | "pdf" | "media" | "view" | "help" | "batch";
   type FileKind =
     | "pdf"
@@ -64,15 +53,12 @@
     pages: number;
     modified: string;
     path?: string;
-    sample?: boolean;
     detail?: string;
     entries?: string[];
     /** A new document not saved anywhere yet; its first Save asks where. */
     untitled?: boolean;
   };
-  type BootDoc =
-    | { kind: "sample"; id: string }
-    | {
+  type BootDoc = {
         kind: "file";
         path: string;
         name: string;
@@ -99,29 +85,6 @@
     shortcut?: string;
     run: () => void | Promise<void>;
   };
-
-  const docs: Doc[] = [
-    {
-      id: "invoice-march",
-      name: "Invoice-March.pdf",
-      kind: "pdf",
-      ext: "pdf",
-      size: "84 KB",
-      pages: 3,
-      modified: "Today, 12:03",
-      sample: true,
-    },
-    {
-      id: "signed-contract",
-      name: "Signed-contract.pdf",
-      kind: "pdf",
-      ext: "pdf",
-      size: "46 KB",
-      pages: 1,
-      modified: "Mar 8",
-      sample: true,
-    },
-  ];
 
   const SUPPORTED_EXTENSIONS = [
     "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "epub",
@@ -153,17 +116,7 @@
   }
 
   function kindLabel(kind: FileKind): string {
-    return {
-      pdf: "PDF",
-      image: "Image",
-      table: "Table",
-      text: "Text",
-      media: "Media",
-      archive: "Archive",
-      font: "Font",
-      document: "Document",
-      other: "Inspector",
-    }[kind];
+    return workspaceName(kind);
   }
 
   function iconForKind(kind: FileKind, extension = ""): string {
@@ -208,42 +161,20 @@
     };
   }
 
-  function presetsFor(target: Doc | null) {
-    if (target?.id === "signed-contract") {
-      return [
-        { size: "24 KB", title: "Smaller file", desc: "Best for email" },
-        { size: "32 KB", title: "Balanced", desc: "Good quality" },
-        { size: "40 KB", title: "Best quality", desc: "Almost original" },
-      ];
-    }
-    return [
-      { size: "41 KB", title: "Smaller file", desc: "Best for email" },
-      { size: "58 KB", title: "Balanced", desc: "Good quality" },
-      { size: "78 KB", title: "Best quality", desc: "Almost original" },
-    ];
-  }
-
   function bootDoc(): Doc | null {
     if (typeof window === "undefined") return null;
     const injected = (window as { __EF_DOC?: unknown }).__EF_DOC;
-
-    if (injected && typeof injected === "object") {
-      const boot = injected as BootDoc;
-      if (boot.kind === "file") return docFromFile(boot);
-      if (boot.kind === "sample") {
-        return docs.find((item) => item.id === boot.id) ?? null;
-      }
+    if (injected && typeof injected === "object" && (injected as BootDoc).kind === "file") {
+      return docFromFile(injected as BootDoc);
     }
-
-    if (typeof injected === "string") {
-      return docs.find((item) => item.id === injected) ?? null;
-    }
-
-    const requested = new URLSearchParams(window.location.search).get("doc");
-    return docs.find((item) => item.id === requested) ?? null;
+    return null;
   }
 
   const initialDoc = bootDoc();
+
+  const settingsMode =
+    typeof window !== "undefined" &&
+    (window as { __EF_SETTINGS?: unknown }).__EF_SETTINGS === true;
 
   const generatorMode =
     typeof window !== "undefined" &&
@@ -259,68 +190,25 @@
     | { addPaths: (paths: string[]) => Promise<void> }
     | undefined;
 
-  function bootPdfTool(): "combine" | "split" | "rotate" | "sign" | null {
-    if (typeof window === "undefined") return null;
-    const tool = (window as { __EF_PDF_TOOL?: unknown }).__EF_PDF_TOOL;
-    return tool === "combine" || tool === "split" || tool === "rotate" || tool === "sign" ? tool : null;
-  }
-
   let mode: "start" | "pdf" | "media" = initialDoc
     ? initialDoc.kind === "media"
       ? "media"
       : "pdf"
     : "start";
   let doc: Doc | null = initialDoc;
-  let tab: "pdf" | "view" | "help" = "pdf";
-  let page = 1;
   let filePanelOpen = false;
   let fileTab: "open" | "recent" | "info" = "open";
   let formatsOpen = false;
   let helpOpen = false;
   let helpSection: "guide" | "shortcuts" | "limits" = "guide";
-  let pdfPanelOpen = false;
-  let exportPanelOpen = false;
-  let pdfTool = bootPdfTool();
-  let combinePaths: string[] = [];
-  let splitMode: "each" | "range" = "each";
-  let splitRange = "1";
-  let rotateAngle = 90;
-  let rotateAllPages = false;
-  let fileSize = initialDoc?.size ?? "84 KB";
-  let saved = initialDoc?.path ? "Opened just now" : "Sample";
-  let ops: Op[] = [];
-  let redoOps: Op[] = [];
-  let compressPresets = presetsFor(initialDoc);
-  let compressPreset = compressPresets[1].size;
-  let quality = 72;
-  let exportSelection = "pdf";
   let recents: RecentDoc[] = [];
   let theme: "light" | "dark" = "light";
   let toastMsg = "";
   let toastActions: ToastAction[] = [];
   let toastShow = false;
   let toastTimer: number | undefined;
-  let history: Entry[] = [{ type: "open" }];
-  let pdfDoc: PdfDocumentProxy | null = null;
-  let pdfjsLib: typeof import("pdfjs-dist") | null = null;
-  let renderedPages: Record<number, string> = {};
-  let renderedPageOrder: number[] = [];
-  let printPages: string[] = [];
-  let thumbnails: Record<number, string> = {};
-  let renderError = "";
+  let page = 1;
   let zoom = 1;
-  let renderPageEl: HTMLElement | undefined;
-  let textLayerEl: HTMLDivElement | undefined;
-  let activeTextLayer: { cancel: () => void } | null = null;
-  let textLayerSeq = 0;
-  let pdfFindOpen = false;
-  let pdfFindQuery = "";
-  let pdfFindTimer: ReturnType<typeof setTimeout> | undefined;
-  let pdfFindHits: Array<{ page: number; item: number; offset: number }> = [];
-  let pdfFindIndex = 0;
-  let pdfFindBusy = false;
-  let pdfFindSeq = 0;
-  let pdfFindInput: HTMLInputElement | undefined;
   let paletteOpen = false;
   let paletteQuery = "";
   let paletteIndex = 0;
@@ -343,6 +231,8 @@
         revert: () => Promise<void>;
         undo: () => void;
         redo: () => void;
+        runTool: (id: string) => void;
+        zoom: (mode: string) => void;
       }
     | undefined;
   let pdfWorkspace:
@@ -355,6 +245,11 @@
         saveCopy: () => Promise<void>;
         nextPage: () => void;
         prevPage: () => void;
+        findStep: (delta: 1 | -1) => Promise<void>;
+        goToPage: (page: number) => void;
+        pageInfo: () => { page: number; pages: number };
+        exportMenu: (x: number, y: number) => void;
+        runTool: (id: string) => void;
       }
     | undefined;
   let generatorRef:
@@ -399,148 +294,65 @@
         doc.kind === "table" ||
         doc.kind === "text" ||
         doc.kind === "document"));
+  $: hasFile = !!doc?.path && !doc.untitled;
   $: paletteActions = [
     {
       id: "open",
-      label: "Open a file…",
-      detail: "Choose any supported file from this computer",
+      label: ACTIONS.open,
+      detail: "Choose files from this computer",
       shortcut: isMac ? "⌘O" : "Ctrl+O",
       run: () => openFileDialog(),
     },
-    ...(!generatorMode
+    {
+      id: "new",
+      label: ACTIONS.new,
+      detail: "Text, spreadsheet, PDF document or a template",
+      shortcut: isMac ? "⌘N" : "Ctrl+N",
+      run: openNew,
+    },
+    ...(doc || generatorMode
       ? [
-          {
-            id: "new",
-            label: ACTIONS.new,
-            detail: "Text, spreadsheet, PDF document or a template",
-            shortcut: isMac ? "⌘N" : "Ctrl+N",
-            run: openNew,
-          },
+          { id: "save", label: ACTIONS.save, shortcut: isMac ? "⌘S" : "Ctrl+S", run: saveNow },
+          { id: "save-copy", label: ACTIONS.saveCopy, shortcut: isMac ? "⇧⌘S" : "Ctrl+Shift+S", run: saveCopyNow },
+          { id: "export", label: ACTIONS.export, shortcut: isMac ? "⇧⌘E" : "Ctrl+Shift+E", run: exportNow },
         ]
       : []),
-    ...(!doc && !generatorMode && !batchMode
+    ...(doc ? [{ id: "revert", label: ACTIONS.revert, run: revertNow }] : []),
+    ...(hasFile
       ? [
-          {
-            id: "batch-images",
-            label: "Batch images…",
-            detail: "Resize or convert many images without opening one first",
-            run: () => openBatch("images"),
-          },
-          {
-            id: "batch-media",
-            label: "Batch media…",
-            detail: "Compress, resize, rotate, speed or convert many media files",
-            run: () => openBatch("media"),
-          },
+          { id: "rename", label: ACTIONS.rename, run: renameFile },
+          { id: "reveal", label: revealLabel(document.documentElement.dataset.os ?? "macos"), run: revealFile },
         ]
       : []),
     ...(isPrintable
+      ? [{ id: "print", label: ACTIONS.print, shortcut: isMac ? "⌘P" : "Ctrl+P", run: printCurrent }]
+      : []),
+    ...(doc?.kind === "pdf"
       ? [
-          {
-            id: "print",
-            label: "Print…",
-            detail: "Open the system print dialog",
-            shortcut: isMac ? "⌘P" : "Ctrl+P",
-            run: printCurrent,
-          },
+          { id: "find", label: ACTIONS.find, shortcut: isMac ? "⌘F" : "Ctrl+F", run: () => void pdfWorkspace?.find() },
+          { id: "go-to-page", label: "Go to Page…", run: askGoToPage },
+          { id: "zoom-in", label: "Zoom In", run: () => pdfWorkspace?.zoomIn() },
+          { id: "zoom-out", label: "Zoom Out", run: () => pdfWorkspace?.zoomOut() },
+          { id: "zoom-fit", label: "Zoom to Fit", run: () => pdfWorkspace?.fit() },
         ]
       : []),
-    ...(mode === "pdf" && doc?.kind === "pdf"
-      ? [
-          {
-            id: "export",
-            label: ACTIONS.export,
-            detail: isRealDoc ? "PDF, PNG, JPG or text" : "Sample export",
-            shortcut: isMac ? "⇧⌘E" : "Ctrl+Shift+E",
-            run: openExport,
-          },
-          {
-            id: "close",
-            label: "Close window",
-            detail: "The original stays untouched",
-            shortcut: isMac ? "⌘W" : "Ctrl+W",
-            run: closeFile,
-          },
-          ...(page > 1
-            ? [
-                {
-                  id: "previous-page",
-                  label: "Previous page",
-                  detail: `Page ${page - 1}`,
-                  run: () => selectPage(Math.max(1, page - 1)),
-                },
-              ]
-            : []),
-          ...(page < pageCount
-            ? [
-                {
-                  id: "next-page",
-                  label: "Next page",
-                  detail: `Page ${page + 1}`,
-                  run: () => selectPage(Math.min(pageCount, page + 1)),
-                },
-              ]
-            : []),
-          { id: "zoom-in", label: "Zoom in", run: zoomIn },
-          { id: "zoom-out", label: "Zoom out", run: zoomOut },
-          { id: "fit-page", label: "Fit page", run: fitPage },
-          ...(ops.length
-            ? [{ id: "undo", label: "Undo last step", run: undo }]
-            : []),
-          ...(redoOps.length
-            ? [{ id: "redo", label: "Redo last step", run: redo }]
-            : []),
-        ]
+    ...(doc || generatorMode
+      ? [{ id: "close", label: ACTIONS.closeWindow, shortcut: isMac ? "⌘W" : "Ctrl+W", run: closeFile }]
       : []),
-    ...(mode === "pdf" && doc && doc.kind !== "pdf"
-      ? [
-          {
-            id: "close",
-            label: "Close window",
-            detail: "The original stays untouched",
-            shortcut: isMac ? "⌘W" : "Ctrl+W",
-            run: closeFile,
-          },
-        ]
-      : []),
-    ...(mode === "media"
-      ? [
-          {
-            id: "export",
-            label: "Export a trimmed copy…",
-            detail: "Writes a new file from the current working copy and range",
-            shortcut: isMac ? "⇧⌘E" : "Ctrl+Shift+E",
-            run: openExport,
-          },
-          {
-            id: "close",
-            label: "Close window",
-            detail: "The original stays untouched",
-            shortcut: isMac ? "⌘W" : "Ctrl+W",
-            run: closeFile,
-          },
-          ...(mediaCanUndo
-            ? [{ id: "undo", label: "Undo last step", run: handleMediaUndo }]
-            : []),
-          ...(mediaCanRedo
-            ? [{ id: "redo", label: "Redo last step", run: handleMediaRedo }]
-            : []),
-        ]
-      : []),
-    {
-      id: "formats",
-      label: "Supported file types",
-      detail: "View all 57 formats and current engine status",
-      run: openFormats,
-    },
-    {
-      id: "theme",
-      label: "Switch appearance",
-      detail: theme === "dark" ? "Use the light theme" : "Use the dark theme",
-      run: toggleTheme,
-    },
-    { id: "help", label: "Help topics", run: openHelp },
+    { id: "combine", label: ACTIONS.combinePdfs, detail: "Pick PDFs and put them in order", run: () => openCombine() },
+    { id: "batch", label: ACTIONS.batch, detail: "Resize, convert or compress many images, videos or audio files", run: startBatch },
+    { id: "compress-files", label: ACTIONS.compressFiles, detail: "Put files into one ZIP archive", run: compressFiles },
+    { id: "home", label: PLACES.home, shortcut: isMac ? "⇧⌘H" : undefined, run: goHome },
+    { id: "settings", label: `${PLACES.settings}…`, detail: APPEARANCE.label, shortcut: isMac ? "⌘," : undefined, run: openSettings },
+    { id: "formats", label: "Supported file types", run: openFormats },
+    { id: "help", label: "EditFiles Help", run: openHelp },
     { id: "shortcuts", label: "Keyboard shortcuts", run: openShortcuts },
+    ...recents.map((recent) => ({
+      id: `recent:${recent.path}`,
+      label: recent.name,
+      detail: `${PLACES.recentFiles} · ${displayFolder(recent.path)}`,
+      run: () => openPath(recent.path),
+    })),
   ] as PaletteAction[];
   $: filteredActions = paletteActions.filter((action) => {
     const query = paletteQuery.trim().toLowerCase();
@@ -553,7 +365,6 @@
     paletteIndex = Math.max(0, filteredActions.length - 1);
   }
 
-  $: history = [{ type: "open" }, ...ops];
   $: activeSection = (helpOpen
     ? "help"
     : batchMode
@@ -561,7 +372,7 @@
       : filePanelOpen
         ? "file"
         : mode === "pdf"
-          ? tab
+          ? "pdf"
           : mode === "media"
             ? "media"
             : "home") as Section;
@@ -600,39 +411,13 @@
         },
       })
     : null;
-  $: isRealDoc = !!doc?.path;
-  $: exportOptions = (isRealDoc
-    ? [
-        { id: "pdf", format: "PDF", size: "Original copy", desc: "Exact copy of this file" },
-        { id: "png", format: "PNG", size: "Current page", desc: "High-resolution page image" },
-        { id: "jpg", format: "JPG", size: "Current page", desc: "Smaller page image" },
-        { id: "txt", format: "Text", size: "All pages", desc: "Selectable text only" },
-      ]
-    : [
-        { id: "pdf", format: "PDF", size: fileSize, desc: "Same as the working file" },
-        { id: "png", format: "PNG", size: "420 KB", desc: "Page images, lossless" },
-        { id: "jpg", format: "JPG", size: "180 KB", desc: "Page images, smaller" },
-        { id: "txt", format: "Text", size: "12 KB", desc: "Selectable text only" },
-      ]) as ExportOption[];
-  $: selectedExport = exportOptions.find((o) => o.id === exportSelection) ?? exportOptions[0];
-
   onMount(() => {
     if (import.meta.env.DEV) {
       (
         window as {
           __EF_OPEN_BATCH?: (kind: BatchKind, paths: string[]) => void;
-          __EF_PDF_SEARCH?: (query: string) => void;
         }
       ).__EF_OPEN_BATCH = (kind, paths) => openBatch(kind, paths);
-      (
-        window as {
-          __EF_PDF_SEARCH?: (query: string) => void;
-        }
-      ).__EF_PDF_SEARCH = (query) => {
-        pdfFindOpen = true;
-        pdfFindQuery = query;
-        void searchPdf(query);
-      };
     }
 
     const stored = localStorage.getItem("ef-theme");
@@ -645,7 +430,6 @@
     applyTheme();
     updateTitle();
     loadRecents();
-    if (doc?.path && doc.kind === "pdf") void initPdfRendering();
 
     const systemTheme = window.matchMedia("(prefers-color-scheme: dark)");
     const onSystemTheme = () => {
@@ -655,22 +439,18 @@
     };
     systemTheme.addEventListener("change", onSystemTheme);
 
+    // Settings (another window) changes the appearance; null means Match system.
     const onStorage = (event: StorageEvent) => {
       if (event.key !== "ef-theme") return;
-      if (event.newValue === "light" || event.newValue === "dark") {
-        theme = event.newValue;
-        applyTheme();
-      }
+      theme =
+        event.newValue === "light" || event.newValue === "dark"
+          ? event.newValue
+          : systemTheme.matches
+            ? "dark"
+            : "light";
+      applyTheme();
     };
     window.addEventListener("storage", onStorage);
-
-    let resizeTimer: number | undefined;
-    const onResize = () => {
-      if (!pdfDoc || !renderedPages[page]) return;
-      window.clearTimeout(resizeTimer);
-      resizeTimer = window.setTimeout(() => void renderTextLayer(page), 120);
-    };
-    window.addEventListener("resize", onResize);
 
     let cancelled = false;
     const unlisteners: Array<() => void> = [];
@@ -698,12 +478,25 @@
           if (event.payload.type !== "drop") return;
           void handleDrop(event.payload.paths);
         });
+        const unlistenHome = await currentWindow.listen<[string, string[]]>("home-action", (event) =>
+          runHomeAction(event.payload[0], event.payload[1]),
+        );
+        const unlistenFocus = await currentWindow.onFocusChanged(({ payload }) => {
+          windowFocused = payload;
+        });
+        windowFocused = await currentWindow.isFocused();
+        const fresh = [unlisten, unlistenRecents, unlistenDrop, unlistenHome, unlistenFocus];
         if (cancelled) {
-          unlisten();
-          unlistenRecents();
-          unlistenDrop();
+          fresh.forEach((fn) => fn());
         } else {
-          unlisteners.push(unlisten, unlistenRecents, unlistenDrop);
+          unlisteners.push(...fresh);
+        }
+        if (currentWindow.label === "main") {
+          const { invoke } = await import("@tauri-apps/api/core");
+          const pending = await invoke<[string, string[]] | null>("take_home_action");
+          if (pending && !cancelled) runHomeAction(pending[0], pending[1]);
+          const home = await import("@tauri-apps/api/path").then((path) => path.homeDir()).catch(() => "");
+          homeDir = home.replace(/\/$/, "");
         }
       } catch {
         // Browser preview.
@@ -715,10 +508,6 @@
       unlisteners.forEach((fn) => fn());
       systemTheme.removeEventListener("change", onSystemTheme);
       window.removeEventListener("storage", onStorage);
-      window.removeEventListener("resize", onResize);
-      window.clearTimeout(resizeTimer);
-      activeTextLayer?.cancel();
-      void pdfDoc?.loadingTask.destroy().catch(() => {});
     };
   });
 
@@ -726,11 +515,6 @@
     document.documentElement.dataset.theme = theme;
   }
 
-  function toggleTheme() {
-    theme = theme === "dark" ? "light" : "dark";
-    localStorage.setItem("ef-theme", theme);
-    applyTheme();
-  }
 
   let templatesTitle = "Templates";
 
@@ -743,7 +527,9 @@
 
   async function updateTitle() {
     // A document window is titled by its file name alone, like every Mac document app.
-    const title = batchMode
+    const title = settingsMode
+      ? "Settings"
+      : batchMode
       ? "Batch"
       : generatorMode
         ? templatesTitle
@@ -901,16 +687,55 @@
       return;
     }
 
-    const images = files.filter((path) => batchKindForPath(path) === "image");
-    const media = files.filter((path) => batchKindForPath(path) === "media");
-    if (!images.length && !media.length) {
-      showToast("Drop one file to open it, or drop images or media to start a batch.");
+    // Several files: decide by what was dropped (docs/REDESIGN.md 1.1). Dropping never
+    // replaces the document in this window.
+    const pdfs = files.filter((path) => extensionOf(path) === "pdf");
+    const batchable = files.filter((path) => batchKindForPath(path) !== null);
+    if (pdfs.length === files.length) {
+      const choice = await askChoice(
+        `Combine these ${files.length} PDFs into one PDF, or open each one?`,
+        "Combine into one PDF",
+        "Open each",
+      );
+      if (choice === "first") openCombine(files);
+      else if (choice === "second") await openEach(files);
       return;
     }
-    if (images.length && media.length) {
-      openBatch(null, files);
-    } else {
-      openBatch(images.length ? "images" : "media", files);
+    if (batchable.length === files.length) {
+      const choice = await askChoice(
+        `Batch these ${files.length} files, or open each one?`,
+        "Batch",
+        "Open each",
+      );
+      if (choice === "first") startBatch(files);
+      else if (choice === "second") await openEach(files);
+      return;
+    }
+    await openEach(files);
+  }
+
+  /** Open each file in its own window, asking first when there are more than 10. */
+  async function openEach(paths: string[]) {
+    if (paths.length > 10) {
+      const choice = await askChoice(`Open ${paths.length} windows, one for each file?`, `Open ${paths.length} windows`, "Cancel");
+      if (choice !== "first") return;
+    }
+    for (const path of paths) await openPath(path);
+  }
+
+  /** A two-button question with Cancel; resolves to the button chosen, or null. */
+  async function askChoice(text: string, first: string, second: string): Promise<"first" | "second" | null> {
+    try {
+      const { message } = await import("@tauri-apps/plugin-dialog");
+      const answer =
+        second === "Cancel"
+          ? await message(text, { title: "EditFiles", kind: "info", buttons: { ok: first, cancel: "Cancel" } })
+          : await message(text, { title: "EditFiles", kind: "info", buttons: { yes: first, no: second, cancel: "Cancel" } });
+      if (answer === first) return "first";
+      if (answer === second && second !== "Cancel") return "second";
+      return null;
+    } catch {
+      return window.confirm(`${text}\n\nOK: ${first}. Cancel: ${second}.`) ? "first" : second === "Cancel" ? null : "second";
     }
   }
 
@@ -954,205 +779,14 @@
           ]
         : allFilters;
       const selected = await open({
-        multiple: false,
+        multiple: true,
         directory: false,
         filters,
       });
-      if (typeof selected === "string") await openPath(selected);
+      const paths = Array.isArray(selected) ? selected : selected ? [selected] : [];
+      if (paths.length) await openEach(paths);
     } catch {
       showToast("The file dialog could not open.");
-    }
-  }
-
-  async function initPdfRendering() {
-    if (!doc?.path || !("__TAURI_INTERNALS__" in window)) return;
-    renderError = "";
-    try {
-      const pdfjs = await loadPdfJs();
-      pdfjsLib = pdfjs;
-
-      const { invoke } = await import("@tauri-apps/api/core");
-      const data = await invoke<ArrayBuffer>("read_pdf_bytes", { path: doc.path });
-      const loaded = await pdfjs.getDocument({ data: new Uint8Array(data) }).promise;
-
-      pdfDoc = loaded;
-      if (doc.pages !== loaded.numPages) {
-        doc = { ...doc, pages: loaded.numPages };
-      }
-
-      await renderPage(page);
-      void renderThumbnails();
-    } catch (error) {
-      renderError =
-        error instanceof Error ? error.message : "This PDF could not be rendered.";
-    }
-  }
-
-  async function renderTextLayer(pageNumber: number) {
-    if (!pdfDoc || !pdfjsLib || !textLayerEl || !renderPageEl) return;
-    const seq = ++textLayerSeq;
-    activeTextLayer?.cancel();
-    activeTextLayer = null;
-    textLayerEl.replaceChildren();
-    try {
-      const pdfPage = await pdfDoc.getPage(pageNumber);
-      if (seq !== textLayerSeq || !textLayerEl || !renderPageEl) return;
-      const base = pdfPage.getViewport({ scale: 1 });
-      const displayedWidth = renderPageEl.clientWidth || Math.round(520 * zoom);
-      const scale = displayedWidth / base.width;
-      const viewport = pdfPage.getViewport({ scale });
-      const textLayer = await createPdfTextLayer(pdfjsLib, pdfPage, textLayerEl, viewport, {
-        onLayer: (layer) => {
-          activeTextLayer = layer;
-          if (seq !== textLayerSeq) layer.cancel();
-        },
-      });
-      activeTextLayer = textLayer;
-      highlightPdfMatches();
-    } catch {
-      // Canceled or superseded by a newer page/zoom render.
-    }
-  }
-
-  function clearPdfHighlights() {
-    highlightPdfTextLayer(textLayerEl, "", -1);
-  }
-
-  function highlightPdfMatches() {
-    if (!textLayerEl) return;
-    const activeHit = pdfFindHits[pdfFindIndex];
-    const pageHits = pdfFindHits.filter((hit) => hit.page === page);
-    const activeOccurrenceOnPage = activeHit && activeHit.page === page
-      ? pageHits.indexOf(activeHit)
-      : -1;
-    highlightPdfTextLayer(textLayerEl, pdfFindQuery, activeOccurrenceOnPage);
-  }
-
-  async function openPdfFind() {
-    if (!doc?.path || doc.kind !== "pdf") return;
-    pdfFindOpen = true;
-    pdfPanelOpen = false;
-    pdfTool = null;
-    exportPanelOpen = false;
-    await tick();
-    pdfFindInput?.focus();
-    pdfFindInput?.select();
-  }
-
-  function resetPdfFind() {
-    pdfFindSeq += 1;
-    clearTimeout(pdfFindTimer);
-    pdfFindOpen = false;
-    pdfFindQuery = "";
-    pdfFindHits = [];
-    pdfFindIndex = 0;
-    pdfFindBusy = false;
-    clearPdfHighlights();
-  }
-
-  function closePdfFind() {
-    resetPdfFind();
-  }
-
-  function queuePdfFind() {
-    clearTimeout(pdfFindTimer);
-    pdfFindTimer = setTimeout(() => void searchPdf(pdfFindQuery), 220);
-  }
-
-  async function searchPdf(query: string) {
-    const needle = query.trim().toLowerCase();
-    const sequence = ++pdfFindSeq;
-    pdfFindHits = [];
-    pdfFindIndex = 0;
-    if (!needle || !pdfDoc) {
-      pdfFindBusy = false;
-      clearPdfHighlights();
-      return;
-    }
-    pdfFindBusy = true;
-    let hits = [];
-    try {
-      hits = await searchPdfText(pdfDoc, needle, {
-        maxHits: 500,
-        shouldContinue: () => sequence === pdfFindSeq,
-      });
-    } catch {
-      if (sequence === pdfFindSeq) {
-        pdfFindBusy = false;
-        pdfFindHits = [];
-      }
-      return;
-    }
-    if (sequence !== pdfFindSeq) return;
-    pdfFindHits = hits;
-    pdfFindBusy = false;
-    if (hits.length) {
-      await goToPdfHit(0);
-    } else {
-      clearPdfHighlights();
-    }
-  }
-
-  async function goToPdfHit(index: number) {
-    if (!pdfFindHits.length) return;
-    const next = (index + pdfFindHits.length) % pdfFindHits.length;
-    pdfFindIndex = next;
-    const hit = pdfFindHits[next];
-    page = hit.page;
-    await renderPage(hit.page);
-    highlightPdfMatches();
-  }
-
-  function nextPdfHit(delta: number) {
-    if (!pdfFindHits.length) return;
-    void goToPdfHit(pdfFindIndex + delta);
-  }
-
-  async function renderPage(pageNumber: number) {
-    if (!pdfDoc) return;
-    if (!renderedPages[pageNumber]) {
-      try {
-        const pdfPage = await pdfDoc.getPage(pageNumber);
-        const nextRendered: Record<number, string> = {
-          ...renderedPages,
-          [pageNumber]: await renderPdfPageDataUrl(pdfPage, 760, "image/png"),
-        };
-        renderedPageOrder = [
-          ...renderedPageOrder.filter((entry) => entry !== pageNumber),
-          pageNumber,
-        ];
-        while (renderedPageOrder.length > 16) {
-          const oldest = renderedPageOrder.shift();
-          if (oldest !== undefined && oldest !== pageNumber) {
-            delete nextRendered[oldest];
-          }
-        }
-        renderedPages = nextRendered;
-      } catch (error) {
-        renderError =
-          error instanceof Error ? error.message : "This page could not be rendered.";
-        return;
-      }
-    }
-    await tick();
-    void renderTextLayer(pageNumber);
-  }
-
-  async function renderThumbnails() {
-    if (!pdfDoc) return;
-    const total = Math.min(pdfDoc.numPages, 24);
-    for (let index = 1; index <= total; index += 1) {
-      if (thumbnails[index]) continue;
-      try {
-        const pdfPage = await pdfDoc.getPage(index);
-        thumbnails = {
-          ...thumbnails,
-          [index]: await renderPdfThumbnail(pdfPage, 160, 0.72),
-        };
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      } catch {
-        return;
-      }
     }
   }
 
@@ -1207,24 +841,9 @@
     helpOpen = true;
   }
 
-  async function renderAllPagesForPrint(): Promise<string[]> {
-    if (!pdfDoc) return [];
-    const total = Math.min(pdfDoc.numPages, 100);
-    const urls: string[] = [];
-    for (let index = 1; index <= total; index += 1) {
-      if (renderedPages[index]) {
-        urls.push(renderedPages[index]);
-        continue;
-      }
-      const pdfPage = await pdfDoc.getPage(index);
-      urls.push(await renderPdfPageDataUrl(pdfPage, 1100, "image/png", undefined, 1));
-    }
-    return urls;
-  }
-
   async function printCurrent() {
     if (!isPrintable) {
-      showToast("Printing is available for PDF, image, table, text, document and Generator windows.");
+      showToast("Printing is available for PDF, image, spreadsheet, text, document and Templates windows.");
       return;
     }
     filePanelOpen = false;
@@ -1235,20 +854,7 @@
       await pdfWorkspace?.print();
       return;
     }
-    if (mode === "pdf" && doc?.kind === "pdf" && pdfDoc && pdfDoc.numPages > 1) {
-      showToast(`Preparing ${Math.min(pdfDoc.numPages, 100)} pages for printing…`);
-      try {
-        printPages = await renderAllPagesForPrint();
-      } catch {
-        printPages = [];
-      }
-    }
     await tick();
-    const clearPrintPages = () => {
-      printPages = [];
-      window.removeEventListener("afterprint", clearPrintPages);
-    };
-    window.addEventListener("afterprint", clearPrintPages);
     try {
       const { invoke } = await import("@tauri-apps/api/core");
       await invoke("print_window");
@@ -1258,8 +864,6 @@
       } catch {
         showToast("The system print dialog could not open.");
       }
-    } finally {
-      window.setTimeout(clearPrintPages, 5000);
     }
   }
 
@@ -1274,6 +878,10 @@
   }
 
   function handleMenu(id: string) {
+    if (id.startsWith("tool:")) {
+      runTool(id.slice(5));
+      return;
+    }
     switch (id) {
       case "new":
         openNew();
@@ -1293,6 +901,21 @@
       case "revert":
         revertNow();
         break;
+      case "rename":
+        renameFile();
+        break;
+      case "reveal":
+        revealFile();
+        break;
+      case "combine":
+        openCombine();
+        break;
+      case "batch":
+        startBatch();
+        break;
+      case "compress-files":
+        void compressFiles();
+        break;
       case "print":
         void printCurrent();
         break;
@@ -1304,30 +927,40 @@
       case "search":
         openSearch();
         break;
+      case "find":
+        if (doc?.kind === "pdf") void pdfWorkspace?.find();
+        break;
+      case "find-next":
+        if (doc?.kind === "pdf") void pdfWorkspace?.findStep(1);
+        break;
+      case "find-previous":
+        if (doc?.kind === "pdf") void pdfWorkspace?.findStep(-1);
+        break;
+      case "zoom-actual":
+        if (doc?.kind === "image") fileWorkspace?.zoom("actual");
+        break;
+      case "zoom-in":
+        if (doc?.kind === "pdf") pdfWorkspace?.zoomIn();
+        break;
+      case "zoom-out":
+        if (doc?.kind === "pdf") pdfWorkspace?.zoomOut();
+        break;
+      case "zoom-fit":
+        if (doc?.kind === "pdf") pdfWorkspace?.fit();
+        else if (doc?.kind === "image") fileWorkspace?.zoom("fit");
+        break;
+      case "go-to-page":
+        askGoToPage();
+        break;
       case "undo":
-        if (isEditableFocus()) {
-          document.execCommand("undo");
-        } else if (mode === "media") {
-          mediaWorkspace?.undo();
-        } else if (mode === "pdf" && doc?.kind === "image") {
-          fileWorkspace?.undo();
-        } else {
-          undo();
-        }
+        if (isEditableFocus()) document.execCommand("undo");
+        else if (mode === "media") mediaWorkspace?.undo();
+        else if (doc?.kind === "image") fileWorkspace?.undo();
         break;
       case "redo":
-        if (isEditableFocus()) {
-          document.execCommand("redo");
-        } else if (mode === "media") {
-          mediaWorkspace?.redo();
-        } else if (mode === "pdf" && doc?.kind === "image") {
-          fileWorkspace?.redo();
-        } else {
-          redo();
-        }
-        break;
-      case "toggle-theme":
-        toggleTheme();
+        if (isEditableFocus()) document.execCommand("redo");
+        else if (mode === "media") mediaWorkspace?.redo();
+        else if (doc?.kind === "image") fileWorkspace?.redo();
         break;
       case "help":
         openHelp();
@@ -1335,6 +968,318 @@
       case "shortcuts":
         openShortcuts();
         break;
+      case "formats":
+        openFormats();
+        break;
+    }
+  }
+
+  // ---- Home, recent files and tools (docs/REDESIGN.md 1.1) ----
+
+  let homeDir = "";
+
+  /** "~/Documents/Finance": a recent file's folder, with the home folder shortened. */
+  function displayFolder(path: string): string {
+    const folder = folderOf(path);
+    if (homeDir && (folder === homeDir || folder.startsWith(`${homeDir}/`))) return `~${folder.slice(homeDir.length)}`;
+    return folder;
+  }
+
+  async function clearRecents() {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("clear_recents");
+    } catch {
+      showToast("Recent files could not be cleared.");
+    }
+  }
+
+  async function removeRecent(path: string) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("remove_recent", { path });
+    } catch {
+      showToast("That file could not be removed from Recent files.");
+    }
+  }
+
+  async function copyPath(path: string) {
+    try {
+      await navigator.clipboard.writeText(path);
+      showToast("Copied the path.");
+    } catch {
+      showToast("The clipboard is not available.");
+    }
+  }
+
+  let combineOpen = false;
+  let combineSeed: string[] = [];
+
+  /** Combine PDFs…: the order list, seeded with `paths` (dropped PDFs) or a picker. */
+  function openCombine(paths: string[] = []) {
+    combineSeed = paths;
+    combineOpen = true;
+  }
+
+  /** Batch… replaces a window's content, so document windows hand it to Home. */
+  function startBatch(paths: string[] = []) {
+    if (doc || generatorMode) {
+      void invokeHome("batch", paths);
+      return;
+    }
+    const kinds = new Set(paths.map((path) => batchKindForPath(path)));
+    openBatch(kinds.size === 1 && kinds.has("image") ? "images" : kinds.size === 1 && kinds.has("media") ? "media" : null, paths);
+  }
+
+  async function invokeHome(id: string, paths: string[] = []) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("home_action", { id, paths });
+    } catch {
+      showToast("Home could not be opened.");
+    }
+  }
+
+  function goHome() {
+    if (!doc && !generatorMode) {
+      if (batchMode) closeBatch();
+      return;
+    }
+    void invokeHome("show");
+  }
+
+  /** Something Home was asked to do from another window (or when it was reopened). */
+  function runHomeAction(id: string, paths: string[]) {
+    if (id === "batch") startBatch(paths);
+    else if (id === "show") return;
+    else handleMenu(id);
+  }
+
+  async function openSettings() {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_settings");
+    } catch {
+      showToast("Settings could not be opened.");
+    }
+  }
+
+  /** Compress Files…: pick files, write one ZIP beside the first, like Finder's Compress. */
+  async function compressFiles() {
+    try {
+      const { open, save } = await import("@tauri-apps/plugin-dialog");
+      const picked = await open({ multiple: true, directory: false });
+      const sources = Array.isArray(picked) ? picked : picked ? [picked] : [];
+      if (!sources.length) return;
+      const destination = await save({
+        defaultPath: besideSource(sources[0], sources.length === 1 ? `${basenameOf(sources[0])}.zip` : "Archive.zip"),
+        filters: [{ name: "ZIP archive", extensions: ["zip"] }],
+      });
+      if (!destination) return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("create_zip", { sources, destination });
+      showToast(
+        `Saved ${describeWrite(destination)} with ${sources.length} ${sources.length === 1 ? "file" : "files"}.`,
+        writtenFileActions(destination, { onError: (message) => showToast(message) }),
+      );
+    } catch (error) {
+      showToast(typeof error === "string" ? error : "The archive could not be written.");
+    }
+  }
+
+  function basenameOf(path: string): string {
+    const name = path.split(/[\\/]/).pop() ?? path;
+    const dot = name.lastIndexOf(".");
+    return dot > 0 ? name.slice(0, dot) : name;
+  }
+
+  // ---- The document's title menu: Rename…, Show in Finder, Copy path, Revert ----
+
+  let prompt:
+    | { title: string; label: string; value: string; confirm: string; type: "text" | "number"; stem: boolean; max?: number; run: (value: string) => void }
+    | null = null;
+
+  function renameFile() {
+    if (!doc?.path || doc.untitled) return;
+    if ($unsavedState) {
+      showToast("Save your changes before renaming.");
+      return;
+    }
+    const path = doc.path;
+    prompt = {
+      title: ACTIONS.rename.replace("…", ""),
+      label: "Name",
+      value: doc.name,
+      confirm: "Rename",
+      type: "text",
+      stem: true,
+      run: async (name) => {
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          const info = await invoke<{ path: string; name: string; size: number }>("rename_file", { path, name });
+          if (doc) doc = { ...doc, id: info.path, path: info.path, name: info.name };
+          void updateTitle();
+        } catch (error) {
+          showToast(typeof error === "string" ? error : "The file could not be renamed.");
+        }
+      },
+    };
+  }
+
+  function revealFile() {
+    if (doc?.path && !doc.untitled) void revealPath(doc.path, (message) => showToast(message));
+  }
+
+  function askGoToPage() {
+    if (doc?.kind !== "pdf" || !pdfWorkspace) return;
+    const info = pdfWorkspace.pageInfo();
+    prompt = {
+      title: "Go to Page",
+      label: `Page (1–${info.pages})`,
+      value: String(info.page),
+      confirm: "Go",
+      type: "number",
+      stem: false,
+      max: info.pages,
+      run: (value) => {
+        const number = Number.parseInt(value, 10);
+        if (Number.isFinite(number)) pdfWorkspace?.goToPage(number);
+      },
+    };
+  }
+
+  function titleMenu(x: number, y: number) {
+    const real = !!doc?.path && !doc.untitled;
+    openMenu(x, y, [
+      { label: ACTIONS.rename, icon: "tag", disabled: !real, action: renameFile },
+      { label: revealLabel(document.documentElement.dataset.os ?? "macos"), icon: "folder", disabled: !real, action: revealFile },
+      { label: "Copy path", icon: "copy", disabled: !real, action: () => doc?.path && void copyPath(doc.path) },
+      { separator: true },
+      { label: ACTIONS.revert, icon: "undo", disabled: !menuState.revert, action: revertNow },
+    ]);
+  }
+
+  /** The section tabs: <kind> opens the workspace's Tools, View opens zoom and paging. */
+  function tabMenu(next: "pdf" | "media" | "view" | "help", anchor: DOMRect) {
+    if (next === "help") {
+      openHelp();
+      return;
+    }
+    filePanelOpen = false;
+    if (mode === "media" && next === "media") {
+      mediaWorkspace?.focusTrim();
+      return;
+    }
+    const x = anchor.left;
+    const y = anchor.bottom + 4;
+    if (next === "view") {
+      const zoom = menuState.zoom;
+      openMenu(x, y, [
+        { label: "Actual Size", icon: "zoom", disabled: !zoom.includes("actual"), action: () => handleMenu("zoom-actual") },
+        { label: "Zoom In", icon: "zoom", disabled: !zoom.includes("in"), action: () => handleMenu("zoom-in") },
+        { label: "Zoom Out", icon: "zoom", disabled: !zoom.includes("out"), action: () => handleMenu("zoom-out") },
+        { label: "Zoom to Fit", icon: "fit", disabled: !zoom.includes("fit"), action: () => handleMenu("zoom-fit") },
+        { separator: true },
+        { label: "Go to Page…", icon: "file", disabled: !menuState.goToPage, action: askGoToPage },
+      ]);
+      return;
+    }
+    const tools = toolsFor(doc?.kind);
+    if (!tools.length) {
+      openMenu(x, y, [{ label: "No tools for this file", disabled: true, action: () => {} }]);
+      return;
+    }
+    openMenu(
+      x,
+      y,
+      tools.map((id) => ({ label: TOOL_LABELS[id] ?? id, icon: TOOL_ICONS[id] ?? "wand", action: () => runTool(id) })),
+    );
+  }
+
+  const TOOL_LABELS: Record<string, string> = {
+    "rotate-left": "Rotate Left",
+    "rotate-right": "Rotate Right",
+    "extract-page": "Extract Page…",
+    split: "Split into Pages…",
+    compress: "Compress…",
+    resize: "Adjust Size…",
+    crop: "Crop…",
+    convert: "Convert…",
+    "flip-horizontal": "Flip Horizontal",
+    "flip-vertical": "Flip Vertical",
+  };
+
+  const TOOL_ICONS: Record<string, string> = {
+    "rotate-left": "rotate",
+    "rotate-right": "rotate",
+    "extract-page": "export",
+    split: "split",
+    compress: "compress",
+    resize: "resize",
+    crop: "crop",
+    convert: "convert",
+    "flip-horizontal": "rotate",
+    "flip-vertical": "rotate",
+  };
+
+  function toolsFor(kind: string | undefined): string[] {
+    return kind ? TOOL_IDS[kind] ?? [] : [];
+  }
+
+  function runTool(id: string) {
+    if (doc?.kind === "pdf") pdfWorkspace?.runTool(id);
+    else if (doc?.kind === "image") fileWorkspace?.runTool(id);
+  }
+
+  // ---- Menu bar enabled states: sent whenever this window is focused or changes ----
+
+  let windowFocused = false;
+  let imageHistory = { undo: false, redo: false, edited: false };
+
+  $: menuState = buildMenuState(doc, mode, batchMode, $unsavedState, imageHistory, mediaCanUndo, mediaCanRedo);
+  $: if (windowFocused) void sendMenuState(menuState);
+
+  function buildMenuState(
+    current: Doc | null,
+    currentMode: typeof mode,
+    batching: boolean,
+    unsaved: boolean,
+    image: typeof imageHistory,
+    mediaUndo: boolean,
+    mediaRedo: boolean,
+  ) {
+    const caps = current ? capabilitiesFor(current.kind, current.ext) : generatorMode ? capabilitiesFor("generator") : null;
+    const real = !!current?.path && !current.untitled;
+    const pdf = current?.kind === "pdf";
+    const textual = current?.kind === "text" || current?.kind === "table" || generatorMode;
+    const edited = unsaved || image.edited || mediaUndo;
+    const history = (available: boolean) => (available ? "" : null);
+    return {
+      home: currentMode === "start" && !batching && !generatorMode,
+      save: !!caps && caps.save !== "none",
+      saveCopy: !!caps && caps.saveCopy,
+      export: !!caps?.export,
+      revert: !!current && !!caps?.revert && edited,
+      print: isPrintable,
+      rename: real,
+      reveal: real,
+      find: pdf,
+      findStep: pdf,
+      goToPage: pdf,
+      zoom: pdf ? ["in", "out", "fit"] : current?.kind === "image" ? ["actual", "fit"] : [],
+      // Text fields keep their own Undo, so Undo stays available wherever you can type.
+      undo: textual ? "" : current?.kind === "image" ? history(image.undo) : current?.kind === "media" ? history(mediaUndo) : null,
+      redo: textual ? "" : current?.kind === "image" ? history(image.redo) : current?.kind === "media" ? history(mediaRedo) : null,
+      tools: toolsFor(current?.kind),
+    };
+  }
+
+  async function sendMenuState(state: ReturnType<typeof buildMenuState>) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("set_menu_state", { state });
+    } catch {
+      // Browser preview: no menu bar.
     }
   }
 
@@ -1343,13 +1288,13 @@
       return [
         { label: ACTIONS.export, icon: "save", action: () => void generatorRef?.savePrimary() },
         { separator: true },
-        { label: "Open a file…", icon: "open", action: () => openFileDialog() },
+        { label: ACTIONS.open, icon: "open", action: () => openFileDialog() },
       ];
     }
     if (target?.closest(".batchworkspace") || batchMode) {
       return [
         { label: "Back to Home", icon: "back", disabled: batchBusy, action: closeBatch },
-        { label: "Open a file…", icon: "open", disabled: batchBusy, action: () => openFileDialog() },
+        { label: ACTIONS.open, icon: "open", disabled: batchBusy, action: () => openFileDialog() },
       ];
     }
     if (doc?.kind === "media") {
@@ -1369,7 +1314,11 @@
     if (row?.dataset.path) {
       const path = row.dataset.path;
       return [
-        { label: "Open", icon: "open", action: () => void openPath(path) },
+        { label: ACTIONS.openFile, icon: "open", action: () => void openPath(path) },
+        { label: revealLabel(document.documentElement.dataset.os ?? "macos"), icon: "folder", action: () => void revealPath(path, (message) => showToast(message)) },
+        { label: "Copy path", icon: "copy", action: () => void copyPath(path) },
+        { separator: true },
+        { label: "Remove from Recent files", icon: "close", action: () => void removeRecent(path) },
       ];
     }
     if (doc) {
@@ -1386,11 +1335,12 @@
       ];
     }
     return [
-      { label: "Open a file…", icon: "open", action: () => openFileDialog() },
+      { label: ACTIONS.open, icon: "open", action: () => openFileDialog() },
       { label: ACTIONS.new, icon: "plus", action: openNew },
       { separator: true },
-      { label: "Batch images", icon: "image", action: () => openBatch("images") },
-      { label: "Batch media", icon: "waveform", action: () => openBatch("media") },
+      { label: ACTIONS.combinePdfs, icon: "combine", action: () => openCombine() },
+      { label: ACTIONS.batch, icon: "image", action: () => startBatch() },
+      { label: ACTIONS.compressFiles, icon: "file-zip", action: () => void compressFiles() },
     ];
   }
 
@@ -1435,10 +1385,6 @@
         if (formatsOpen) formatsOpen = false;
         else if (helpOpen) helpOpen = false;
         else if (filePanelOpen) filePanelOpen = false;
-        else if (pdfFindOpen) closePdfFind();
-        else if (pdfPanelOpen) pdfPanelOpen = false;
-        else if (exportPanelOpen) exportPanelOpen = false;
-        else if (pdfTool) pdfTool = null;
         return;
       }
       const target = event.target as HTMLElement | null;
@@ -1456,24 +1402,12 @@
         mode === "pdf" &&
         doc?.kind === "pdf"
       ) {
-        if (doc.path) {
-          if (event.key === "ArrowLeft" || event.key === "PageUp") {
-            event.preventDefault();
-            pdfWorkspace?.prevPage();
-          } else if (event.key === "ArrowRight" || event.key === "PageDown") {
-            event.preventDefault();
-            pdfWorkspace?.nextPage();
-          }
-        } else if (event.key === "ArrowLeft" || event.key === "PageUp") {
-          if (page > 1) {
-            event.preventDefault();
-            selectPage(page - 1);
-          }
+        if (event.key === "ArrowLeft" || event.key === "PageUp") {
+          event.preventDefault();
+          pdfWorkspace?.prevPage();
         } else if (event.key === "ArrowRight" || event.key === "PageDown") {
-          if (page < pageCount) {
-            event.preventDefault();
-            selectPage(page + 1);
-          }
+          event.preventDefault();
+          pdfWorkspace?.nextPage();
         }
       }
       return;
@@ -1482,8 +1416,7 @@
     const key = event.key.toLowerCase();
     if (key === "f" && mode === "pdf" && doc?.kind === "pdf") {
       event.preventDefault();
-      if (doc.path) void pdfWorkspace?.find();
-      else void openPdfFind();
+      void pdfWorkspace?.find();
       return;
     }
     if (key === "p") {
@@ -1514,13 +1447,9 @@
       if (mode === "media") {
         if (event.shiftKey) mediaWorkspace?.redo();
         else mediaWorkspace?.undo();
-      } else if (mode === "pdf" && doc?.kind === "image") {
+      } else if (doc?.kind === "image") {
         if (event.shiftKey) fileWorkspace?.redo();
         else fileWorkspace?.undo();
-      } else if (event.shiftKey) {
-        redo();
-      } else {
-        undo();
       }
     } else if (key === "e" && event.shiftKey) {
       event.preventDefault();
@@ -1551,47 +1480,6 @@
     }
   }
 
-  async function openDocument(id: string) {
-    const target = docs.find((item) => item.id === id) ?? docs[0];
-    if (!("__TAURI_INTERNALS__" in window)) {
-      loadDocument(target);
-      return;
-    }
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      await invoke("open_document", { doc: target.id });
-    } catch (error) {
-      console.error("Could not open a document window", error);
-      loadDocument(target);
-    }
-  }
-
-  function loadDocument(target: Doc) {
-    doc = target;
-    mode = "pdf";
-    tab = "pdf";
-    page = 1;
-    filePanelOpen = false;
-    pdfPanelOpen = false;
-    exportPanelOpen = false;
-    pdfTool = null;
-    resetPdfFind();
-    combinePaths = [];
-    splitMode = "each";
-    splitRange = "1";
-    rotateAngle = 90;
-    rotateAllPages = false;
-    fileSize = target.size;
-    saved = "Sample";
-    ops = [];
-    redoOps = [];
-    compressPresets = presetsFor(target);
-    compressPreset = compressPresets[1].size;
-    exportSelection = "pdf";
-    quality = 72;
-    updateTitle();
-  }
-
   function goStart() {
     batchMode = false;
     batchKind = null;
@@ -1599,497 +1487,19 @@
     batchBusy = false;
     mode = "start";
     doc = null;
-    tab = "pdf";
     page = 1;
     filePanelOpen = false;
-    pdfPanelOpen = false;
-    exportPanelOpen = false;
-    pdfTool = null;
-    resetPdfFind();
-    combinePaths = [];
-    fileSize = "84 KB";
-    saved = "Sample";
-    ops = [];
-    redoOps = [];
-    compressPresets = presetsFor(null);
-    compressPreset = compressPresets[1].size;
-    exportSelection = "pdf";
-    quality = 72;
     updateTitle();
-  }
-
-  function setTab(next: "pdf" | "media" | "view" | "help") {
-    if (next === "help") {
-      openHelp();
-      return;
-    }
-    if (mode === "media") {
-      filePanelOpen = false;
-      if (next === "media") mediaWorkspace?.focusTrim();
-      return;
-    }
-    if (mode !== "pdf") return;
-    filePanelOpen = false;
-    tab = next === "media" ? "pdf" : next;
   }
 
   function openFilePanel(initialTab: "open" | "recent" | "info" = "open") {
     fileTab = initialTab;
     filePanelOpen = true;
-    pdfPanelOpen = false;
-    exportPanelOpen = false;
-    pdfTool = null;
   }
 
   function toggleFilePanel() {
     if (filePanelOpen) filePanelOpen = false;
     else openFilePanel("open");
-  }
-
-  function compress() {
-    if (isRealDoc) {
-      void compressReal();
-      return;
-    }
-    const from = fileSize;
-    const to = compressPreset;
-    ops = [...ops, { type: "compress", from, to }];
-    redoOps = [];
-    fileSize = to;
-    pdfPanelOpen = false;
-    saved = "Sample updated";
-    showToast(`Sample preview compressed to ${to}. Open a real PDF to write a compressed copy.`);
-  }
-
-  function openCompress() {
-    pdfPanelOpen = true;
-    exportPanelOpen = false;
-    pdfTool = null;
-  }
-
-  async function compressReal() {
-    if (!doc?.path) return;
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const stem = doc.name.replace(/\.pdf$/i, "");
-      const destination = await save({
-        defaultPath: besideSource(doc.path, `${stem}-compressed.pdf`),
-        filters: [{ name: "PDF", extensions: ["pdf"] }],
-      });
-      if (typeof destination !== "string") return;
-
-      const { invoke } = await import("@tauri-apps/api/core");
-      const [before, after] = await invoke<[number, number]>("compress_pdf", {
-        source: doc.path,
-        destination,
-      });
-
-      pdfPanelOpen = false;
-      if (after < before) {
-        ops = [
-          ...ops,
-          { type: "export", format: "Compressed PDF", size: formatBytes(after) },
-        ];
-        redoOps = [];
-        saved = "Copy saved";
-        showToast(
-          `Compressed ${formatBytes(before)} to ${formatBytes(after)}. The original is untouched.`,
-          writtenFileActions(destination, { onError: showToast }),
-        );
-      } else {
-        showToast(
-          `No reduction: ${formatBytes(before)} before, ${formatBytes(after)} after. The copy is on disk; the original is untouched.`,
-          writtenFileActions(destination, { onError: showToast }),
-        );
-      }
-    } catch (error) {
-      showToast(
-        typeof error === "string"
-          ? error
-          : "The compressed copy could not be written.",
-      );
-    }
-  }
-
-  function sign() {
-    openPdfTool("sign");
-  }
-
-  function openPdfTool(tool: "combine" | "split" | "rotate" | "sign") {
-    pdfTool = tool;
-    pdfPanelOpen = false;
-    exportPanelOpen = false;
-  }
-
-  function basename(path: string): string {
-    return path.split(/[\\/]/).pop() ?? path;
-  }
-
-  async function chooseCombineFiles() {
-    try {
-      const { open } = await import("@tauri-apps/plugin-dialog");
-      const selected = await open({
-        multiple: true,
-        directory: false,
-        filters: [{ name: "PDF", extensions: ["pdf"] }],
-      });
-      if (!selected) return;
-      const paths = Array.isArray(selected) ? selected : [selected];
-      combinePaths = [...combinePaths, ...paths];
-    } catch {
-      showToast("The file dialog could not open.");
-    }
-  }
-
-  function moveCombine(index: number, direction: -1 | 1) {
-    const target = index + direction;
-    if (target < 0 || target >= combinePaths.length) return;
-    const next = [...combinePaths];
-    [next[index], next[target]] = [next[target], next[index]];
-    combinePaths = next;
-  }
-
-  function removeCombine(index: number) {
-    combinePaths = combinePaths.filter((_, position) => position !== index);
-  }
-
-  async function combinePdfs() {
-    if (combinePaths.length < 2) return;
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const destination = await save({
-        defaultPath: besideSource(combinePaths[0], "Combined.pdf"),
-        filters: [{ name: "PDF", extensions: ["pdf"] }],
-      });
-      if (typeof destination !== "string") return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const [pages, bytes] = await invoke<[number, number]>("merge_pdfs", {
-        sources: combinePaths,
-        destination,
-      });
-      ops = [...ops, { type: "export", format: "Combined PDF", size: formatBytes(bytes) }];
-      redoOps = [];
-      pdfTool = null;
-      saved = "Copy saved";
-      showToast(
-        `Combined ${pages} pages (${formatBytes(bytes)}). Every original is untouched.`,
-        writtenFileActions(destination, { onError: showToast }),
-      );
-    } catch (error) {
-      showToast(
-        typeof error === "string" ? error : "The combined copy could not be written.",
-      );
-    }
-  }
-
-  function parsePageRange(input: string, maximum: number): number[] {
-    const wanted = new Set<number>();
-    for (const part of input.split(",")) {
-      const trimmed = part.trim();
-      if (!trimmed) continue;
-      const match = /^(\d+)(?:\s*-\s*(\d+))?$/.exec(trimmed);
-      if (!match) throw new Error(`"${trimmed}" is not a page or range.`);
-      const start = Number(match[1]);
-      const end = match[2] ? Number(match[2]) : start;
-      if (start < 1 || end < start || end > maximum) {
-        throw new Error(`Pages must be between 1 and ${maximum}.`);
-      }
-      for (let number = start; number <= end; number += 1) wanted.add(number);
-    }
-    if (!wanted.size) throw new Error("Choose at least one page.");
-    return [...wanted];
-  }
-
-  async function splitPdf() {
-    if (!doc?.path) {
-      showToast("Sample preview only. Open a real PDF to split or extract pages.");
-      return;
-    }
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const stem = doc.name.replace(/\.pdf$/i, "");
-      if (splitMode === "each") {
-        const { open } = await import("@tauri-apps/plugin-dialog");
-        const destination = await open({ directory: true, defaultPath: folderOf(doc.path) || undefined });
-        if (typeof destination !== "string") return;
-        const [files, bytes] = await invoke<[number, number]>("split_pdf", {
-          source: doc.path,
-          destination,
-        });
-        ops = [...ops, { type: "export", format: "Split PDFs", size: formatBytes(bytes) }];
-        redoOps = [];
-        pdfTool = null;
-        saved = "Copy saved";
-        showToast(
-          `Wrote ${files} single-page PDFs (${formatBytes(bytes)}). The original is untouched.`,
-          [{ label: revealLabel(document.documentElement.dataset.os ?? "macos"), run: () => void revealPath(destination, showToast) }],
-        );
-      } else {
-        const pages = parsePageRange(splitRange, pageCount);
-        const { save } = await import("@tauri-apps/plugin-dialog");
-        const destination = await save({
-          defaultPath: besideSource(doc.path, `${stem}-pages.pdf`),
-          filters: [{ name: "PDF", extensions: ["pdf"] }],
-        });
-        if (typeof destination !== "string") return;
-        const bytes = await invoke<number>("extract_pdf_pages", {
-          source: doc.path,
-          destination,
-          pages,
-        });
-        ops = [...ops, { type: "export", format: "PDF pages", size: formatBytes(bytes) }];
-        redoOps = [];
-        pdfTool = null;
-        saved = "Copy saved";
-        showToast(
-          `Wrote ${pages.length} ${pages.length === 1 ? "page" : "pages"} (${formatBytes(bytes)}). The original is untouched.`,
-          writtenFileActions(destination, { onError: showToast }),
-        );
-      }
-    } catch (error) {
-      showToast(
-        error instanceof Error
-          ? error.message
-          : typeof error === "string"
-            ? error
-            : "The split copy could not be written.",
-      );
-    }
-  }
-
-  async function rotatePdf() {
-    if (!doc?.path) {
-      showToast("Sample preview only. Open a real PDF to rotate pages.");
-      return;
-    }
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const stem = doc.name.replace(/\.pdf$/i, "");
-      const destination = await save({
-        defaultPath: besideSource(doc.path, `${stem}-rotated.pdf`),
-        filters: [{ name: "PDF", extensions: ["pdf"] }],
-      });
-      if (typeof destination !== "string") return;
-      const pages = rotateAllPages ? [] : [page];
-      const { invoke } = await import("@tauri-apps/api/core");
-      const bytes = await invoke<number>("rotate_pdf", {
-        source: doc.path,
-        destination,
-        pages,
-        degrees: Number(rotateAngle),
-      });
-      ops = [...ops, { type: "export", format: "Rotated PDF", size: formatBytes(bytes) }];
-      redoOps = [];
-      pdfTool = null;
-      saved = "Copy saved";
-      showToast(
-        `Rotated ${rotateAllPages ? "every page" : `page ${page}`} by ${rotateAngle}° (${formatBytes(bytes)}). The original is untouched.`,
-        writtenFileActions(destination, { onError: showToast }),
-      );
-    } catch (error) {
-      showToast(
-        typeof error === "string" ? error : "The rotated copy could not be written.",
-      );
-    }
-  }
-
-  function openExport() {
-    if (mode === "media") {
-      mediaWorkspace?.exportCopy();
-      return;
-    }
-    exportPanelOpen = true;
-    pdfPanelOpen = false;
-    pdfTool = null;
-  }
-
-  async function renderPageExport(format: "png" | "jpg"): Promise<string | null> {
-    if (!pdfDoc) return null;
-    const pdfPage = await pdfDoc.getPage(page);
-    return renderPdfPageDataUrl(
-      pdfPage,
-      1600,
-      format === "png" ? "image/png" : "image/jpeg",
-      0.92,
-      1,
-    );
-  }
-
-  async function extractPdfText(): Promise<string> {
-    if (!pdfDoc) return "";
-    const pages: string[] = [];
-    for (let index = 1; index <= pdfDoc.numPages; index += 1) {
-      const pdfPage = await pdfDoc.getPage(index);
-      const content = await pdfPage.getTextContent();
-      const text = content.items
-        .map((item) => ("str" in item ? item.str : ""))
-        .join(" ");
-      pages.push(text);
-    }
-    return pages.join("\n\n");
-  }
-
-  function bytesToBase64(bytes: Uint8Array): string {
-    let binary = "";
-    const chunk = 0x8000;
-    for (let index = 0; index < bytes.length; index += chunk) {
-      binary += String.fromCharCode(...bytes.subarray(index, index + chunk));
-    }
-    return btoa(binary);
-  }
-
-  async function exportReal(format: string) {
-    if (!doc?.path) return;
-
-    try {
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const stem = doc.name.replace(/\.pdf$/i, "");
-      const extension = format === "txt" ? "txt" : format;
-      const filters =
-        format === "pdf"
-          ? [{ name: "PDF", extensions: ["pdf"] }]
-          : format === "png"
-            ? [{ name: "PNG", extensions: ["png"] }]
-            : format === "jpg"
-              ? [{ name: "JPG", extensions: ["jpg", "jpeg"] }]
-              : [{ name: "Text", extensions: ["txt"] }];
-
-      const destination = await save({
-        defaultPath: besideSource(doc.path, `${stem}.${extension}`),
-        filters,
-      });
-      if (typeof destination !== "string") return;
-
-      const { invoke } = await import("@tauri-apps/api/core");
-      let bytes = 0;
-      let label = "";
-
-      if (format === "pdf") {
-        bytes = await invoke<number>("copy_pdf", {
-          source: doc.path,
-          destination,
-        });
-        label = "PDF";
-      } else if (format === "png" || format === "jpg") {
-        const dataUrl = await renderPageExport(format);
-        if (!dataUrl) throw new Error("This page is still rendering. Try again in a moment.");
-        const data = dataUrl.slice(dataUrl.indexOf(",") + 1);
-        bytes = await invoke<number>("write_base64_file", {
-          destination,
-          data,
-          source: doc.path,
-        });
-        label = format.toUpperCase();
-      } else {
-        const text = await extractPdfText();
-        const data = bytesToBase64(new TextEncoder().encode(text));
-        bytes = await invoke<number>("write_base64_file", {
-          destination,
-          data,
-          source: doc.path,
-        });
-        label = "Text";
-      }
-
-      ops = [...ops, { type: "export", format: label, size: formatBytes(bytes) }];
-      redoOps = [];
-      exportPanelOpen = false;
-      saved = "Copy saved";
-      showToast(
-        `Saved ${label} copy (${formatBytes(bytes)}). The original is untouched.`,
-        writtenFileActions(destination, { onError: showToast }),
-      );
-    } catch (error) {
-      showToast(
-        error instanceof Error
-          ? error.message
-          : typeof error === "string"
-            ? error
-            : "The export could not be written.",
-      );
-    }
-  }
-
-  async function applyExport() {
-    const opt = selectedExport;
-    if (isRealDoc) {
-      await exportReal(opt.id);
-      return;
-    }
-    exportPanelOpen = false;
-    showToast("Sample preview only. Open a real PDF to write an exported copy.");
-  }
-
-  function undo() {
-    if (!ops.length) {
-      showToast("Nothing to undo.");
-      return;
-    }
-    const op = ops[ops.length - 1];
-    ops = ops.slice(0, -1);
-    redoOps = [...redoOps, op];
-    if (op.type === "compress") fileSize = op.from;
-    saved = isRealDoc ? "Opened just now" : "Sample";
-    showToast("Last step undone.");
-  }
-
-  function redo() {
-    if (!redoOps.length) {
-      showToast("Nothing to redo.");
-      return;
-    }
-    const op = redoOps[redoOps.length - 1];
-    redoOps = redoOps.slice(0, -1);
-    ops = [...ops, op];
-    if (op.type === "compress") fileSize = op.to;
-    saved = isRealDoc ? "Opened just now" : "Sample";
-    showToast("Step reapplied.");
-  }
-
-  function historyLabel(op: Entry) {
-    if (op.type === "open") return "Opened";
-    if (op.type === "compress") return `Compressed ${op.from} to ${op.to}`;
-    if (op.type === "sign") return "Sign (read-only)";
-    if (op.type === "export") return `Exported ${op.format}`;
-    return "";
-  }
-
-  function selectPage(n: number) {
-    page = n;
-    if (doc?.path) void renderPage(n);
-  }
-
-  async function refreshTextLayerAfterZoom() {
-    if (!pdfDoc || !renderedPages[page]) return;
-    await tick();
-    void renderTextLayer(page);
-  }
-
-  function zoomIn() {
-    if (doc?.kind === "pdf" && doc.path) {
-      pdfWorkspace?.zoomIn();
-      return;
-    }
-    zoom = Math.min(2, zoom + 0.25);
-    void refreshTextLayerAfterZoom();
-  }
-
-  function zoomOut() {
-    if (doc?.kind === "pdf" && doc.path) {
-      pdfWorkspace?.zoomOut();
-      return;
-    }
-    zoom = Math.max(0.5, zoom - 0.25);
-    void refreshTextLayerAfterZoom();
-  }
-
-  function fitPage() {
-    if (doc?.kind === "pdf" && doc.path) {
-      pdfWorkspace?.fit();
-      return;
-    }
-    zoom = 1;
-    void refreshTextLayerAfterZoom();
   }
 
   function saveNow() {
@@ -2111,11 +1521,7 @@
       showToast(`${doc.name} has no unsaved changes.`);
       return;
     }
-    if (doc && doc.kind !== "pdf") {
-      void fileWorkspace?.save();
-      return;
-    }
-    showToast("Sample preview only. Open a real file to save it.");
+    if (doc) void fileWorkspace?.save();
   }
 
   /** Save a Copy… (⇧⌘S): a new file with the current content; this window keeps the original. */
@@ -2128,10 +1534,8 @@
       void pdfWorkspace?.saveCopy();
     } else if (doc && doc.kind !== "pdf") {
       void fileWorkspace?.saveCopy();
-    } else if (mode === "start") {
-      showToast("Open a file first.");
     } else {
-      showToast("Sample preview only. Open a real file to save a copy.");
+      showToast("Open a file first.");
     }
   }
 
@@ -2140,7 +1544,7 @@
     if (generatorMode) void generatorRef?.savePrimary();
     else if (mode === "media") mediaWorkspace?.exportCopy();
     else if (mode === "pdf" && doc && doc.kind !== "pdf") void fileWorkspace?.exportFile();
-    else if (mode === "pdf") openExport();
+    else if (doc?.kind === "pdf") pdfWorkspace?.exportMenu(window.innerWidth / 2 - 120, 96);
     else showToast("Open a file first.");
   }
 
@@ -2166,35 +1570,30 @@
 <svelte:window onkeydown={handleKeydown} />
 <ContextMenu />
 
+{#if settingsMode}
+  <SettingsWindow />
+{:else}
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="app" oncontextmenu={handleNativeContextMenu}>
   <ShellBar
     mode={batchMode ? "batch" : generatorMode ? "generator" : mode}
     active={activeSection}
-    fileName={batchMode ? "Batch" : generatorMode ? "Generator" : doc?.name ?? "Invoice-March.pdf"}
-    fileKind={doc?.kind ?? "pdf"}
-    fileIcon={iconForKind(doc?.kind ?? "pdf", doc?.ext ?? "pdf")}
-    workspaceLabel={batchMode ? "Batch" : generatorMode ? "Generator" : doc ? kindLabel(doc.kind) : "PDF"}
+    fileName={batchMode ? "Batch" : generatorMode ? templatesTitle : doc?.name ?? ""}
+    fileKind={doc?.kind ?? "other"}
+    fileIcon={iconForKind(doc?.kind ?? "other", doc?.ext ?? "")}
+    workspaceLabel={batchMode ? "Batch" : generatorMode ? "Templates" : doc ? kindLabel(doc.kind) : ""}
     showHistory={!batchMode && doc?.kind === "media"}
     edited={$unsavedState}
-    showView={doc?.kind === "pdf"}
-    showTheme={!batchMode && !generatorMode && mode === "start"}
-    canUndo={doc?.kind === "media" ? mediaCanUndo : ops.length > 0}
-    canRedo={doc?.kind === "media" ? mediaCanRedo : redoOps.length > 0}
-    saved={batchMode
-      ? "Local only"
-      : generatorMode
-        ? "Live preview"
-        : doc?.kind === "media"
-          ? mediaStatus.saved
-          : saved}
-    {theme}
-    onStart={batchMode ? closeBatch : generatorMode ? () => {} : goStart}
-    onFile={batchMode ? openFileDialog : generatorMode ? openFileDialog : toggleFilePanel}
-    onTab={setTab}
-    onUndo={doc?.kind === "media" ? handleMediaUndo : undo}
-    onRedo={doc?.kind === "media" ? handleMediaRedo : redo}
-    onTheme={toggleTheme}
+    showView={!!doc}
+    canUndo={mediaCanUndo}
+    canRedo={mediaCanRedo}
+    saved={batchMode ? "Local only" : generatorMode ? "Live preview" : doc?.kind === "media" ? mediaStatus.saved : ""}
+    onStart={batchMode ? closeBatch : goStart}
+    onFile={batchMode ? openFileDialog : toggleFilePanel}
+    onTab={tabMenu}
+    onTitleMenu={titleMenu}
+    onUndo={handleMediaUndo}
+    onRedo={handleMediaRedo}
     onSearch={openSearch}
     onHelp={openHelp}
   />
@@ -2219,103 +1618,61 @@
         }}
       />
     {:else if mode === "start"}
-      <section class="start">
+      <section class="start home">
         <div class="start-inner">
-          <h1>What do you want to do?</h1>
-          <p class="lede">Open one file to work on it, or start a batch when you have many. Everything stays on this computer.</p>
-
-          <div class="dropcard" onclick={() => openFileDialog()} role="button" tabindex="0" onkeydown={(e) => e.key === "Enter" && openFileDialog()}>
-            <span class="dz-icon"><svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg></span>
-            <span class="dztext">
-              <b>Open a file</b>
-              <span>Drop one file here, or drop several to start a batch. PDF, photo, video, audio, Word, Excel, CSV, ZIP.</span>
-            </span>
-            <button class="btn-primary" onclick={(e) => { e.stopPropagation(); openFileDialog(); }}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>Open a file…
+          <div class="home-actions">
+            <button class="btn-primary" onclick={() => openFileDialog()}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-open" /></svg>{ACTIONS.open}
             </button>
-          </div>
-
-          <p class="formats-link">
-            Works with PDF, JPG, MP4, MP3, DOCX, XLSX, CSV and ZIP.
-            <button class="linkbtn" onclick={openFormats}>See all 57 file types</button>.
-          </p>
-
-          <div class="section">
-            <div class="section-head">
-              <h2>Batch</h2>
-              <span class="section-note">Many files, one setting</span>
-            </div>
-            <div class="batch-tasks">
-              <button class="task" onclick={() => openBatch("images")}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg>
-                <span><b>Batch images</b><span>Resize or convert many photos and graphics</span></span>
-              </button>
-              <button class="task" onclick={() => openBatch("media")}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-waveform" /></svg>
-                <span><b>Batch media</b><span>Compress, resize, rotate, speed or convert audio and video</span></span>
-              </button>
-            </div>
+            <button class="btn-secondary" onclick={openNew}>
+              <svg class="ico" viewBox="0 0 24 24"><use href="#i-plus" /></svg>{ACTIONS.new}
+            </button>
+            <span class="home-drop">Drop files anywhere in this window</span>
           </div>
 
           <div class="section">
             <div class="section-head">
-              <h2>{recents.length ? "Recent files" : "Recent files"}</h2>
-              <button class="linkbtn" onclick={() => openFilePanel("recent")}>All recent files</button>
+              <h2>{PLACES.recentFiles}</h2>
+              {#if recents.length}
+                <button class="linkbtn" onclick={clearRecents}>Clear recent files</button>
+              {/if}
             </div>
             <div class="filelist">
               {#if recents.length}
-                {#each recents as recent}
+                {#each recents as recent (recent.path)}
                   {@const recentExt = extensionOf(recent.name)}
                   {@const recentKind = kindForExtension(recentExt)}
-                  <button class="file-row" data-path={recent.path} onclick={() => openPath(recent.path)}>
+                  <button class="file-row recent-row" data-path={recent.path} onclick={() => openPath(recent.path)}>
                     <span class="file-ico {recentKind}"><svg class="ico" viewBox="0 0 24 24"><use href={iconForKind(recentKind, recentExt)} /></svg></span>
-                    <span class="file-main">
-                      <b>{recent.name}</b>
-                      <span class="meta">
-                        <span>{kindLabel(recentKind)}</span>
-                        <span>{formatBytes(recent.size)}</span>
-                        {#if recent.pages}<span>{recent.pages} {recent.pages === 1 ? "page" : "pages"}</span>{/if}
-                      </span>
-                    </span>
+                    <span class="recent-name">{recent.name}</span>
+                    <span class="recent-folder" title={folderOf(recent.path)}>{displayFolder(recent.path)}</span>
+                    <span class="recent-kind">{kindLabel(recentKind)}</span>
+                    <span class="recent-size">{formatBytes(recent.size)}</span>
                     <span class="file-date">{formatRecentDate(recent.opened_at)}</span>
                   </button>
                 {/each}
               {:else}
                 <div class="filelist-empty">
-                  <p>No recent files yet. Open any file from this computer, drag one here, or explore a sample PDF below.</p>
+                  <p>No recent files yet. Files you open appear here.</p>
                 </div>
-                <button class="file-row" onclick={() => openDocument("invoice-march")}>
-                  <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-                  <span class="file-main"><b>Invoice-March.pdf</b><span class="meta"><span>Sample PDF</span><span>84 KB</span><span>3 pages</span></span></span>
-                  <span class="file-date">Sample</span>
-                </button>
-                <button class="file-row" onclick={() => openDocument("signed-contract")}>
-                  <span class="file-ico pdf"><svg class="ico" viewBox="0 0 24 24"><use href="#i-file-pdf" /></svg></span>
-                  <span class="file-main"><b>Signed-contract.pdf</b><span class="meta"><span>Sample PDF</span><span>46 KB</span><span>1 page</span></span></span>
-                  <span class="file-date">Sample</span>
-                </button>
               {/if}
             </div>
           </div>
 
           <div class="section">
-            <div class="section-head"><h2>Common tasks</h2></div>
-            <div class="tasks">
-              <button class="task" onclick={() => openFileDialog("pdf")}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>
-                <span><b>Open or combine PDFs</b><span>Render, select text, compress, split, combine or rotate</span></span>
+            <div class="section-head"><h2>Tools</h2></div>
+            <div class="home-tools">
+              <button class="home-tool" onclick={() => openCombine()}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>{ACTIONS.combinePdfs}
               </button>
-              <button class="task" onclick={() => openFileDialog("images")}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg>
-                <span><b>Resize or compress a photo</b><span>Open an image in Canvas for resize, crop, convert or compress</span></span>
+              <button class="home-tool" onclick={() => openBatch(null)}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-image" /></svg>{ACTIONS.batch}
               </button>
-              <button class="task" onclick={openNew}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-plus" /></svg>
-                <span><b>{ACTIONS.new}</b><span>A text document, spreadsheet, PDF document, invoice, résumé and more</span></span>
+              <button class="home-tool" onclick={compressFiles}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-file-zip" /></svg>{ACTIONS.compressFiles}
               </button>
-              <button class="task" onclick={() => openFileDialog("media")}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-waveform" /></svg>
-                <span><b>Trim or compress media</b><span>Open audio or video for timeline trim, crop, resize or speed</span></span>
+              <button class="home-tool" onclick={openFormats}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-list" /></svg>Supported file types
               </button>
             </div>
           </div>
@@ -2338,434 +1695,13 @@
         onHistoryState={handleMediaHistory}
       />
     {:else if doc && doc.kind !== "pdf" && doc.path}
-      <FileWorkspace bind:this={fileWorkspace} doc={{ ...doc, path: doc.path }} onNotify={showToast} onAdopt={adoptUntitled} />
-    {:else}
-      <section class="workspace">
-        <aside class="rail" aria-label="Pages and tools">
-          <p class="rail-title">Pages</p>
-          {#each Array.from({ length: pageCount }, (_, i) => i + 1) as n}
-            <button
-              class="thumb"
-              class:selected={page === n}
-              class:has-image={!!thumbnails[n]}
-              onclick={() => selectPage(n)}
-              aria-label={`Page ${n}`}
-            >
-              {#if thumbnails[n]}
-                <img class="thumb-img" src={thumbnails[n]} alt="" />
-              {:else}
-                <span class="tl w70"></span><span class="tl w45"></span>
-                <span class="tb"></span>
-                <span class="tl"></span><span class="tl w70"></span><span class="tl w45"></span>
-              {/if}
-              <span class="tn">{n}</span>
-            </button>
-          {/each}
-
-          <p class="rail-title tools">Tools</p>
-          {#if tab === "pdf"}
-            <button class="rail-tool" class:active={pdfTool === "combine"} onclick={() => openPdfTool("combine")}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>Combine
-            </button>
-            <button class="rail-tool" class:active={pdfTool === "split"} onclick={() => openPdfTool("split")}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-split" /></svg>Split
-            </button>
-            <button class="rail-tool" class:active={pdfPanelOpen} onclick={openCompress}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
-            </button>
-            <button class="rail-tool" class:active={pdfTool === "rotate"} onclick={() => openPdfTool("rotate")}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-rotate" /></svg>Rotate
-            </button>
-            <button class="rail-tool" class:active={pdfTool === "sign"} onclick={sign}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-sign" /></svg>Sign
-            </button>
-            <button class="rail-tool" onclick={printCurrent}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-print" /></svg>Print
-            </button>
-            <button class="rail-tool" class:active={pdfFindOpen} onclick={openPdfFind}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-search" /></svg>Find
-            </button>
-            <button class="rail-tool" class:active={exportPanelOpen} onclick={openExport}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Export
-            </button>
-          {:else if tab === "view"}
-            <button class="rail-tool" onclick={zoomIn}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-zoom" /></svg>Zoom in
-            </button>
-            <button class="rail-tool" onclick={zoomOut}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-zoom" /></svg>Zoom out
-            </button>
-            <button class="rail-tool" onclick={fitPage}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-fit" /></svg>Fit page
-            </button>
-          {:else}
-            <button class="rail-tool" onclick={openHelp}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-help" /></svg>Help topics
-            </button>
-            <button class="rail-tool" onclick={openShortcuts}>
-              <svg class="ico" viewBox="0 0 24 24"><use href="#i-info" /></svg>Shortcuts
-            </button>
-          {/if}
-        </aside>
-
-        <div class="canvas">
-          <div class="docview" style={`--doc-scale:${zoom}`}>
-            <div class="docbar" aria-label="Document history">
-              <span class="docbar-label">History</span>
-              <ol class="history" aria-live="polite">
-                {#each history as op, i}
-                  <li class:current={i === history.length - 1}>{historyLabel(op)}</li>
-                {/each}
-              </ol>
-              {#if isRealDoc && doc?.kind === "pdf"}
-                <div class="pdf-find">
-                  {#if pdfFindOpen}
-                    <input
-                      bind:this={pdfFindInput}
-                      bind:value={pdfFindQuery}
-                      oninput={queuePdfFind}
-                      onkeydown={(event) => {
-                        if (event.key === "Enter") {
-                          event.preventDefault();
-                          nextPdfHit(event.shiftKey ? -1 : 1);
-                        }
-                      }}
-                      placeholder="Find in document"
-                      aria-label="Find in document"
-                      spellcheck="false"
-                    />
-                    <span class="pdf-find-count">
-                      {pdfFindBusy
-                        ? "Searching…"
-                        : pdfFindQuery.trim()
-                          ? pdfFindHits.length
-                            ? `${pdfFindIndex + 1} of ${pdfFindHits.length}`
-                            : "No matches"
-                          : ""}
-                    </span>
-                    <button type="button" class="iconbtn" onclick={() => nextPdfHit(-1)} disabled={!pdfFindHits.length} aria-label="Previous match">
-                      <svg class="ico" viewBox="0 0 24 24"><use href="#i-chevron" /></svg>
-                    </button>
-                    <button type="button" class="iconbtn" onclick={() => nextPdfHit(1)} disabled={!pdfFindHits.length} aria-label="Next match">
-                      <svg class="ico" viewBox="0 0 24 24"><use href="#i-chevron" /></svg>
-                    </button>
-                    <button type="button" class="iconbtn" onclick={closePdfFind} aria-label="Close find">
-                      <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
-                    </button>
-                  {:else}
-                    <button type="button" class="linkbtn pdf-find-open" onclick={openPdfFind}>
-                      <svg class="ico" viewBox="0 0 24 24"><use href="#i-search" /></svg>Find
-                    </button>
-                  {/if}
-                </div>
-              {/if}
-            </div>
-
-            {#if doc?.kind === "pdf"}
-              {#if renderError}
-                <article class="page realdoc">
-                  <div class="realdoc-head">
-                    <span>PDF opened</span>
-                    <span>{fileSize} · {pageCount} {pageCount === 1 ? "page" : "pages"}</span>
-                  </div>
-                  <div class="realdoc-rule"></div>
-                  <svg class="realdoc-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file-pdf" /></svg>
-                  <h1>Could not render this page</h1>
-                  <p class="realdoc-note">{renderError}</p>
-                  <p class="realdoc-note">The file is still open. The original is untouched.</p>
-                </article>
-              {:else if renderedPages[page]}
-                <article class="page renderpage" class:print-replaced={printPages.length > 0} bind:this={renderPageEl}>
-                  <img src={renderedPages[page]} alt={`Page ${page} of ${doc.name}`} draggable="false" />
-                  <div class="textLayer" bind:this={textLayerEl} aria-label={`Selectable text on page ${page}`}></div>
-                </article>
-                {#if printPages.length > 0}
-                  <div class="pdf-print-pages" aria-hidden="true">
-                    {#each printPages as src, index}
-                      <article class="page pdf-print-page">
-                        <img {src} alt={`Page ${index + 1} of ${doc.name}`} />
-                      </article>
-                    {/each}
-                  </div>
-                {/if}
-              {:else}
-                <article class="page realdoc">
-                  <div class="realdoc-head">
-                    <span>PDF opened</span>
-                    <span>{fileSize} · {pageCount} {pageCount === 1 ? "page" : "pages"}</span>
-                  </div>
-                  <div class="realdoc-rule"></div>
-                  <svg class="realdoc-glyph" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-file-pdf" /></svg>
-                  <h1>{doc.name}</h1>
-                  <p class="inv-sub">Rendering page {page} of {pageCount}…</p>
-                  <p class="realdoc-note">Reading the page from this computer. Nothing is uploaded.</p>
-                  <dl class="realdoc-facts">
-                    <div><dt>File</dt><dd>{doc.name}</dd></div>
-                    <div><dt>Size</dt><dd>{fileSize}</dd></div>
-                    <div><dt>Pages</dt><dd>{pageCount}</dd></div>
-                    <div><dt>Source</dt><dd>Local file. The original is untouched.</dd></div>
-                  </dl>
-                </article>
-              {/if}
-            {:else if doc?.id === "signed-contract"}
-              <article class="page contract">
-                <div class="inv-top">
-                  <div class="inv-brand">NORTHWIND<span>STUDIO</span></div>
-                  <div class="inv-meta">AGREEMENT<b>#1042-A</b>March 8, 2026</div>
-                </div>
-                <div class="inv-rule"></div>
-                <h1>Services agreement</h1>
-                <p class="inv-sub">Brand identity design for Acme Corporation</p>
-                <h2>Scope</h2>
-                <p>Northwind Studio will deliver the logo system, colour palette, type choices and brand guidelines described in project 24-118.</p>
-                <h2>Payment</h2>
-                <p>The project fee is $4,280.00, due within 30 days of the invoice date. Expenses are billed at cost with receipts.</p>
-                <h2>Ownership</h2>
-                <p>The final files transfer to Acme Corporation when the invoice is paid in full. Northwind Studio may show the work in its portfolio.</p>
-                <h2>Term</h2>
-                <p>This agreement starts on March 8, 2026 and continues until both parties confirm the work is complete.</p>
-                <div class="contract-sign">
-                  <div>
-                    <span>For Northwind Studio</span>
-                    <b>A. Morgan</b>
-                    <small>March 8, 2026</small>
-                  </div>
-                  <div>
-                    <span>For Acme Corporation</span>
-                    <b></b>
-                    <small>Read-only sample</small>
-                  </div>
-                </div>
-                <div class="inv-foot">Signed copies stay on this computer. Nothing is uploaded.</div>
-              </article>
-            {:else if page === 1}
-              <article class="page">
-                <div class="inv-top">
-                  <div class="inv-brand">NORTHWIND<span>STUDIO</span></div>
-                  <div class="inv-meta">INVOICE<b>#1042</b>March 14, 2026</div>
-                </div>
-                <div class="inv-rule"></div>
-                <h1>Invoice</h1>
-                <p class="inv-sub">For brand identity and design services</p>
-                <div class="inv-bill">
-                  <div><span>Billed to</span><b>Acme Corporation</b>1200 Market Street<br />San Francisco, CA 94102</div>
-                  <div><span>Project</span><b>Brand identity</b>Project 24-118<br />Due April 14, 2026</div>
-                </div>
-                <table class="inv-table">
-                  <thead><tr><th>Description</th><th class="num">Qty</th><th class="num">Rate</th><th class="num">Amount</th></tr></thead>
-                  <tbody>
-                    <tr><td>Discovery workshop</td><td class="num">2</td><td class="num">$450.00</td><td class="num">$900.00</td></tr>
-                    <tr><td>Logo system</td><td class="num">1</td><td class="num">$1,800.00</td><td class="num">$1,800.00</td></tr>
-                    <tr><td>Brand guidelines</td><td class="num">1</td><td class="num">$1,200.00</td><td class="num">$1,200.00</td></tr>
-                    <tr><td>Stationery design</td><td class="num">1</td><td class="num">$380.00</td><td class="num">$380.00</td></tr>
-                  </tbody>
-                </table>
-                <div class="inv-total"><span>Total due</span><b>$4,280.00</b></div>
-                <div class="inv-foot">Thank you for your business. Payment by bank transfer within 30 days.</div>
-              </article>
-            {:else if page === 2}
-              <article class="page">
-                <div class="inv-top">
-                  <div class="inv-brand">NORTHWIND<span>STUDIO</span></div>
-                  <div class="inv-meta">INVOICE<b>#1042</b>Page 2 of 3</div>
-                </div>
-                <div class="inv-rule"></div>
-                <h1>Expenses</h1>
-                <p class="inv-sub">Reimbursable costs included with this invoice</p>
-                <table class="inv-table">
-                  <thead><tr><th>Date</th><th>Description</th><th class="num">Amount</th></tr></thead>
-                  <tbody>
-                    <tr><td>Mar 3</td><td>Client workshop, room hire</td><td class="num">$180.00</td></tr>
-                    <tr><td>Mar 5</td><td>Print proofs and courier</td><td class="num">$64.00</td></tr>
-                    <tr><td>Mar 9</td><td>Stock photography licence</td><td class="num">$240.00</td></tr>
-                    <tr><td>Mar 11</td><td>Travel, client presentation</td><td class="num">$96.00</td></tr>
-                  </tbody>
-                </table>
-                <div class="inv-total"><span>Expenses total</span><b>$580.00</b></div>
-                <p class="inv-foot">Receipts are attached to the project folder. Mileage is billed at the standard rate.</p>
-              </article>
-            {:else}
-              <article class="page">
-                <div class="inv-top">
-                  <div class="inv-brand">NORTHWIND<span>STUDIO</span></div>
-                  <div class="inv-meta">INVOICE<b>#1042</b>Page 3 of 3</div>
-                </div>
-                <div class="inv-rule"></div>
-                <h1>Terms</h1>
-                <p class="inv-sub">A short summary of how this project is billed</p>
-                <h2>Payment</h2>
-                <p>Payment is due within 30 days of the invoice date. Please include the invoice number with your transfer.</p>
-                <h2>What is included</h2>
-                <ul>
-                  <li>Discovery workshop and written summary</li>
-                  <li>Logo system, colour palette and type choices</li>
-                  <li>Brand guidelines in PDF and print-ready formats</li>
-                </ul>
-                <h2>Changes</h2>
-                <p>Work outside the agreed scope is quoted before it starts. The original files remain the property of Northwind Studio until the invoice is paid in full.</p>
-                <p class="inv-foot">Questions? Reply to this invoice or call the studio on the number above.</p>
-              </article>
-            {/if}
-          </div>
-        </div>
-
-        {#if pdfPanelOpen}
-          <aside class="sidepanel">
-            <div class="panel-head">
-              <h2>{isRealDoc ? "Compress a copy" : "Compress PDF"}</h2>
-              <button class="panel-close" onclick={() => (pdfPanelOpen = false)} aria-label="Close panel">
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
-              </button>
-            </div>
-            <div class="panel-body">
-              {#if isRealDoc}
-                <p class="note">Re-saves the PDF with lopdf stream compression. Embedded images are not downsampled, so image-heavy PDFs may not shrink.</p>
-                <button class="btn-primary btn-block" onclick={compressReal}>
-                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress a copy
-                </button>
-                <p class="note">You choose where to write the copy. The original is never overwritten, and actual before and after bytes are reported.</p>
-              {:else}
-                <h3>Choose a size</h3>
-                {#each compressPresets as preset}
-                  <button class="preset" class:selected={compressPreset === preset.size} onclick={() => (compressPreset = preset.size)}>
-                    <span class="radio"></span>
-                    <span><b>{preset.title}</b><span>{preset.desc}, {preset.size}</span></span>
-                  </button>
-                {/each}
-                <div class="estimate">
-                  <span>Before <b>{fileSize}</b></span>
-                  <span>After <b>{compressPreset}</b></span>
-                </div>
-                <h3>Quality</h3>
-                <div class="slider-row">
-                  <input type="range" min="30" max="100" bind:value={quality} aria-label="PDF quality" />
-                  <span class="slider-val">{quality}%</span>
-                </div>
-                <button class="btn-primary btn-block" onclick={compress}>
-                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-compress" /></svg>Compress
-                </button>
-                <p class="note">The original PDF stays untouched. Compression applies to the working copy.</p>
-              {/if}
-            </div>
-          </aside>
-        {/if}
-
-        {#if pdfTool}
-          <aside class="sidepanel">
-            <div class="panel-head">
-              <h2>{pdfTool === "combine" ? "Combine PDFs" : pdfTool === "split" ? "Split PDF" : pdfTool === "rotate" ? "Rotate pages" : "Digital signatures"}</h2>
-              <button class="panel-close" onclick={() => (pdfTool = null)} aria-label="Close panel">
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
-              </button>
-            </div>
-            <div class="panel-body">
-              {#if pdfTool === "sign"}
-                <h3>Read-only boundary</h3>
-                <p class="note">Cryptographic PDF signing is not implemented in this release.</p>
-                <p class="note">A drawn image on top of a page is not a cryptographic signature. Real PDF signing requires a user certificate flow and a PDF signing engine, so EditFiles does not fake a signed PDF.</p>
-                <p class="note">The original PDF stays untouched.</p>
-              {:else if pdfTool === "combine"}
-                <p class="note">Add two or more PDFs. They are combined in the order listed, top to bottom. Writes a new file; every original stays untouched.</p>
-                <button class="addfiles" onclick={chooseCombineFiles}>Choose PDFs…</button>
-                {#if combinePaths.length}
-                  <ul class="combine-list">
-                    {#each combinePaths as path, index}
-                      <li class="ordrow">
-                        <span class="num">{index + 1}</span>
-                        <span class="combine-name">{basename(path)}</span>
-                        <span class="moves">
-                          <button onclick={() => moveCombine(index, -1)} disabled={index === 0} aria-label="Move up">↑</button>
-                          <button onclick={() => moveCombine(index, 1)} disabled={index === combinePaths.length - 1} aria-label="Move down">↓</button>
-                          <button onclick={() => removeCombine(index)} aria-label="Remove">×</button>
-                        </span>
-                      </li>
-                    {/each}
-                  </ul>
-                {/if}
-                <div class="estimate">
-                  <span><b>{combinePaths.length}</b> PDFs</span>
-                  <span>{combinePaths.length < 2 ? "Add one more" : "Ready"}</span>
-                </div>
-                <button class="btn-primary btn-block" onclick={combinePdfs} disabled={combinePaths.length < 2}>
-                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>Combine a copy
-                </button>
-              {:else if pdfTool === "split"}
-                <h3>How to split</h3>
-                <button class="preset" class:selected={splitMode === "each"} onclick={() => (splitMode = "each")}>
-                  <span class="radio"></span>
-                  <span><b>Every page</b><span>One PDF per page, written to a folder</span></span>
-                </button>
-                <button class="preset" class:selected={splitMode === "range"} onclick={() => (splitMode = "range")}>
-                  <span class="radio"></span>
-                  <span><b>Selected pages</b><span>One PDF with the pages you choose</span></span>
-                </button>
-                {#if splitMode === "range"}
-                  <div class="field">
-                    <label for="split-range">Pages</label>
-                    <input id="split-range" bind:value={splitRange} placeholder="1-3, 5" />
-                  </div>
-                {/if}
-                <div class="estimate">
-                  <span>Source <b>{pageCount} {pageCount === 1 ? "page" : "pages"}</b></span>
-                  <span>{splitMode === "each" ? "Folder" : "One PDF"}</span>
-                </div>
-                <button class="btn-primary btn-block" onclick={splitPdf}>
-                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-split" /></svg>Split a copy
-                </button>
-                <p class="note">Writes new files where you choose. The original PDF stays untouched.</p>
-              {:else}
-                <h3>Angle</h3>
-                {#each [90, 180, 270] as angle}
-                  <button class="preset" class:selected={rotateAngle === angle} onclick={() => (rotateAngle = angle)}>
-                    <span class="radio"></span>
-                    <span><b>{angle}°</b><span>{angle === 180 ? "Upside down" : "Clockwise"}</span></span>
-                  </button>
-                {/each}
-                <label class="checkline">
-                  <input type="checkbox" bind:checked={rotateAllPages} />
-                  All pages (otherwise page {page})
-                </label>
-                <div class="estimate">
-                  <span><b>{rotateAllPages ? pageCount : 1}</b> {rotateAllPages && pageCount !== 1 ? "pages" : "page"}</span>
-                  <span>{rotateAngle}° clockwise</span>
-                </div>
-                <button class="btn-primary btn-block" onclick={rotatePdf}>
-                  <svg class="ico" viewBox="0 0 24 24"><use href="#i-rotate" /></svg>Rotate a copy
-                </button>
-                <p class="note">Writes a new file. The original PDF stays untouched.</p>
-              {/if}
-            </div>
-          </aside>
-        {/if}
-
-        {#if exportPanelOpen}
-          <aside class="sidepanel">
-            <div class="panel-head">
-              <h2>Export</h2>
-              <button class="panel-close" onclick={() => (exportPanelOpen = false)} aria-label="Close panel">
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-close" /></svg>
-              </button>
-            </div>
-            <div class="panel-body">
-              <h3>Format</h3>
-              {#each exportOptions as opt}
-                <button class="preset" class:selected={exportSelection === opt.id} onclick={() => (exportSelection = opt.id)}>
-                  <span class="radio"></span>
-                  <span><b>{opt.format}</b><span>{opt.desc}</span></span>
-                </button>
-              {/each}
-              <div class="estimate">
-                <span>Output <b>{selectedExport.size}</b></span>
-                <span>{selectedExport.format}</span>
-              </div>
-              <button class="btn-primary btn-block" onclick={applyExport}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-export" /></svg>Save a copy
-              </button>
-              <p class="note">{isRealDoc ? "Writes a new file where you choose. The original stays untouched." : "Writes a new file to Downloads. The working file stays here."}</p>
-            </div>
-          </aside>
-        {/if}
-      </section>
+      <FileWorkspace
+        bind:this={fileWorkspace}
+        doc={{ ...doc, path: doc.path }}
+        onNotify={showToast}
+        onAdopt={adoptUntitled}
+        onHistory={(state) => (imageHistory = state)}
+      />
     {/if}
   </main>
 
@@ -2780,11 +1716,11 @@
         <span class="fcell">{mediaStatus.zoom}%</span>
       </span>
     {:else}
-      <span class="fcell">{generatorMode ? "Generator" : doc?.kind === "pdf" ? `Page ${page} of ${pageCount}` : doc ? kindLabel(doc.kind) : "Ready"}</span>
-      {#if mode === "pdf"}<span class="fcell">{fileSize}</span>{/if}
+      <span class="fcell">{generatorMode ? "Templates" : doc?.kind === "pdf" ? `Page ${page} of ${pageCount}` : doc ? kindLabel(doc.kind) : "Ready"}</span>
+      {#if doc}<span class="fcell">{doc.size}</span>{/if}
       <span class="right">
         <span class="fcell">Local only</span>
-        {#if !generatorMode}<span class="fcell">{Math.round(zoom * 100)}%</span>{/if}
+        {#if doc?.kind === "pdf"}<span class="fcell">{Math.round(zoom * 100)}%</span>{/if}
       </span>
     {/if}
   </footer>
@@ -2814,7 +1750,7 @@
         <div class="fpanel">
           {#if fileTab === "open"}
             <h1>Open</h1>
-            <p class="sub">Open a file from this computer, create a document, or inspect a sample PDF.</p>
+            <p class="sub">Open a file from this computer or make a new one.</p>
             <div class="fp-tiles">
               <button class="fp-tile" onclick={() => openFileDialog()}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-folder" /></svg>
@@ -2823,10 +1759,6 @@
               <button class="fp-tile" onclick={() => { filePanelOpen = false; openNew(); }}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-plus" /></svg>
                 <span><b>{ACTIONS.new}</b><span>A text document, spreadsheet, PDF document, invoice, résumé and more</span></span>
-              </button>
-              <button class="fp-tile" onclick={() => openDocument("invoice-march")}>
-                <svg class="ico" viewBox="0 0 24 24"><use href="#i-sample" /></svg>
-                <span><b>Sample PDF</b><span>Open the built-in 3-page invoice sample</span></span>
               </button>
             </div>
             <h2 class="fp-h2">Recent</h2>
@@ -2897,7 +1829,7 @@
                 {#if doc.kind === "pdf"}
                   <dt>Pages</dt><dd>{pageCount}</dd>
                 {/if}
-                <dt>Location</dt><dd>{doc.path ?? "Built-in sample"}</dd>
+                {#if doc.path && !doc.untitled}<dt>Location</dt><dd>{doc.path}</dd>{/if}
               {/if}
               <dt>Version</dt><dd>EditFiles 1.0.0</dd>
               <dt>Network</dt><dd>Local only — no account, upload or telemetry</dd>
@@ -2920,6 +1852,23 @@
     </div>
   {/if}
 
+  {#if prompt}
+    <PromptDialog
+      title={prompt.title}
+      label={prompt.label}
+      value={prompt.value}
+      confirmLabel={prompt.confirm}
+      inputType={prompt.type}
+      min={prompt.type === "number" ? 1 : undefined}
+      max={prompt.max}
+      selectStem={prompt.stem}
+      onConfirm={prompt.run}
+      onClose={() => (prompt = null)}
+    />
+  {/if}
+  {#if combineOpen}
+    <CombinePdfs paths={combineSeed} onNotify={showToast} onClose={() => (combineOpen = false)} />
+  {/if}
   {#if newOpen}
     <NewChooser onCreate={createNew} onClose={() => (newOpen = false)} />
   {/if}
@@ -3023,3 +1972,4 @@
     {/if}
   </div>
 </div>
+{/if}

@@ -41,6 +41,16 @@ export interface WorkspaceCapabilities {
   tools: ToolCommand[];
 }
 
+/**
+ * The Tools menu commands each workspace runs, by id (docs/REDESIGN.md 1.1). The native
+ * menu bar's Tools menu has one item per id and enables the ones listed for the focused
+ * window's kind.
+ */
+export const TOOL_IDS: Record<string, string[]> = {
+  pdf: ["rotate-left", "rotate-right", "extract-page", "split", "compress"],
+  image: ["rotate-left", "rotate-right", "resize", "crop", "convert", "flip-horizontal", "flip-vertical"],
+};
+
 /** What a toast or result offers next, such as Open or Show in Finder. */
 export interface ToastAction {
   label: string;

@@ -20,7 +20,7 @@
     TableData,
   } from "./workspaces/contracts";
   import { setUnsaved } from "./platform/tauri/closeGuard";
-  import { besideSource, describeWrite, folderOf, revealPath, writtenFileActions } from "./platform/tauri/paths";
+  import { besideSource, describeWrite, folderOf, inDefaultFolder, revealPath, writtenFileActions } from "./platform/tauri/paths";
   import { copyName, exportName, revealLabel, workspaceName } from "./vocabulary";
   import type { ToastAction } from "./workspaces/capabilities";
 
@@ -46,7 +46,7 @@
   async function saveUntitled(write: (destination: string) => Promise<void>, extension: string): Promise<boolean> {
     const { save } = await import("@tauri-apps/plugin-dialog");
     const destination = await save({
-      defaultPath: doc.name,
+      defaultPath: inDefaultFolder(doc.name),
       filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
     });
     if (typeof destination !== "string") return false;
@@ -57,6 +57,8 @@
     return true;
   }
   export let onNotify: (message: string, actions?: ToastAction[]) => void = () => {};
+  /** Image Undo/Redo and edited state, for the menu bar. */
+  export let onHistory: (state: { undo: boolean; redo: boolean; edited: boolean }) => void = () => {};
 
   /** Toast actions after writing `path`: Open and Show in Finder. */
   const after = (path: string) => writtenFileActions(path, { onError: (message) => onNotify(message) });
@@ -64,7 +66,9 @@
   type Saveable = { save: () => Promise<boolean>; saveCopy: () => Promise<void>; revert: () => Promise<void> };
   let tableWorkspace: (Saveable & { exportCsv: (name?: string) => Promise<void> }) | undefined;
   let textWorkspace: Saveable | undefined;
-  let imageWorkspace: (Saveable & { undoActive: () => void; redoActive: () => void }) | undefined;
+  let imageWorkspace:
+    | (Saveable & { undoActive: () => void; redoActive: () => void; setMode: (mode: "fit" | "actual") => void; runTool: (id: string) => void })
+    | undefined;
 
   async function invokeSave<T>(command: string, args: Record<string, unknown>): Promise<T> {
     const { invoke } = await import("@tauri-apps/api/core");
@@ -602,6 +606,19 @@
     if (doc.kind === "image") imageWorkspace?.redoActive();
   }
 
+  export function runTool(id: string) {
+    if (doc.kind === "image") imageWorkspace?.runTool(id);
+  }
+
+  /** View > Actual Size / Zoom to Fit, where the workspace supports them. */
+  export function zoomModes(): string[] {
+    return doc.kind === "image" ? ["actual", "fit"] : [];
+  }
+
+  export function zoom(mode: string) {
+    if (doc.kind === "image" && (mode === "actual" || mode === "fit")) imageWorkspace?.setMode(mode);
+  }
+
 </script>
 
 {#if doc.kind === "image"}
@@ -610,6 +627,7 @@
     doc={{ id: doc.path || doc.name, name: doc.name, ext, size: doc.size }}
     host={imageHost}
     showFooter={false}
+    {onHistory}
   />
 {:else}
 <section class="fileworkspace">

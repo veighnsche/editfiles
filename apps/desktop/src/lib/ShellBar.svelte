@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { APPEARANCE, PLACES, WORKSPACE_NAMES } from "./vocabulary";
+  import { PLACES } from "./vocabulary";
 
   type Platform = "macos" | "windows" | "linux";
   type Mode = "start" | "pdf" | "media" | "generator" | "batch";
@@ -8,25 +8,25 @@
 
   export let mode: Mode = "start";
   export let active: Section = "home";
-  export let fileName = "Invoice-March.pdf";
+  export let fileName = "";
   export let fileKind = "pdf";
   export let fileIcon = "#i-file-pdf";
   export let workspaceLabel = "PDF";
   export let showHistory = true;
   export let showView = true;
-  export let showTheme = true;
   export let canUndo = true;
   export let canRedo = true;
   export let saved = "Saved 12:03";
   /** The open document has edits that are not in its file yet. */
   export let edited = false;
-  export let theme: "light" | "dark" = "light";
   export let onStart: () => void = () => {};
   export let onFile: () => void = () => {};
-  export let onTab: (tab: "pdf" | "media" | "view" | "help") => void = () => {};
+  /** A section tab was chosen; `anchor` is the tab's box, for a menu under it. */
+  export let onTab: (tab: "pdf" | "media" | "view" | "help", anchor: DOMRect) => void = () => {};
+  /** The document name was clicked: the title menu (Rename…, Show in Finder, …). */
+  export let onTitleMenu: (x: number, y: number) => void = () => {};
   export let onUndo: () => void = () => {};
   export let onRedo: () => void = () => {};
-  export let onTheme: () => void = () => {};
   export let onSearch: () => void = () => {};
   export let onHelp: () => void = () => {};
 
@@ -140,14 +140,14 @@
       <button
         class="tab"
         class:active={active === mode}
-        onclick={() => onTab(mode)}
+        onclick={(event) => onTab(mode, event.currentTarget.getBoundingClientRect())}
         aria-current={active === mode ? "page" : undefined}>{workspaceLabel}</button
       >
       {#if mode === "pdf" && showView}
         <button
           class="tab optional"
           class:active={active === "view"}
-          onclick={() => onTab("view")}
+          onclick={(event) => onTab("view", event.currentTarget.getBoundingClientRect())}
           aria-current={active === "view" ? "page" : undefined}>View</button
         >
       {/if}
@@ -174,12 +174,6 @@
     {:else if mode === "generator"}
       <button
         class="tab"
-        class:active={active === "home"}
-        onclick={onStart}
-        aria-current={active === "home" ? "page" : undefined}>{WORKSPACE_NAMES.generator}</button
-      >
-      <button
-        class="tab"
         class:active={active === "help"}
         onclick={onHelp}
         aria-current={active === "help" ? "page" : undefined}>Help</button
@@ -201,13 +195,23 @@
   </nav>
 
   {#if mode === "pdf" || mode === "media"}
-    <div class="shell-docname" title={fileName}>
+    <button
+      type="button"
+      class="shell-docname"
+      title={fileName}
+      aria-haspopup="menu"
+      onclick={(event) => {
+        const box = event.currentTarget.getBoundingClientRect();
+        onTitleMenu(box.left, box.bottom + 4);
+      }}
+    >
       <svg class="ico {fileKind}" viewBox="0 0 24 24" aria-hidden="true">
         <use href={fileIcon} />
       </svg>
       <span>{fileName}</span>
       {#if edited}<span class="shell-edited">Edited</span>{/if}
-    </div>
+      <svg class="ico shell-docname-chev" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-chevron" /></svg>
+    </button>
   {/if}
 
   <div class="shell-actions">
@@ -224,18 +228,6 @@
       </span>
     {/if}
 
-    {#if showTheme}
-      <button
-        class="iconbtn"
-        onclick={onTheme}
-        title={`${APPEARANCE.label}: ${theme === "dark" ? APPEARANCE.dark : APPEARANCE.light}`}
-        aria-label={`${APPEARANCE.label}: ${theme === "dark" ? APPEARANCE.dark : APPEARANCE.light}`}
-      >
-        <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
-          <use href={theme === "dark" ? "#i-sun" : "#i-moon"} />
-        </svg>
-      </button>
-    {/if}
     <button class="iconbtn" onclick={onHelp} title="Help" aria-label="Help">
       <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-help" /></svg>
     </button>

@@ -12,6 +12,8 @@
   export let doc: ImageDoc;
   export let host: ImageHost;
   export let showFooter = true;
+  /** Told whenever Undo, Redo or the edited state change, for menu enabled states. */
+  export let onHistory: (state: { undo: boolean; redo: boolean; edited: boolean }) => void = () => {};
 
   const FORMATS = [
     { ext: "png", label: "PNG" },
@@ -329,6 +331,17 @@
 
   export function redoActive() {
     redo();
+  }
+
+  $: onHistory({ undo: history.length > 0, redo: future.length > 0, edited: Boolean(state && initial && state !== initial) });
+
+  /** Runs a Tools menu command; TOOL_IDS.image in capabilities.ts lists them. */
+  export function runTool(id: string) {
+    if (id === "rotate-left") rotate(3);
+    else if (id === "rotate-right") rotate(1);
+    else if (id === "resize" || id === "crop" || id === "convert") openTool(id);
+    else if (id === "flip-horizontal") flip("x");
+    else if (id === "flip-vertical") flip("y");
   }
 
   onMount(async () => {
