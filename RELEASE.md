@@ -1,28 +1,60 @@
-# EditFiles 1.0.0-unsigned — macOS release
+# EditFiles 1.1.0-unsigned — macOS release
 
 Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later** (`LICENSE`). Unsigned and not notarized.
 
-Release: <https://github.com/veighnsche/editfiles/releases/tag/v1.0.0-unsigned>  
+Release: <https://github.com/veighnsche/editfiles/releases/tag/v1.1.0-unsigned>  
 Pinned engines: <https://github.com/veighnsche/editfiles/releases/tag/engines-v1>
 
 ## Artifacts
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-1.0.0-unsigned-aarch64.dmg` | 41.49 MB | `cdd0fab8efd444b1b3e793c8cd5b26d66d220a39cf9d181857cad90b11a111d5` |
-| `EditFiles-1.0.0-unsigned-aarch64.zip` | 37.68 MB | `e1046600f0303dc4c353632fa2b6c490537f8a9980795eb271a33968688f8ad1` |
-| `EditFiles-Manual-Test-Kit.zip` | 2.67 MB | `1270440b6280f86ff30690c389bd7782af08e9284dd0eb7cb1a4dc1087795b23` |
-| `EditFiles-1.0.0-unsigned-source.tar.xz` | 28.57 MB | `2280a82f5cfd657ac16ffbd0303077e4c08528c3ecb79c2ff64dfed97d8f5630` |
+| `EditFiles-1.1.0-unsigned-aarch64.dmg` | 41.92 MB | `c2003bfdd3a2acc60b3c22ef6c19872e56d1e4dca3557ffa2143e17e9668b8b4` |
+| `EditFiles-1.1.0-unsigned-aarch64.zip` | 38.32 MB | `0c7195d8a4a02016beec9a2ace8d999684f75d9412a9b80cf759ab7e38fe63a6` |
+| `EditFiles-Manual-Test-Kit.zip` | 2.92 MB | `9ba36eb5946bfec28b63c12bddaf0ab3ab1d2a161fa116ecc42bc45ae781c1a5` |
+| `EditFiles-1.1.0-unsigned-source.tar.xz` | 62.30 MB | `4ba220036836d5e56ed70b1f7f0d596b26c8b2bc30594c7f496f519825610cbf` |
 
 `dist/SHA256SUMS` is generated alongside all four artifacts by `python3 scripts/package-macos-release.py`.
 
-The app bundle itself is **73.03 MiB** (down 30.08 MiB from the 103.11 MiB nonfree baseline) because it carries:
+The app bundle itself is **73.80 MiB** (down from the 103.11 MiB nonfree baseline) because it carries:
 - Minimal GPL-3.0-or-later **FFmpeg 7.1.6** (**11 MiB**, `--enable-gpl --enable-version3 --disable-nonfree --disable-network`; no `ffprobe`, no `ffplay`),
 - Official **Typst 0.15.1** (**43 MiB**, `Apache-2.0`, SHA-256 verified),
 - Minimal **libarchive `bsdtar 3.8.11`** (**768 KB**, `BSD-2-Clause`, RAR/RAR5 read-only),
 - Bundled GPL legal notices (`LICENSE`, `THIRD_PARTY_NOTICES.md`, `engines.lock.json`) in `EditFiles.app/Contents/Resources/legal/` (plus `LICENSE`, `THIRD_PARTY_NOTICES.md`, and `SOURCE_OFFER.txt` at the root of the DMG).
 
 No Intel slices or `ffprobe` binary are included. Upstream source tarballs (and published `typst` binary/archive digests) are SHA-256 pinned in `apps/desktop/scripts/engines.lock.json`, and `scripts/build-ffmpeg.sh` / `scripts/build-libarchive.sh` build with fixed prefixes and `SOURCE_DATE_EPOCH`.
+
+## What's new in 1.1
+
+The whole app was redesigned around one save model and one vocabulary, on both the Mac app
+and the browser version at editfiles.app (docs/REDESIGN.md):
+
+- **Saving:** Save writes to the open file, Save a Copy… and Export… write new ones, and
+  "Edited" plus Revert to Original show where you are. Undo names its step ("Undo Crop"),
+  including in the menu bar.
+- **Home, New and Templates:** a new Home window, a New chooser, and templates.
+- **Mac menus and windows:** a full menu bar with a Tools menu per workspace, a title menu
+  (Rename, Show in Finder, Revert), and Settings.
+- **Workspaces:**
+  - **PDF:** live page edits with thumbnails and Export.
+  - **Spreadsheet:** grid keys, find, sort, and Export All Sheets as CSV.
+  - **Text:** Find and Replace, plus encoding and line-ending status.
+  - **Image:** Compress to a size, Compare, and Export. Strip metadata now also works on
+    GIF, keeps the photo's orientation, and says what it removed.
+  - **Video & audio:** Remove audio, In/Out ranges for extracts, and an estimated size and
+    Quality choice before Export.
+  - **Archive:** open entries, extract a selection, and archives with a single file open
+    that file directly.
+  - **Document and font:** a read-only preview with text export; Install Font.
+  - **Batch:** outputs go next to the originals, the start button names the job, and
+    results show before → after sizes. Images gain Rotate/Flip and Strip metadata.
+- **Copy and accessibility:** Help and copy were rewritten, and an axe accessibility pass
+  was run in light and dark.
+
+Automated checks for this release: **94 Rust tests** (`cargo test`), **51 frontend unit
+tests** (`pnpm test`), `pnpm check` with 0 errors, plus the release audit and smoke test
+(`scripts/audit-macos-release.py`, `scripts/smoke-macos-release.py`). The sections below
+describe the 1.0 baseline and still apply.
 
 ## Install
 
