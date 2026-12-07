@@ -373,16 +373,25 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         format.toUpperCase(),
       );
       if (!destination) return null;
-      const result = await call<{ path: string; bytes: number }>(
-        "convert_media",
-        { source: ref, destination, format, start: options?.range?.start ?? null, end: options?.range?.end ?? null },
-      );
-      setUnsaved("media", false);
-      written(result.path);
-      return {
-        name: basename(result.path),
-        bytes: result.bytes,
-      } satisfies MediaActionResult;
+      return runJob(options, async (job) => {
+        const result = await call<{ path: string; bytes: number }>(
+          "convert_media",
+          {
+            job,
+            source: ref,
+            destination,
+            format,
+            start: options?.range?.start ?? null,
+            end: options?.range?.end ?? null,
+          },
+        );
+        setUnsaved("media", false);
+        written(result.path);
+        return {
+          name: basename(result.path),
+          bytes: result.bytes,
+        } satisfies MediaActionResult;
+      });
     },
 
     async saveCopy(ref, suggestedName) {

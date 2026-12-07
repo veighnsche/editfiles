@@ -165,6 +165,8 @@
   let exportAbort: AbortController | null = null;
   let lastExport: TrimResult | null = null;
   let actionBusy = false;
+  let actionAbort: AbortController | null = null;
+  let actionProgress: number | null = null;
   let actionError = "";
 
   let history: HistoryEntry[] = [];
@@ -1144,6 +1146,9 @@
 
   async function makeGif() {
     if (actionBusy || exportBusy || editBusy) return;
+    const controller = beginOperation();
+    actionAbort = controller;
+    actionProgress = 0;
     try {
       actionBusy = true;
       actionError = "";
@@ -1151,15 +1156,27 @@
         workingRef,
         "gif",
         `${fileStem(doc.name)}.gif`,
-        rangeOptions,
+        {
+          ...rangeOptions,
+          signal: controller.signal,
+          onProgress: (percent) => {
+            if (actionAbort === controller) actionProgress = percent;
+          },
+        },
       );
-      if (!result) return;
+      if (actionAbort !== controller || !result) return;
       recordingHistory(`Made a GIF${hasRange ? " · In to Out" : ""}`);
       onNotify(`Wrote a GIF (${formatBytes(result.bytes)}). The original is untouched.`);
     } catch (error) {
-      actionError = errorMessage(error, "The GIF could not be written.");
+      if (actionAbort !== controller) return;
+      actionError = isCanceled(error) ? "Canceled." : errorMessage(error, "The GIF could not be written.");
       onNotify(actionError);
     } finally {
+      endOperation(controller);
+      if (actionAbort === controller) {
+        actionAbort = null;
+        actionProgress = null;
+      }
       actionBusy = false;
     }
   }
@@ -1546,7 +1563,7 @@
       {duration}
       {settings}
       busy={exportBusy || actionBusy || editBusy}
-      progress={editBusy ? editProgressDisplay : exportProgress}
+      progress={editBusy ? editProgressDisplay : exportBusy ? exportProgress : actionProgress}
       error={editError || exportError || actionError}
       {lastExport}
       {history}
@@ -1567,6 +1584,7 @@
       onCancel={() => {
         if (editBusy) cancelEdit();
         else if (exportBusy) exportAbort?.abort();
+        else if (actionBusy) actionAbort?.abort();
       }}
       onUndo={undoRange}
       onRedo={redoRange}

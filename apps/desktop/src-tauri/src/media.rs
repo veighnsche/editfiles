@@ -1,5 +1,8 @@
 use crate::files::{canonical_file, finish_atomic, refuse_same_path, temp_sibling_with_ext};
-use crate::media_jobs::{run_progress_job, validate_job};
+use crate::limits;
+use crate::media_jobs::{
+    emit_progress, run_progress_job, run_progress_with, validate_job, JobHandle,
+};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -865,23 +868,96 @@ pub async fn extract_frame(
     .map_err(|_| "Frame extraction stopped unexpectedly.".to_string())?
 }
 
-fn convert_media_blocking(
-    app: &AppHandle,
-    source: String,
-    destination: String,
-    format: String,
+/// How much of the source the conversion has to read: the In/Out range when
+/// given, otherwise the whole file. Zero means the duration is unknown.
+fn export_seconds(
+    info: &MediaInfo,
     start: Option<f64>,
     end: Option<f64>,
-) -> Result<MediaResult, String> {
-    let source_path = canonical_file(Path::new(&source))?;
-    let info = media_info(app, &source_path)?;
-    let destination_path = PathBuf::from(&destination);
-    check_destination(&source_path, &destination_path)?;
-    let temp = temp_sibling_with_ext(&destination_path, &format)?;
-    let source_text = source_path.to_string_lossy().to_string();
-    let destination_text = temp.to_string_lossy().to_string();
+) -> Result<f64, String> {
+    let start_time = start.unwrap_or(0.0);
+    if !start_time.is_finite() || start_time < 0.0 {
+        return Err("The range start is not valid.".into());
+    }
+    let end_time = match end {
+        Some(value) => {
+            if !value.is_finite() || value <= start_time {
+                return Err("Choose a range longer than zero.".into());
+            }
+            value
+        }
+        None => info.duration,
+    };
+    if !end_time.is_finite() || end_time <= start_time {
+        return Ok(0.0);
+    }
+    Ok(end_time - start_time)
+}
 
-    let arguments: Vec<String> = match format.as_str() {
+/// Refuse before ffmpeg starts when the range is past the shared GIF cap.
+fn check_gif_duration(seconds: f64) -> Result<(), String> {
+    let Some(cap) = limits::operation_limit("media.gif", "native") else {
+        return Ok(());
+    };
+    if seconds > cap as f64 {
+        return Err(limits::too_large_for_operation(
+            "media.gif",
+            "native",
+            None,
+        ));
+    }
+    Ok(())
+}
+
+/// Map one pass's 0–100 progress onto its share of the whole job.
+fn scale_progress(percent: f64, from: f64, to: f64) -> f64 {
+    let percent = percent.clamp(0.0, 100.0);
+    (from + (to - from) * percent / 100.0).clamp(0.0, 100.0)
+}
+
+const GIF_FILTER: &str = "fps=12,scale=640:-1:flags=lanczos";
+
+fn gif_palette_arguments(source: &Path, palette: &Path) -> Vec<String> {
+    vec![
+        "-y".into(),
+        "-i".into(),
+        source.to_string_lossy().to_string(),
+        "-map".into(),
+        "0:v:0".into(),
+        "-vf".into(),
+        format!("{GIF_FILTER},palettegen"),
+        "-frames:v".into(),
+        "1".into(),
+        palette.to_string_lossy().to_string(),
+    ]
+}
+
+fn gif_paletteuse_arguments(source: &Path, palette: &Path, destination: &Path) -> Vec<String> {
+    vec![
+        "-y".into(),
+        "-i".into(),
+        source.to_string_lossy().to_string(),
+        "-i".into(),
+        palette.to_string_lossy().to_string(),
+        "-lavfi".into(),
+        format!("[0:v:0]{GIF_FILTER}[x];[x][1:v]paletteuse"),
+        "-loop".into(),
+        "0".into(),
+        destination.to_string_lossy().to_string(),
+    ]
+}
+
+/// The single-pass conversion arguments for MP4, WebM, MP3 and WAV. GIF is
+/// built by `convert_gif` instead, because it needs a palette file.
+fn convert_arguments(
+    info: &MediaInfo,
+    format: &str,
+    source: &Path,
+    destination: &Path,
+) -> Result<Vec<String>, String> {
+    let source_text = source.to_string_lossy().to_string();
+    let destination_text = destination.to_string_lossy().to_string();
+    let arguments = match format {
         "mp4" => {
             if !info.video {
                 return Err("This file has no video track to convert to MP4.".into());
@@ -976,28 +1052,120 @@ fn convert_media_blocking(
                 destination_text,
             ]
         }
-        "gif" => {
-            if !info.video {
-                return Err("This file has no video track to convert to GIF.".into());
-            }
-            vec![
-                "-y".into(),
-                "-i".into(),
-                source_text,
-                "-map".into(),
-                "0:v:0".into(),
-                "-vf".into(),
-                "fps=12,scale=640:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse".into(),
-                "-loop".into(),
-                "0".into(),
-                destination_text,
-            ]
-        }
         _ => return Err("Choose MP4, WebM, MP3, WAV or GIF.".into()),
     };
-    let arguments = with_range(arguments, start, end)?;
+    Ok(arguments)
+}
 
-    if let Err(error) = run_engine(app, "ffmpeg", arguments) {
+/// Build a cancellable ffmpeg command: one output, progress on stdout.
+fn progress_command(app: &AppHandle, mut arguments: Vec<String>) -> Result<Command, String> {
+    if arguments.len() < 2 {
+        return Err("The media engine arguments are incomplete.".into());
+    }
+    let output = arguments.pop().unwrap_or_default();
+    let mut command = engine_command(app, "ffmpeg")?;
+    command
+        .args(["-nostdin", "-hide_banner", "-loglevel", "error"])
+        .args(&arguments)
+        .args(["-progress", "pipe:1", "-nostats"])
+        .arg(output);
+    Ok(command)
+}
+
+/// Two-pass GIF: `palettegen` writes a PNG next to the destination, then
+/// `paletteuse` reads the source and that palette. Both passes share one job,
+/// so Cancel stops whichever is running and the caller deletes both temps.
+fn convert_gif(
+    app: &AppHandle,
+    job: &str,
+    source_path: &Path,
+    destination_path: &Path,
+    start: Option<f64>,
+    end: Option<f64>,
+    seconds: f64,
+) -> Result<u64, String> {
+    let palette = temp_sibling_with_ext(destination_path, "png")?;
+    let temp = temp_sibling_with_ext(destination_path, "gif")?;
+    let handle = JobHandle::start(app, job)?;
+
+    let result = (|| -> Result<(), String> {
+        let palette_arguments =
+            with_range(gif_palette_arguments(source_path, &palette), start, end)?;
+        let palette_command = progress_command(app, palette_arguments)?;
+        run_progress_with(&handle, seconds, palette_command, |percent| {
+            emit_progress(
+                app,
+                job,
+                "gif-palette",
+                Some(scale_progress(percent, 0.0, 50.0)),
+            );
+        })?;
+
+        let use_arguments =
+            with_range(gif_paletteuse_arguments(source_path, &palette, &temp), start, end)?;
+        let use_command = progress_command(app, use_arguments)?;
+        run_progress_with(&handle, seconds, use_command, |percent| {
+            emit_progress(app, job, "gif", Some(scale_progress(percent, 50.0, 100.0)));
+        })?;
+        Ok(())
+    })();
+
+    let _ = std::fs::remove_file(&palette);
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    finish_atomic(&temp, destination_path)
+}
+
+fn convert_media_blocking(
+    app: &AppHandle,
+    job: &str,
+    source: String,
+    destination: String,
+    format: String,
+    start: Option<f64>,
+    end: Option<f64>,
+) -> Result<MediaResult, String> {
+    validate_job(job)?;
+    let source_path = canonical_file(Path::new(&source))?;
+    let info = media_info(app, &source_path)?;
+    let destination_path = PathBuf::from(&destination);
+    check_destination(&source_path, &destination_path)?;
+    let seconds = export_seconds(&info, start, end)?;
+
+    if format == "gif" {
+        if !info.video {
+            return Err("This file has no video track to convert to GIF.".into());
+        }
+        check_gif_duration(seconds)?;
+        let bytes = convert_gif(
+            app,
+            job,
+            &source_path,
+            &destination_path,
+            start,
+            end,
+            seconds,
+        )?;
+        return Ok(MediaResult {
+            path: destination,
+            bytes,
+        });
+    }
+
+    if !matches!(format.as_str(), "mp4" | "webm" | "mp3" | "wav") {
+        return Err("Choose MP4, WebM, MP3, WAV or GIF.".into());
+    }
+    let temp = temp_sibling_with_ext(&destination_path, &format)?;
+    let arguments = with_range(
+        convert_arguments(&info, &format, &source_path, &temp)?,
+        start,
+        end,
+    )?;
+    let command = progress_command(app, arguments)?;
+
+    if let Err(error) = run_progress_job(app, job, "convert", seconds, command) {
         let _ = std::fs::remove_file(&temp);
         return Err(error);
     }
@@ -1011,6 +1179,7 @@ fn convert_media_blocking(
 #[tauri::command]
 pub async fn convert_media(
     app: AppHandle,
+    job: String,
     source: String,
     destination: String,
     format: String,
@@ -1018,7 +1187,7 @@ pub async fn convert_media(
     end: Option<f64>,
 ) -> Result<MediaResult, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        convert_media_blocking(&app, source, destination, format, start, end)
+        convert_media_blocking(&app, &job, source, destination, format, start, end)
     })
     .await
     .map_err(|_| "Media conversion stopped unexpectedly.".to_string())?
@@ -1171,5 +1340,101 @@ mod tests {
         let filter = scale_filter(720);
         assert!(filter.contains("min(1280\\,iw)"));
         assert!(filter.contains("min(720\\,ih)"));
+    }
+
+    fn video_info(duration: f64) -> MediaInfo {
+        MediaInfo {
+            duration,
+            start: 0.0,
+            bytes: 0,
+            rotation: 0,
+            format: "MP4".into(),
+            container: "MP4".into(),
+            detail: String::new(),
+            width: 1920,
+            height: 1080,
+            audio: true,
+            video: true,
+            fps: 30.0,
+            frames: 0,
+            video_codec: "h264".into(),
+            audio_codec: "aac".into(),
+            audio_channels: 2,
+            audio_rate: 48000,
+        }
+    }
+
+    #[test]
+    fn refuses_a_gif_over_the_shared_limit() {
+        // The cap comes from limits.json (media.gif, native), not a local constant.
+        assert_eq!(limits::operation_limit("media.gif", "native"), Some(60));
+        assert!(check_gif_duration(59.5).is_ok());
+        assert!(check_gif_duration(60.0).is_ok());
+        let error = check_gif_duration(60.5).unwrap_err();
+        assert_eq!(
+            error,
+            limits::too_large_for_operation("media.gif", "native", None)
+        );
+        assert!(error.contains("60 seconds"), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_whole_two_hour_source_as_a_gif() {
+        let info = video_info(7_200.0);
+        // No In/Out range means the whole file, so a 2-hour source is refused.
+        let whole = export_seconds(&info, None, None).unwrap();
+        assert_eq!(whole, 7_200.0);
+        assert!(check_gif_duration(whole).is_err());
+
+        // A 60-second range on the same source is allowed.
+        let range = export_seconds(&info, Some(10.0), Some(70.0)).unwrap();
+        assert_eq!(range, 60.0);
+        assert!(check_gif_duration(range).is_ok());
+    }
+
+    #[test]
+    fn builds_two_pass_gif_arguments() {
+        let source = Path::new("/in/clip.mp4");
+        let palette = Path::new("/out/.palette.png");
+        let output = Path::new("/out/.clip.gif");
+
+        let first = gif_palette_arguments(source, palette);
+        assert_eq!(first.last().unwrap(), "/out/.palette.png");
+        let filter = &first[first.iter().position(|value| value == "-vf").unwrap() + 1];
+        assert_eq!(
+            filter,
+            "fps=12,scale=640:-1:flags=lanczos,palettegen"
+        );
+        assert!(!first.iter().any(|value| value == "-lavfi"));
+
+        let second = gif_paletteuse_arguments(source, palette, output);
+        assert_eq!(
+            second[second.iter().position(|value| value == "-i").unwrap() + 1],
+            "/in/clip.mp4"
+        );
+        let palette_input = second.iter().rposition(|value| value == "-i").unwrap();
+        assert_eq!(second[palette_input + 1], "/out/.palette.png");
+        let filter = &second[second.iter().position(|value| value == "-lavfi").unwrap() + 1];
+        assert!(filter.starts_with("[0:v:0]"));
+        assert!(filter.contains("fps=12,scale=640:-1:flags=lanczos"));
+        assert!(filter.contains("[1:v]paletteuse"));
+        assert_eq!(second.last().unwrap(), "/out/.clip.gif");
+
+        // The range goes before the first input, so both passes read only it.
+        let ranged = with_range(first, Some(1.0), Some(61.0)).unwrap();
+        assert_eq!(
+            &ranged[..6],
+            ["-y", "-ss", "1.000", "-to", "61.000", "-i"]
+        );
+    }
+
+    #[test]
+    fn splits_gif_progress_between_the_two_passes() {
+        assert_eq!(scale_progress(0.0, 0.0, 50.0), 0.0);
+        assert_eq!(scale_progress(50.0, 0.0, 50.0), 25.0);
+        assert_eq!(scale_progress(100.0, 0.0, 50.0), 50.0);
+        assert_eq!(scale_progress(0.0, 50.0, 100.0), 50.0);
+        assert_eq!(scale_progress(100.0, 50.0, 100.0), 100.0);
+        assert_eq!(scale_progress(150.0, 50.0, 100.0), 100.0);
     }
 }
