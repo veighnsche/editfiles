@@ -1,4 +1,6 @@
-use crate::{TransformSpec, inspect, parse_format, strip_metadata, strip_metadata_report, transform};
+use crate::{
+    TransformSpec, inspect, parse_format, strip_metadata, strip_metadata_report, transform,
+};
 use wasm_bindgen::prelude::*;
 
 fn error(message: String) -> JsValue {

@@ -3,7 +3,9 @@ import { formatBytes } from "../../format";
 import { openMenu } from "../../menu";
 import { copyName } from "../../vocabulary";
 import type { ImageHost, ImageSnapshot } from "../../workspaces/contracts";
+import { runTauriJob } from "./jobs";
 import { canStripMetadata, describeRemovedMetadata, STRIP_UNSUPPORTED } from "../../workspaces/image/metadata";
+import { isReadOnly } from "../../workspaces/image/limits";
 import { besideSource, describeWrite } from "./paths";
 import { invokeSave, revertOnDisk, saveError, writtenActions, type HostContext } from "./hostSupport";
 
@@ -14,126 +16,150 @@ function imageExt(format: string): string {
   return value || "png";
 }
 
-function imageSnapshot(result: {
+type ImageResult = {
+  /** Where the window shows the result (a cached preview when it is large). */
   path: string;
+  /** The file holding the full result. */
+  source: string;
   format: string;
   width: number;
   height: number;
   bytes: number;
-}): ImageSnapshot {
+  preview: boolean;
+};
+
+function imageSnapshot(result: ImageResult, note?: string): ImageSnapshot {
   return {
     ref: convertFileSrc(result.path),
-    saveRef: result.path,
+    saveRef: result.source,
     width: result.width,
     height: result.height,
     format: result.format,
     ext: imageExt(result.format),
     bytes: result.bytes,
+    note,
   };
 }
 
 export function createImageHost(context: HostContext): ImageHost {
   const host: ImageHost = {
-    async open() {
+    async open(options) {
       if (context.ext === "psd") {
         throw new Error(
           "PSD files are recognised, but preview and editing are not supported yet. The original is unchanged.",
         );
       }
-      const { invoke } = await import("@tauri-apps/api/core");
-      const info = await invoke<{
+      const info = await runTauriJob<{
         path: string;
+        source: string;
         format: string;
         width: number;
         height: number;
         bytes: number;
-      }>("inspect_image", { path: context.doc.path });
+        preview: boolean;
+      }>("inspect_image", { path: context.doc.path }, options);
       const workingExt = imageExt(info.format);
+      const note =
+        info.format === "SVG"
+          ? "SVG is rasterized for preview and editing. The original vector file is untouched."
+          : info.format === "HEIC"
+            ? "HEIC is decoded locally for preview and editing. The original is untouched."
+            : undefined;
       return {
         ref: convertFileSrc(info.path),
-        saveRef: info.path,
+        saveRef: info.source,
         originalRef: context.doc.path,
         width: info.width,
         height: info.height,
         format: info.format,
         ext: workingExt,
         bytes: info.bytes,
-        note:
-          info.format === "SVG"
-            ? "SVG is rasterized for preview and editing. The original vector file is untouched."
-            : info.format === "HEIC"
-              ? "HEIC is decoded locally for preview and editing. The original is untouched."
-              : undefined,
+        note,
       };
     },
-    async edit(base, edit) {
+    async edit(base, edit, options) {
       context.onUnsaved("image", true);
-      const { invoke } = await import("@tauri-apps/api/core");
-      let result: {
-        path: string;
-        format: string;
-        width: number;
-        height: number;
-        bytes: number;
-      };
+      let result: ImageResult;
       if (edit.kind === "resize") {
-        result = await invoke("resize_image", {
-          source: base.saveRef,
-          destination: null,
-          width: edit.mode === "pixels" ? edit.width : null,
-          height: edit.mode === "pixels" ? edit.height : null,
-          percent: edit.mode === "percent" ? edit.percent : null,
-          preserveAspect: edit.lock,
-          format: null,
-          quality: null,
-        });
+        result = await runTauriJob<ImageResult>(
+          "resize_image",
+          {
+            source: base.saveRef,
+            destination: null,
+            width: edit.mode === "pixels" ? edit.width : null,
+            height: edit.mode === "pixels" ? edit.height : null,
+            percent: edit.mode === "percent" ? edit.percent : null,
+            preserveAspect: edit.lock,
+            format: null,
+            quality: null,
+          },
+          options,
+        );
       } else if (edit.kind === "crop") {
-        result = await invoke("crop_image", {
-          source: base.saveRef,
-          destination: null,
-          x: edit.x,
-          y: edit.y,
-          width: edit.width,
-          height: edit.height,
-          format: null,
-          quality: null,
-        });
+        result = await runTauriJob<ImageResult>(
+          "crop_image",
+          {
+            source: base.saveRef,
+            destination: null,
+            x: edit.x,
+            y: edit.y,
+            width: edit.width,
+            height: edit.height,
+            format: null,
+            quality: null,
+          },
+          options,
+        );
       } else if (edit.kind === "rotate") {
-        result = await invoke("rotate_image", {
-          source: base.saveRef,
-          destination: null,
-          quarterTurns: edit.turns,
-          flipHorizontal: edit.flipX ?? false,
-          flipVertical: edit.flipY ?? false,
-          format: null,
-          quality: null,
-        });
+        result = await runTauriJob<ImageResult>(
+          "rotate_image",
+          {
+            source: base.saveRef,
+            destination: null,
+            quarterTurns: edit.turns,
+            flipHorizontal: edit.flipX ?? false,
+            flipVertical: edit.flipY ?? false,
+            format: null,
+            quality: null,
+          },
+          options,
+        );
       } else if (edit.kind === "compress") {
-        result = await invoke("compress_image", { source: base.saveRef, quality: edit.quality });
+        result = await runTauriJob<ImageResult>(
+          "compress_image",
+          { source: base.saveRef, quality: edit.quality },
+          options,
+        );
       } else {
-        result = await invoke("encode_image", {
+        result = await runTauriJob<ImageResult>(
+          "encode_image",
+          {
+            source: base.saveRef,
+            destination: null,
+            format: edit.format,
+            quality: edit.quality,
+          },
+          options,
+        );
+      }
+      return imageSnapshot(result, isReadOnly(base) ? base.note : undefined);
+    },
+    async estimate(base, edit) {
+      if (edit.kind === "compress") {
+        const result = await runTauriJob<ImageResult>("compress_image", {
+          source: base.saveRef,
+          quality: edit.quality,
+        });
+        return result.bytes;
+      }
+      if (edit.kind === "encode") {
+        const result = await runTauriJob<ImageResult>("encode_image", {
           source: base.saveRef,
           destination: null,
           format: edit.format,
           quality: edit.quality,
         });
-      }
-      return imageSnapshot(result);
-    },
-    async estimate(base, edit) {
-      const { invoke } = await import("@tauri-apps/api/core");
-      if (edit.kind === "compress") {
-        return (await invoke<{ bytes: number }>("compress_image", { source: base.saveRef, quality: edit.quality })).bytes;
-      }
-      if (edit.kind === "encode") {
-        return (
-          await invoke<{ bytes: number }>("encode_image", {
-            source: base.saveRef,
-            destination: null,
-            format: edit.format,
-            quality: edit.quality,
-          })
-        ).bytes;
+        return result.bytes;
       }
       return base.bytes;
     },
@@ -144,14 +170,13 @@ export function createImageHost(context: HostContext): ImageHost {
         filters: [{ name: edit.format.toUpperCase(), extensions: [edit.format] }],
       });
       if (typeof destination !== "string") return;
-      const { invoke } = await import("@tauri-apps/api/core");
-      const result = await invoke<{ path: string; bytes: number }>("encode_image", {
+      const result = await runTauriJob<ImageResult>("encode_image", {
         source: base.saveRef,
         destination,
         format: edit.format,
         quality: edit.quality,
       });
-      context.onNotify(`Exported ${describeWrite(result.path)} (${formatBytes(result.bytes)}).`, writtenActions(context, result.path));
+      context.onNotify(`Exported ${describeWrite(result.source)} (${formatBytes(result.bytes)}).`, writtenActions(context, result.source));
     },
     async stripMetadata(base) {
       context.onUnsaved("image", true);
@@ -164,8 +189,9 @@ export function createImageHost(context: HostContext): ImageHost {
         afterBytes: number;
         removed: string[];
       }>("strip_image_metadata", { source: base.saveRef, destination: null });
+      // The pixels did not change, so the open preview still shows the right picture.
       return {
-        ref: convertFileSrc(result.path),
+        ref: base.ref,
         saveRef: result.path,
         width: base.width,
         height: base.height,

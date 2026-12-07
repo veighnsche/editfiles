@@ -10,6 +10,7 @@
   } from "../contracts";
   import { ACTIONS, copyName, undoLabel } from "../../vocabulary.ts";
   import { canStripMetadata } from "./metadata";
+  import { isReadOnly, MAX_EDIT_SIDE } from "./limits";
   import MediaCropOverlay from "../media/MediaCropOverlay.svelte";
   import type { CropRect } from "../../media/media";
 
@@ -37,6 +38,8 @@
   let future: Array<{ snap: ImageSnapshot; label: string }> = [];
   let loading = true;
   let error = "";
+  let progressLabel = "";
+  let openController: AbortController | undefined;
   let working = false;
   let mode: "fit" | "actual" = "fit";
   let tool: "resize" | "crop" | "compress" | "export" | null = null;
@@ -76,6 +79,7 @@
 
   $: width = state?.width ?? 0;
   $: height = state?.height ?? 0;
+  $: readOnly = isReadOnly(state);
   $: formatLabel = state?.format ?? doc.ext.toUpperCase();
   $: workingBytes = state?.bytes ?? 0;
   $: cropOutside =
@@ -105,8 +109,9 @@
     };
   }
 
-  // The crop in pixels, as the shared overlay's 0–1 rectangle and back.
-  $: cropNatural = { w: image?.naturalWidth || width, h: image?.naturalHeight || height };
+  // The crop in pixels, as the shared overlay's 0–1 rectangle and back. The displayed image
+  // may be a smaller preview, so the real size comes from the snapshot, not naturalWidth.
+  $: cropNatural = { w: width || image?.naturalWidth || 0, h: height || image?.naturalHeight || 0 };
   $: cropFraction = cropKey && cropNatural.w && cropNatural.h
     ? (() => {
         const x = Math.max(0, Math.min(cropX, cropNatural.w));
@@ -129,7 +134,7 @@
   }
 
   function openTool(next: "resize" | "crop" | "compress" | "export") {
-    if (!state) return;
+    if (!state || readOnly) return;
     const wasOpen = tool !== null;
     tool = next;
     // Over the image (drawer or sheet), focus moves into the panel.
@@ -268,7 +273,7 @@
   function changeWidth(event: Event) {
     targetWidth = Math.max(
       1,
-      Math.min(12000, Math.round(Number((event.currentTarget as HTMLInputElement).value) || 1)),
+      Math.min(MAX_EDIT_SIDE, Math.round(Number((event.currentTarget as HTMLInputElement).value) || 1)),
     );
     if (lockRatio && width && height) {
       targetHeight = Math.max(1, Math.round(targetWidth * (height / width)));
@@ -278,7 +283,7 @@
   function changeHeight(event: Event) {
     targetHeight = Math.max(
       1,
-      Math.min(12000, Math.round(Number((event.currentTarget as HTMLInputElement).value) || 1)),
+      Math.min(MAX_EDIT_SIDE, Math.round(Number((event.currentTarget as HTMLInputElement).value) || 1)),
     );
     if (lockRatio && width && height) {
       targetWidth = Math.max(1, Math.round(targetHeight * (width / height)));
@@ -294,6 +299,10 @@
   /** Apply a tool to the open image; `label` names the Undo step ("Crop"). */
   async function edit(spec: ImageEdit, label: string) {
     if (working || !state) return;
+    if (readOnly) {
+      host.notify(state.note ?? "This image opens read-only.");
+      return;
+    }
     const base = state;
     working = true;
     try {
@@ -318,11 +327,10 @@
     } else if (
       targetWidth < 1 ||
       targetHeight < 1 ||
-      targetWidth > 12000 ||
-      targetHeight > 12000 ||
-      targetWidth * targetHeight > 40_000_000
+      targetWidth > MAX_EDIT_SIDE ||
+      targetHeight > MAX_EDIT_SIDE
     ) {
-      host.notify("Choose a size below 12,000 pixels per side and 40 megapixels.");
+      host.notify(`Choose a size below ${MAX_EDIT_SIDE} pixels per side.`);
       return;
     }
     void edit(
@@ -365,6 +373,10 @@
 
   async function strip() {
     if (working || !state) return;
+    if (readOnly) {
+      host.notify(state.note ?? "This image opens read-only.");
+      return;
+    }
     const base = state;
     working = true;
     try {
@@ -477,6 +489,7 @@
 
   /** Export… (⇧⌘E): another format, as a new file. */
   export function openExport() {
+    if (readOnly) return;
     openTool("export");
   }
 
@@ -542,14 +555,26 @@
   }
 
   onMount(async () => {
+    openController = new AbortController();
     try {
-      const first = await host.open();
+      const first = await host.open({
+        signal: openController.signal,
+        onProgress: (progress) => {
+          progressLabel = progress.label;
+        },
+      });
       initial = first;
       state = first;
     } catch (err) {
-      error = err instanceof Error ? err.message : "This image could not be read.";
+      error = openController.signal.aborted
+        ? "Cancelled."
+        : err instanceof Error
+          ? err.message
+          : "This image could not be read.";
     } finally {
       loading = false;
+      progressLabel = "";
+      openController = undefined;
     }
   });
 
@@ -561,6 +586,7 @@
   });
 
   onDestroy(() => {
+    openController?.abort();
     resizeObserver?.disconnect();
     clearTimeout(estimateTimer);
     host.dispose?.();
@@ -574,33 +600,37 @@
 <div class="desk-image" bind:this={rootEl}>
   <aside class="desk-image-rail side-rail ws-rail" data-narrow="strip" aria-label="Image tools" bind:this={railEl}>
     <h2 class="side-rail-heading">Tools</h2>
-    <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "resize"} data-tool="resize" title="Resize" onclick={() => openTool("resize")}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-resize"></use></svg><span class="ws-label">Resize</span>
-    </button>
-    <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "crop"} data-tool="crop" title="Crop" onclick={() => openTool("crop")}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg><span class="ws-label">Crop</span>
-    </button>
-    <button type="button" class="side-rail-row ws-rail-tool" title="Rotate Left" onclick={() => rotate(3)} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-arrow-counter-clockwise"></use></svg><span class="ws-label">Rotate Left</span>
-    </button>
-    <button type="button" class="side-rail-row ws-rail-tool" title="Rotate Right" onclick={() => rotate(1)} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg><span class="ws-label">Rotate Right</span>
-    </button>
-    <button type="button" class="side-rail-row ws-rail-tool" title="Flip Horizontal" onclick={() => flip("x")} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-flip-horizontal"></use></svg><span class="ws-label">Flip Horizontal</span>
-    </button>
-    <button type="button" class="side-rail-row ws-rail-tool" title="Flip Vertical" onclick={() => flip("y")} disabled={working}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-flip-vertical"></use></svg><span class="ws-label">Flip Vertical</span>
-    </button>
-    {#if compressible}
-      <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "compress"} data-tool="compress" title="Compress" onclick={() => openTool("compress")}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg><span class="ws-label">Compress</span>
+    {#if !readOnly}
+      <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "resize"} data-tool="resize" title="Resize" onclick={() => openTool("resize")}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-resize"></use></svg><span class="ws-label">Resize</span>
       </button>
-    {/if}
-    {#if canStripMetadata(state?.ext ?? doc.ext)}
-      <button type="button" class="side-rail-row ws-rail-tool" title="Strip Metadata" onclick={() => void strip()} disabled={working}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-shield"></use></svg><span class="ws-label">Strip Metadata</span>
+      <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "crop"} data-tool="crop" title="Crop" onclick={() => openTool("crop")}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg><span class="ws-label">Crop</span>
       </button>
+      <button type="button" class="side-rail-row ws-rail-tool" title="Rotate Left" onclick={() => rotate(3)} disabled={working}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-arrow-counter-clockwise"></use></svg><span class="ws-label">Rotate Left</span>
+      </button>
+      <button type="button" class="side-rail-row ws-rail-tool" title="Rotate Right" onclick={() => rotate(1)} disabled={working}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-rotate"></use></svg><span class="ws-label">Rotate Right</span>
+      </button>
+      <button type="button" class="side-rail-row ws-rail-tool" title="Flip Horizontal" onclick={() => flip("x")} disabled={working}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-flip-horizontal"></use></svg><span class="ws-label">Flip Horizontal</span>
+      </button>
+      <button type="button" class="side-rail-row ws-rail-tool" title="Flip Vertical" onclick={() => flip("y")} disabled={working}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-flip-vertical"></use></svg><span class="ws-label">Flip Vertical</span>
+      </button>
+      {#if compressible}
+        <button type="button" class="side-rail-row ws-rail-tool" class:active={tool === "compress"} data-tool="compress" title="Compress" onclick={() => openTool("compress")}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg><span class="ws-label">Compress</span>
+        </button>
+      {/if}
+      {#if canStripMetadata(state?.ext ?? doc.ext)}
+        <button type="button" class="side-rail-row ws-rail-tool" title="Strip Metadata" onclick={() => void strip()} disabled={working}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-shield"></use></svg><span class="ws-label">Strip Metadata</span>
+        </button>
+      {/if}
+    {:else}
+      <p class="side-rail-empty">{state?.note ?? "This image opens read-only."}</p>
     {/if}
     <!-- History rows stay off the narrow strip: Undo and Redo are in the Edit menu and ⌘Z. -->
     <h2 class="side-rail-heading">History</h2>
@@ -634,7 +664,7 @@
         onkeydown={(event) => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); comparing = true; } }}
         onkeyup={() => (comparing = false)}
       >Compare</button>
-      <button type="button" class="btn-tool image-export" onclick={() => openTool("export")} disabled={!state}>{ACTIONS.export}</button>
+      <button type="button" class="btn-tool image-export" onclick={() => openTool("export")} disabled={!state || readOnly} title={readOnly ? state?.note : ACTIONS.export}>{ACTIONS.export}</button>
       <span class="seg-group" role="group" aria-label="Zoom">
         <button type="button" class:active={mode === "fit"} aria-pressed={mode === "fit"} onclick={() => (mode = "fit")}>Fit</button>
         <button type="button" class:active={mode === "actual"} aria-pressed={mode === "actual"} title="Actual size" onclick={() => (mode = "actual")}>100%</button>
@@ -644,7 +674,12 @@
     <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
     <div bind:this={canvasEl} class="desk-image-canvas" class:actual={mode === "actual"} role="region" aria-label="Image preview" tabindex="0" onkeydown={canvasKeydown} onkeyup={canvasKeyup}>
       {#if loading}
-        <p class="desk-empty">Reading the image…</p>
+        <p class="desk-empty">
+          {progressLabel || "Reading the image…"}
+          {#if openController && !openController.signal.aborted}
+            <button type="button" class="btn-tool image-open-cancel" onclick={() => openController?.abort()}>Cancel</button>
+          {/if}
+        </p>
       {:else if error}
         <p class="desk-empty">{error}</p>
       {:else if state}
@@ -692,8 +727,8 @@
           </div>
           {#if resizeMode === "pixels"}
             <div class="desk-image-field-row">
-              <label>Width <input type="number" min="1" max="12000" value={targetWidth} oninput={changeWidth} /></label>
-              <label>Height <input type="number" min="1" max="12000" value={targetHeight} oninput={changeHeight} /></label>
+              <label>Width <input type="number" min="1" max={MAX_EDIT_SIDE} value={targetWidth} oninput={changeWidth} /></label>
+              <label>Height <input type="number" min="1" max={MAX_EDIT_SIDE} value={targetHeight} oninput={changeHeight} /></label>
             </div>
             <label class="desk-image-check"><input type="checkbox" bind:checked={lockRatio} /> Keep proportions</label>
           {:else}
@@ -916,6 +951,13 @@
   .desk-image-apply:hover:not(:disabled) { background: var(--action-primary-hover); border-color: var(--action-primary-hover); }
   .desk-image-apply:disabled { background: var(--bg-subtle); border-color: var(--border-subtle); color: var(--text-secondary); cursor: default; }
   .desk-empty { color: var(--text-secondary); font-size: var(--text-sm); }
+  .desk-empty .image-open-cancel { margin-left: 8px; }
+  .side-rail-empty {
+    margin: 4px 10px;
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+  }
 
   /* Narrow: rail strip above the image, panel as a bottom sheet; the bar drops its note
      and keeps Compare, Export… and Fit | 100% on one row. */

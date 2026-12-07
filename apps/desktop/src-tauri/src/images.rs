@@ -1,31 +1,47 @@
 use crate::files::{canonical_file, finish_atomic, refuse_same_path, temp_sibling_with_ext};
+use crate::jobs::{CANCELLED, Job, JobEvent};
 use crate::media_jobs::{JobHandle, emit_batch_progress, validate_job};
-use image::{DynamicImage, GenericImageView, ImageEncoder, ImageFormat, imageops::FilterType};
+use image::{DynamicImage, GenericImageView, ImageEncoder, ImageFormat};
 use serde::{Deserialize, Serialize};
+use std::collections::hash_map::DefaultHasher;
 use std::fs::{self, File};
+use std::hash::{Hash, Hasher};
 use std::io::BufWriter;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager};
 
+/// A preview shown for a large image is never wider or taller than this.
+const PREVIEW_MAX_SIDE: u32 = editfiles_core_image::PREVIEW_MAX_SIDE;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ImageInfo {
+    /// Where the window shows the image: a cached preview for a large file, otherwise the
+    /// file itself (or the decoded copy of an SVG, HEIC or TIFF).
     pub path: String,
+    /// The file edits read. It is the original unless the format had to be decoded first.
+    pub source: String,
     pub name: String,
     pub format: String,
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
     pub alpha: bool,
+    /// True when `path` is a downscaled preview of `source`.
+    pub preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ImageResult {
+    /// Where the window shows the result: a cached preview when the result is large.
     pub path: String,
+    /// The file holding the full result.
+    pub source: String,
     pub format: String,
     pub width: u32,
     pub height: u32,
     pub bytes: u64,
+    pub preview: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,8 +166,7 @@ fn image_name(path: &Path) -> String {
 }
 
 fn rasterize_svg(path: &Path) -> Result<DynamicImage, String> {
-    let data = fs::read(path)
-        .map_err(|_| "This SVG could not be read.".to_string())?;
+    let data = fs::read(path).map_err(|_| "This SVG could not be read.".to_string())?;
     let mut options = resvg::usvg::Options::default();
     options.fontdb_mut().load_system_fonts();
     let tree = resvg::usvg::Tree::from_data(&data, &options)
@@ -283,6 +298,12 @@ fn decode_avif(path: &Path) -> Result<DynamicImage, String> {
 }
 
 fn load(app: Option<&AppHandle>, path: &Path) -> Result<DynamicImage, String> {
+    let image = load_any(app, path)?;
+    editfiles_core_image::check_dimensions(image.width(), image.height())?;
+    Ok(image)
+}
+
+fn load_any(app: Option<&AppHandle>, path: &Path) -> Result<DynamicImage, String> {
     let extension = path
         .extension()
         .and_then(|value| value.to_str())
@@ -297,8 +318,8 @@ fn load(app: Option<&AppHandle>, path: &Path) -> Result<DynamicImage, String> {
     if extension == "heic" || extension == "heif" {
         let app = app.ok_or_else(|| "HEIC preview needs the desktop app.".to_string())?;
         let converted = convert_heic(app, path)?;
-        let decoded = image::open(&converted)
-            .map_err(|_| "The HEIC image could not be decoded.".to_string());
+        let decoded =
+            image::open(&converted).map_err(|_| "The HEIC image could not be decoded.".to_string());
         let _ = fs::remove_file(&converted);
         return decoded;
     }
@@ -319,10 +340,91 @@ fn cache_path(app: &AppHandle, extension: &str) -> Result<PathBuf, String> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    Ok(directory.join(format!(
-        "work-{}-{stamp}.{extension}",
-        std::process::id()
-    )))
+    Ok(directory.join(format!("work-{}-{stamp}.{extension}", std::process::id())))
+}
+
+fn preview_directory(app: &AppHandle) -> Result<PathBuf, String> {
+    let directory = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "The image work folder is unavailable.".to_string())?
+        .join("image-preview");
+    fs::create_dir_all(&directory)
+        .map_err(|_| "The image work folder could not be created.".to_string())?;
+    Ok(directory)
+}
+
+/// A cache key for one version of a file: its path, size and modification time. A changed
+/// file gets a new key, so a stale preview is never shown (docs/LARGE_FILES_PLAN.md 4C).
+fn identity_key(path: &Path) -> String {
+    let metadata = fs::metadata(path).ok();
+    let length = metadata.as_ref().map(|value| value.len()).unwrap_or(0);
+    let modified = metadata
+        .and_then(|value| value.modified().ok())
+        .and_then(|value| value.duration_since(UNIX_EPOCH).ok())
+        .map(|value| value.as_nanos())
+        .unwrap_or(0);
+    let mut hasher = DefaultHasher::new();
+    path.to_string_lossy().hash(&mut hasher);
+    length.hash(&mut hasher);
+    modified.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn preview_file_for(app: &AppHandle, source: &Path) -> Result<PathBuf, String> {
+    Ok(preview_directory(app)?.join(format!("view-{}.png", identity_key(source))))
+}
+
+/// Write the preview of `image` beside its cache key, unless it is already there. Returns the
+/// file when the image is larger than the preview side.
+fn write_preview(
+    app: &AppHandle,
+    source: &Path,
+    image: &DynamicImage,
+) -> Result<Option<PathBuf>, String> {
+    let (width, height) = image.dimensions();
+    if width <= PREVIEW_MAX_SIDE && height <= PREVIEW_MAX_SIDE {
+        return Ok(None);
+    }
+    let preview = preview_file_for(app, source)?;
+    if preview.is_file() {
+        return Ok(Some(preview));
+    }
+    let small = editfiles_core_image::fit_within(image, PREVIEW_MAX_SIDE)?;
+    let temp = temp_sibling_with_ext(&preview, "png")?;
+    if small.save_with_format(&temp, ImageFormat::Png).is_err() {
+        let _ = fs::remove_file(&temp);
+        return Err("The image preview could not be written.".to_string());
+    }
+    finish_atomic(&temp, &preview)?;
+    Ok(Some(preview))
+}
+
+/// A preview generated from the file's bytes. PNG is decoded row by row so a 300 MP file
+/// never sits whole in memory; other formats decode once and use fast_image_resize.
+fn preview_file_from_bytes(
+    app: &AppHandle,
+    source: &Path,
+    bytes: &[u8],
+    extension: &str,
+    job: Option<&Job>,
+) -> Result<Option<PathBuf>, String> {
+    let cache = preview_file_for(app, source)?;
+    if cache.is_file() {
+        return Ok(Some(cache));
+    }
+    let cancelled = || job.map(Job::is_cancelled).unwrap_or(false);
+    if cancelled() {
+        return Err(CANCELLED.into());
+    }
+    let preview = editfiles_core_image::preview(bytes, extension, PREVIEW_MAX_SIDE, &cancelled)?;
+    let temp = temp_sibling_with_ext(&cache, "png")?;
+    if preview.save_with_format(&temp, ImageFormat::Png).is_err() {
+        let _ = fs::remove_file(&temp);
+        return Err("The image preview could not be written.".to_string());
+    }
+    finish_atomic(&temp, &cache)?;
+    Ok(Some(cache))
 }
 
 fn save_image(
@@ -363,8 +465,7 @@ fn save_image_cancellable(
             let rgba = image.to_rgba8();
             let encoded = webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height());
             let memory = encoded.encode(quality.clamp(1, 100) as f32);
-            fs::write(&temp, &*memory)
-                .map_err(|_| "The WebP could not be written.".to_string())
+            fs::write(&temp, &*memory).map_err(|_| "The WebP could not be written.".to_string())
         }
         ImageFormat::Avif => (|| -> Result<(), String> {
             let file =
@@ -405,28 +506,26 @@ fn save_image_cancellable(
 }
 
 pub(crate) fn prune_image_cache(app: &AppHandle) {
-    let Ok(root) = app
-        .path()
-        .app_cache_dir()
-        .map(|directory| directory.join("image-work"))
-    else {
-        return;
-    };
-    let Ok(entries) = fs::read_dir(&root) else {
+    let Ok(root) = app.path().app_cache_dir() else {
         return;
     };
     let now = SystemTime::now();
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let old = entry
-            .metadata()
-            .and_then(|metadata| metadata.modified())
-            .ok()
-            .and_then(|time| now.duration_since(time).ok())
-            .map(|age| age.as_secs() > 24 * 60 * 60)
-            .unwrap_or(false);
-        if old {
-            let _ = fs::remove_file(&path);
+    for folder in ["image-work", "image-preview"] {
+        let Ok(entries) = fs::read_dir(root.join(folder)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let old = entry
+                .metadata()
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|time| now.duration_since(time).ok())
+                .map(|age| age.as_secs() > 24 * 60 * 60)
+                .unwrap_or(false);
+            if old {
+                let _ = fs::remove_file(&path);
+            }
         }
     }
 }
@@ -438,13 +537,10 @@ fn finish(
     requested_format: Option<String>,
     quality: Option<u8>,
     source: &Path,
+    job: Option<&Job>,
 ) -> Result<ImageResult, String> {
     let destination_path = destination.as_ref().map(PathBuf::from);
-    let format = format_for(
-        requested_format,
-        destination_path.as_deref(),
-        source,
-    )?;
+    let format = format_for(requested_format, destination_path.as_deref(), source)?;
 
     let path = match destination_path {
         Some(path) => path,
@@ -454,21 +550,48 @@ fn finish(
     refuse_same_path(source, &path)?;
 
     let dimensions = image.dimensions();
-    save_image(&image, &path, format, quality.unwrap_or(84))?;
+    if let Some(job) = job {
+        job.check()?;
+        job.progress(0, Some(2), "Writing the image…");
+    }
+    save_image_cancellable(&image, &path, format, quality.unwrap_or(84), &|| {
+        job.map(Job::is_cancelled).unwrap_or(false)
+    })?;
     let bytes = fs::metadata(&path)
         .map_err(|_| "The output size could not be read.".to_string())?
         .len();
 
+    if let Some(job) = job {
+        job.progress(1, Some(2), "Preparing the preview…");
+        job.check()?;
+    }
+    // A big result is shown through a cached preview, like the opened file, so the webview
+    // never decodes hundreds of megapixels just to draw it.
+    let preview = write_preview(app, &path, &image)?;
+    if let Some(job) = job {
+        job.progress(2, Some(2), "Done.");
+    }
+
     Ok(ImageResult {
-        path: path.to_string_lossy().to_string(),
+        path: preview
+            .as_ref()
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .to_string(),
+        source: path.to_string_lossy().to_string(),
         format: format_name(format).into(),
         width: dimensions.0,
         height: dimensions.1,
         bytes,
+        preview: preview.is_some(),
     })
 }
 
-fn inspect_image_core(app: Option<&AppHandle>, path: &Path) -> Result<ImageInfo, String> {
+fn inspect_image_core(
+    app: Option<&AppHandle>,
+    path: &Path,
+    job: Option<&Job>,
+) -> Result<ImageInfo, String> {
     let canonical = canonical_file(path)?;
     let extension = canonical
         .extension()
@@ -483,32 +606,55 @@ fn inspect_image_core(app: Option<&AppHandle>, path: &Path) -> Result<ImageInfo,
             .unwrap_or("Image")
             .to_string(),
     };
+    if let Some(job) = job {
+        job.check()?;
+    }
 
-    let (width, height, alpha, renderable) = if extension == "svg" {
+    let (width, height, alpha, source, preview) = if extension == "svg" {
+        // A vector file has no pixels to inspect; rasterize it at preview size, which is also
+        // the working image every SVG edit uses.
         let image = rasterize_svg(&canonical)?;
         let renderable = match app {
             Some(app) => {
-                let path = cache_path(app, "png")?;
-                image
-                    .save_with_format(&path, ImageFormat::Png)
-                    .map_err(|_| "The SVG preview could not be written.".to_string())?;
+                let path = preview_file_for(app, &canonical)?;
+                if !path.is_file() {
+                    let temp = temp_sibling_with_ext(&path, "png")?;
+                    if image.save_with_format(&temp, ImageFormat::Png).is_err() {
+                        let _ = fs::remove_file(&temp);
+                        return Err("The SVG preview could not be written.".to_string());
+                    }
+                    finish_atomic(&temp, &path)?;
+                }
                 path
             }
             None => canonical.clone(),
         };
         let (width, height) = image.dimensions();
-        (width, height, image.color().has_alpha(), renderable)
+        (width, height, image.color().has_alpha(), renderable, None)
     } else if extension == "heic" || extension == "heif" {
         let app = app.ok_or_else(|| "HEIC preview needs the desktop app.".to_string())?;
         let converted = convert_heic(app, &canonical)?;
         let image = image::open(&converted)
             .map_err(|_| "The HEIC image could not be decoded.".to_string())?;
         let (width, height) = image.dimensions();
-        (width, height, image.color().has_alpha(), converted)
+        editfiles_core_image::check_dimensions(width, height)?;
+        let preview = write_preview(app, &converted, &image)?;
+        (width, height, image.color().has_alpha(), converted, preview)
     } else if extension == "avif" {
         let image = decode_avif(&canonical)?;
         let (width, height) = image.dimensions();
-        (width, height, image.color().has_alpha(), canonical.clone())
+        editfiles_core_image::check_dimensions(width, height)?;
+        let preview = match app {
+            Some(app) => write_preview(app, &canonical, &image)?,
+            None => None,
+        };
+        (
+            width,
+            height,
+            image.color().has_alpha(),
+            canonical.clone(),
+            preview,
+        )
     } else {
         // Header only: dimensions and alpha come from the decoder without its pixels (N4).
         use image::ImageDecoder as _;
@@ -522,36 +668,112 @@ fn inspect_image_core(app: Option<&AppHandle>, path: &Path) -> Result<ImageInfo,
                     .to_string()
             })?;
         let (width, height) = decoder.dimensions();
-        (width, height, decoder.color_type().has_alpha(), canonical.clone())
+        editfiles_core_image::check_dimensions(width, height)?;
+        let preview = match app {
+            Some(app) if width > PREVIEW_MAX_SIDE || height > PREVIEW_MAX_SIDE => {
+                if let Some(job) = job {
+                    job.progress(0, Some(2), "Reading the image…");
+                }
+                let file = preview_file_from_path(app, &canonical, &extension, job)?;
+                if let Some(job) = job {
+                    job.progress(1, Some(2), "Preparing the preview…");
+                }
+                file
+            }
+            _ => None,
+        };
+        (
+            width,
+            height,
+            decoder.color_type().has_alpha(),
+            canonical.clone(),
+            preview,
+        )
     };
 
     let bytes = fs::metadata(&canonical)
         .map_err(|_| "The image size could not be read.".to_string())?
         .len();
+    let display = preview.as_ref().unwrap_or(&source);
 
     Ok(ImageInfo {
-        path: renderable.to_string_lossy().to_string(),
+        path: display.to_string_lossy().to_string(),
+        source: source.to_string_lossy().to_string(),
         name: image_name(&canonical),
         format,
         width,
         height,
         bytes,
         alpha,
+        preview: preview.is_some(),
     })
 }
 
-fn inspect_image_blocking(app: &AppHandle, path: &Path) -> Result<ImageInfo, String> {
+/// The cached preview of a file, generated from its bytes when it is not there yet.
+fn preview_file_from_path(
+    app: &AppHandle,
+    source: &Path,
+    extension: &str,
+    job: Option<&Job>,
+) -> Result<Option<PathBuf>, String> {
+    let cache = preview_file_for(app, source)?;
+    if cache.is_file() {
+        return Ok(Some(cache));
+    }
+    let bytes = fs::read(source).map_err(|_| "This image could not be read.".to_string())?;
+    preview_file_from_bytes(app, source, &bytes, extension, job)
+}
+
+fn inspect_image_blocking(
+    app: &AppHandle,
+    path: &Path,
+    job: Option<&Job>,
+) -> Result<ImageInfo, String> {
     if let Ok(canonical) = canonical_file(path) {
         let _ = app.asset_protocol_scope().allow_file(&canonical);
     }
-    inspect_image_core(Some(app), path)
+    let info = inspect_image_core(Some(app), path, job)?;
+    if let Ok(source) = canonical_file(Path::new(&info.source)) {
+        let _ = app.asset_protocol_scope().allow_file(&source);
+    }
+    if let Ok(preview) = canonical_file(Path::new(&info.path)) {
+        let _ = app.asset_protocol_scope().allow_file(&preview);
+    }
+    Ok(info)
+}
+
+/// An `onEvent` channel a caller may leave out, for optional job progress.
+pub struct OptionalChannel(pub Option<tauri::ipc::Channel<JobEvent>>);
+
+impl<'de, R: tauri::Runtime> tauri::ipc::CommandArg<'de, R> for OptionalChannel {
+    fn from_command(
+        command: tauri::ipc::CommandItem<'de, R>,
+    ) -> Result<Self, tauri::ipc::InvokeError> {
+        let present = matches!(
+            command.message.payload(),
+            tauri::ipc::InvokeBody::Json(value) if value.get(command.key).is_some()
+        );
+        if !present {
+            return Ok(Self(None));
+        }
+        <tauri::ipc::Channel<JobEvent> as tauri::ipc::CommandArg<'de, R>>::from_command(command)
+            .map(|channel| Self(Some(channel)))
+    }
 }
 
 #[tauri::command]
-pub async fn inspect_image(app: AppHandle, path: String) -> Result<ImageInfo, String> {
-    tauri::async_runtime::spawn_blocking(move || inspect_image_blocking(&app, Path::new(&path)))
-        .await
-        .map_err(|_| "Reading the image stopped unexpectedly.".to_string())?
+pub async fn inspect_image(
+    app: AppHandle,
+    path: String,
+    job: Option<String>,
+    on_event: OptionalChannel,
+) -> Result<ImageInfo, String> {
+    let job = Job::start(&app, job, on_event.0)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        job.run(|job| inspect_image_blocking(&app, Path::new(&path), Some(job)))
+    })
+    .await
+    .map_err(|_| "Reading the image stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]
@@ -565,9 +787,25 @@ pub async fn resize_image(
     preserve_aspect: Option<bool>,
     format: Option<String>,
     quality: Option<u8>,
+    job: Option<String>,
+    on_event: OptionalChannel,
 ) -> Result<ImageResult, String> {
+    let job = Job::start(&app, job, on_event.0)?;
     tauri::async_runtime::spawn_blocking(move || {
-        resize_image_blocking(app, source, destination, width, height, percent, preserve_aspect, format, quality)
+        job.run(|job| {
+            resize_image_job(
+                app,
+                source,
+                destination,
+                width,
+                height,
+                percent,
+                preserve_aspect,
+                format,
+                quality,
+                Some(job),
+            )
+        })
     })
     .await
     .map_err(|_| "Resizing the image stopped unexpectedly.".to_string())?
@@ -584,7 +822,38 @@ pub(crate) fn resize_image_blocking(
     format: Option<String>,
     quality: Option<u8>,
 ) -> Result<ImageResult, String> {
+    resize_image_job(
+        app,
+        source,
+        destination,
+        width,
+        height,
+        percent,
+        preserve_aspect,
+        format,
+        quality,
+        None,
+    )
+}
+
+fn resize_image_job(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    width: Option<u32>,
+    height: Option<u32>,
+    percent: Option<f64>,
+    preserve_aspect: Option<bool>,
+    format: Option<String>,
+    quality: Option<u8>,
+    job: Option<&Job>,
+) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
+    if let Some(job) = job {
+        job.started(None);
+        job.progress(0, Some(3), "Reading the image…");
+        job.check()?;
+    }
     let mut image = load(Some(&app), &source_path)?;
     let (original_width, original_height) = image.dimensions();
 
@@ -599,8 +868,8 @@ pub(crate) fn resize_image_blocking(
         )
     } else if let (Some(width), Some(height)) = (width, height) {
         if preserve_aspect.unwrap_or(true) {
-            let scale = (width as f64 / original_width as f64)
-                .min(height as f64 / original_height as f64);
+            let scale =
+                (width as f64 / original_width as f64).min(height as f64 / original_height as f64);
             (
                 ((original_width as f64 * scale).round() as u32).max(1),
                 ((original_height as f64 * scale).round() as u32).max(1),
@@ -611,8 +880,7 @@ pub(crate) fn resize_image_blocking(
     } else if let Some(width) = width {
         (
             width.max(1),
-            ((original_height as f64 * width as f64 / original_width as f64).round() as u32)
-                .max(1),
+            ((original_height as f64 * width as f64 / original_width as f64).round() as u32).max(1),
         )
     } else if let Some(height) = height {
         (
@@ -625,14 +893,20 @@ pub(crate) fn resize_image_blocking(
     };
 
     if target_width != original_width || target_height != original_height {
-        if preserve_aspect.unwrap_or(true) && width.is_some() && height.is_some() {
-            image = image.resize(target_width, target_height, FilterType::Lanczos3);
-        } else {
-            image = image.resize_exact(target_width, target_height, FilterType::Lanczos3);
+        editfiles_core_image::check_dimensions(target_width, target_height)?;
+        if let Some(job) = job {
+            job.progress(1, Some(3), "Resizing the image…");
+            job.check()?;
         }
+        // fast_image_resize's SIMD kernels (docs/LARGE_FILES_PLAN.md 4C).
+        image = editfiles_core_image::resize_dynamic(&image, target_width, target_height)?;
     }
 
-    finish(&app, image, destination, format, quality, &source_path)
+    if let Some(job) = job {
+        job.progress(2, Some(3), "Writing the image…");
+        job.check()?;
+    }
+    finish(&app, image, destination, format, quality, &source_path, job)
 }
 
 #[tauri::command]
@@ -646,9 +920,25 @@ pub async fn crop_image(
     height: u32,
     format: Option<String>,
     quality: Option<u8>,
+    job: Option<String>,
+    on_event: OptionalChannel,
 ) -> Result<ImageResult, String> {
+    let job = Job::start(&app, job, on_event.0)?;
     tauri::async_runtime::spawn_blocking(move || {
-        crop_image_blocking(app, source, destination, x, y, width, height, format, quality)
+        job.run(|job| {
+            crop_image_job(
+                app,
+                source,
+                destination,
+                x,
+                y,
+                width,
+                height,
+                format,
+                quality,
+                Some(job),
+            )
+        })
     })
     .await
     .map_err(|_| "Cropping the image stopped unexpectedly.".to_string())?
@@ -665,7 +955,37 @@ pub(crate) fn crop_image_blocking(
     format: Option<String>,
     quality: Option<u8>,
 ) -> Result<ImageResult, String> {
+    crop_image_job(
+        app,
+        source,
+        destination,
+        x,
+        y,
+        width,
+        height,
+        format,
+        quality,
+        None,
+    )
+}
+
+fn crop_image_job(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+    format: Option<String>,
+    quality: Option<u8>,
+    job: Option<&Job>,
+) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
+    if let Some(job) = job {
+        job.progress(0, Some(2), "Reading the image…");
+        job.check()?;
+    }
     let image = load(Some(&app), &source_path)?;
     let (image_width, image_height) = image.dimensions();
     if width == 0 || height == 0 || x >= image_width || y >= image_height {
@@ -674,8 +994,20 @@ pub(crate) fn crop_image_blocking(
     if x.saturating_add(width) > image_width || y.saturating_add(height) > image_height {
         return Err("That crop rectangle is outside the image.".into());
     }
+    if let Some(job) = job {
+        job.progress(1, Some(2), "Cropping the image…");
+        job.check()?;
+    }
     let cropped = image.crop_imm(x, y, width, height);
-    finish(&app, cropped, destination, format, quality, &source_path)
+    finish(
+        &app,
+        cropped,
+        destination,
+        format,
+        quality,
+        &source_path,
+        job,
+    )
 }
 
 #[tauri::command]
@@ -688,9 +1020,24 @@ pub async fn rotate_image(
     flip_vertical: bool,
     format: Option<String>,
     quality: Option<u8>,
+    job: Option<String>,
+    on_event: OptionalChannel,
 ) -> Result<ImageResult, String> {
+    let job = Job::start(&app, job, on_event.0)?;
     tauri::async_runtime::spawn_blocking(move || {
-        rotate_image_blocking(app, source, destination, quarter_turns, flip_horizontal, flip_vertical, format, quality)
+        job.run(|job| {
+            rotate_image_job(
+                app,
+                source,
+                destination,
+                quarter_turns,
+                flip_horizontal,
+                flip_vertical,
+                format,
+                quality,
+                Some(job),
+            )
+        })
     })
     .await
     .map_err(|_| "Rotating the image stopped unexpectedly.".to_string())?
@@ -706,8 +1053,40 @@ pub(crate) fn rotate_image_blocking(
     format: Option<String>,
     quality: Option<u8>,
 ) -> Result<ImageResult, String> {
+    rotate_image_job(
+        app,
+        source,
+        destination,
+        quarter_turns,
+        flip_horizontal,
+        flip_vertical,
+        format,
+        quality,
+        None,
+    )
+}
+
+fn rotate_image_job(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    quarter_turns: u8,
+    flip_horizontal: bool,
+    flip_vertical: bool,
+    format: Option<String>,
+    quality: Option<u8>,
+    job: Option<&Job>,
+) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
+    if let Some(job) = job {
+        job.progress(0, Some(2), "Reading the image…");
+        job.check()?;
+    }
     let mut image = load(Some(&app), &source_path)?;
+    if let Some(job) = job {
+        job.progress(1, Some(2), "Rotating the image…");
+        job.check()?;
+    }
     image = match quarter_turns % 4 {
         1 => image.rotate90(),
         2 => image.rotate180(),
@@ -720,7 +1099,7 @@ pub(crate) fn rotate_image_blocking(
     if flip_vertical {
         image = image.flipv();
     }
-    finish(&app, image, destination, format, quality, &source_path)
+    finish(&app, image, destination, format, quality, &source_path, job)
 }
 
 #[tauri::command]
@@ -730,9 +1109,12 @@ pub async fn encode_image(
     destination: Option<String>,
     format: String,
     quality: Option<u8>,
+    job: Option<String>,
+    on_event: OptionalChannel,
 ) -> Result<ImageResult, String> {
+    let job = Job::start(&app, job, on_event.0)?;
     tauri::async_runtime::spawn_blocking(move || {
-        encode_image_blocking(app, source, destination, format, quality)
+        job.run(|job| encode_image_job(app, source, destination, format, quality, Some(job)))
     })
     .await
     .map_err(|_| "Encoding the image stopped unexpectedly.".to_string())?
@@ -745,7 +1127,22 @@ pub(crate) fn encode_image_blocking(
     format: String,
     quality: Option<u8>,
 ) -> Result<ImageResult, String> {
+    encode_image_job(app, source, destination, format, quality, None)
+}
+
+fn encode_image_job(
+    app: AppHandle,
+    source: String,
+    destination: Option<String>,
+    format: String,
+    quality: Option<u8>,
+    job: Option<&Job>,
+) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
+    if let Some(job) = job {
+        job.progress(0, Some(2), "Reading the image…");
+        job.check()?;
+    }
     let image = load(Some(&app), &source_path)?;
     finish(
         &app,
@@ -754,38 +1151,76 @@ pub(crate) fn encode_image_blocking(
         Some(format),
         quality,
         &source_path,
+        job,
     )
 }
 
 /// The Compress tool: the same format, smaller. PNG becomes a palette PNG; JPEG, WebP and
 /// AVIF are re-encoded at `quality`.
 #[tauri::command]
-pub async fn compress_image(app: AppHandle, source: String, quality: u8) -> Result<ImageResult, String> {
-    tauri::async_runtime::spawn_blocking(move || compress_image_blocking(app, source, quality))
-        .await
-        .map_err(|_| "Compressing the image stopped unexpectedly.".to_string())?
+pub async fn compress_image(
+    app: AppHandle,
+    source: String,
+    quality: u8,
+    job: Option<String>,
+    on_event: OptionalChannel,
+) -> Result<ImageResult, String> {
+    let job = Job::start(&app, job, on_event.0)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        job.run(|job| compress_image_job(app, source, quality, Some(job)))
+    })
+    .await
+    .map_err(|_| "Compressing the image stopped unexpectedly.".to_string())?
 }
 
-pub(crate) fn compress_image_blocking(app: AppHandle, source: String, quality: u8) -> Result<ImageResult, String> {
+fn compress_image_job(
+    app: AppHandle,
+    source: String,
+    quality: u8,
+    job: Option<&Job>,
+) -> Result<ImageResult, String> {
     let source_path = canonical_file(Path::new(&source))?;
     let format = format_for(None, None, &source_path)?;
     match format {
         ImageFormat::Png => {
+            if let Some(job) = job {
+                job.progress(0, Some(3), "Reading the image…");
+                job.check()?;
+            }
             let image = load(Some(&app), &source_path)?;
+            if let Some(job) = job {
+                job.progress(1, Some(3), "Compressing the image…");
+                job.check()?;
+            }
             let bytes = editfiles_core_image::encode_png_palette(&image, quality.clamp(1, 100))?;
+            if let Some(job) = job {
+                job.progress(2, Some(3), "Writing the image…");
+                job.check()?;
+            }
             let path = cache_path(&app, "png")?;
             fs::write(&path, &bytes).map_err(|_| "The image could not be written.".to_string())?;
+            let preview = write_preview(&app, &path, &image)?;
             Ok(ImageResult {
-                path: path.to_string_lossy().to_string(),
+                path: preview
+                    .as_ref()
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .to_string(),
+                source: path.to_string_lossy().to_string(),
                 format: format_name(format).into(),
                 width: image.width(),
                 height: image.height(),
                 bytes: bytes.len() as u64,
+                preview: preview.is_some(),
             })
         }
         ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Avif => {
+            if let Some(job) = job {
+                job.progress(0, Some(2), "Reading the image…");
+                job.check()?;
+            }
             let image = load(Some(&app), &source_path)?;
-            finish(&app, image, None, None, Some(quality.clamp(1, 100)), &source_path)
+            finish(&app, image, None, None, Some(quality.clamp(1, 100)), &source_path, job)
         }
         _ => Err("Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file.".into()),
     }
@@ -815,8 +1250,8 @@ fn batch_target_dimensions(
         )
     } else if let (Some(width), Some(height)) = (width, height) {
         if preserve_aspect {
-            let scale = (width as f64 / original_width as f64)
-                .min(height as f64 / original_height as f64);
+            let scale =
+                (width as f64 / original_width as f64).min(height as f64 / original_height as f64);
             (
                 ((original_width as f64 * scale).round() as u32).max(1),
                 ((original_height as f64 * scale).round() as u32).max(1),
@@ -827,8 +1262,7 @@ fn batch_target_dimensions(
     } else if let Some(width) = width {
         (
             width.max(1),
-            ((original_height as f64 * width as f64 / original_width as f64).round() as u32)
-                .max(1),
+            ((original_height as f64 * width as f64 / original_width as f64).round() as u32).max(1),
         )
     } else if let Some(height) = height {
         (
@@ -887,7 +1321,8 @@ fn process_image_batch_item(
     if is_cancelled() {
         return Err("Canceled.".into());
     }
-    let rotating = request.quarter_turns % 4 != 0 || request.flip_horizontal || request.flip_vertical;
+    let rotating =
+        request.quarter_turns % 4 != 0 || request.flip_horizontal || request.flip_vertical;
     image = match request.quarter_turns % 4 {
         1 => image.rotate90(),
         2 => image.rotate180(),
@@ -912,7 +1347,7 @@ fn process_image_batch_item(
     )?;
 
     if target_width != original_width || target_height != original_height {
-        image = image.resize_exact(target_width, target_height, FilterType::Lanczos3);
+        image = editfiles_core_image::resize_dynamic(&image, target_width, target_height)?;
     }
     if is_cancelled() {
         return Err("Canceled.".into());
@@ -932,10 +1367,7 @@ fn process_image_batch_item(
     let extension = format_extension(requested_format);
     let suffix = if rotating {
         "rotated"
-    } else if request.percent.is_some()
-        || request.width.is_some()
-        || request.height.is_some()
-    {
+    } else if request.percent.is_some() || request.width.is_some() || request.height.is_some() {
         "resized"
     } else if source_extension == extension {
         "compressed"
@@ -965,7 +1397,11 @@ fn process_image_batch_item(
 
 /// Batch's Strip metadata: the same lossless removal as the image window, saved as
 /// "<name>-clean.<ext>" in the output folder.
-fn strip_batch_item(source: &str, source_path: &Path, directory: &Path) -> Result<BatchResult, String> {
+fn strip_batch_item(
+    source: &str,
+    source_path: &Path,
+    directory: &Path,
+) -> Result<BatchResult, String> {
     let stem = source_path
         .file_stem()
         .and_then(|stem| stem.to_str())
@@ -1035,14 +1471,10 @@ fn run_image_batch(
             label.clone(),
         );
 
-        let result = process_image_batch_item(
-            Some(app),
-            source,
-            request,
-            &directory,
-            keep_source,
-            &|| handle.is_cancelled(),
-        );
+        let result =
+            process_image_batch_item(Some(app), source, request, &directory, keep_source, &|| {
+                handle.is_cancelled()
+            });
 
         match result {
             Ok(item) => items.push(item),
@@ -1095,8 +1527,7 @@ pub fn strip_image_metadata_core(
 ) -> Result<StripMetadataResult, String> {
     let source_path = canonical_file(source)?;
     refuse_same_path(&source_path, destination)?;
-    let bytes = fs::read(&source_path)
-        .map_err(|_| "The image could not be read.".to_string())?;
+    let bytes = fs::read(&source_path).map_err(|_| "The image could not be read.".to_string())?;
     let before_bytes = bytes.len() as u64;
     let ext = crate::files::extension(&source_path);
     if !editfiles_core_image::METADATA_FORMATS.contains(&ext.as_str()) {
@@ -1177,7 +1608,16 @@ pub async fn batch_resize_images(
     quality: Option<u8>,
 ) -> Result<Vec<BatchResult>, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        batch_resize_images_blocking(app, sources, destination_directory, width, height, percent, format, quality)
+        batch_resize_images_blocking(
+            app,
+            sources,
+            destination_directory,
+            width,
+            height,
+            percent,
+            format,
+            quality,
+        )
     })
     .await
     .map_err(|_| "The image batch stopped unexpectedly.".to_string())?
@@ -1197,8 +1637,8 @@ pub(crate) fn batch_resize_images_blocking(
     fs::create_dir_all(&directory)
         .map_err(|_| "The output folder could not be created.".to_string())?;
 
-    let requested_format = parse_format(&format)
-        .ok_or_else(|| "That output format is not supported.".to_string())?;
+    let requested_format =
+        parse_format(&format).ok_or_else(|| "That output format is not supported.".to_string())?;
     let extension = format_extension(requested_format);
     let mut results = Vec::new();
 
@@ -1232,7 +1672,7 @@ pub(crate) fn batch_resize_images_blocking(
             };
 
             if target_width != original_width || target_height != original_height {
-                image = image.resize_exact(target_width, target_height, FilterType::Lanczos3);
+                image = editfiles_core_image::resize_dynamic(&image, target_width, target_height)?;
             }
 
             let stem = source_path
@@ -1251,16 +1691,23 @@ pub(crate) fn batch_resize_images_blocking(
                 }
             }
 
-            save_image(&image, &destination, requested_format, quality.unwrap_or(84))?;
+            save_image(
+                &image,
+                &destination,
+                requested_format,
+                quality.unwrap_or(84),
+            )?;
             let bytes = fs::metadata(&destination)
                 .map_err(|_| "The output size could not be read.".to_string())?
                 .len();
             Ok(ImageResult {
                 path: destination.to_string_lossy().to_string(),
+                source: destination.to_string_lossy().to_string(),
                 format: format_name(requested_format).into(),
                 width: target_width,
                 height: target_height,
                 bytes,
+                preview: false,
             })
         })();
 
@@ -1308,8 +1755,7 @@ mod tests {
 
     #[test]
     fn rasterizes_the_svg_fixture() {
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../fixtures/sample.svg");
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../fixtures/sample.svg");
         let image = rasterize_svg(&fixture).expect("svg");
         assert!(image.width() > 0);
         assert!(image.height() > 0);
@@ -1317,7 +1763,7 @@ mod tests {
 
     #[test]
     fn inspects_the_image_fixture() {
-        let info = inspect_image_core(None, &fixture()).expect("fixture");
+        let info = inspect_image_core(None, &fixture(), None).expect("fixture");
         assert_eq!(info.width, 1200);
         assert_eq!(info.height, 800);
         assert_eq!(info.format, "PNG");
@@ -1336,8 +1782,7 @@ mod tests {
     #[test]
     fn batch_target_keeps_aspect_and_respects_upscale_guard() {
         assert_eq!(
-            batch_target_dimensions(1200, 800, None, None, None, true, false)
-                .expect("original"),
+            batch_target_dimensions(1200, 800, None, None, None, true, false).expect("original"),
             (1200, 800)
         );
 
@@ -1352,8 +1797,7 @@ mod tests {
         assert_eq!((width, height), (1200, 800));
 
         let (width, height) =
-            batch_target_dimensions(1200, 800, Some(2400), None, None, true, true)
-                .expect("target");
+            batch_target_dimensions(1200, 800, Some(2400), None, None, true, true).expect("target");
         assert_eq!((width, height), (2400, 1600));
     }
 
@@ -1423,7 +1867,10 @@ mod tests {
         assert_eq!((rotated.width, rotated.height), (800, 1200));
         assert!(rotated.path.as_deref().unwrap().ends_with("-rotated.png"));
 
-        let strip = ImageBatchRequest { strip_metadata: true, ..rotate.clone() };
+        let strip = ImageBatchRequest {
+            strip_metadata: true,
+            ..rotate.clone()
+        };
         let cleaned = process_image_batch_item(None, &source, &strip, &directory, true, &|| false)
             .expect("strip");
         assert_eq!((cleaned.width, cleaned.height), (1200, 800));
@@ -1450,7 +1897,7 @@ mod tests {
         let decoded = load(None, &avif_path).expect("decode avif");
         assert_eq!(decoded.dimensions(), (1200, 800));
 
-        let info = inspect_image_core(None, &avif_path).expect("inspect avif");
+        let info = inspect_image_core(None, &avif_path, None).expect("inspect avif");
         assert_eq!(info.format, "AVIF");
         assert_eq!((info.width, info.height), (1200, 800));
 
@@ -1523,7 +1970,10 @@ mod tests {
             .expect("read dir")
             .flatten()
             .collect();
-        assert!(remaining.is_empty(), "expected no output or temp files, found {remaining:?}");
+        assert!(
+            remaining.is_empty(),
+            "expected no output or temp files, found {remaining:?}"
+        );
         let _ = fs::remove_dir_all(directory);
     }
 
@@ -1588,9 +2038,7 @@ mod tests {
 
         let cleaned_bytes = fs::read(&cleaned).expect("read cleaned");
         assert!(
-            !cleaned_bytes
-                .windows(15)
-                .any(|w| w == b"SyntheticCamera"),
+            !cleaned_bytes.windows(15).any(|w| w == b"SyntheticCamera"),
             "EXIF payload must be stripped"
         );
         let decoded = image::open(&cleaned).expect("decode cleaned jpg");
@@ -1625,10 +2073,15 @@ mod tests {
         );
         png.chunks_mut().insert(
             insert_at,
-            img_parts::png::PngChunk::new(*b"iTXt", b"Comment\0\0\0\0\0PrivateNote".to_vec().into()),
+            img_parts::png::PngChunk::new(
+                *b"iTXt",
+                b"Comment\0\0\0\0\0PrivateNote".to_vec().into(),
+            ),
         );
         let mut tagged = Vec::new();
-        png.encoder().write_to(&mut tagged).expect("write tagged png");
+        png.encoder()
+            .write_to(&mut tagged)
+            .expect("write tagged png");
         fs::write(&png_with_meta, &tagged).expect("save tagged png");
 
         let result = strip_image_metadata_core(&png_with_meta, &cleaned).expect("strip png");
@@ -1679,7 +2132,9 @@ mod tests {
             ),
         ));
         let mut tagged = Vec::new();
-        webp.encoder().write_to(&mut tagged).expect("write tagged webp");
+        webp.encoder()
+            .write_to(&mut tagged)
+            .expect("write tagged webp");
         fs::write(&webp_with_meta, &tagged).expect("save tagged webp");
 
         let result = strip_image_metadata_core(&webp_with_meta, &cleaned).expect("strip webp");

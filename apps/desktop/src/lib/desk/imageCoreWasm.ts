@@ -14,6 +14,26 @@ export interface ImageInfo {
   alpha: boolean;
 }
 
+/** A working image in the worker: bytes already in hand, or the stored Blob to read there. */
+export interface ImageSource {
+  bytes?: Uint8Array;
+  blob?: Blob;
+}
+
+export interface PreviewResult {
+  image: Blob | ImageBitmap;
+  width: number;
+  height: number;
+}
+
+export interface TransformResult {
+  bytes: Uint8Array;
+  width: number;
+  height: number;
+  format: string;
+  preview: PreviewResult | null;
+}
+
 export interface TransformSpec {
   kind: "none" | "resize" | "crop" | "rotate";
   width?: number;

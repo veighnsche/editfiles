@@ -1,20 +1,33 @@
-import type { ImageInfo, TransformSpec } from "./imageCoreWasm";
+import type {
+  ImageInfo,
+  ImageSource,
+  PreviewResult,
+  TransformResult,
+  TransformSpec,
+} from "./imageCoreWasm";
+import { PREVIEW_MAX_SIDE } from "../workspaces/image/limits";
 export { CORE_INPUT_FORMATS, CORE_OUTPUT_FORMATS } from "./imageCoreWasm";
 
 interface WorkerRequest {
   id: number;
-  op: "inspect" | "transform" | "strip" | "compress-png";
-  bytes: Uint8Array;
-  extension: string;
+  op: "inspect" | "preview" | "rasterize" | "transform" | "strip" | "compress-png";
+  bytes?: Uint8Array;
+  blob?: Blob;
+  source?: ImageSource;
+  extension?: string;
   spec?: TransformSpec;
   format?: string | null;
   quality?: number;
+  width?: number;
+  height?: number;
+  maxSide?: number;
+  previewSide?: number;
 }
 
 interface WorkerResponse {
   id: number;
   ok: boolean;
-  result?: ImageInfo | Uint8Array;
+  result?: ImageInfo | PreviewResult | TransformResult | Uint8Array | { bytes: Uint8Array; removed: string[] };
   error?: string;
 }
 
@@ -57,17 +70,59 @@ function request<T>(payload: Omit<WorkerRequest, "id">, transfer: Transferable[]
   });
 }
 
-export function inspectImage(bytes: Uint8Array, extension: string): Promise<ImageInfo> {
+/** Bytes we hand to the worker are a copy, so the caller keeps using its own array. */
+function byteSource(bytes: Uint8Array, transfer: Transferable[]): ImageSource {
   const copy = new Uint8Array(bytes);
-  return request<ImageInfo>({ op: "inspect", bytes: copy, extension }, [copy.buffer as ArrayBuffer]);
+  transfer.push(copy.buffer as ArrayBuffer);
+  return { bytes: copy };
+}
+
+export function inspectImage(bytes: Uint8Array, extension: string): Promise<ImageInfo> {
+  const transfer: Transferable[] = [];
+  const source = byteSource(bytes, transfer);
+  return request<ImageInfo>({ op: "inspect", bytes: source.bytes, extension }, transfer);
+}
+
+/** The header slice's dimensions; the worker never decodes the pixels to answer. */
+export function inspectImageHeader(header: Uint8Array, extension: string): Promise<ImageInfo> {
+  return inspectImage(header, extension);
+}
+
+/** A bounded preview of a stored Blob, decoded inside the worker. */
+export function previewImage(
+  blob: Blob,
+  width: number,
+  height: number,
+  maxSide = PREVIEW_MAX_SIDE,
+): Promise<PreviewResult> {
+  return request<PreviewResult>({ op: "preview", blob, width, height, maxSide }, []);
+}
+
+/** Decode an SVG (or anything the core cannot read) to a bounded PNG in the worker. */
+export function rasterizeImage(blob: Blob, maxSide = PREVIEW_MAX_SIDE): Promise<{ bytes: Uint8Array; width: number; height: number }> {
+  return request<{ bytes: Uint8Array; width: number; height: number }>(
+    { op: "rasterize", blob, maxSide },
+    [],
+  );
 }
 
 export function stripImageMetadata(
   bytes: Uint8Array,
   extension: string,
 ): Promise<{ bytes: Uint8Array; removed: string[] }> {
-  const copy = new Uint8Array(bytes);
-  return request<{ bytes: Uint8Array; removed: string[] }>({ op: "strip", bytes: copy, extension }, [copy.buffer as ArrayBuffer]);
+  return stripImageMetadataSource(bytes, extension);
+}
+
+export function stripImageMetadataSource(
+  source: ImageSource | Uint8Array,
+  extension: string,
+): Promise<{ bytes: Uint8Array; removed: string[] }> {
+  const transfer: Transferable[] = [];
+  const value = source instanceof Uint8Array ? byteSource(source, transfer) : source;
+  return request<{ bytes: Uint8Array; removed: string[] }>(
+    { op: "strip", source: value, extension },
+    transfer,
+  );
 }
 
 export function transformImage(
@@ -77,15 +132,37 @@ export function transformImage(
   format: string | null,
   quality = 84,
 ): Promise<Uint8Array> {
-  const copy = new Uint8Array(bytes);
-  return request<Uint8Array>(
-    { op: "transform", bytes: copy, extension, spec, format, quality },
-    [copy.buffer as ArrayBuffer],
+  return transformImageSource(bytes, extension, spec, format, quality).then((result) => result.bytes);
+}
+
+/** Every edit runs in the WASM core, in the worker, at any size (docs/LARGE_FILES_PLAN.md 4C). */
+export function transformImageSource(
+  source: ImageSource | Uint8Array,
+  extension: string,
+  spec: TransformSpec,
+  format: string | null,
+  quality = 84,
+  previewSide = PREVIEW_MAX_SIDE,
+): Promise<TransformResult> {
+  const transfer: Transferable[] = [];
+  const value = source instanceof Uint8Array ? byteSource(source, transfer) : source;
+  return request<TransformResult>(
+    { op: "transform", source: value, extension, spec, format, quality, previewSide },
+    transfer,
   );
 }
 
 /** Compress tool for PNG: a palette PNG at `quality`. */
 export function compressPng(bytes: Uint8Array, extension: string, quality: number): Promise<Uint8Array> {
-  const copy = new Uint8Array(bytes);
-  return request<Uint8Array>({ op: "compress-png", bytes: copy, extension, quality }, [copy.buffer as ArrayBuffer]);
+  return compressPngSource(bytes, extension, quality);
+}
+
+export function compressPngSource(
+  source: ImageSource | Uint8Array,
+  extension: string,
+  quality: number,
+): Promise<Uint8Array> {
+  const transfer: Transferable[] = [];
+  const value = source instanceof Uint8Array ? byteSource(source, transfer) : source;
+  return request<Uint8Array>({ op: "compress-png", source: value, extension, quality }, transfer);
 }

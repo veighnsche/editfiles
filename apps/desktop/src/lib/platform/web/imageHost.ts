@@ -1,14 +1,23 @@
 import type { Doc } from "../../desk/types";
-import { readDocBytes } from "../../desk/storage";
+import { readDocBlob } from "../../desk/storage";
 import {
-  CORE_OUTPUT_FORMATS,
-  compressPng,
-  stripImageMetadata,
-  transformImage,
+  compressPngSource,
+  inspectImageHeader,
+  previewImage,
+  rasterizeImage,
+  stripImageMetadataSource,
+  transformImageSource,
 } from "../../desk/imageCore";
-import type { TransformSpec } from "../../desk/imageCoreWasm";
+import type { ImageInfo, ImageSource, PreviewResult, TransformSpec } from "../../desk/imageCoreWasm";
 import { showToast } from "../../desk/ui";
 import { canStripMetadata, describeRemovedMetadata, STRIP_UNSUPPORTED } from "../../workspaces/image/metadata";
+import {
+  isReadOnly,
+  overCap,
+  overCapMessage,
+  PREVIEW_MAX_SIDE,
+  readOnlyNote,
+} from "../../workspaces/image/limits";
 import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
 import type {
@@ -48,11 +57,13 @@ const LABEL: Record<string, string> = {
   heif: "HEIC",
 };
 
-type Tracked = {
-  bytes: Uint8Array;
+/** One working image: where the next edit reads it from, and its real size. */
+type Working = {
+  source: ImageSource;
   ext: string;
-  /** Bytes cannot feed the core directly; rasterize the preview first. */
-  rasterize: boolean;
+  width: number;
+  height: number;
+  bytes: number;
 };
 
 function mimeFor(ext: string): string {
@@ -69,87 +80,99 @@ function formatBytes(value: number): string {
   return `${(value / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-function loadImage(url: string): Promise<HTMLImageElement> {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("This image could not be decoded."));
-    image.src = url;
-  });
+async function blobUrl(blob: Blob): Promise<string> {
+  return URL.createObjectURL(blob);
 }
 
-function canvasBlob(
-  canvas: HTMLCanvasElement,
-  mime: string,
-  level: number,
-): Promise<Blob> {
+function canvasBlob(canvas: HTMLCanvasElement, mime: string): Promise<Blob> {
   return new Promise((resolve, reject) => {
     canvas.toBlob(
-      (blob) =>
-        blob
-          ? resolve(blob)
-          : reject(new Error("This browser could not save the image.")),
+      (blob) => (blob ? resolve(blob) : reject(new Error("This browser could not save the image."))),
       mime,
-      mime === "image/png" ? undefined : level,
     );
   });
 }
 
-async function rasterize(url: string): Promise<Uint8Array> {
-  const image = await loadImage(url);
+/** Display a worker preview. A fallback ImageBitmap is drawn at preview size (≤ 4096 px). */
+async function previewUrl(preview: PreviewResult): Promise<string> {
+  if (preview.image instanceof Blob) return blobUrl(preview.image);
   const canvas = document.createElement("canvas");
-  canvas.width = image.naturalWidth || 1;
-  canvas.height = image.naturalHeight || 1;
+  canvas.width = preview.width;
+  canvas.height = preview.height;
   const context = canvas.getContext("2d");
-  if (!context) throw new Error("This browser could not prepare the image.");
-  context.drawImage(image, 0, 0);
-  const blob = await canvasBlob(canvas, "image/png", 1);
-  return new Uint8Array(await blob.arrayBuffer());
+  if (!context) throw new Error("This browser could not prepare the preview.");
+  context.drawImage(preview.image, 0, 0);
+  preview.image.close();
+  return blobUrl(await canvasBlob(canvas, "image/png"));
+}
+
+async function bytesOf(source: ImageSource): Promise<Uint8Array> {
+  if (source.bytes) return source.bytes;
+  if (source.blob) return new Uint8Array(await source.blob.arrayBuffer());
+  throw new Error("This working image is no longer available.");
+}
+
+async function sizeOf(source: ImageSource): Promise<number> {
+  if (source.bytes) return source.bytes.length;
+  if (source.blob) return source.blob.size;
+  return 0;
 }
 
 export function createWebImageHost(doc: Doc): ImageHost {
-  const tracked = new Map<string, Tracked>();
+  const working = new Map<string, Working>();
   const urls = new Set<string>();
+  let sequence = 0;
 
-  function track(bytes: Uint8Array, ext: string, rasterizeValue = false): string {
-    const url = URL.createObjectURL(
-      new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeFor(ext) }),
-    );
+  function keep(url: string): string {
     urls.add(url);
-    tracked.set(url, { bytes, ext, rasterize: rasterizeValue });
     return url;
   }
 
-  async function snapshot(
-    bytes: Uint8Array,
+  async function register(
+    source: ImageSource,
     ext: string,
-    options: { rasterize?: boolean; format?: string; note?: string } = {},
+    width: number,
+    height: number,
+    ref: string,
+    options: { format?: string; note?: string } = {},
   ): Promise<ImageSnapshot> {
-    const needsRasterizing =
-      options.rasterize === true || ext === "avif" || ext === "svg";
-    const url = track(bytes, ext, needsRasterizing);
-    const image = await loadImage(url);
-    const width = image.naturalWidth || 1;
-    const height = image.naturalHeight || 1;
+    const token = `image-${(sequence += 1)}`;
+    working.set(token, {
+      source,
+      ext,
+      width,
+      height,
+      bytes: await sizeOf(source),
+    });
     return {
-      ref: url,
-      saveRef: url,
+      ref: keep(ref),
+      saveRef: token,
       width,
       height,
       format: options.format ?? labelFor(ext),
       ext,
-      bytes: bytes.length,
+      bytes: await sizeOf(source),
       note: options.note,
     };
   }
 
-  async function sourceFor(base: ImageSnapshot): Promise<{ bytes: Uint8Array; ext: string }> {
-    const entry = tracked.get(base.saveRef);
-    if (!entry) throw new Error("This working image is no longer available.");
-    if (entry.rasterize) {
-      return { bytes: await rasterize(base.ref), ext: "png" };
+  /** A snapshot from edited bytes: a worker preview when the result is over 4096 px. */
+  async function fromTransform(
+    bytes: Uint8Array,
+    ext: string,
+    width: number,
+    height: number,
+    preview: PreviewResult | null,
+    note?: string,
+  ): Promise<ImageSnapshot> {
+    const source: ImageSource = { bytes };
+    let ref: string;
+    if (preview) {
+      ref = await previewUrl(preview);
+    } else {
+      ref = await blobUrl(new Blob([bytes.buffer as ArrayBuffer], { type: mimeFor(ext) }));
     }
-    return { bytes: entry.bytes, ext: entry.ext };
+    return register(source, ext, width, height, ref, { note });
   }
 
   function resizeTarget(
@@ -173,94 +196,10 @@ export function createWebImageHost(doc: Doc): ImageHost {
     return { width: edit.width, height: edit.height };
   }
 
-  async function canvasTransform(
-    base: ImageSnapshot,
-    spec: TransformSpec,
-    ext: string,
-    quality: number,
-  ): Promise<Uint8Array> {
-    const image = await loadImage(base.ref);
-    const naturalWidth = image.naturalWidth;
-    const naturalHeight = image.naturalHeight;
-    let width = naturalWidth;
-    let height = naturalHeight;
-    if (spec.kind === "resize") {
-      width = spec.width ?? naturalWidth;
-      height = spec.height ?? naturalHeight;
-    } else if (spec.kind === "crop") {
-      width = spec.width ?? naturalWidth;
-      height = spec.height ?? naturalHeight;
-    } else if (spec.kind === "rotate") {
-      const quarter = (spec.quarter_turns ?? 0) % 4;
-      if (quarter === 1 || quarter === 3) {
-        width = naturalHeight;
-        height = naturalWidth;
-      }
+  function guardEdits(base: ImageSnapshot): void {
+    if (isReadOnly(base) || overCap(base.width, base.height, "web")) {
+      throw new Error(overCapMessage("web", base.width, base.height));
     }
-    if (
-      width < 1 ||
-      height < 1 ||
-      width > 12000 ||
-      height > 12000 ||
-      width * height > 40_000_000
-    ) {
-      throw new Error("Choose a size below 12,000 pixels per side and 40 megapixels.");
-    }
-
-    const canvas = document.createElement("canvas");
-    canvas.width = width;
-    canvas.height = height;
-    const context = canvas.getContext("2d");
-    if (!context) throw new Error("This browser could not prepare the image.");
-    const mime = mimeFor(ext);
-    if (mime === "image/jpeg") {
-      context.fillStyle = "#ffffff";
-      context.fillRect(0, 0, width, height);
-    }
-    context.imageSmoothingEnabled = true;
-    context.imageSmoothingQuality = "high";
-
-    if (spec.kind === "rotate") {
-      const quarter = (spec.quarter_turns ?? 0) % 4;
-      context.translate(width / 2, height / 2);
-      context.rotate((quarter * Math.PI) / 2);
-      if (spec.flip_horizontal) context.scale(-1, 1);
-      if (spec.flip_vertical) context.scale(1, -1);
-      context.drawImage(image, -naturalWidth / 2, -naturalHeight / 2);
-    } else if (spec.kind === "crop") {
-      context.drawImage(
-        image,
-        spec.x ?? 0,
-        spec.y ?? 0,
-        spec.width ?? naturalWidth,
-        spec.height ?? naturalHeight,
-        0,
-        0,
-        width,
-        height,
-      );
-    } else {
-      context.drawImage(image, 0, 0, width, height);
-    }
-
-    const blob = await canvasBlob(
-      canvas,
-      mime === "image/tiff" || mime === "image/x-icon" || mime === "image/bmp"
-        ? "image/png"
-        : mime,
-      quality,
-    );
-    return new Uint8Array(await blob.arrayBuffer());
-  }
-
-  /** Compress: palette PNG, or the same lossy format at a lower quality. */
-  async function compressBytes(base: ImageSnapshot, quality: number): Promise<Uint8Array> {
-    const source = await sourceFor(base);
-    const ext = source.ext === "jpeg" ? "jpg" : source.ext;
-    const q = Math.max(1, Math.min(100, Math.round(quality)));
-    if (ext === "png") return compressPng(source.bytes, ext, q);
-    if (ext === "jpg" || ext === "webp" || ext === "avif") return transform(base, { kind: "none" }, ext, q);
-    throw new Error("Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file.");
   }
 
   async function transform(
@@ -268,76 +207,161 @@ export function createWebImageHost(doc: Doc): ImageHost {
     spec: TransformSpec,
     outputExt: string,
     quality: number,
-  ): Promise<Uint8Array> {
-    const source = await sourceFor(base);
-    const coreExt = source.ext === "jpeg" ? "jpg" : source.ext;
-    if (CORE_OUTPUT_FORMATS.has(outputExt)) {
-      return transformImage(source.bytes, coreExt, spec, outputExt, quality);
+    note?: string,
+  ): Promise<ImageSnapshot> {
+    const entry = working.get(base.saveRef);
+    if (!entry) throw new Error("This working image is no longer available.");
+    const result = await transformImageSource(
+      entry.source,
+      entry.ext,
+      spec,
+      outputExt,
+      quality,
+      PREVIEW_MAX_SIDE,
+    );
+    return fromTransform(
+      result.bytes,
+      result.format,
+      result.width,
+      result.height,
+      result.preview,
+      note ?? base.note,
+    );
+  }
+
+  async function compressBytes(base: ImageSnapshot, quality: number): Promise<Uint8Array> {
+    const entry = working.get(base.saveRef);
+    if (!entry) throw new Error("This working image is no longer available.");
+    const ext = entry.ext === "jpeg" ? "jpg" : entry.ext;
+    const q = Math.max(1, Math.min(100, Math.round(quality)));
+    if (ext === "png") return compressPngSource(entry.source, ext, q);
+    if (ext === "jpg" || ext === "webp" || ext === "avif") {
+      const result = await transformImageSource(entry.source, entry.ext, { kind: "none" }, ext, q, PREVIEW_MAX_SIDE);
+      return result.bytes;
     }
-    return canvasTransform(base, spec, outputExt, quality / 100);
+    throw new Error("Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file.");
   }
 
   return {
-    async open() {
+    async open(options) {
       if (doc.ext === "psd") {
         throw new Error(
           "PSD files are recognised, but preview and editing are not supported yet. The original is unchanged.",
         );
       }
-      const raw = await readDocBytes(doc);
-      let working = raw;
-      let workingExt = doc.ext;
-      let rasterizeValue = false;
+      const stored = await readDocBlob(doc);
+      if (!stored) throw new Error("This file could not be read.");
+      let blob = stored;
+      let ext = doc.ext;
       let note = "";
       if (doc.ext === "heic" || doc.ext === "heif") {
         const { default: heic2any } = await import("heic2any");
-        const blob = new Blob([raw.slice().buffer as ArrayBuffer], {
-          type: "image/heic",
-        });
         const converted = await heic2any({ blob, toType: "image/png" });
-        const png = Array.isArray(converted) ? converted[0] : converted;
-        working = new Uint8Array(await png.arrayBuffer());
-        workingExt = "png";
+        blob = Array.isArray(converted) ? converted[0] : converted;
+        ext = "png";
         note = "HEIC is decoded locally for preview and editing. The original is untouched.";
-      } else if (doc.ext === "tif" || doc.ext === "tiff" || doc.ext === "ico") {
-        working = await transformImage(raw, doc.ext, { kind: "none" }, "png", 90);
-        workingExt = "png";
-        note = `${labelFor(doc.ext)} is decoded locally for preview and editing. The original is untouched.`;
-      } else if (doc.ext === "svg" || doc.ext === "avif") {
-        rasterizeValue = true;
-        note =
-          doc.ext === "svg"
-            ? "SVG is rasterized for preview and editing. The original vector file is untouched."
-            : "AVIF is decoded locally for preview and editing. The original is untouched.";
       }
-      const image = await snapshot(working, workingExt, {
-        rasterize: rasterizeValue,
+      options?.signal?.throwIfAborted();
+
+      // Check the header before any decode: a 300 MP PNG must not reach the page's memory.
+      let info: ImageInfo | null = null;
+      try {
+        const header = new Uint8Array(await blob.slice(0, 1024 * 1024).arrayBuffer());
+        options?.signal?.throwIfAborted();
+        info = await inspectImageHeader(header, ext);
+      } catch (error) {
+        if (options?.signal?.aborted) throw error;
+        info = null;
+      }
+
+      // An SVG has no pixels to inspect and is rasterized once, at preview size.
+      if (ext === "svg") {
+        const raster = await rasterizeImage(blob, PREVIEW_MAX_SIDE);
+        const ref = await blobUrl(new Blob([raster.bytes.buffer as ArrayBuffer], { type: "image/png" }));
+        return register(
+          { bytes: raster.bytes },
+          "png",
+          raster.width,
+          raster.height,
+          ref,
+          {
+            format: "SVG",
+            note: "SVG is rasterized for preview and editing. The original vector file is untouched.",
+          },
+        );
+      }
+
+      // TIFF and ICO are decoded once by the core so every later edit reads a PNG.
+      if (ext === "tif" || ext === "tiff" || ext === "ico") {
+        const result = await transformImageSource({ blob }, ext, { kind: "none" }, "png", 90, PREVIEW_MAX_SIDE);
+        const ref = result.preview
+          ? await previewUrl(result.preview)
+          : await blobUrl(new Blob([result.bytes.buffer as ArrayBuffer], { type: "image/png" }));
+        return register(
+          { bytes: result.bytes },
+          "png",
+          result.width,
+          result.height,
+          ref,
+          {
+            format: labelFor(ext),
+            note: `${labelFor(ext)} is decoded locally for preview and editing. The original is untouched.`,
+          },
+        );
+      }
+
+      // No core header: let the worker measure and preview, still without a page decode.
+      if (!info) {
+        const preview = await previewImage(blob, 0, 0, PREVIEW_MAX_SIDE);
+        const ref = await previewUrl(preview);
+        const readOnly = overCap(preview.width, preview.height, "web");
+        return register({ blob }, ext, preview.width, preview.height, ref, {
+          note: readOnly ? readOnlyNote("web", preview.width, preview.height) : note || undefined,
+        });
+      }
+
+      options?.signal?.throwIfAborted();
+      const readOnly = overCap(info.width, info.height, "web");
+      const needsPreview = info.width > PREVIEW_MAX_SIDE || info.height > PREVIEW_MAX_SIDE;
+      let ref: string;
+      if (needsPreview) {
+        try {
+          const preview = await previewImage(blob, info.width, info.height, PREVIEW_MAX_SIDE);
+          ref = await previewUrl(preview);
+        } catch (error) {
+          if (readOnly) throw new Error(readOnlyNote("web", info.width, info.height));
+          throw error;
+        }
+      } else {
+        ref = await blobUrl(blob);
+      }
+      return register({ blob }, ext, info.width, info.height, ref, {
         format: labelFor(doc.ext),
-        note,
+        note: readOnly ? readOnlyNote("web", info.width, info.height) : note || undefined,
       });
-      return image;
     },
 
-    async edit(base, edit) {
+    async edit(base, edit, options) {
+      guardEdits(base);
+      options?.signal?.throwIfAborted();
       setEdited(doc.id, true);
-      const source = await sourceFor(base);
-      const workingExt = source.ext;
+      const entry = working.get(base.saveRef);
+      if (!entry) throw new Error("This working image is no longer available.");
+      const workingExt = entry.ext === "jpeg" ? "jpg" : entry.ext;
       if (edit.kind === "resize") {
         const target = resizeTarget(base, edit);
-        if (
-          target.width > 12000 ||
-          target.height > 12000 ||
-          target.width * target.height > 40_000_000
-        ) {
-          throw new Error("Choose a size below 12,000 pixels per side and 40 megapixels.");
+        if (target.width < 1 || target.height < 1) {
+          throw new Error("Choose a size above zero.");
         }
-        const bytes = await transform(
+        if (overCap(target.width, target.height, "web")) {
+          throw new Error(overCapMessage("web", target.width, target.height));
+        }
+        return transform(
           base,
           { kind: "resize", width: target.width, height: target.height, preserve: false },
           workingExt,
           90,
         );
-        return snapshot(bytes, workingExt);
       }
       if (edit.kind === "crop") {
         if (
@@ -350,23 +374,18 @@ export function createWebImageHost(doc: Doc): ImageHost {
         ) {
           throw new Error("Choose a crop inside the image.");
         }
-        if (
-          edit.width > 12000 ||
-          edit.height > 12000 ||
-          edit.width * edit.height > 40_000_000
-        ) {
-          throw new Error("Choose a crop below 12,000 pixels per side and 40 megapixels.");
+        if (overCap(edit.width, edit.height, "web")) {
+          throw new Error(overCapMessage("web", edit.width, edit.height));
         }
-        const bytes = await transform(
+        return transform(
           base,
           { kind: "crop", x: edit.x, y: edit.y, width: edit.width, height: edit.height },
           workingExt,
           90,
         );
-        return snapshot(bytes, workingExt);
       }
       if (edit.kind === "rotate") {
-        const bytes = await transform(
+        return transform(
           base,
           {
             kind: "rotate",
@@ -377,40 +396,76 @@ export function createWebImageHost(doc: Doc): ImageHost {
           workingExt,
           90,
         );
-        return snapshot(bytes, workingExt);
       }
       if (edit.kind === "compress") {
-        return snapshot(await compressBytes(base, edit.quality), workingExt);
+        options?.signal?.throwIfAborted();
+        const bytes = await compressBytes(base, edit.quality);
+        // The palette changes colours slightly; the open preview still shows the shape.
+        return register(
+          { bytes },
+          workingExt,
+          base.width,
+          base.height,
+          base.ref,
+          { note: base.note },
+        );
       }
       const ext = edit.format;
-      const bytes = await transform(
+      return transform(
         base,
         { kind: "none" },
         ext,
         Math.max(1, Math.min(100, edit.quality)),
       );
-      return snapshot(bytes, ext);
     },
 
     async estimate(base, edit) {
       if (edit.kind === "compress") return (await compressBytes(base, edit.quality)).length;
       if (edit.kind === "encode") {
-        return (await transform(base, { kind: "none" }, edit.format, Math.max(1, Math.min(100, edit.quality)))).length;
+        const entry = working.get(base.saveRef);
+        if (!entry) return base.bytes;
+        const result = await transformImageSource(
+          entry.source,
+          entry.ext,
+          { kind: "none" },
+          edit.format,
+          Math.max(1, Math.min(100, edit.quality)),
+          PREVIEW_MAX_SIDE,
+        );
+        return result.bytes.length;
       }
       return base.bytes;
     },
 
     async stripMetadata(base) {
       setEdited(doc.id, true);
-      const source = await sourceFor(base);
-      if (!canStripMetadata(source.ext)) throw new Error(STRIP_UNSUPPORTED);
-      const { bytes, removed } = await stripImageMetadata(source.bytes, source.ext);
-      return { ...(await snapshot(bytes, source.ext)), note: describeRemovedMetadata(removed) };
+      const entry = working.get(base.saveRef);
+      if (!entry) throw new Error("This working image is no longer available.");
+      const ext = entry.ext === "jpeg" ? "jpg" : entry.ext;
+      if (!canStripMetadata(ext)) throw new Error(STRIP_UNSUPPORTED);
+      const { bytes, removed } = await stripImageMetadataSource(entry.source, entry.ext);
+      // The pixels did not change: keep the open preview and change only the raw bytes.
+      return register({ bytes }, entry.ext, base.width, base.height, base.ref, {
+        format: base.format,
+        note: describeRemovedMetadata(removed),
+      });
     },
 
     async exportCopy(base, edit, suggestedName) {
-      const bytes = await transform(base, { kind: "none" }, edit.format, Math.max(1, Math.min(100, edit.quality)));
-      const url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeFor(edit.format) }));
+      if (overCap(base.width, base.height, "web")) {
+        throw new Error(overCapMessage("web", base.width, base.height));
+      }
+      const entry = working.get(base.saveRef);
+      if (!entry) throw new Error("This working image is no longer available.");
+      const result = await transformImageSource(
+        entry.source,
+        entry.ext,
+        { kind: "none" },
+        edit.format,
+        Math.max(1, Math.min(100, edit.quality)),
+        PREVIEW_MAX_SIDE,
+      );
+      const url = await blobUrl(new Blob([result.bytes.slice().buffer as ArrayBuffer], { type: mimeFor(edit.format) }));
       const link = document.createElement("a");
       link.href = url;
       link.download = suggestedName;
@@ -422,14 +477,10 @@ export function createWebImageHost(doc: Doc): ImageHost {
     },
 
     async saveCopy(snapshotValue, suggestedName) {
-      const entry = tracked.get(snapshotValue.saveRef);
-      const bytes =
-        entry?.bytes ??
-        new Uint8Array(await (await fetch(snapshotValue.ref)).arrayBuffer());
-      const url = URL.createObjectURL(
-        new Blob([bytes.slice().buffer as ArrayBuffer], {
-          type: mimeFor(snapshotValue.ext),
-        }),
+      const entry = working.get(snapshotValue.saveRef);
+      const bytes = entry ? await bytesOf(entry.source) : new Uint8Array(await (await fetch(snapshotValue.ref)).arrayBuffer());
+      const url = await blobUrl(
+        new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeFor(snapshotValue.ext) }),
       );
       const link = document.createElement("a");
       link.href = url;
@@ -447,16 +498,10 @@ export function createWebImageHost(doc: Doc): ImageHost {
 
     async copyImage(base) {
       try {
-        const entry = tracked.get(base.saveRef);
-        const bytes =
-          entry?.bytes ??
-          new Uint8Array(await (await fetch(base.ref)).arrayBuffer());
-        const blob = new Blob([bytes.slice().buffer as ArrayBuffer], {
-          type: mimeFor(base.ext),
-        });
-        await navigator.clipboard.write([
-          new ClipboardItem({ [blob.type || "image/png"]: blob }),
-        ]);
+        const entry = working.get(base.saveRef);
+        const bytes = entry ? await bytesOf(entry.source) : new Uint8Array(await (await fetch(base.ref)).arrayBuffer());
+        const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeFor(base.ext) });
+        await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
         showToast("Image copied.");
         return true;
       } catch {
@@ -469,14 +514,14 @@ export function createWebImageHost(doc: Doc): ImageHost {
       showToast(message);
     },
 
-    showMenu(x: number, y: number, items: WorkspaceMenuItem[]) {
+    showMenu(x, y, items: WorkspaceMenuItem[]) {
       openMenu(x, y, items);
     },
 
     dispose() {
       for (const url of urls) URL.revokeObjectURL(url);
       urls.clear();
-      tracked.clear();
+      working.clear();
     },
   };
 }
