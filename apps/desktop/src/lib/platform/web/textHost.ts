@@ -6,15 +6,18 @@ import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
 import type { TextHost, WorkspaceMenuItem } from "../../workspaces/contracts";
 import { ACTIONS } from "../../vocabulary.ts";
+import { describeTextBytes, withLineEnding, type TextDescription } from "../../workspaces/text/textFormat";
 
 export function createWebTextHost(doc: Doc): TextHost {
   let original: string | null = null;
+  let description: TextDescription | null = null;
   const isEdited = (text: string) => original === null || text !== original;
   const host: TextHost = {
     async readText() {
       const bytes = await readDocBytes(doc);
       if (bytes.length > 8 * 1024 * 1024) throw new Error("This text file is larger than the 8 MB preview limit.");
-      original = await decodeTextBytes(bytes);
+      description = describeTextBytes(bytes);
+      original = (await decodeTextBytes(bytes)).replace(/\r\n?/g, "\n");
       return original;
     },
     async loadWorking() {
@@ -30,7 +33,7 @@ export function createWebTextHost(doc: Doc): TextHost {
       setEdited(doc.id, isEdited(text));
     },
     async saveCopy(text, suggestedName) {
-      const blob = new Blob([text], { type: "text/plain" });
+      const blob = new Blob([withLineEnding(text, description?.lineEnding)], { type: "text/plain" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -50,6 +53,14 @@ export function createWebTextHost(doc: Doc): TextHost {
     },
     notify(message) {
       showToast(message);
+    },
+    async describeText() {
+      if (!description) await host.readText();
+      if (!description) throw new Error("This file could not be read.");
+      // The browser writes UTF-8; say so when the original used something else.
+      return description.encoding.startsWith("UTF-8")
+        ? description
+        : { ...description, encoding: `${description.encoding} (downloads as UTF-8)` };
     },
     showMenu(x: number, y: number, items: WorkspaceMenuItem[]) {
       openMenu(x, y, items);

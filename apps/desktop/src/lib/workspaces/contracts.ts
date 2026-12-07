@@ -75,6 +75,8 @@ export interface TextHost {
   notify(message: string): void;
   copyText?(text: string): Promise<boolean>;
   showMenu?(x: number, y: number, items: WorkspaceMenuItem[]): void;
+  /** The file's encoding and line endings, which Save keeps. */
+  describeText?(): Promise<{ encoding: string; lineEnding: "LF" | "CRLF" }>;
 }
 
 export interface FontDoc {

@@ -17,6 +17,7 @@
         saveCopy: () => Promise<void>;
         revert: () => Promise<void>;
         exportCsv: (name?: string) => Promise<void>;
+        find: () => Promise<void>;
       }
     | undefined;
 
@@ -29,6 +30,7 @@
       else if (command === "saveCopy") void workspace.saveCopy();
       else if (command === "export") void workspace.exportCsv();
       else if (command === "download") void workspace.exportCsv(delimited ? doc.name : exportName(doc.name, "csv"));
+      else if (command === "find") void workspace.find();
       else if (command === "revert") {
         if (window.confirm(`Revert ${doc.name} to the original? Your edits will be lost.`)) void workspace.revert();
       }

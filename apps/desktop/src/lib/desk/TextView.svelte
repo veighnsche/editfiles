@@ -18,6 +18,7 @@
         revert: () => Promise<void>;
         setText: (text: string) => void;
         currentText: () => string;
+        find: (replace?: boolean) => Promise<void>;
       }
     | undefined;
 
@@ -35,6 +36,8 @@
       else if (command === "saveCopy" || command === "export") void workspace.saveCopy();
       else if (command === "download") void host.saveCopy(workspace.currentText(), doc.name);
       else if (command === "revert") void revert();
+      else if (command === "find") void workspace.find();
+      else return false;
     }),
   );
 </script>

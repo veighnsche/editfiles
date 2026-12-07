@@ -199,7 +199,7 @@
         { label: ACTIONS.undo, icon: "undo", disabled: true, action: () => {} },
         { label: ACTIONS.redo, icon: "redo", disabled: true, action: () => {} },
       ]),
-      ...(doc?.kind === "pdf"
+      ...(doc?.kind === "pdf" || doc?.kind === "table" || doc?.kind === "text"
         ? [{ separator: true }, { label: ACTIONS.find, icon: "search", shortcut: "⌘F", action: () => runDocCommand("find") }]
         : []),
     ]);

@@ -19,6 +19,7 @@ pub struct MenuState {
     pub reveal: bool,
     pub find: bool,
     pub find_step: bool,
+    pub find_replace: bool,
     pub go_to_page: bool,
     /// Which of "actual", "in", "out" and "fit" the workspace supports.
     pub zoom: Vec<String>,
@@ -65,6 +66,7 @@ pub fn routes_to_window(id: &str) -> bool {
             | "undo"
             | "redo"
             | "find"
+            | "find-replace"
             | "find-next"
             | "find-previous"
             | "zoom-actual"
@@ -211,6 +213,7 @@ mod native {
 
         let find_menu = SubmenuBuilder::new(app, "Find")
             .item(&item(app, &mut items, "find", "Find…", Some("CmdOrCtrl+F"))?)
+            .item(&item(app, &mut items, "find-replace", "Find and Replace…", Some("CmdOrCtrl+Alt+F"))?)
             .item(&item(app, &mut items, "find-next", "Find Next", Some("CmdOrCtrl+G"))?)
             .item(&item(app, &mut items, "find-previous", "Find Previous", Some("CmdOrCtrl+Shift+G"))?)
             .build()?;
@@ -302,6 +305,7 @@ mod native {
         set("rename", state.rename);
         set("reveal", state.reveal);
         set("find", state.find);
+        set("find-replace", state.find_replace);
         set("find-next", state.find_step);
         set("find-previous", state.find_step);
         set("go-to-page", state.go_to_page);

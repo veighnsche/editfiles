@@ -157,6 +157,34 @@ pub struct SaveResult {
     converted_to_utf8: bool,
 }
 
+/// How a text file is stored, for the text window's status bar: its encoding and line endings.
+/// Save keeps both (see `encode_like`).
+#[derive(serde::Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDescription {
+    encoding: String,
+    line_ending: &'static str,
+}
+
+fn describe_text_bytes(bytes: &[u8]) -> TextDescription {
+    let encoding = match detect_encoding(bytes) {
+        TextEncoding::Utf8 { bom: false } => "UTF-8".to_string(),
+        TextEncoding::Utf8 { bom: true } => "UTF-8 with BOM".to_string(),
+        TextEncoding::Utf16 { little_endian: true } => "UTF-16 LE".to_string(),
+        TextEncoding::Utf16 { little_endian: false } => "UTF-16 BE".to_string(),
+        TextEncoding::Legacy(encoding) => encoding.name().to_string(),
+    };
+    let line_ending = if uses_crlf(bytes) { "CRLF" } else { "LF" };
+    TextDescription { encoding, line_ending }
+}
+
+#[tauri::command]
+pub fn describe_text_file(path: String) -> Result<TextDescription, String> {
+    let path = canonical_file(Path::new(&path))?;
+    let bytes = fs::read(&path).map_err(|_| "This file could not be read.".to_string())?;
+    Ok(describe_text_bytes(&bytes))
+}
+
 #[tauri::command]
 pub fn save_text_in_place(app: tauri::AppHandle, path: String, text: String) -> Result<SaveResult, String> {
     let path = canonical_file(Path::new(&path))?;
@@ -272,6 +300,16 @@ pub fn revert_to_original(path: String) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn describes_encoding_and_line_endings() {
+        let plain = super::describe_text_bytes(b"one\ntwo\n");
+        assert_eq!((plain.encoding.as_str(), plain.line_ending), ("UTF-8", "LF"));
+        let windows = super::describe_text_bytes(b"\xEF\xBB\xBFone\r\ntwo\r\n");
+        assert_eq!((windows.encoding.as_str(), windows.line_ending), ("UTF-8 with BOM", "CRLF"));
+        let utf16 = super::describe_text_bytes(&[0xFF, 0xFE, b'a', 0]);
+        assert_eq!(utf16.encoding, "UTF-16 LE");
+    }
+
     use super::*;
 
     fn temp_dir(name: &str) -> PathBuf {

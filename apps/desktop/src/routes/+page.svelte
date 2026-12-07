@@ -231,6 +231,7 @@
         revert: () => Promise<void>;
         undo: () => void;
         redo: () => void;
+        find: (replace?: boolean) => void;
         runTool: (id: string) => void;
         zoom: (mode: string) => void;
       }
@@ -939,6 +940,10 @@
         break;
       case "find":
         if (doc?.kind === "pdf") void pdfWorkspace?.find();
+        else if (doc?.kind === "table" || doc?.kind === "text") fileWorkspace?.find();
+        break;
+      case "find-replace":
+        if (doc?.kind === "text") fileWorkspace?.find(true);
         break;
       case "find-next":
         if (doc?.kind === "pdf") void pdfWorkspace?.findStep(1);
@@ -963,13 +968,15 @@
         askGoToPage();
         break;
       case "undo":
-        if (isEditableFocus()) document.execCommand("undo");
+        if (doc?.kind === "table" && mode !== "media") fileWorkspace?.undo();
+        else if (isEditableFocus()) document.execCommand("undo");
         else if (mode === "media") mediaWorkspace?.undo();
         else if (doc?.kind === "pdf") pdfWorkspace?.undo();
         else if (doc?.kind === "image") fileWorkspace?.undo();
         break;
       case "redo":
-        if (isEditableFocus()) document.execCommand("redo");
+        if (doc?.kind === "table" && mode !== "media") fileWorkspace?.redo();
+        else if (isEditableFocus()) document.execCommand("redo");
         else if (mode === "media") mediaWorkspace?.redo();
         else if (doc?.kind === "pdf") pdfWorkspace?.redo();
         else if (doc?.kind === "image") fileWorkspace?.redo();
@@ -1275,8 +1282,9 @@
       print: isPrintable,
       rename: real,
       reveal: real,
-      find: pdf,
+      find: pdf || current?.kind === "table" || current?.kind === "text",
       findStep: pdf,
+      findReplace: current?.kind === "text",
       goToPage: pdf,
       zoom: pdf ? ["in", "out", "fit"] : current?.kind === "image" ? ["actual", "fit"] : [],
       // Text fields keep their own Undo, so Undo stays available wherever you can type.

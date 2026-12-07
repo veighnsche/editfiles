@@ -21,6 +21,7 @@
   } from "./workspaces/contracts";
   import { setUnsaved } from "./platform/tauri/closeGuard";
   import { besideSource, describeWrite, folderOf, inDefaultFolder, revealPath, writtenFileActions } from "./platform/tauri/paths";
+  import { withLineEnding, type TextDescription } from "./workspaces/text/textFormat";
   import { copyName, exportName, revealLabel, workspaceName } from "./vocabulary";
   import type { ToastAction } from "./workspaces/capabilities";
 
@@ -64,8 +65,10 @@
   const after = (path: string) => writtenFileActions(path, { onError: (message) => onNotify(message) });
 
   type Saveable = { save: () => Promise<boolean>; saveCopy: () => Promise<void>; revert: () => Promise<void> };
-  let tableWorkspace: (Saveable & { exportCsv: (name?: string) => Promise<void> }) | undefined;
-  let textWorkspace: Saveable | undefined;
+  let tableWorkspace:
+    | (Saveable & { exportCsv: (name?: string) => Promise<void>; undo: () => void; redo: () => void; find: () => Promise<void> })
+    | undefined;
+  let textWorkspace: (Saveable & { find: (replace?: boolean) => Promise<void> }) | undefined;
   let imageWorkspace:
     | (Saveable & { undoActive: () => void; redoActive: () => void; setMode: (mode: "fit" | "actual") => void; runTool: (id: string) => void })
     | undefined;
@@ -370,11 +373,12 @@
   };
 
   let textBaseline = "";
+  let textDescription: TextDescription | null = null;
 
   const textHost: TextHost = {
     async readText() {
       const { invoke } = await import("@tauri-apps/api/core");
-      const text = await invoke<string>("read_text_file", { path: doc.path });
+      const text = (await invoke<string>("read_text_file", { path: doc.path })).replace(/\r\n?/g, "\n");
       textBaseline = text;
       return text;
     },
@@ -394,7 +398,7 @@
       const { invoke } = await import("@tauri-apps/api/core");
       const written = await invoke<number>("write_base64_file", {
         destination,
-        data: utf8Base64(text),
+        data: utf8Base64(withLineEnding(text, textDescription?.lineEnding)),
         source: doc.path,
       });
       textBaseline = text;
@@ -435,6 +439,12 @@
     },
     notify(message) {
       onNotify(message);
+    },
+    async describeText() {
+      if (doc.untitled) return { encoding: "UTF-8", lineEnding: "LF" };
+      const { invoke } = await import("@tauri-apps/api/core");
+      textDescription = await invoke<TextDescription>("describe_text_file", { path: doc.path });
+      return textDescription;
     },
   };
 
@@ -600,10 +610,22 @@
 
   export function undo() {
     if (doc.kind === "image") imageWorkspace?.undoActive();
+    if (doc.kind === "table") tableWorkspace?.undo();
   }
 
   export function redo() {
     if (doc.kind === "image") imageWorkspace?.redoActive();
+    if (doc.kind === "table") tableWorkspace?.redo();
+  }
+
+  /** Find… (⌘F) and Find and Replace… (⌥⌘F) in spreadsheets and text. */
+  export function canFind(): boolean {
+    return doc.kind === "table" || doc.kind === "text";
+  }
+
+  export function find(replace = false) {
+    if (doc.kind === "table") void tableWorkspace?.find();
+    if (doc.kind === "text") void textWorkspace?.find(replace);
   }
 
   export function runTool(id: string) {

@@ -1,7 +1,10 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  // Plain-text editor: Find and Replace, the shared edit menu, monospace and line numbers for
+  // code and data files, and a status bar with the file's encoding and line endings.
+  import { onMount, tick } from "svelte";
   import type { TextDoc, TextHost, WorkspaceMenuItem } from "../contracts";
   import { copyName } from "../../vocabulary";
+  import { findAll, isCodeExt, type TextDescription } from "./textFormat";
 
   export let doc: TextDoc;
   export let host: TextHost;
@@ -11,6 +14,149 @@
   let loading = true;
   let error = "";
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let editor: HTMLTextAreaElement | undefined;
+  let mirror: HTMLDivElement | undefined;
+  let gutter: HTMLDivElement | undefined;
+  let findInput: HTMLInputElement | undefined;
+  let description: TextDescription | null = null;
+
+  const code = isCodeExt(doc.ext);
+  let wrap = !code;
+  let lineNumbers = code;
+  let caret = { line: 1, column: 1 };
+
+  // ---- Find and Replace ----
+  let findOpen = false;
+  let replaceOpen = false;
+  let query = "";
+  let replacement = "";
+  let matchCase = false;
+  let current = -1;
+
+  $: matches = findOpen ? findAll(text, query, matchCase) : [];
+  $: if (current >= matches.length) current = matches.length ? 0 : -1;
+  $: lineCount = text ? text.split("\n").length : 1;
+  $: showGutter = lineNumbers && !wrap;
+  $: segments = buildSegments(text, matches, current);
+  $: if (mirror) void tick().then(() => syncScroll());
+
+  function buildSegments(value: string, found: Array<[number, number]>, active: number) {
+    const parts: Array<{ text: string; mark: "" | "match" | "active" }> = [];
+    let at = 0;
+    found.forEach(([start, end], index) => {
+      if (start > at) parts.push({ text: value.slice(at, start), mark: "" });
+      parts.push({ text: value.slice(start, end), mark: index === active ? "active" : "match" });
+      at = end;
+    });
+    // A trailing newline needs a character after it to keep the mirror's height.
+    parts.push({ text: value.slice(at) + " ", mark: "" });
+    return parts;
+  }
+
+  /** Find… (⌘F), or Find and Replace… (⌥⌘F) with `replace`. */
+  export async function find(replace = false) {
+    findOpen = true;
+    if (replace) replaceOpen = true;
+    if (editor && editor.selectionStart !== editor.selectionEnd) {
+      const selected = text.slice(editor.selectionStart, editor.selectionEnd);
+      if (!selected.includes("\n")) query = selected;
+    }
+    await tick();
+    findInput?.focus();
+    findInput?.select();
+  }
+
+  function closeFind() {
+    findOpen = false;
+    replaceOpen = false;
+    if (current >= 0 && matches[current] && editor) {
+      editor.focus();
+      editor.setSelectionRange(matches[current][0], matches[current][1]);
+    } else editor?.focus();
+  }
+
+  function scrollToOffset(offset: number) {
+    if (!editor) return;
+    const line = text.slice(0, offset).split("\n").length - 1;
+    const lineHeight = parseFloat(getComputedStyle(editor).lineHeight) || 20;
+    const top = line * lineHeight;
+    if (wrap) {
+      // Wrapped lines: let the browser place the caret, then restore focus to Find.
+      const active = document.activeElement as HTMLElement | null;
+      editor.focus();
+      editor.setSelectionRange(offset, offset);
+      active?.focus();
+      return;
+    }
+    if (top < editor.scrollTop || top > editor.scrollTop + editor.clientHeight - lineHeight * 2) {
+      const area = editor;
+      area.scrollTop = Math.max(0, top - area.clientHeight / 3);
+    }
+  }
+
+  function stepFind(delta: 1 | -1) {
+    if (!matches.length) return;
+    current = current < 0 ? (delta > 0 ? 0 : matches.length - 1) : (current + delta + matches.length) % matches.length;
+    const [start, end] = matches[current];
+    editor?.setSelectionRange(start, end);
+    scrollToOffset(start);
+  }
+
+  /** Replace through the editor, so each replacement is one Undo step. */
+  function insertAt(start: number, end: number, value: string) {
+    if (!editor) return;
+    editor.focus();
+    editor.setSelectionRange(start, end);
+    if (!document.execCommand("insertText", false, value)) {
+      editor.setRangeText(value, start, end, "end");
+      editor.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  }
+
+  async function replaceOne() {
+    if (!matches.length) return;
+    const index = current < 0 ? 0 : current;
+    const [start, end] = matches[index];
+    insertAt(start, end, replacement);
+    await tick();
+    current = Math.min(index, matches.length - 1);
+    if (matches.length) {
+      editor?.setSelectionRange(matches[current][0], matches[current][1]);
+      scrollToOffset(matches[current][0]);
+    }
+    findInput?.focus();
+  }
+
+  async function replaceAll() {
+    if (!matches.length) return;
+    const count = matches.length;
+    let next = "";
+    let at = 0;
+    for (const [start, end] of matches) {
+      next += text.slice(at, start) + replacement;
+      at = end;
+    }
+    next += text.slice(at);
+    insertAt(0, text.length, next);
+    await tick();
+    host.notify(`Replaced ${count} ${count === 1 ? "match" : "matches"}.`);
+    findInput?.focus();
+  }
+
+  function findKeydown(event: KeyboardEvent) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      stepFind(event.shiftKey ? -1 : 1);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      closeFind();
+    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "g") {
+      event.preventDefault();
+      stepFind(event.shiftKey ? -1 : 1);
+    }
+  }
+
+  // ---- Saving ----
 
   function queueSave() {
     host.noteChange?.(text);
@@ -24,16 +170,6 @@
     if (loading) return;
     clearTimeout(timer);
     void host.saveWorking(text);
-  }
-
-  async function copyText() {
-    const selected = document.getSelection()?.toString();
-    try {
-      await navigator.clipboard.writeText(selected || text);
-      host.notify("Copied.");
-    } catch {
-      host.notify("The browser blocked clipboard access.");
-    }
   }
 
   /** Save: write the edits into the file, or fall back to Save a Copy where the host can't. */
@@ -85,10 +221,56 @@
     return text;
   }
 
+  // ---- The edit menu ----
+
+  function selection(): string {
+    if (!editor) return "";
+    return text.slice(editor.selectionStart, editor.selectionEnd);
+  }
+
+  async function copySelection(cut: boolean) {
+    const value = selection();
+    if (!value) return;
+    try {
+      if (host.copyText) await host.copyText(value);
+      else await navigator.clipboard.writeText(value);
+      if (cut && editor) insertAt(editor.selectionStart, editor.selectionEnd, "");
+    } catch {
+      host.notify("The clipboard isn't available here. Use ⌘C instead.");
+    }
+  }
+
+  async function paste() {
+    if (!editor) return;
+    const start = editor.selectionStart;
+    const end = editor.selectionEnd;
+    try {
+      const value = await navigator.clipboard.readText();
+      insertAt(start, end, value);
+    } catch {
+      host.notify("The clipboard isn't available here. Use ⌘V instead.");
+    }
+  }
+
+  function history(kind: "undo" | "redo") {
+    editor?.focus();
+    document.execCommand(kind);
+  }
+
   function openEditorMenu(x: number, y: number) {
     if (!host.showMenu) return;
+    const hasSelection = Boolean(selection());
     const items: WorkspaceMenuItem[] = [
-      { label: "Copy", icon: "file-text", action: () => void copyText() },
+      { label: "Undo", icon: "undo", action: () => history("undo") },
+      { label: "Redo", icon: "redo", action: () => history("redo") },
+      { separator: true },
+      { label: "Cut", icon: "copy", disabled: !hasSelection, action: () => void copySelection(true) },
+      { label: "Copy", icon: "copy", disabled: !hasSelection, action: () => void copySelection(false) },
+      { label: "Paste", icon: "file", action: () => void paste() },
+      { label: "Select All", icon: "check", action: () => { editor?.focus(); editor?.select(); } },
+      { separator: true },
+      { label: "Find…", icon: "search", action: () => void find() },
+      { label: "Find and Replace…", icon: "search", action: () => void find(true) },
     ];
     host.showMenu(x, y, items);
   }
@@ -101,6 +283,24 @@
   }
 
   function editorKeydown(event: KeyboardEvent) {
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && event.key.toLowerCase() === "f") {
+      event.preventDefault();
+      event.stopPropagation();
+      void find(event.altKey);
+      return;
+    }
+    if (mod && event.key.toLowerCase() === "g" && matches.length) {
+      event.preventDefault();
+      stepFind(event.shiftKey ? -1 : 1);
+      return;
+    }
+    if (code && event.key === "Tab" && !event.shiftKey && !mod && editor) {
+      // Code files take a Tab; elsewhere Tab moves on.
+      event.preventDefault();
+      insertAt(editor.selectionStart, editor.selectionEnd, "\t");
+      return;
+    }
     if (!host.showMenu) return;
     if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
     event.preventDefault();
@@ -108,6 +308,26 @@
     const target = event.currentTarget as HTMLTextAreaElement;
     const rect = target.getBoundingClientRect();
     openEditorMenu(rect.left + 32, rect.top + 44);
+  }
+
+  function updateCaret() {
+    if (!editor) return;
+    const before = text.slice(0, editor.selectionStart);
+    const lines = before.split("\n");
+    caret = { line: lines.length, column: lines[lines.length - 1].length + 1 };
+  }
+
+  function syncScroll() {
+    // Local references: assigning through `mirror.` would mark it changed and rerun $: blocks.
+    const area = editor;
+    const overlay = mirror;
+    const numbers = gutter;
+    if (!area) return;
+    if (overlay) {
+      overlay.scrollTop = area.scrollTop;
+      overlay.scrollLeft = area.scrollLeft;
+    }
+    if (numbers) numbers.scrollTop = area.scrollTop;
   }
 
   onMount(() => {
@@ -125,7 +345,8 @@
   onMount(async () => {
     try {
       const [original, working] = await Promise.all([host.readText(), host.loadWorking()]);
-      text = working ?? original;
+      text = (working ?? original).replace(/\r\n?/g, "\n");
+      description = (await host.describeText?.().catch(() => null)) ?? null;
     } catch (err) {
       error = err instanceof Error ? err.message : "This file could not be read.";
     } finally {
@@ -136,30 +357,97 @@
 
 <div class="desk-text">
   <div class="desk-workspace-tools">
-    <span>{doc.ext.toUpperCase()}</span>
+    <span class="ext">{doc.ext.toUpperCase()}</span>
+    <label class="toggle"><input type="checkbox" bind:checked={wrap} /> Wrap lines</label>
+    <label class="toggle" title={wrap ? "Line numbers show when lines don't wrap" : ""}>
+      <input type="checkbox" bind:checked={lineNumbers} disabled={wrap} /> Line numbers
+    </label>
+    <span class="spacer"></span>
+    <button type="button" class="tool" onclick={() => void find()}>Find…</button>
   </div>
+
+  {#if findOpen}
+    <div class="find-bar" role="search">
+      <div class="find-row">
+        <input
+          bind:this={findInput}
+          bind:value={query}
+          type="search"
+          placeholder="Find"
+          aria-label="Find"
+          onkeydown={findKeydown}
+          oninput={() => (current = -1)}
+        />
+        <span class="count" aria-live="polite">
+          {#if query}{matches.length ? `${current < 0 ? 0 : current + 1} of ${matches.length}` : "No matches"}{/if}
+        </span>
+        <button type="button" class="tool" aria-label="Previous match" disabled={!matches.length} onclick={() => stepFind(-1)}>‹</button>
+        <button type="button" class="tool" aria-label="Next match" disabled={!matches.length} onclick={() => stepFind(1)}>›</button>
+        <label class="toggle"><input type="checkbox" bind:checked={matchCase} /> Match case</label>
+        <button type="button" class="tool" onclick={() => (replaceOpen = !replaceOpen)}>{replaceOpen ? "Hide Replace" : "Replace…"}</button>
+        <button type="button" class="tool" aria-label="Close Find" onclick={closeFind}>Done</button>
+      </div>
+      {#if replaceOpen}
+        <div class="find-row">
+          <input
+            bind:value={replacement}
+            type="text"
+            placeholder="Replace with"
+            aria-label="Replace with"
+            onkeydown={(event) => {
+              if (event.key === "Enter") { event.preventDefault(); void replaceOne(); }
+              else if (event.key === "Escape") { event.preventDefault(); closeFind(); }
+            }}
+          />
+          <button type="button" class="tool" disabled={!matches.length} onclick={() => void replaceOne()}>Replace</button>
+          <button type="button" class="tool" disabled={!matches.length} onclick={() => void replaceAll()}>Replace All</button>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
   {#if loading}
     <p class="desk-empty">Reading the file…</p>
   {:else if error}
     <p class="desk-empty">{error}</p>
   {:else}
-    <textarea
-      class="desk-textarea"
-      bind:value={text}
-      spellcheck="false"
-      aria-label={`Edit ${doc.name}`}
-      oninput={queueSave}
-      oncontextmenu={editorMenu}
-      onkeydown={editorKeydown}
-    ></textarea>
+    <div class="editor-frame" class:mono={code} class:nowrap={!wrap}>
+      {#if showGutter}
+        <div class="gutter" bind:this={gutter} aria-hidden="true">
+          {#each Array.from({ length: lineCount }, (_, index) => index + 1) as number}
+            <div>{number}</div>
+          {/each}
+        </div>
+      {/if}
+      <div class="editor-stack">
+        {#if findOpen && matches.length}
+          <div class="mirror" bind:this={mirror} aria-hidden="true">{#each segments as part}{#if part.mark}<mark class={part.mark}>{part.text}</mark>{:else}{part.text}{/if}{/each}</div>
+        {/if}
+        <textarea
+          bind:this={editor}
+          class="desk-textarea"
+          bind:value={text}
+          spellcheck={!code}
+          wrap={wrap ? "soft" : "off"}
+          aria-label={`Edit ${doc.name}`}
+          oninput={() => { queueSave(); updateCaret(); }}
+          onkeyup={updateCaret}
+          onclick={updateCaret}
+          onscroll={syncScroll}
+          oncontextmenu={editorMenu}
+          onkeydown={editorKeydown}
+        ></textarea>
+      </div>
+    </div>
   {/if}
 </div>
 
 {#if showFooter}
 <footer class="desk-window-footer">
-  <span>{text ? text.split(/\r\n|\r|\n/).length : 0} lines</span>
+  <span>Line {caret.line}, column {caret.column}</span>
+  <span>{lineCount} lines</span>
   <span>{text.length} characters</span>
-  <span>{doc.ext.toUpperCase()}</span>
+  {#if description}<span title="Save keeps this encoding and these line endings">{description.encoding} · {description.lineEnding}</span>{/if}
 </footer>
 {/if}
 
@@ -172,30 +460,114 @@
     padding: 12px 16px 0;
     background: var(--bg-canvas);
   }
-  .desk-workspace-tools {
+  .desk-workspace-tools,
+  .find-row {
     display: flex;
     align-items: center;
     gap: 12px;
     flex: none;
-    margin-bottom: 8px;
     color: var(--text-secondary);
     font-size: 12px;
   }
-  .desk-textarea {
+  .desk-workspace-tools { margin-bottom: 8px; }
+  .ext { font-weight: 600; }
+  .spacer { flex: 1; }
+  .toggle { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
+  .toggle:has(input:disabled) { opacity: 0.55; cursor: default; }
+  .tool {
+    padding: 3px 9px;
+    border: 1px solid var(--control-border);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+    cursor: pointer;
+  }
+  .tool:disabled { opacity: 0.5; cursor: default; }
+  .find-bar {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: 8px;
+    background: var(--bg-subtle);
+  }
+  .find-row input[type="search"],
+  .find-row input[type="text"] {
+    width: 220px;
+    padding: 4px 8px;
+    border: 1px solid var(--control-border);
+    border-radius: 6px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+    font-size: 13px;
+  }
+  .count { min-width: 74px; font-variant-numeric: tabular-nums; }
+  .editor-frame {
     flex: 1;
     min-height: 0;
+    display: flex;
     margin-bottom: 14px;
-    padding: 18px 20px;
-    resize: none;
     border: 1px solid var(--control-border);
     border-radius: 8px;
     background: var(--bg-surface);
-    color: var(--text-primary);
-    font: 400 14px/1.65 var(--font-ui);
+    overflow: hidden;
+    --editor-font: 400 14px/1.65 var(--font-ui);
   }
-  .desk-textarea:focus { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+  .editor-frame.mono { --editor-font: 400 13px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  .editor-frame:focus-within { outline: 2px solid var(--focus-ring); outline-offset: -1px; }
+  .gutter {
+    flex: none;
+    min-width: 44px;
+    padding: 18px 10px 18px 8px;
+    overflow: hidden;
+    border-right: 1px solid var(--border-subtle);
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    font: var(--editor-font);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+  .editor-stack { position: relative; flex: 1; min-width: 0; display: flex; }
+  .desk-textarea,
+  .mirror {
+    margin: 0;
+    padding: 18px 20px;
+    border: 0;
+    font: var(--editor-font);
+    tab-size: 4;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+    scrollbar-gutter: stable;
+  }
+  .nowrap .desk-textarea,
+  .nowrap .mirror { white-space: pre; overflow-wrap: normal; }
+  .desk-textarea {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    resize: none;
+    background: transparent;
+    color: var(--text-primary);
+    overflow: auto;
+  }
+  .desk-textarea:focus { outline: none; }
+  .mirror {
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    color: transparent;
+    pointer-events: none;
+  }
+  .mirror mark { color: transparent; border-radius: 2px; background: color-mix(in srgb, #f1b33d 30%, transparent); }
+  .mirror mark.active { background: color-mix(in srgb, #f1b33d 70%, transparent); }
   .desk-empty { padding: 18px; color: var(--text-secondary); font-size: 13px; }
   @media (max-width: 720px) {
-    .desk-workspace-tools { flex-wrap: wrap; }
+    .desk-workspace-tools,
+    .find-row { flex-wrap: wrap; }
   }
 </style>
