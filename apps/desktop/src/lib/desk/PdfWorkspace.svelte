@@ -32,7 +32,13 @@
     size: doc.size,
     pages: doc.pages,
   };
-  $: host = createWebPdfHost(win, doc);
+  // One host per file, kept when a refreshed `doc` object arrives (it holds the original).
+  let host: ReturnType<typeof createWebPdfHost>;
+  let hostDocId = "";
+  $: if (doc.id !== hostDocId) {
+    hostDocId = doc.id;
+    host = createWebPdfHost(win, doc);
+  }
 
   function downloadPdf(bytes: Uint8Array) {
     const url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: "application/pdf" }));

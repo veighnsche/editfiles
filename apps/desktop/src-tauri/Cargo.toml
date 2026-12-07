@@ -36,6 +36,7 @@ editfiles-core-table = { path = "../../../crates/core-table" }
 editfiles-core-text = { path = "../../../crates/core-text" }
 editfiles-core-office = { path = "../../../crates/core-office" }
 editfiles-core-archive = { path = "../../../crates/core-archive" }
+editfiles-core-image = { path = "../../../crates/core-image" }
 sha2 = "0.11.3"
 rusqlite = { version = "0.43.0", features = ["bundled"] }
 base64 = "0.23.1"

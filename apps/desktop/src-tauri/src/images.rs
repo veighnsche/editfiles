@@ -662,6 +662,34 @@ pub fn encode_image(
     )
 }
 
+/// The Compress tool: the same format, smaller. PNG becomes a palette PNG; JPEG, WebP and
+/// AVIF are re-encoded at `quality`.
+#[tauri::command]
+pub fn compress_image(app: AppHandle, source: String, quality: u8) -> Result<ImageResult, String> {
+    let source_path = canonical_file(Path::new(&source))?;
+    let format = format_for(None, None, &source_path)?;
+    match format {
+        ImageFormat::Png => {
+            let image = load(Some(&app), &source_path)?;
+            let bytes = editfiles_core_image::encode_png_palette(&image, quality.clamp(1, 100))?;
+            let path = cache_path(&app, "png")?;
+            fs::write(&path, &bytes).map_err(|_| "The image could not be written.".to_string())?;
+            Ok(ImageResult {
+                path: path.to_string_lossy().to_string(),
+                format: format_name(format).into(),
+                width: image.width(),
+                height: image.height(),
+                bytes: bytes.len() as u64,
+            })
+        }
+        ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Avif => {
+            let image = load(Some(&app), &source_path)?;
+            finish(&app, image, None, None, Some(quality.clamp(1, 100)), &source_path)
+        }
+        _ => Err("Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file.".into()),
+    }
+}
+
 fn batch_target_dimensions(
     original_width: u32,
     original_height: u32,
@@ -1017,12 +1045,26 @@ pub fn strip_image_metadata_core(
     })
 }
 
+/// Strip metadata from the open image. Without a destination it writes a working copy, so the
+/// tool changes the open image like the others and Undo can bring the metadata back.
 #[tauri::command]
 pub fn strip_image_metadata(
+    app: AppHandle,
     source: String,
-    destination: String,
+    destination: Option<String>,
 ) -> Result<StripMetadataResult, String> {
-    strip_image_metadata_core(Path::new(&source), Path::new(&destination))
+    let destination = match destination {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let extension = Path::new(&source)
+                .extension()
+                .and_then(|value| value.to_str())
+                .unwrap_or("png")
+                .to_ascii_lowercase();
+            cache_path(&app, &extension)?
+        }
+    };
+    strip_image_metadata_core(Path::new(&source), &destination)
 }
 
 #[tauri::command]

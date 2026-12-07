@@ -1,4 +1,4 @@
-import { inspectImage, stripImageMetadata, transformImage, type ImageInfo, type TransformSpec } from "./imageCoreWasm";
+import { compressPng, inspectImage, stripImageMetadata, transformImage, type ImageInfo, type TransformSpec } from "./imageCoreWasm";
 
 interface InspectRequest {
   id: number;
@@ -14,6 +14,14 @@ interface StripRequest {
   extension: string;
 }
 
+interface CompressRequest {
+  id: number;
+  op: "compress-png";
+  bytes: Uint8Array;
+  extension: string;
+  quality: number;
+}
+
 interface TransformRequest {
   id: number;
   op: "transform";
@@ -24,7 +32,7 @@ interface TransformRequest {
   quality: number;
 }
 
-type WorkerRequest = InspectRequest | StripRequest | TransformRequest;
+type WorkerRequest = InspectRequest | StripRequest | TransformRequest | CompressRequest;
 
 interface WorkerResponse {
   id: number;
@@ -53,6 +61,11 @@ scope.onmessage = (event) => {
       }
       if (request.op === "strip") {
         const result = await stripImageMetadata(request.bytes, request.extension);
+        scope.postMessage({ id: request.id, ok: true, result }, [result.buffer as ArrayBuffer]);
+        return;
+      }
+      if (request.op === "compress-png") {
+        const result = await compressPng(request.bytes, request.extension, request.quality);
         scope.postMessage({ id: request.id, ok: true, result }, [result.buffer as ArrayBuffer]);
         return;
       }

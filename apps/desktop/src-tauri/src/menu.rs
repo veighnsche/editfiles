@@ -41,7 +41,7 @@ pub const TOOL_ITEMS: &[(&str, &str, Option<&str>)] = &[
     ("compress", "Compress…", None),
     ("resize", "Adjust Size…", None),
     ("crop", "Crop…", None),
-    ("convert", "Convert…", None),
+    ("strip-metadata", "Strip Metadata", None),
     ("flip-horizontal", "Flip Horizontal", None),
     ("flip-vertical", "Flip Vertical", None),
 ];

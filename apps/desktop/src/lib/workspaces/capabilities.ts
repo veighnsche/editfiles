@@ -48,7 +48,7 @@ export interface WorkspaceCapabilities {
  */
 export const TOOL_IDS: Record<string, string[]> = {
   pdf: ["rotate-left", "rotate-right", "delete-pages", "insert-pages", "extract-page", "split", "compress"],
-  image: ["rotate-left", "rotate-right", "resize", "crop", "convert", "flip-horizontal", "flip-vertical"],
+  image: ["rotate-left", "rotate-right", "resize", "crop", "flip-horizontal", "flip-vertical", "compress", "strip-metadata"],
 };
 
 /** Tools menu labels by id; src-tauri/src/menu.rs TOOL_ITEMS uses the same words. */
@@ -62,7 +62,7 @@ export const TOOL_LABELS: Record<string, string> = {
   compress: "Compress…",
   resize: "Adjust Size…",
   crop: "Crop…",
-  convert: "Convert…",
+  "strip-metadata": "Strip Metadata",
   "flip-horizontal": "Flip Horizontal",
   "flip-vertical": "Flip Vertical",
 };

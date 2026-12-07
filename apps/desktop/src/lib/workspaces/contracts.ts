@@ -169,13 +169,19 @@ export type ImageEdit =
     }
   | { kind: "crop"; x: number; y: number; width: number; height: number }
   | { kind: "rotate"; turns: 0 | 1 | 2 | 3; flipX?: boolean; flipY?: boolean }
-  | { kind: "encode"; format: string; quality: number };
+  | { kind: "encode"; format: string; quality: number }
+  /** Same format, smaller: palette PNG, or JPEG/WebP/AVIF at `quality`. */
+  | { kind: "compress"; quality: number };
 
 export interface ImageHost {
   open(): Promise<ImageSnapshot>;
   edit(base: ImageSnapshot, edit: ImageEdit): Promise<ImageSnapshot | null>;
+  /** The byte size `edit` would produce, without changing the image (Compress's estimate). */
+  estimate?(base: ImageSnapshot, edit: ImageEdit): Promise<number>;
   stripMetadata(base: ImageSnapshot): Promise<ImageSnapshot | null>;
   saveCopy(snapshot: ImageSnapshot, suggestedName: string): Promise<void>;
+  /** Export…: write `snapshot` in another format as a new file; the open image is unchanged. */
+  exportCopy?(snapshot: ImageSnapshot, edit: Extract<ImageEdit, { kind: "encode" }>, suggestedName: string): Promise<void>;
   /** Save the image into the open file (native) or confirm it is kept (web). */
   save?(snapshot: ImageSnapshot): Promise<boolean>;
   /** Restore the opened version on disk if it was saved in place. */

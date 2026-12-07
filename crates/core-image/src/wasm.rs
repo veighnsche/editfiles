@@ -40,3 +40,8 @@ pub fn transform_image_js(
 pub fn strip_image_metadata_js(bytes: &[u8], extension: &str) -> Result<Vec<u8>, JsValue> {
     strip_metadata(bytes, extension).map_err(error)
 }
+
+#[wasm_bindgen(js_name = compressPng)]
+pub fn compress_png_js(bytes: &[u8], extension: &str, quality: u8) -> Result<Vec<u8>, JsValue> {
+    crate::compress_png(bytes, extension, quality).map_err(error)
+}

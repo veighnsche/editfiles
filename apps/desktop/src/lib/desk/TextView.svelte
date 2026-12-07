@@ -9,7 +9,13 @@
 
   export let doc: Doc;
   $: textDoc = { id: doc.id, name: doc.name, ext: doc.ext };
-  $: host = createWebTextHost(doc);
+  // One host per file, kept when a refreshed `doc` object arrives (it holds the original).
+  let host: ReturnType<typeof createWebTextHost>;
+  let hostDocId = "";
+  $: if (doc.id !== hostDocId) {
+    hostDocId = doc.id;
+    host = createWebTextHost(doc);
+  }
 
   let workspace:
     | {

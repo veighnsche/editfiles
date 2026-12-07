@@ -3,6 +3,26 @@
 /**
  * @param {Uint8Array} bytes
  * @param {string} extension
+ * @param {number} quality
+ * @returns {Uint8Array}
+ */
+export function compressPng(bytes, extension, quality) {
+    const ptr0 = passArray8ToWasm0(bytes, wasm.__wbindgen_malloc);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passStringToWasm0(extension, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.compressPng(ptr0, len0, ptr1, len1, quality);
+    if (ret[3]) {
+        throw takeFromExternrefTable0(ret[2]);
+    }
+    var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+    wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+    return v3;
+}
+
+/**
+ * @param {Uint8Array} bytes
+ * @param {string} extension
  * @returns {string}
  */
 export function inspectImage(bytes, extension) {

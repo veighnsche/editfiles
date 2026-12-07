@@ -2,6 +2,7 @@ import type { Doc } from "../../desk/types";
 import { readDocBytes } from "../../desk/storage";
 import {
   CORE_OUTPUT_FORMATS,
+  compressPng,
   stripImageMetadata,
   transformImage,
 } from "../../desk/imageCore";
@@ -251,6 +252,16 @@ export function createWebImageHost(doc: Doc): ImageHost {
     return new Uint8Array(await blob.arrayBuffer());
   }
 
+  /** Compress: palette PNG, or the same lossy format at a lower quality. */
+  async function compressBytes(base: ImageSnapshot, quality: number): Promise<Uint8Array> {
+    const source = await sourceFor(base);
+    const ext = source.ext === "jpeg" ? "jpg" : source.ext;
+    const q = Math.max(1, Math.min(100, Math.round(quality)));
+    if (ext === "png") return compressPng(source.bytes, ext, q);
+    if (ext === "jpg" || ext === "webp" || ext === "avif") return transform(base, { kind: "none" }, ext, q);
+    throw new Error("Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file.");
+  }
+
   async function transform(
     base: ImageSnapshot,
     spec: TransformSpec,
@@ -367,6 +378,9 @@ export function createWebImageHost(doc: Doc): ImageHost {
         );
         return snapshot(bytes, workingExt);
       }
+      if (edit.kind === "compress") {
+        return snapshot(await compressBytes(base, edit.quality), workingExt);
+      }
       const ext = edit.format;
       const bytes = await transform(
         base,
@@ -377,6 +391,14 @@ export function createWebImageHost(doc: Doc): ImageHost {
       return snapshot(bytes, ext);
     },
 
+    async estimate(base, edit) {
+      if (edit.kind === "compress") return (await compressBytes(base, edit.quality)).length;
+      if (edit.kind === "encode") {
+        return (await transform(base, { kind: "none" }, edit.format, Math.max(1, Math.min(100, edit.quality)))).length;
+      }
+      return base.bytes;
+    },
+
     async stripMetadata(base) {
       setEdited(doc.id, true);
       const source = await sourceFor(base);
@@ -385,6 +407,19 @@ export function createWebImageHost(doc: Doc): ImageHost {
       }
       const bytes = await stripImageMetadata(source.bytes, source.ext);
       return snapshot(bytes, source.ext);
+    },
+
+    async exportCopy(base, edit, suggestedName) {
+      const bytes = await transform(base, { kind: "none" }, edit.format, Math.max(1, Math.min(100, edit.quality)));
+      const url = URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeFor(edit.format) }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = suggestedName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 3000);
+      showToast(`Exported ${suggestedName}. This window keeps the image as it is.`);
     },
 
     async saveCopy(snapshotValue, suggestedName) {

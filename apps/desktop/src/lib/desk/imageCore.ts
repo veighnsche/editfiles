@@ -3,7 +3,7 @@ export { CORE_INPUT_FORMATS, CORE_OUTPUT_FORMATS } from "./imageCoreWasm";
 
 interface WorkerRequest {
   id: number;
-  op: "inspect" | "transform" | "strip";
+  op: "inspect" | "transform" | "strip" | "compress-png";
   bytes: Uint8Array;
   extension: string;
   spec?: TransformSpec;
@@ -79,4 +79,10 @@ export function transformImage(
     { op: "transform", bytes: copy, extension, spec, format, quality },
     [copy.buffer as ArrayBuffer],
   );
+}
+
+/** Compress tool for PNG: a palette PNG at `quality`. */
+export function compressPng(bytes: Uint8Array, extension: string, quality: number): Promise<Uint8Array> {
+  const copy = new Uint8Array(bytes);
+  return request<Uint8Array>({ op: "compress-png", bytes: copy, extension, quality }, [copy.buffer as ArrayBuffer]);
 }

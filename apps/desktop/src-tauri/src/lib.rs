@@ -779,6 +779,7 @@ pub fn run() {
             images::crop_image,
             images::rotate_image,
             images::encode_image,
+            images::compress_image,
             images::strip_image_metadata,
             images::batch_images,
             images::batch_resize_images,

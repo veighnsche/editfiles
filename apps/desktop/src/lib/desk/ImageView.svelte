@@ -14,6 +14,7 @@
         saveCopy: (name?: string) => Promise<void>;
         revert: () => Promise<void>;
         runTool: (id: string) => void;
+        openExport: () => void;
       }
     | undefined;
 
@@ -25,7 +26,14 @@
     width: doc.width,
     height: doc.height,
   };
-  $: host = createWebImageHost(doc);
+  // One host per file: it holds the working images, so a refreshed `doc` object (an edit, a
+  // rename) must not replace it.
+  let host: ReturnType<typeof createWebImageHost>;
+  let hostDocId = "";
+  $: if (doc.id !== hostDocId) {
+    hostDocId = doc.id;
+    host = createWebImageHost(doc);
+  }
 
   onMount(() => {
     const onView = (event: Event) => {
@@ -39,7 +47,8 @@
       if (!workspace) return false;
       // Image edits live in this window only, so Save downloads the edited image.
       if (command === "save" || command === "download") void workspace.saveCopy(doc.name);
-      else if (command === "saveCopy" || command === "export") void workspace.saveCopy();
+      else if (command === "saveCopy") void workspace.saveCopy();
+      else if (command === "export") workspace.openExport();
       else if (command === "revert") void workspace.revert();
       else if (command.startsWith("tool:")) workspace.runTool(command.slice(5));
       else return false;

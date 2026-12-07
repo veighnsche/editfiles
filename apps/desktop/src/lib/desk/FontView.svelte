@@ -5,7 +5,13 @@
 
   export let doc: Doc;
   $: fontDoc = { id: doc.id, name: doc.name, ext: doc.ext, size: doc.size };
-  $: host = createWebFontHost(doc);
+  // One host per file, kept when a refreshed `doc` object arrives (it holds the original).
+  let host: ReturnType<typeof createWebFontHost>;
+  let hostDocId = "";
+  $: if (doc.id !== hostDocId) {
+    hostDocId = doc.id;
+    host = createWebFontHost(doc);
+  }
 </script>
 
 <FontWorkspace doc={fontDoc} {host} />

@@ -1,4 +1,5 @@
 import init, {
+  compressPng as wasmCompressPng,
   inspectImage as wasmInspectImage,
   stripImageMetadata as wasmStripImageMetadata,
   transformImage as wasmTransformImage,
@@ -42,6 +43,12 @@ export async function transformImage(
 ): Promise<Uint8Array> {
   await load();
   return wasmTransformImage(bytes, extension, JSON.stringify(spec), format, quality);
+}
+
+/** Compress tool for PNG: a palette PNG at `quality` (256, 128 or 64 colours). */
+export async function compressPng(bytes: Uint8Array, extension: string, quality: number): Promise<Uint8Array> {
+  await load();
+  return wasmCompressPng(bytes, extension, quality);
 }
 
 export const CORE_OUTPUT_FORMATS = new Set(["avif", "bmp", "tiff", "gif", "ico"]);

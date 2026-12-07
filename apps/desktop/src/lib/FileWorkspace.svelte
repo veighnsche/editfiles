@@ -70,7 +70,13 @@
     | undefined;
   let textWorkspace: (Saveable & { find: (replace?: boolean) => Promise<void> }) | undefined;
   let imageWorkspace:
-    | (Saveable & { undoActive: () => void; redoActive: () => void; setMode: (mode: "fit" | "actual") => void; runTool: (id: string) => void })
+    | (Saveable & {
+        undoActive: () => void;
+        redoActive: () => void;
+        setMode: (mode: "fit" | "actual") => void;
+        runTool: (id: string) => void;
+        openExport: () => void;
+      })
     | undefined;
 
   async function invokeSave<T>(command: string, args: Record<string, unknown>): Promise<T> {
@@ -204,6 +210,8 @@
           format: null,
           quality: null,
         });
+      } else if (edit.kind === "compress") {
+        result = await invoke("compress_image", { source: base.saveRef, quality: edit.quality });
       } else {
         result = await invoke("encode_image", {
           source: base.saveRef,
@@ -214,26 +222,52 @@
       }
       return imageSnapshot(result);
     },
+    async estimate(base, edit) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      if (edit.kind === "compress") {
+        return (await invoke<{ bytes: number }>("compress_image", { source: base.saveRef, quality: edit.quality })).bytes;
+      }
+      if (edit.kind === "encode") {
+        return (
+          await invoke<{ bytes: number }>("encode_image", {
+            source: base.saveRef,
+            destination: null,
+            format: edit.format,
+            quality: edit.quality,
+          })
+        ).bytes;
+      }
+      return base.bytes;
+    },
+    async exportCopy(base, edit, suggestedName) {
+      const { save } = await import("@tauri-apps/plugin-dialog");
+      const destination = await save({
+        defaultPath: besideSource(doc.path, suggestedName),
+        filters: [{ name: edit.format.toUpperCase(), extensions: [edit.format] }],
+      });
+      if (typeof destination !== "string") return;
+      const { invoke } = await import("@tauri-apps/api/core");
+      const result = await invoke<{ path: string; bytes: number }>("encode_image", {
+        source: base.saveRef,
+        destination,
+        format: edit.format,
+        quality: edit.quality,
+      });
+      onNotify(`Exported ${describeWrite(result.path)} (${formatBytes(result.bytes)}).`, after(result.path));
+    },
     async stripMetadata(base) {
       setUnsaved("image", true);
       if (!["jpg", "jpeg", "png", "webp"].includes(base.ext)) {
         throw new Error("Metadata stripping supports JPEG, PNG and WebP files.");
       }
-      const { save } = await import("@tauri-apps/plugin-dialog");
-      const stem = doc.name.replace(/\.[^.]+$/, "");
       const extension = base.ext === "jpeg" ? "jpg" : base.ext;
-      const destination = await save({
-        defaultPath: besideSource(doc.path, `${stem}-clean.${extension}`),
-        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
-      });
-      if (typeof destination !== "string") return null;
       const { invoke } = await import("@tauri-apps/api/core");
       const result = await invoke<{
         path: string;
         beforeBytes: number;
         afterBytes: number;
         removedChunks: number;
-      }>("strip_image_metadata", { source: base.saveRef, destination });
+      }>("strip_image_metadata", { source: base.saveRef, destination: null });
       return {
         ref: convertFileSrc(result.path),
         saveRef: result.path,
@@ -245,7 +279,7 @@
         note:
           result.removedChunks > 0
             ? `Removed ${result.removedChunks} metadata ${result.removedChunks === 1 ? "block" : "blocks"}.`
-            : "No EXIF or text metadata found; wrote a clean copy.",
+            : "No EXIF or text metadata was found.",
       };
     },
     async saveCopy(base, suggestedName) {
@@ -592,6 +626,7 @@
   /** Export… (⇧⌘E): another format. Spreadsheets export CSV; others write a copy. */
   export async function exportFile() {
     if (doc.kind === "table") await tableWorkspace?.exportCsv();
+    else if (doc.kind === "image") imageWorkspace?.openExport();
     else await saveCopy();
   }
 

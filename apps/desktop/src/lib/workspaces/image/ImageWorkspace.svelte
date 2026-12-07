@@ -7,7 +7,7 @@
     ImageSnapshot,
     WorkspaceMenuItem,
   } from "../contracts";
-  import { ACTIONS, copyName } from "../../vocabulary.ts";
+  import { ACTIONS, copyName, undoLabel } from "../../vocabulary.ts";
 
   export let doc: ImageDoc;
   export let host: ImageHost;
@@ -28,13 +28,26 @@
 
   let initial: ImageSnapshot | null = null;
   let state: ImageSnapshot | null = null;
-  let history: ImageSnapshot[] = [];
-  let future: ImageSnapshot[] = [];
+  // Each step keeps what it undoes, for "Undo Crop".
+  let history: Array<{ snap: ImageSnapshot; label: string }> = [];
+  let future: Array<{ snap: ImageSnapshot; label: string }> = [];
   let loading = true;
   let error = "";
   let working = false;
   let mode: "fit" | "actual" = "fit";
-  let tool: "resize" | "convert" | "crop" | null = null;
+  let tool: "resize" | "crop" | "compress" | "export" | null = null;
+  // Compress: a preset or a target size, with a live estimate.
+  let compressPreset: "smaller" | "balanced" | "best" | "target" = "balanced";
+  let targetKb = 200;
+  let estimate: number | null = null;
+  let estimating = false;
+  let estimateTimer: ReturnType<typeof setTimeout> | undefined;
+  let estimateRun = 0;
+  let compressQuality = 75;
+  // Compare: hold the button or \ to see the original.
+  let comparing = false;
+  const PRESET_QUALITY = { smaller: 55, balanced: 75, best: 90 } as const;
+  const EXPORT_KEY = "editfiles.image.exportFormat";
   let targetWidth = 0;
   let targetHeight = 0;
   let lockRatio = true;
@@ -92,7 +105,7 @@
     };
   }
 
-  function openTool(next: "resize" | "convert" | "crop") {
+  function openTool(next: "resize" | "crop" | "compress" | "export") {
     if (!state) return;
     tool = next;
     targetWidth = state.width;
@@ -104,8 +117,122 @@
     cropY = 0;
     cropW = state.width;
     cropH = state.height;
-    format = state.ext === "jpeg" ? "jpg" : state.ext;
     quality = 85;
+    if (next === "export") void chooseExportFormat();
+    if (next === "compress") queueEstimate();
+  }
+
+  /** Export preselects the last format used; the first time, PNG for images with
+   *  transparency and JPEG for the rest. */
+  async function chooseExportFormat() {
+    let saved: string | null = null;
+    try {
+      saved = localStorage.getItem(EXPORT_KEY);
+    } catch {
+      saved = null;
+    }
+    if (saved && FORMATS.some((item) => item.ext === saved)) {
+      format = saved;
+      return;
+    }
+    format = (await hasTransparency()) ? "png" : "jpg";
+  }
+
+  async function hasTransparency(): Promise<boolean> {
+    if (!state || ["jpg", "jpeg"].includes(state.ext)) return false;
+    try {
+      const probe = new Image();
+      probe.crossOrigin = "anonymous";
+      probe.src = state.ref;
+      await probe.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 64;
+      const context = canvas.getContext("2d");
+      if (!context) return false;
+      context.drawImage(probe, 0, 0, 64, 64);
+      const data = context.getImageData(0, 0, 64, 64).data;
+      for (let index = 3; index < data.length; index += 4) if (data[index] < 255) return true;
+      return false;
+    } catch {
+      return ["png", "gif", "webp", "ico", "svg"].includes(state.ext);
+    }
+  }
+
+  $: compressible = ["jpg", "jpeg", "png", "webp", "avif"].includes(state?.ext ?? "");
+
+  function queueEstimate() {
+    clearTimeout(estimateTimer);
+    estimate = null;
+    if (!host.estimate || !state || !compressible) return;
+    estimateTimer = setTimeout(() => void runEstimate(), 250);
+  }
+
+  /** Estimate a preset, or search for the quality that meets the target size. */
+  async function runEstimate() {
+    if (!host.estimate || !state) return;
+    const run = ++estimateRun;
+    const base = state;
+    estimating = true;
+    try {
+      if (compressPreset === "target") {
+        const goal = Math.max(1, targetKb) * 1024;
+        let low = 10;
+        let high = 95;
+        let best = low;
+        let bestSize = await host.estimate(base, { kind: "compress", quality: low });
+        for (let step = 0; step < 5 && low <= high; step++) {
+          const middle = Math.round((low + high) / 2);
+          const size = await host.estimate(base, { kind: "compress", quality: middle });
+          if (run !== estimateRun) return;
+          if (size <= goal) {
+            best = middle;
+            bestSize = size;
+            low = middle + 1;
+          } else high = middle - 1;
+        }
+        compressQuality = best;
+        estimate = bestSize;
+      } else {
+        compressQuality = PRESET_QUALITY[compressPreset];
+        const size = await host.estimate(base, { kind: "compress", quality: compressQuality });
+        if (run !== estimateRun) return;
+        estimate = size;
+      }
+    } catch (err) {
+      if (run === estimateRun) host.notify(err instanceof Error ? err.message : "The size could not be estimated.");
+    } finally {
+      if (run === estimateRun) estimating = false;
+    }
+  }
+
+  function applyCompress() {
+    if (!state) return;
+    const before = state.bytes;
+    void edit({ kind: "compress", quality: compressQuality }, "Compress").then(() => {
+      if (state && state.bytes !== before) host.notify(`Compressed from ${formatBytes(before)} to ${formatBytes(state.bytes)}.`);
+    });
+  }
+
+  async function exportImage() {
+    if (!state) return;
+    try {
+      localStorage.setItem(EXPORT_KEY, format);
+    } catch {
+      // Private browsing: the choice is not remembered.
+    }
+    const stem = doc.name.replace(/\.[^.]+$/, "");
+    const name = `${stem}.${format}`;
+    working = true;
+    try {
+      if (host.exportCopy) await host.exportCopy(state, { kind: "encode", format, quality }, name);
+      else await host.saveCopy(state, name);
+      tool = null;
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : "The image could not be exported.");
+    } finally {
+      working = false;
+    }
   }
 
   function changeWidth(event: Event) {
@@ -128,22 +255,22 @@
     }
   }
 
-  function push(next: ImageSnapshot) {
-    if (state) history = [...history, state];
+  function push(next: ImageSnapshot, label: string) {
+    if (state) history = [...history, { snap: state, label }];
     future = [];
     state = next;
   }
 
-  async function edit(spec: ImageEdit, message: string) {
+  /** Apply a tool to the open image; `label` names the Undo step ("Crop"). */
+  async function edit(spec: ImageEdit, label: string) {
     if (working || !state) return;
     const base = state;
     working = true;
     try {
       const next = await host.edit(base, spec);
       if (!next) return;
-      push(next);
+      push(next, label);
       tool = null;
-      host.notify(message);
     } catch (err) {
       host.notify(err instanceof Error ? err.message : "The image could not be changed.");
     } finally {
@@ -177,7 +304,7 @@
         percent: resizePercent,
         lock: lockRatio,
       },
-      "Resized the working copy. The original is untouched.",
+      "Resize",
     );
   }
 
@@ -188,28 +315,21 @@
     }
     void edit(
       { kind: "crop", x: Math.round(cropX), y: Math.round(cropY), width: Math.round(cropW), height: Math.round(cropH) },
-      "Cropped the working copy. The original is untouched.",
-    );
-  }
-
-  function applyConvert() {
-    void edit(
-      { kind: "encode", format, quality },
-      "Converted the working copy. The original is untouched.",
+      "Crop",
     );
   }
 
   function rotate(turns: 1 | 2 | 3) {
     void edit(
       { kind: "rotate", turns },
-      "Rotated the working copy. The original is untouched.",
+      "Rotate",
     );
   }
 
   function flip(axis: "x" | "y") {
     void edit(
       { kind: "rotate", turns: 0, flipX: axis === "x", flipY: axis === "y" },
-      "Flipped the working copy. The original is untouched.",
+      "Flip",
     );
   }
 
@@ -220,8 +340,8 @@
     try {
       const next = await host.stripMetadata(base);
       if (!next) return;
-      push(next);
-      host.notify("Stripped metadata from the working copy. The original is untouched.");
+      push(next, "Strip Metadata");
+      if (next.note) host.notify(next.note);
     } catch (err) {
       host.notify(err instanceof Error ? err.message : "The metadata could not be removed.");
     } finally {
@@ -233,16 +353,20 @@
     if (!history.length || !state) return;
     const previous = history[history.length - 1];
     history = history.slice(0, -1);
-    future = [state, ...future];
-    state = previous;
+    future = [{ snap: state, label: previous.label }, ...future];
+    state = previous.snap;
   }
 
   function redo() {
     if (!future.length || !state) return;
     const next = future[0];
     future = future.slice(1);
-    history = [...history, state];
-    state = next;
+    history = [...history, { snap: state, label: next.label }];
+    state = next.snap;
+  }
+
+  export function historyLabels(): { undo: string | null; redo: string | null } {
+    return { undo: history.at(-1)?.label ?? null, redo: future[0]?.label ?? null };
   }
 
   /** Back to the opened image. Undo brings the edits back. */
@@ -254,7 +378,7 @@
       host.notify(err instanceof Error ? err.message : "The original could not be restored.");
       return;
     }
-    push(initial);
+    push(initial, "Revert");
     tool = null;
     host.notify("Back to the original. Undo brings your edits back.");
   }
@@ -295,13 +419,34 @@
     event.stopPropagation();
     const items: WorkspaceMenuItem[] = [];
     if (host.copyImage) {
-      items.push({ label: "Copy image", icon: "image", action: () => void copyImage() });
+      items.push({ label: "Copy Image", icon: "copy", shortcut: "⌘C", action: () => void copyImage() });
     }
     items.push({ label: ACTIONS.saveCopy, icon: "save", action: () => void saveImageCopy() });
+    items.push({ label: "Export…", icon: "export", action: () => openTool("export") });
     items.push({ separator: true });
     items.push({ label: "Fit", icon: "fit", action: () => (mode = "fit") });
     items.push({ label: "Actual size", icon: "zoom", action: () => (mode = "actual") });
     host.showMenu(event.clientX, event.clientY, items);
+  }
+
+  /** Export… (⇧⌘E): another format, as a new file. */
+  export function openExport() {
+    openTool("export");
+  }
+
+  function canvasKeydown(event: KeyboardEvent) {
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && event.key.toLowerCase() === "c" && host.copyImage) {
+      event.preventDefault();
+      void copyImage();
+    } else if (event.key === "\\" && !event.repeat && initial && state !== initial) {
+      event.preventDefault();
+      comparing = true;
+    }
+  }
+
+  function canvasKeyup(event: KeyboardEvent) {
+    if (event.key === "\\") comparing = false;
   }
 
   export function setMode(next: "fit" | "actual") {
@@ -339,7 +484,8 @@
   export function runTool(id: string) {
     if (id === "rotate-left") rotate(3);
     else if (id === "rotate-right") rotate(1);
-    else if (id === "resize" || id === "crop" || id === "convert") openTool(id);
+    else if (id === "resize" || id === "crop" || id === "compress") openTool(id);
+    else if (id === "strip-metadata") void strip();
     else if (id === "flip-horizontal") flip("x");
     else if (id === "flip-vertical") flip("y");
   }
@@ -365,6 +511,7 @@
 
   onDestroy(() => {
     resizeObserver?.disconnect();
+    clearTimeout(estimateTimer);
     host.dispose?.();
   });
 </script>
@@ -382,9 +529,6 @@
     <button type="button" class="desk-rail-tool" class:selected={tool === "resize"} onclick={() => openTool("resize")}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-resize"></use></svg>Resize
     </button>
-    <button type="button" class="desk-rail-tool" class:selected={tool === "convert"} onclick={() => openTool("convert")}>
-      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Convert
-    </button>
     <button type="button" class="desk-rail-tool" class:selected={tool === "crop"} onclick={() => openTool("crop")}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-crop"></use></svg>Crop
     </button>
@@ -400,29 +544,49 @@
     <button type="button" class="desk-rail-tool" onclick={() => flip("y")} disabled={working}>
       <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-convert"></use></svg>Flip vertical
     </button>
+    <button type="button" class="desk-rail-tool" class:selected={tool === "compress"} onclick={() => openTool("compress")} disabled={!compressible}
+      title={compressible ? "" : "Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file."}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-compress"></use></svg>Compress
+    </button>
     {#if ["jpg", "jpeg", "png", "webp"].includes(state?.ext ?? doc.ext)}
       <button type="button" class="desk-rail-tool" onclick={() => void strip()} disabled={working}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-shield"></use></svg>Strip metadata
       </button>
     {/if}
     <div class="desk-rail-gap"></div>
-    <button type="button" class="desk-rail-tool" onclick={undo} disabled={!history.length}>Undo</button>
-    <button type="button" class="desk-rail-tool" onclick={redo} disabled={!future.length}>Redo</button>
+    <button type="button" class="desk-rail-tool" onclick={undo} disabled={!history.length} title="⌘Z">{undoLabel("undo", history.at(-1)?.label)}</button>
+    <button type="button" class="desk-rail-tool" onclick={redo} disabled={!future.length} title="⇧⌘Z">{undoLabel("redo", future[0]?.label)}</button>
     <button type="button" class="desk-rail-tool" onclick={() => void revertImage()} disabled={state === initial}>{ACTIONS.revert}</button>
   </aside>
 
   <section class="desk-image-stage">
     <div class="desk-image-bar">
-      <span>Rendered from the local file. Nothing is uploaded.</span>
+      <span>{comparing ? "Showing the original" : "Rendered from the local file. Nothing is uploaded."}</span>
+      <span class="desk-image-bar-tools">
+      <button
+        type="button"
+        class="desk-compare"
+        class:active={comparing}
+        disabled={!initial || state === initial}
+        title="Hold to see the original (or hold \)"
+        onpointerdown={() => (comparing = true)}
+        onpointerup={() => (comparing = false)}
+        onpointerleave={() => (comparing = false)}
+        onkeydown={(event) => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); comparing = true; } }}
+        onkeyup={() => (comparing = false)}
+      >Compare</button>
+      <button type="button" class="desk-compare" onclick={() => openTool("export")} disabled={!state}>Export…</button>
       <span class="desk-seg">
         <button type="button" class:active={mode === "fit"} aria-pressed={mode === "fit"} onclick={() => (mode = "fit")}>Fit</button>
         <button type="button" class:active={mode === "actual"} aria-pressed={mode === "actual"} onclick={() => (mode = "actual")}>Actual</button>
       </span>
+      </span>
     </div>
     {#if tool}
-      <div class="desk-image-tool" role="dialog" aria-label={tool === "resize" ? "Resize image" : tool === "crop" ? "Crop image" : "Convert image"}>
+      {@const toolTitle = tool === "resize" ? "Resize image" : tool === "crop" ? "Crop image" : tool === "compress" ? "Compress image" : "Export image"}
+      <div class="desk-image-tool" role="dialog" aria-label={toolTitle}>
         <div class="desk-image-tool-head">
-          <b>{tool === "resize" ? "Resize image" : tool === "crop" ? "Crop image" : "Convert image"}</b>
+          <b>{toolTitle}</b>
           <button type="button" aria-label="Close" onclick={() => (tool = null)}>×</button>
         </div>
         {#if tool === "resize"}
@@ -457,6 +621,23 @@
             {cropOutside ? "Crop must stay inside the image." : `Crop area inside ${width} × ${height} px`}
           </p>
           <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyCrop}>{working ? "Working…" : "Crop"}</button>
+        {:else if tool === "compress"}
+          <div class="desk-seg desk-image-modes">
+            {#each [["smaller", "Smaller"], ["balanced", "Balanced"], ["best", "Best quality"], ["target", "Size"]] as [id, label]}
+              <button type="button" class:active={compressPreset === id} aria-pressed={compressPreset === id}
+                onclick={() => { compressPreset = id as typeof compressPreset; queueEstimate(); }}>{label}</button>
+            {/each}
+          </div>
+          {#if compressPreset === "target"}
+            <label class="desk-image-field">Target size (KB)
+              <input type="number" min="1" bind:value={targetKb} oninput={queueEstimate} />
+            </label>
+          {/if}
+          <p class="desk-image-hint" aria-live="polite">
+            {#if estimating}Estimating…{:else if estimate !== null}About {formatBytes(estimate)}, now {formatBytes(workingBytes)}{#if estimate >= workingBytes}. This image is already small; it won't get smaller.{/if}{/if}
+            {#if state?.ext === "png"}<br />PNG keeps its format with a reduced colour palette; transparency stays.{/if}
+          </p>
+          <button type="button" class="btn-primary desk-image-apply" disabled={working || estimating} onclick={applyCompress}>{working ? "Working…" : "Compress"}</button>
         {:else}
           <label class="desk-image-field">Format
             <select bind:value={format}>
@@ -469,19 +650,19 @@
               <span>{quality}%</span>
             </label>
           {/if}
-          <p class="desk-image-hint">{width} × {height} · original stays untouched</p>
-          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={applyConvert}>{working ? "Working…" : "Convert"}</button>
+          <p class="desk-image-hint">{width} × {height} · a new file; this window keeps the image as it is</p>
+          <button type="button" class="btn-primary desk-image-apply" disabled={working} onclick={() => void exportImage()}>{working ? "Working…" : "Export…"}</button>
         {/if}
       </div>
     {/if}
-    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div bind:this={canvasEl} class="desk-image-canvas" class:actual={mode === "actual"} role="region" aria-label="Image preview" tabindex="0">
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+    <div bind:this={canvasEl} class="desk-image-canvas" class:actual={mode === "actual"} role="region" aria-label="Image preview" tabindex="0" onkeydown={canvasKeydown} onkeyup={canvasKeyup}>
       {#if loading}
         <p class="desk-empty">Reading the image…</p>
       {:else if error}
         <p class="desk-empty">{error}</p>
       {:else if state}
-        <img bind:this={image} src={state.ref} alt={doc.name} draggable="false" oncontextmenu={imageMenu} />
+        <img bind:this={image} src={comparing && initial ? initial.ref : state.ref} alt={comparing ? `${doc.name}, original` : doc.name} draggable="false" oncontextmenu={imageMenu} />
         {#if tool === "crop" && cropRect.width > 0.5 && cropRect.height > 0.5}
           <span
             class="desk-crop-rect"
@@ -574,6 +755,20 @@
     color: var(--text-secondary);
     font-size: 12px;
   }
+  .desk-image-bar-tools { display: flex; align-items: center; gap: 8px; }
+  .desk-compare {
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .desk-compare.active { background: var(--bg-subtle); font-weight: 500; }
+  .desk-compare:disabled { opacity: 0.45; cursor: default; }
   .desk-seg {
     display: flex;
     overflow: hidden;

@@ -216,6 +216,45 @@ pub fn transform(
     encode(image, format, quality)
 }
 
+/// Compress a PNG by reducing it to a palette (NeuQuant), keeping transparency. `quality`
+/// picks the palette size: 80 and up keeps 256 colours, 55 and up 128, below that 64.
+pub fn encode_png_palette(image: &DynamicImage, quality: u8) -> Result<Vec<u8>, String> {
+    let rgba = image.to_rgba8();
+    let (width, height) = rgba.dimensions();
+    let colors = if quality >= 80 { 256 } else if quality >= 55 { 128 } else { 64 };
+    let quant = color_quant::NeuQuant::new(10, colors, rgba.as_raw());
+    let map = quant.color_map_rgba();
+    let mut palette = Vec::with_capacity(colors * 3);
+    let mut alpha = Vec::with_capacity(colors);
+    for entry in map.chunks_exact(4) {
+        palette.extend_from_slice(&entry[..3]);
+        alpha.push(entry[3]);
+    }
+    let indices: Vec<u8> = rgba.pixels().map(|pixel| quant.index_of(&pixel.0) as u8).collect();
+    let mut output = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut output, width, height);
+        encoder.set_color(png::ColorType::Indexed);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder.set_compression(png::Compression::High);
+        encoder.set_palette(palette);
+        if alpha.iter().any(|value| *value < 255) {
+            encoder.set_trns(alpha);
+        }
+        let mut writer = encoder.write_header().map_err(|_| "The PNG could not be compressed.".to_string())?;
+        writer
+            .write_image_data(&indices)
+            .map_err(|_| "The PNG could not be compressed.".to_string())?;
+    }
+    Ok(output)
+}
+
+/// Compress tool for PNG: decode, then write a palette PNG at `quality`.
+pub fn compress_png(bytes: &[u8], extension: &str, quality: u8) -> Result<Vec<u8>, String> {
+    let image = decode(bytes, extension)?;
+    encode_png_palette(&image, quality)
+}
+
 fn encode(image: DynamicImage, format: ImageFormat, quality: u8) -> Result<Vec<u8>, String> {
     let mut output = Cursor::new(Vec::new());
     match format {
@@ -403,5 +442,19 @@ mod tests {
         let info = inspect(&cleaned, "png").expect("inspect cleaned");
         assert_eq!((info.width, info.height), (40, 20));
         assert!(strip_metadata(&bytes, "gif").is_err());
+    }
+
+    #[test]
+    fn compresses_png_to_a_palette_and_keeps_size() {
+        let mut image = image::RgbaImage::new(64, 64);
+        for (x, y, pixel) in image.enumerate_pixels_mut() {
+            *pixel = image::Rgba([(x * 4) as u8, (y * 4) as u8, 128, if x < 8 { 0 } else { 255 }]);
+        }
+        let mut source = Cursor::new(Vec::new());
+        DynamicImage::ImageRgba8(image).write_to(&mut source, ImageFormat::Png).unwrap();
+        let out = compress_png(source.get_ref(), "png", 60).unwrap();
+        let decoded = image::load_from_memory(&out).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (64, 64));
+        assert!(decoded.to_rgba8().get_pixel(0, 0).0[3] < 255, "transparency kept");
     }
 }

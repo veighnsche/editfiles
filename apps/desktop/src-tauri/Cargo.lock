@@ -1296,6 +1296,7 @@ dependencies = [
  "chardetng",
  "csv",
  "editfiles-core-archive",
+ "editfiles-core-image",
  "editfiles-core-office",
  "editfiles-core-pdf",
  "editfiles-core-table",
@@ -1336,6 +1337,20 @@ dependencies = [
  "tar",
  "wasm-bindgen",
  "zip",
+]
+
+[[package]]
+name = "editfiles-core-image"
+version = "0.1.0"
+dependencies = [
+ "color_quant",
+ "console_error_panic_hook",
+ "image",
+ "img-parts",
+ "png",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]
