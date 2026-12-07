@@ -71,3 +71,13 @@ export async function runTauriJob<T>(
     channel.onmessage = () => undefined;
   }
 }
+
+/** Debug builds: a destination supplied by EF_TEST_DESTINATION instead of a save panel. */
+export async function debugDestination(): Promise<string | null> {
+  if (!import.meta.env.DEV) return null;
+  try {
+    return await invoke<string | null>("debug_destination");
+  } catch {
+    return null;
+  }
+}

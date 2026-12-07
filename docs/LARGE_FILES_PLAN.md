@@ -1,6 +1,6 @@
 # Large files plan
 
-Status: Phase 1 implemented and verified, Phase 2 implemented (2026-12-07). Phase 3–4 are still plans.
+Status: Phase 1 and Phase 2 implemented and verified, Phase 3 implemented (2026-12-07). The Phase 3 status lists what was measured and what remains unverified. Phase 4 is still a plan.
 The Phase 2 status below lists the few acceptance checks that could not be exercised in this environment.
 Checked against `main` after the Phase 1 commits; section 1's audit rows describe the code before
 Phase 1.
@@ -631,6 +631,73 @@ Left over after Phase 2:
   Rust edit job.
 - The 4 GB film was padded, not a two-hour encode; GIF RSS and the 1.5 GB web media journey
   were not measured.
+
+### Phase 3 status (2026-12-07)
+
+Phase 3 is implemented. Lanes 3A–3E landed together; the numbers below come from the
+fixtures in section 6.1 unless a size says otherwise.
+
+**What landed**
+
+- **3A — index cores.** `crates/core-text/src/index.rs` keeps one offset per 1,024 lines;
+  `crates/core-table/src/index.rs` keeps one per 1,024 records and understands quoted
+  newlines. Both handle BOM, UTF-8, UTF-16 LE/BE, CRLF and a final line without a newline.
+  Indexing 2.5 GB took 0.93 s with 5.8 MB peak RSS; 1.16 GB of CSV took 1.26 s with 5.6 MB.
+- **3B — native sessions.** `text_open`/`text_lines`/`text_search`/`text_close` and
+  `table_open`/`table_rows`/`table_save_patch`/`table_close` use 4 MB chunks, positioned
+  reads, progress and Cancel. `read_text_file` refuses above 64 MB with the agreed
+  read-only message. A one-cell table edit rewrote only that cell (diff checked).
+- **3C — web workers.** `text-worker.ts` and the table worker build the same sparse indexes
+  over a stored `File`, page by `Blob.slice`, search or save in chunks, and stop on Cancel.
+  The 1.08 GB CSV indexed in 3.1 s; the 1.86 GB log in 3.3 s. Heap stayed at 8–27 MB.
+- **3D — data UI.** CodeMirror 6 replaces the textarea. `LargeTextView` is a fixed-height
+  virtual view with Go to Line, streaming search, progress and Cancel. `VirtualSheetGrid`
+  windows both axes, caps its scroll canvas at 8,000,000 px and pages 500 rows at a time.
+  `TransformPanel` runs whole-table operations through DuckDB with progress and Cancel.
+- **3E — DuckDB.** Native uses the bundled `duckdb` crate; web lazy-loads DuckDB-WASM
+  (MVP and EH bundles, EH selected when the browser supports it) and writes large results
+  to OPFS. Sort, filter and dedupe are the supported whole-table operations.
+
+**Measured acceptance**
+
+| Check | Result |
+|---|---|
+| 2 GB log, native | 1.9 GB opened read-only; Go to Line reached 19,000,000; search showed progress and Cancel; 209 MB RSS after search. No watchdog stalls logged. |
+| 2 GB log, web | 1.86 GB ready in 3.3 s; 8.1 MB JS heap, 226 MB renderer RSS; scroll 72,000 px; Go to Line 18,000,000; search progress and Cancel. |
+| 1 GB CSV, native | 1.16 GB indexed in 1.26 s; first rows immediate; DuckDB sort of 1.16 GB finished in 67.3 s and the result file was correctly descending; peak RSS 3.3 GB during the sort. |
+| 1 GB CSV, web | 1.08 GB first rows in 128 ms, index in 3.1 s; Go to Row 2,000,000 in 30 ms. DuckDB sort of 326 MB finished in under 10 s. |
+| 60 MB XLSX | Web first rows in 3.2 s. Native now streams sheet cells with calamine and shows first rows in about 7.9 s (was about 26 s). |
+| 64 MB editable text | 60.4 MB: native keystrokes 1–5 ms; web keystrokes 0.1–4.6 ms with a 104 MB heap. |
+| 65 MB read-only text | Both hosts show “This file is 65.0 MB, so it opens read-only. Editing works on files up to 64.0 MB.” and scroll, Go to Line and search work. |
+| 5,000-page PDF | Page 1 painted in 867 ms after thumbnails were deferred until page 1 was ready. |
+
+**Limits found**
+
+- Web DuckDB cannot write a result of about 1.09 GB: Chromium's OPFS sync-access handle
+  fails with “No space available” even though `navigator.storage.estimate()` reports a
+  multi-gigabyte quota. The 978 MB and 1.08 GB CSV sorts fail at that point; 326 MB works.
+  The UI shows the engine's error instead of failing silently. A 978 MB file that cannot
+  be copied into OPFS now falls back to session-only storage and says so.
+- Native DuckDB sorting a 1.16 GB CSV peaks around 3.3 GB RSS. The result is correct, but a
+  smaller memory setting or an on-disk database would be safer before Phase 4.
+- Native XLSX first rows take about 7.9 s for 60 MB, because calamine loads the shared-string
+  table before the cell stream. It no longer parses every cell, but it is not yet “a few
+  seconds”.
+- Safari/Firefox large-data journeys were not run. WebKit's Playwright build still refuses
+  OPFS/IndexedDB writes, and Firefox's automated file input still does not fire `change`
+  (drop works). The manual checklist covers these.
+
+**Decisions before Phase 4**
+
+1. Keep the web whole-table cap at 512 MB, or raise it to about 900 MB now that DuckDB
+   works below the OPFS write limit? The UI currently lets the engine try and reports its
+   error; a cap would turn that into the 4.1 sentence before any work.
+2. Stream DuckDB results in chunks (or write to OPFS without a database file) to reach a
+   true 1 GB web sort, or accept the browser limit and point 1 GB CSVs at the desktop app?
+3. Lower native DuckDB's peak RSS (memory limit, temp directory, or a persistent database)
+   before Phase 4 runs larger tables.
+4. Ship both DuckDB WASM bundles (73 MB) and keep them out of the service-worker precache,
+   or ship EH only where supported?
 
 ### Phase 3: large text, logs and CSV (high impact, high effort)
 

@@ -73,6 +73,8 @@
   let jobLabel = "";
   let jobDone = 0;
   let jobTotal: number | undefined = undefined;
+  /** Thumbnails wait until page 1 has painted, so a large document shows its page first. */
+  let thumbsReady = false;
 
   // ---- Page edits: they change the open document, with Undo, until Save writes them ----
   /** The document as it stands now, edits included. Null when the host range-loads it. */
@@ -153,6 +155,7 @@
       }
       loading = false;
       await renderPage(page);
+      thumbsReady = true;
       emitHistory();
     } catch (err) {
       loading = false;
@@ -174,6 +177,7 @@
   }
 
   function adoptDocument(loaded: import("pdfjs-dist").PDFDocumentProxy) {
+    thumbsReady = false;
     const previous = pdfDoc;
     pdfDoc = loaded;
     void previous?.cleanup().catch(() => {});
@@ -189,6 +193,7 @@
     page = nextPage;
     await openDocumentBytes(bytes);
     await renderPage(page);
+    thumbsReady = true;
   }
 
   /** Reload after a host page edit, from openSource when the host has it (no bytes sent). */
@@ -206,6 +211,7 @@
     const pages = pdfDoc?.numPages ?? doc.pages ?? 1;
     if (nextPage) page = Math.min(Math.max(1, nextPage(pages)), pages);
     await renderPage(page);
+    thumbsReady = true;
   }
 
   function emitHistory() {
@@ -1355,7 +1361,7 @@
     {:else if pdfDoc}
       <Thumbnails
         bind:this={thumbnails}
-        {pdfDoc}
+        pdfDoc={thumbsReady ? pdfDoc : null}
         totalPages={pdfDoc.numPages}
         currentPage={page}
         {selection}

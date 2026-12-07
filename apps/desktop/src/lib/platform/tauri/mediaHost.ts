@@ -12,6 +12,7 @@ import type {
   MediaWaveform,
 } from "../../workspaces/media/contracts";
 import { onWindowClosing, setUnsaved } from "./closeGuard";
+import { debugDestination } from "./jobs";
 import { openMenu } from "../../menu";
 import { besideSource, writtenFileActions } from "./paths";
 import type { ToastAction } from "../../workspaces/capabilities";
@@ -183,6 +184,8 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
     extension: string,
     label?: string,
   ): Promise<string | null> {
+    const automated = await debugDestination();
+    if (automated) return automated;
     const { save } = await import("@tauri-apps/plugin-dialog");
     const destination = await save({
       defaultPath: besideSource(path, suggestedName),

@@ -1,5 +1,6 @@
 import type { PdfHost, PdfPageOp, PdfSource } from "../../workspaces/contracts";
 import type { JobOptions } from "../../workspaces/jobs";
+import { debugDestination } from "./jobs";
 import { openMenu } from "../../menu";
 import type { ToastAction } from "../../workspaces/capabilities";
 import { besideSource, folderOf, revealPath, writtenFileActions } from "./paths";
@@ -75,6 +76,8 @@ export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
 
   /** The native save dialog, with a filter for the suggested name's extension. */
   async function chooseFile(suggestedName: string): Promise<string | null> {
+    const automated = await debugDestination();
+    if (automated) return automated;
     const { save } = await import("@tauri-apps/plugin-dialog");
     const extension = extensionOf(suggestedName);
     const destination = await save({
@@ -86,6 +89,11 @@ export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
 
   /** The native folder dialog, for a flow that writes several files (Split Every Page). */
   async function chooseFolder(): Promise<string | null> {
+    const automated = await debugDestination();
+    if (automated) {
+      const { dirname } = await import("@tauri-apps/api/path");
+      return dirname(automated);
+    }
     const { open } = await import("@tauri-apps/plugin-dialog");
     const directory = await open({ directory: true, defaultPath: folderOf(path) || undefined });
     return typeof directory === "string" ? directory : null;

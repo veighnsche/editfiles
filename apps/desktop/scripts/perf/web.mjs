@@ -235,7 +235,7 @@ async function readToast(page) {
   }
 }
 
-const READY_SELECTOR = ".desk-window .sheet-scroll table tbody tr, .desk-window textarea, .desk-window .cm-editor, .desk-window canvas, .desk-window [data-large-text]";
+const READY_SELECTOR = ".desk-window .sheet-scroll table tbody tr, .desk-window .vsheet .vrow, .desk-window textarea, .desk-window .cm-editor, .desk-window .large-view, .desk-window canvas, .desk-window [data-large-text]";
 
 async function triggerFileChooser(page, browserName, importMode, timeoutMs) {
   const chooserPromise = page.waitForEvent("filechooser", { timeout: Math.min(timeoutMs, 15000) });
@@ -327,7 +327,7 @@ async function runOne({ browser, browserName, opts, journey, label, size, execut
     const started = Date.now();
     let outcome;
     try {
-      outcome = await execute(page, Date.now() + opts.timeout * 1000);
+      outcome = await execute(page, Date.now() + opts.timeout * 1000, browserName);
     } finally {
       row.totalMs = Date.now() - started;
     }
@@ -350,11 +350,45 @@ async function runOne({ browser, browserName, opts, journey, label, size, execut
   return row;
 }
 
+
+/** Firefox's file chooser does not fire change under Playwright; drop the bytes instead. */
+async function dropFiles(page, files, overWindow) {
+  if (files.some((file) => file.size > 64 * MB)) {
+    throw new Error("Firefox drag/drop is limited to 64 MB in this script");
+  }
+  const payload = await Promise.all(
+    files.map(async (file) => ({
+      name: path.basename(file.path),
+      data: (await readFile(file.path)).toString("base64"),
+    })),
+  );
+  await page.evaluate(({ payload, overWindow }) => {
+    const bytes = (value) => Uint8Array.from(atob(value), (ch) => ch.charCodeAt(0));
+    const transfer = new DataTransfer();
+    for (const file of payload) {
+      transfer.items.add(new File([bytes(file.data)], file.name));
+    }
+    const target = overWindow ? (document.querySelector(".desk-window") ?? document.querySelector(".desk-root")) : document.querySelector(".desk-root");
+    const rect = target.getBoundingClientRect();
+    target.dispatchEvent(new DragEvent("drop", {
+      bubbles: true,
+      cancelable: true,
+      dataTransfer: transfer,
+      clientX: rect.left + Math.min(300, rect.width / 2),
+      clientY: rect.top + Math.min(300, rect.height / 2),
+    }));
+  }, { payload, overWindow });
+}
+
 function openExecute(file, kind, { scroll }) {
-  return async (page, deadline) => {
-    const { chooser } = await triggerFileChooser(page, "any", "open", deadline - Date.now());
+  return async (page, deadline, browserName) => {
     const started = Date.now();
-    await chooser.setFiles(file.path);
+    if (browserName === "firefox") {
+      await dropFiles(page, [file], true);
+    } else {
+      const { chooser } = await triggerFileChooser(page, "any", "open", deadline - Date.now());
+      await chooser.setFiles(file.path);
+    }
     const marks = await waitForImport(page, deadline, (state, m) => m.readyMs !== null || (m.toast !== null && state.windows === 0 && Date.now() - started > 1500 && !/opened\.$/.test(m.toast)), started);
     let result;
     if (marks.readyMs !== null) result = "ready";
@@ -373,10 +407,16 @@ function openExecute(file, kind, { scroll }) {
 }
 
 function importExecute(files) {
-  return async (page, deadline) => {
-    const { chooser, usedMenu } = await triggerFileChooser(page, "any", "desktop", deadline - Date.now());
+  return async (page, deadline, browserName) => {
     const started = Date.now();
-    await chooser.setFiles(files.map((f) => f.path));
+    let usedMenu = false;
+    if (browserName === "firefox") {
+      await dropFiles(page, files, false);
+    } else {
+      const chooserResult = await triggerFileChooser(page, "any", "desktop", deadline - Date.now());
+      usedMenu = chooserResult.usedMenu;
+      await chooserResult.chooser.setFiles(files.map((f) => f.path));
+    }
     const marks = await waitForImport(page, deadline, (state, m) => m.toast !== null && /(added to the desktop|opened|could not be saved|Nothing was added|Cancelled|skipped|larger|enough)/i.test(m.toast), started);
     const result = marks.toast ? `${usedMenu ? "" : "(Open…) "}${marks.toast}` : "timeout, no confirmation";
     return { result, metrics: { firstMs: marks.firstWindowMs, readyMs: marks.toastMs } };
