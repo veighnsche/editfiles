@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::ipc::Channel;
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 /// The first rows the panel shows. The same limit the grid preview uses.
 const PREVIEW_ROWS: usize = 200;
@@ -368,6 +368,11 @@ pub async fn duckdb_transform(
     let source = canonical_file(Path::new(&path))?;
     let destination = destination.map(PathBuf::from);
     let job = Arc::new(Job::start(&app, job, Some(on_event))?);
+    let cache = app
+        .path()
+        .app_cache_dir()
+        .map_err(|_| "The table engine's work folder is unavailable.".to_string())?
+        .join("duckdb-temp");
     let shared = job.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let for_body = shared.clone();
@@ -380,11 +385,23 @@ pub async fn duckdb_transform(
                 destination.as_deref(),
                 job,
                 &for_body,
+                &cache,
             )
         })
     })
     .await
     .map_err(|_| "The transform could not run.".to_string())?
+}
+
+/// Keep the engine off the main memory budget: 25% of RAM, between 512 MB and 2 GB.
+fn memory_limit_bytes() -> u64 {
+    let total = sysinfo::System::new()
+        .map(|mut system| {
+            system.refresh_memory();
+            system.total_memory()
+        })
+        .unwrap_or(0);
+    (total / 4).clamp(512 * 1024 * 1024, 2 * 1024 * 1024 * 1024)
 }
 
 fn run_transform(
@@ -395,9 +412,32 @@ fn run_transform(
     destination: Option<&Path>,
     job: &Job,
     shared: &Arc<Job>,
+    cache: &Path,
 ) -> Result<DuckDbResult, String> {
     let connection = Connection::open_in_memory()
         .map_err(|_| "The table engine could not start.".to_string())?;
+    let memory_limit = memory_limit_bytes();
+    let temp_dir = cache.join(format!(
+        "job-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|value| value.as_nanos())
+            .unwrap_or(0)
+    ));
+    fs::create_dir_all(&temp_dir)
+        .map_err(|_| "The table engine's work folder could not be created.".to_string())?;
+    let preserve_order = !matches!(op, TableOp::SortRows { .. });
+    if let Err(error) = connection.execute_batch(&format!(
+        "SET memory_limit='{}MB'; SET temp_directory='{}'; SET preserve_insertion_order={};",
+        memory_limit / (1024 * 1024),
+        temp_dir.to_string_lossy().replace('\'', "''"),
+        preserve_order
+    )) {
+        eprintln!("duckdb settings: {error}");
+        let _ = fs::remove_dir_all(&temp_dir);
+        return Err("The table engine could not start.".into());
+    }
     let interrupt = connection.interrupt_handle();
     let stop = Arc::new(AtomicBool::new(false));
     let watcher = {
@@ -519,6 +559,7 @@ fn run_transform(
 
     stop.store(true, Ordering::Relaxed);
     let _ = watcher.join();
+    let _ = fs::remove_dir_all(&temp_dir);
     result
 }
 
@@ -678,6 +719,60 @@ mod tests {
         assert!(filter_query(&columns, 0, TextTest::Contains, "x", false, true)
             .unwrap()
             .contains("NOT ("));
+    }
+
+    #[test]
+    #[ignore = "needs EF_DUCKDB_BENCH and a large CSV"]
+    fn benchmark_a_large_fixture() {
+        use std::sync::Arc as StdArc;
+        let path = std::env::var("EF_DUCKDB_BENCH").expect("EF_DUCKDB_BENCH");
+        let source = std::path::PathBuf::from(&path);
+        let cache = std::env::temp_dir().join("editfiles-duckdb-bench");
+        let job = StdArc::new(crate::jobs::Job::for_test());
+        let ops = [
+            TableOp::SortRows {
+                header: true,
+                keys: vec![SortKey { column: 0, descending: true }],
+            },
+            TableOp::FilterRows {
+                header: true,
+                column: 3,
+                test: TextTest::Contains,
+                value: "London".into(),
+                keep: true,
+                ignore_case: true,
+            },
+            TableOp::RemoveDuplicateRows {
+                header: true,
+                columns: vec![3],
+                ignore_case: true,
+            },
+        ];
+        for op in ops {
+            let start = std::time::Instant::now();
+            let result = run_transform(&source, &op, true, ",", None, &job, &job, &cache)
+                .expect("transform");
+            eprintln!(
+                "{}: {} ms, {} rows, {:?}",
+                match &op {
+                    TableOp::SortRows { .. } => "sort",
+                    TableOp::FilterRows { .. } => "filter",
+                    TableOp::RemoveDuplicateRows { .. } => "dedupe",
+                    _ => "op",
+                },
+                start.elapsed().as_millis(),
+                result.total_rows,
+                result.path
+            );
+            let _ = fs::remove_file(&result.path);
+        }
+        let _ = fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn keeps_the_engine_memory_between_512_mb_and_2_gb() {
+        let limit = super::memory_limit_bytes();
+        assert!((512 * 1024 * 1024..=2 * 1024 * 1024 * 1024).contains(&limit));
     }
 
     #[test]

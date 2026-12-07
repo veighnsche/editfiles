@@ -20,12 +20,14 @@ export interface DuckDbTransformValue {
   rows: string[][];
   totalRows: number;
   summary: TransformSummary;
-  csv: ArrayBuffer | Blob;
+  /** Small results carry the whole CSV; large ones stream chunks instead. */
+  csv?: ArrayBuffer | Blob;
 }
 
 export type DuckDbWorkerRequest = { type: "transform"; request: DuckDbTransformRequest };
 
 export type DuckDbWorkerResponse =
   | { type: "progress"; progress: DuckDbProgress }
+  | { type: "chunk"; data: string }
   | { type: "done"; result: DuckDbTransformValue }
   | { type: "failed"; message: string };

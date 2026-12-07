@@ -33,6 +33,7 @@ interface ActiveTransform {
   reject: (error: Error) => void;
   onProgress?: (progress: DuckDbProgress) => void;
   cleanup: () => void;
+  chunks: string[];
 }
 
 let worker: Worker | null = null;
@@ -48,18 +49,25 @@ function ensureWorker(): Worker {
       active?.onProgress?.(message.progress);
       return;
     }
+    if (message.type === "chunk") {
+      active?.chunks.push(message.data);
+      return;
+    }
     const current = active;
     if (!current) return;
     active = null;
     current.cleanup();
     if (message.type === "done") {
+      const csv = current.chunks.length
+        ? new Blob(current.chunks, { type: "text/csv" })
+        : message.result.csv instanceof Blob
+          ? message.result.csv
+          : new Blob([message.result.csv ?? new ArrayBuffer(0)], { type: "text/csv" });
       current.resolve({
         rows: message.result.rows,
         totalRows: message.result.totalRows,
         summary: message.result.summary,
-        csv: message.result.csv instanceof Blob
-          ? message.result.csv
-          : new Blob([message.result.csv], { type: "text/csv" }),
+        csv,
       });
     } else {
       current.reject(new Error(message.message));
@@ -118,7 +126,7 @@ export function duckdbTransform(
   return new Promise<DuckDbTransformResult>((resolve, reject) => {
     const onAbort = () => cancelActive();
     const cleanup = () => options.signal?.removeEventListener("abort", onAbort);
-    active = { resolve, reject, onProgress: options.onProgress, cleanup };
+    active = { resolve, reject, onProgress: options.onProgress, cleanup, chunks: [] };
     options.signal?.addEventListener("abort", onAbort, { once: true });
     if (options.signal?.aborted) {
       cancelActive();

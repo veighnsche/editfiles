@@ -3,7 +3,7 @@
 // uses those operations never downloads the 39 MB WASM bundle.
 
 import * as duckdb from "@duckdb/duckdb-wasm";
-import { wasmAssetUrl } from "./wasm";
+import { engineAsset } from "./wasm";
 import {
   PREVIEW_ROWS,
   bodyQuery,
@@ -36,20 +36,18 @@ function report(progress: DuckDbProgress): void {
 }
 
 let database: Promise<duckdb.AsyncDuckDB> | null = null;
-/** Whether the database writes its files to OPFS instead of the WASM heap. */
-let opfsDatabase = false;
 
 function loadDatabase(onLoad: (done: number, total: number) => void): Promise<duckdb.AsyncDuckDB> {
   if (!database) {
     database = (async () => {
       const bundles: duckdb.DuckDBBundles = {
         mvp: {
-          mainModule: wasmAssetUrl("desk-assets/duckdb/duckdb-mvp.wasm"),
-          mainWorker: wasmAssetUrl("desk-assets/duckdb/duckdb-browser-mvp.worker.js"),
+          mainModule: engineAsset("duckdb", "duckdb-mvp.wasm"),
+          mainWorker: engineAsset("duckdb", "duckdb-browser-mvp.worker.js"),
         },
         eh: {
-          mainModule: wasmAssetUrl("desk-assets/duckdb/duckdb-eh.wasm"),
-          mainWorker: wasmAssetUrl("desk-assets/duckdb/duckdb-browser-eh.worker.js"),
+          mainModule: engineAsset("duckdb", "duckdb-eh.wasm"),
+          mainWorker: engineAsset("duckdb", "duckdb-browser-eh.worker.js"),
         },
       };
       const bundle = await duckdb.selectBundle(bundles);
@@ -59,18 +57,6 @@ function loadDatabase(onLoad: (done: number, total: number) => void): Promise<du
       await instance.instantiate(bundle.mainModule, bundle.pthreadWorker, (progress) => {
         onLoad(progress.bytesLoaded, progress.bytesTotal);
       });
-      // A 1 GB result does not fit in the 32-bit WASM heap next to its query state.
-      // Keep the database and its result files in OPFS, which the browser stores on disk.
-      try {
-        await instance.open({
-          path: "opfs://editfiles-duckdb",
-          accessMode: duckdb.DuckDBAccessMode.READ_WRITE,
-          opfs: { fileHandling: "manual" },
-        });
-        opfsDatabase = true;
-      } catch {
-        opfsDatabase = false;
-      }
       return instance;
     })().catch((error) => {
       database = null;
@@ -78,17 +64,6 @@ function loadDatabase(onLoad: (done: number, total: number) => void): Promise<du
     });
   }
   return database;
-}
-
-/** Read a result DuckDB wrote to OPFS, without copying it through the WASM heap. */
-async function readOpfsResult(name: string): Promise<Blob> {
-  const root = await navigator.storage.getDirectory();
-  const handle = await root.getFileHandle(name);
-  const file = await handle.getFile();
-  // The File stays readable after the entry is removed; keeping the bytes out of OPFS
-  // avoids leaving a second 1 GB copy behind.
-  await root.removeEntry(name).catch(() => undefined);
-  return file;
 }
 
 async function columnsOf(connection: duckdb.AsyncDuckDBConnection): Promise<string[]> {
@@ -138,6 +113,53 @@ async function rowsOf(
   return rows;
 }
 
+function csvLine(values: unknown[]): string {
+  return values
+    .map((value) => {
+      const cell = text(value);
+      return /[",\n\r]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
+    })
+    .join(",") + "\n";
+}
+
+/** Stream the result in chunks instead of writing one 1 GB file into the WASM heap. */
+async function streamCsv(
+  connection: duckdb.AsyncDuckDBConnection,
+  query: string,
+  header: boolean,
+  columns: string[],
+  totalRows: number,
+): Promise<string[][]> {
+  const stream = await connection.send(query);
+  const preview: string[][] = header ? [columns] : [];
+  let buffer: string[] = [];
+  let buffered = 0;
+  let written = 0;
+  let first = true;
+  for await (const batch of stream) {
+    if (first) {
+      if (header) buffer.push(csvLine(columns));
+      first = false;
+    }
+    for (const row of batch.toArray()) {
+      const values = row.toArray();
+      if (preview.length < PREVIEW_ROWS) preview.push(values.map(text));
+      buffer.push(csvLine(values));
+      buffered += 1;
+      written += 1;
+      if (buffered >= 20000) {
+        scope.postMessage({ type: "chunk", data: buffer.join("") });
+        buffer = [];
+        buffered = 0;
+      }
+    }
+    report({ done: written, total: totalRows, label: "Writing the result…" });
+  }
+  if (buffer.length) scope.postMessage({ type: "chunk", data: buffer.join("") });
+  report({ done: totalRows, total: totalRows, label: "Writing the result…" });
+  return preview;
+}
+
 let sequence = 0;
 
 async function run(request: DuckDbTransformRequest): Promise<DuckDbTransformValue> {
@@ -151,11 +173,10 @@ async function run(request: DuckDbTransformRequest): Promise<DuckDbTransformValu
   const connection = await instance.connect();
   const stamp = (sequence += 1);
   const input = `input-${stamp}.csv`;
-  // A large result goes to OPFS, which is on disk; the WASM heap cannot hold a 1 GB
+  const output = `result-${stamp}.csv`;
+  // Over 128 MB the result is streamed as CSV chunks; the WASM heap cannot hold a 1 GB
   // result next to its query state.
-  const useOpfs = opfsDatabase && request.file.size > 128 * 1024 * 1024;
-  const outputName = `editfiles-result-${stamp}.csv`;
-  const output = useOpfs ? `opfs://${outputName}` : `result-${stamp}.csv`;
+  const streaming = request.file.size > 128 * 1024 * 1024;
   try {
     await instance.registerFileHandle(
       input,
@@ -189,36 +210,24 @@ async function run(request: DuckDbTransformRequest): Promise<DuckDbTransformValu
     const summary = summaryFor(request.op, changed);
 
     report({ done: 0, total: totalRows, label: "Writing the result…" });
-    if (useOpfs) {
-      // Register an empty OPFS file before COPY writes into it. Manual handling keeps
-      // DuckDB from dropping the file when the statement finishes.
-      const root = await navigator.storage.getDirectory();
-      await root.getFileHandle(outputName, { create: true });
-      await instance.registerOPFSFileName(`opfs://${outputName}`);
+    if (streaming) {
+      const rows = await streamCsv(connection, built.query, request.header, columns, totalRows);
+      return { rows, totalRows, summary };
     }
+
     await connection.query(copySql(built.query, output, request.header));
     report({ done: totalRows, total: totalRows, label: "Writing the result…" });
 
     const rows = await rowsOf(connection, output, request.header, columns);
-    // Free the query's working memory before the result is copied out. A 1 GB result
-    // otherwise pushes the 32-bit WASM heap over its limit.
-    await connection.query("DROP VIEW IF EXISTS source").catch(() => undefined);
-    await connection.close().catch(() => undefined);
-    await instance.dropFile(input).catch(() => undefined);
-    let csv: ArrayBuffer | Blob;
-    if (useOpfs) {
-      csv = await readOpfsResult(outputName);
-    } else {
-      const bytes = await instance.copyFileToBuffer(output);
-      csv = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
-        ? (bytes.buffer as ArrayBuffer)
-        : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
-    }
+    const bytes = await instance.copyFileToBuffer(output);
+    const csv = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+      ? (bytes.buffer as ArrayBuffer)
+      : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
     return { rows, totalRows, summary, csv };
   } finally {
     await connection.close().catch(() => undefined);
     await instance.dropFile(input).catch(() => undefined);
-    if (!useOpfs) await instance.dropFile(output).catch(() => undefined);
+    if (!streaming) await instance.dropFile(output).catch(() => undefined);
   }
 }
 

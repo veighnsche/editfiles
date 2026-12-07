@@ -148,7 +148,11 @@ export function createWebTableHost(doc: Doc): TableHost {
     const { operationLimit, tooLargeForOperation } = await import("../../limits");
     return {
       cap: operationLimit("table.transform", "web"),
-      message: tooLargeForOperation({ operation: "table.transform", host: "web" }),
+      message: tooLargeForOperation({
+        operation: "table.transform",
+        host: "web",
+        nextStep: "Open it in the desktop app.",
+      }),
     };
   };
   /** The existing in-memory whole-table transform, used when the DuckDB engine is absent. */
@@ -256,6 +260,8 @@ export function createWebTableHost(doc: Doc): TableHost {
       if (delimited()) {
         const blob = await readDocBlob(doc);
         if (!blob) throw new Error("This file could not be read.");
+        const { cap, message } = await transformCap();
+        if (cap !== null && blob.size > cap) throw new Error(message);
         let engineError: unknown = null;
         const header = "header" in op ? op.header : true;
         try {
@@ -289,11 +295,7 @@ export function createWebTableHost(doc: Doc): TableHost {
           if (isJobCancelled(error)) throw error;
           engineError = error;
         }
-        // Above the in-memory cap only the engine can run the op; never load the file whole.
-        const { cap, message } = await transformCap();
-        if (cap !== null && blob.size > cap) {
-          throw engineError ?? new Error(message);
-        }
+        // The file is under the cap, so the in-memory fallback can still run it.
       }
       return fallbackTransform(op, options);
     },

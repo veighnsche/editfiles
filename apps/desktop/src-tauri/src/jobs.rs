@@ -155,6 +155,19 @@ impl Job {
     }
 }
 
+#[cfg(test)]
+impl Job {
+    /// A job with no app or channel, for large-fixture engine benchmarks.
+    pub fn for_test() -> Self {
+        Self {
+            app: None,
+            id: None,
+            control: Arc::new(JobControl::new()),
+            channel: None,
+        }
+    }
+}
+
 impl Drop for Job {
     fn drop(&mut self) {
         let (Some(app), Some(id)) = (&self.app, &self.id) else {
