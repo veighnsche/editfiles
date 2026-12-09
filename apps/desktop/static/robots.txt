@@ -3,3 +3,4 @@ User-agent: *
 Allow: /
 
 Sitemap: https://editfiles.app/sitemap.xml
+Sitemap: https://editfiles.app/blog/sitemap.xml

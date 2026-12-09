@@ -11,9 +11,18 @@ const R2_PATHS = new Set(enginePaths.paths ?? []);
 const ALIASES = new Map(Object.entries(enginePaths.aliases ?? {}));
 const CANONICAL_HOST = "editfiles.app";
 
+// The blog at /blog is hosted by cmsfor.app (site "editfiles"); posts are written through
+// its MCP server. Its pages already link to https://editfiles.app/blog/…
+const BLOG_PATH = "/blog";
+const BLOG_ORIGIN = "https://cmsfor.app/h/site_40a65433bf697199a45f";
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === BLOG_PATH || url.pathname.startsWith(`${BLOG_PATH}/`)) {
+      return blog(request, url);
+    }
 
     // The web root opens the desk. Redirecting on the server (not in JavaScript) lets search
     // engines follow it. The short max-age keeps browsers from pinning it if "/" gets a page later.
@@ -70,6 +79,18 @@ export default {
     return secure(new Response(request.method === "HEAD" ? null : object.body, { headers }));
   },
 };
+
+/**
+ * Proxies the hosted blog. Its responses skip `secure()`: the blog loads its fonts, images
+ * and theme script from cmsfor.app, which cross-origin isolation (COEP require-corp) would
+ * block, and the blog needs no SharedArrayBuffer. Redirects pass through unchanged.
+ */
+async function blog(request, url) {
+  const rest = url.pathname.slice(BLOG_PATH.length);
+  const upstream = new Request(`${BLOG_ORIGIN}${rest}${url.search}`, request);
+  const response = await fetch(upstream, { redirect: "manual" });
+  return noindexOffCanonical(url, response);
+}
 
 function contentType(pathname) {
   if (pathname.endsWith(".wasm")) return "application/wasm";
