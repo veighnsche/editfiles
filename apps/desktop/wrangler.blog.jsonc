@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Blog-only Worker: proxies editfiles.app/blog to the cmsfor.app hosted blog.
+  // Deploy with: wrangler deploy --config wrangler.blog.jsonc
+  "name": "editfiles-blog",
+  "main": "worker/blog-route.js",
+  "compatibility_date": "2026-12-06",
+  "workers_dev": false,
+  "routes": [
+    { "pattern": "editfiles.app/blog*", "zone_name": "editfiles.app" }
+  ]
+}
