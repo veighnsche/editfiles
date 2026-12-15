@@ -1,6 +1,6 @@
 # EditFiles
 
-> EditFiles is a free, open-source (GPL-3.0-or-later) local-first file suite. It edits and converts PDFs, images, spreadsheets, text, video, audio and archives without an account, an upload or telemetry. It runs in the browser at https://editfiles.app/desk and as a macOS app for Apple Silicon (macOS 14.4 or later).
+> EditFiles is a free, open-source (GPL-3.0-or-later) local-first file suite. It edits and converts PDFs, images, spreadsheets, text, video, audio and archives without an account or an upload. The website collects cookieless usage stats and error reports; the macOS app does not. It runs in the browser at https://editfiles.app/desk and as a macOS app for Apple Silicon (macOS 14.4 or later).
 
 - Browser app: files are stored by the browser on the device (OPFS and IndexedDB) and are subject to browser storage limits.
 - macOS app: works with real files and folders and keeps the opened version of a saved file for 7 days so Revert to Original works.

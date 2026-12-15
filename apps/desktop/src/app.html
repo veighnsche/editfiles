@@ -23,6 +23,23 @@
         } catch {
           // Storage can be unavailable before first paint.
         }
+        if (
+          !("__TAURI_INTERNALS__" in window) &&
+          location.protocol !== "tauri:" &&
+          location.hostname === "editfiles.app"
+        ) {
+          window.statsfor =
+            window.statsfor ||
+            function () {
+              (window.statsfor.q = window.statsfor.q || []).push(arguments);
+            };
+          const s = document.createElement("script");
+          s.defer = true;
+          s.crossOrigin = "anonymous";
+          s.src = "https://statsfor.app/t.js";
+          s.dataset.site = "st_ce0cf1027c81b112fd3c";
+          document.head.appendChild(s);
+        }
       })();
     </script>
     %sveltekit.head%

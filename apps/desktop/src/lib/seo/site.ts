@@ -14,7 +14,7 @@ export const webAppJsonLd = {
   name: SITE_NAME,
   url: `${SITE_URL}/desk`,
   description:
-    "Edit and convert PDFs, images, spreadsheets, text, video and archives in the browser. Files stay on the device: no account, no upload, no telemetry.",
+    "Edit and convert PDFs, images, spreadsheets, text, video and archives in the browser. Files stay on the device: no account, no upload.",
   applicationCategory: "UtilitiesApplication",
   operatingSystem: "Any (modern web browser)",
   browserRequirements: "Requires JavaScript and WebAssembly.",

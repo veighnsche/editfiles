@@ -40,7 +40,7 @@
 
   <footer class="public-foot">
     <span>EditFiles · GPL-3.0 · local by design</span>
-    <span>No account. No upload. No telemetry.</span>
+    <span>No account. No upload. Cookieless usage stats and error reports on this site.</span>
   </footer>
 </div>
 

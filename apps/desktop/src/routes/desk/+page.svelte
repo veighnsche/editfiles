@@ -15,7 +15,7 @@
 
 <Seo
   title="Edit PDFs and Images Without Uploading | EditFiles"
-  description="Edit and convert PDFs, images, spreadsheets, text, video and archives in your browser. Files stay on this device: no account, no upload, no telemetry."
+  description="Edit and convert PDFs, images, spreadsheets, text, video and archives in your browser. Files stay on this device: no account, no upload."
   path="/desk"
   image="/og/editfiles-web-app.jpg"
   imageAlt="The EditFiles desk in a browser, with a PDF, a spreadsheet, notes and an image open as files on the desktop."
@@ -34,7 +34,7 @@
     <h1>EditFiles</h1>
     <p>
       Edit and convert PDFs, images, spreadsheets, text, Office documents, archives, video and audio in your browser.
-      Your files stay on this device: no account, no upload, no telemetry.
+      Your files stay on this device: no account, no upload. This site collects cookieless usage stats and error reports.
     </p>
     <p class="desk-intro-status" role="status">Opening your desk…</p>
     <noscript><p>EditFiles needs JavaScript and WebAssembly to run in the browser.</p></noscript>

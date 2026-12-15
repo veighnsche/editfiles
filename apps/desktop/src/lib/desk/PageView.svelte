@@ -209,7 +209,7 @@
       </button>
     </div>
 
-    <p class="desk-note">No account. No upload. No telemetry. PDF, images, tables, text, Office documents, archives, video and audio work in this browser.</p>
+    <p class="desk-note">No account. No upload. Cookieless usage stats and error reports. PDF, images, tables, text, Office documents, archives, video and audio work in this browser.</p>
   </div>
 {:else if win.page === "files"}
   <div class="desk-page desk-files-page" role="region" aria-label="Files" ondragover={(event) => event.preventDefault()} ondrop={handleDrop}>
