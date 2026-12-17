@@ -4,7 +4,7 @@ A local-first file suite: a native desktop app with real folders and the full en
 set, plus a browser/PWA build with an app-owned desk. No account, no upload, no
 telemetry. Built with Tauri v2, Svelte 5 and Rust.
 
-Source: <https://github.com/veighnsche/editfiles> · Releases: <https://github.com/veighnsche/editfiles/releases>
+Source: <https://github.com/vinchtech/editfiles> · Releases: <https://github.com/vinchtech/editfiles/releases>
 
 ## Workspaces
 

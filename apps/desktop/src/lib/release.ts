@@ -10,7 +10,7 @@ const version = `${appVersion}-unsigned`;
 export const RELEASE = {
   version,
   tag: `v${version}`,
-  repo: "https://github.com/veighnsche/editfiles",
+  repo: "https://github.com/vinchtech/editfiles",
   get page() {
     return `${this.repo}/releases/tag/${this.tag}`;
   },

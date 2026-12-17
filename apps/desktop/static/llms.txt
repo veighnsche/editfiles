@@ -26,5 +26,5 @@
 
 ## Source
 
-- [Source code](https://github.com/veighnsche/editfiles)
-- [Releases](https://github.com/veighnsche/editfiles/releases)
+- [Source code](https://github.com/vinchtech/editfiles)
+- [Releases](https://github.com/vinchtech/editfiles/releases)
