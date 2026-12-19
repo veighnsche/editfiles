@@ -1,5 +1,10 @@
 // alertfor.app error reporting for Cloudflare Workers and the same-origin client relay.
-// Zero dependencies. Never throws. Never logs or exposes ALERTFOR_INGEST_KEY.
+// Zero dependencies. Never throws.
+//
+// In production errors go over the ALERTFOR service binding to alertforapp's FamilyErrors
+// entrypoint (same Cloudflare account, no key; the binding's props name the app). Outside
+// Cloudflare, ALERTFOR_INGEST_KEY posts to the public ingest endpoint instead. With neither,
+// reporting is off.
 
 const DEFAULT_ENDPOINT = "https://alertfor.app/ingest";
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
@@ -62,7 +67,29 @@ function scrubBreadcrumbs(list) {
   });
 }
 
+/** True when this Worker can report: a FamilyErrors binding, or an ingest key. */
+export function canReport(env) {
+  return typeof env?.ALERTFOR?.report === "function" || Boolean(env?.ALERTFOR_INGEST_KEY);
+}
+
 async function postAlert(payloadObj, env) {
+  if (typeof env?.ALERTFOR?.report === "function") {
+    try {
+      const payload = {
+        error_type: payloadObj.error_type,
+        message: payloadObj.message,
+        stack: payloadObj.stack,
+        ...(payloadObj.route === undefined ? {} : { route: payloadObj.route }),
+        ...(payloadObj.release === undefined ? {} : { release: payloadObj.release }),
+        ...(payloadObj.breadcrumbs === undefined ? {} : { breadcrumbs: payloadObj.breadcrumbs }),
+        ...(payloadObj.context === undefined ? {} : { context: payloadObj.context }),
+      };
+      const result = await env.ALERTFOR.report(payload);
+      return Boolean(result && result.status >= 200 && result.status < 300);
+    } catch {
+      return false;
+    }
+  }
   const key = env?.ALERTFOR_INGEST_KEY;
   if (!key) return false;
   try {
@@ -100,7 +127,7 @@ async function postAlert(payloadObj, env) {
  * Best-effort, pre-truncated, PII-scrubbed, and never throws.
  */
 export async function captureError(error, ctx = {}, env = undefined) {
-  if (!env?.ALERTFOR_INGEST_KEY) return false;
+  if (!canReport(env)) return false;
   const err = error instanceof Error ? error : new Error(scrubText(error, 500));
   const release = ctx.release ?? env.APP_RELEASE;
   return postAlert(
@@ -168,7 +195,7 @@ export async function handleClientErrorRelay(request, url, env, ctx) {
   if (!isSameOriginClient(request, url)) {
     return new Response("Forbidden", { status: 403 });
   }
-  if (!env?.ALERTFOR_INGEST_KEY) {
+  if (!canReport(env)) {
     return new Response(null, { status: 204, headers: { "cache-control": "no-store" } });
   }
 

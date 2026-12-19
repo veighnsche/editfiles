@@ -80,6 +80,48 @@ test("handleClientErrorRelay rejects cross-origin and forwards valid same-origin
   }
 });
 
+test("errors go over the ALERTFOR FamilyErrors binding without a key or fetch", async () => {
+  const reports = [];
+  const env = {
+    APP_RELEASE: "1.3.0",
+    ALERTFOR: {
+      async report(payload) {
+        reports.push(payload);
+        return { status: 202 };
+      },
+    },
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new Error("fetch must not be used when the binding exists");
+  };
+  try {
+    assert.equal(await captureError(new Error("r2 missing for a@b.co"), { route: "GET /desk-assets/x", context: { layer: "r2-engines" } }, env), true);
+    assert.equal(reports.length, 1);
+    assert.equal(reports[0].error_type, "Error");
+    assert.equal(reports[0].route, "GET /desk-assets/x");
+    assert.equal(reports[0].release, "1.3.0");
+    assert.equal(reports[0].context.layer, "r2-engines");
+    assert.ok(!reports[0].message.includes("a@b.co"));
+
+    const url = new URL("https://editfiles.app/_ef/err");
+    const good = new Request(url, {
+      method: "POST",
+      headers: { origin: "https://editfiles.app" },
+      body: JSON.stringify({ error_type: "media:Error", message: "decode failed", route: "/desk" }),
+    });
+    const res = await handleClientErrorRelay(good, url, env);
+    assert.equal(res.status, 202);
+    assert.equal(reports.length, 2);
+    assert.equal(reports[1].context.source, "browser");
+
+    env.ALERTFOR.report = async () => ({ status: 503, error: "no_operator_account" });
+    assert.equal(await captureError(new Error("later"), {}, env), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("wrapHostErrors rethrows errors transparently", async () => {
   const host = wrapHostErrors("pdf", {
     async fail() {

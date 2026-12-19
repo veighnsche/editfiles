@@ -9,6 +9,17 @@
   "routes": [
     { "pattern": "editfiles.app/blog*", "zone_name": "editfiles.app" }
   ],
+  // Errors go to alertforapp in this account: FamilyErrors for reported errors, and the
+  // tail consumer for uncaught exceptions. No ingest key needed.
+  "services": [
+    {
+      "binding": "ALERTFOR",
+      "service": "alertforapp",
+      "entrypoint": "FamilyErrors",
+      "props": { "app": "editfiles", "name": "EditFiles" }
+    }
+  ],
+  "tail_consumers": [{ "service": "alertforapp" }],
   "vars": {
     "APP_RELEASE": "1.3.0"
   },
