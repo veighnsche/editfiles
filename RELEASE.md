@@ -43,14 +43,14 @@ Pinned engines: <https://github.com/vinchtech/editfiles/releases/tag/engines-v1>
 
 | File | Size | SHA-256 |
 |---|---:|---|
-| `EditFiles-1.3.0-unsigned-aarch64.dmg` | 61.76 MB | `ec4b3ca3dc411fdd3e1bc18e7d4d94e58cc269b88c937d09f4d82944c9529d9e` |
-| `EditFiles-1.3.0-unsigned-aarch64.zip` | 56.25 MB | `17e9b054406d2daa962cb46d0924cd1890ab3107291c7795d8e5f1677e88b159` |
-| `EditFiles-Manual-Test-Kit.zip` | 2.92 MB | `23b02caf356388fa8679abfd656220e716fa6d003586f7a78cd6da8ff4e1b1a2` |
-| `EditFiles-1.3.0-unsigned-source.tar.xz` | 63.80 MB | `379074c8aa0f06d2ff405342db9a7ea964f2ab28caba74693cf70ec272d0130d` |
+| `EditFiles-1.3.1-unsigned-aarch64.dmg` | 63.40 MB | `bc42a58469d68c95705f2e9569185175a1a347512e83b76bbf95f62b23210f7c` |
+| `EditFiles-1.3.1-unsigned-aarch64.zip` | 57.72 MB | `a0dc93849283e576ab03c4edc43b84de797922dc4462a7621c2abd118096df17` |
+| `EditFiles-Manual-Test-Kit.zip` | 2.92 MB | `a98550a10e02c668e9f03f3bafe162d0076389ef61ebb3dfb87a7812297075a1` |
+| `EditFiles-1.3.1-unsigned-source.tar.xz` | 63.80 MB | `0e26aa4f454e789997aab5aa028f801badd8e6d6eaba16ad0019eec404f34b74` |
 
 `dist/SHA256SUMS` is generated alongside all four artifacts by `python3 scripts/package-macos-release.py`.
 
-The app bundle itself is **122.62 MiB** (1.2 was 76.07 MiB; 1.3 adds the native DuckDB engine for large CSV transforms) because it carries:
+The app bundle itself is **126.42 MiB** (1.2 was 76.07 MiB; 1.3 adds the native DuckDB engine for large CSV transforms) because it carries:
 - Minimal GPL-3.0-or-later **FFmpeg 7.1.6** (**11 MiB**, `--enable-gpl --enable-version3 --disable-nonfree --disable-network`; no `ffprobe`, no `ffplay`),
 - Official **Typst 0.15.1** (**43 MiB**, `Apache-2.0`, SHA-256 verified),
 - Minimal **libarchive `bsdtar 3.8.11`** (**768 KB**, `BSD-2-Clause`, RAR/RAR5 read-only),
