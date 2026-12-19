@@ -1,8 +1,8 @@
-# EditFiles 1.2.0-unsigned — macOS release
+# EditFiles 1.3.0-unsigned — macOS release
 
 Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later** (`LICENSE`). Unsigned and not notarized.
 
-Release: <https://github.com/vinchtech/editfiles/releases/tag/v1.2.0-unsigned>  
+Release: <https://github.com/vinchtech/editfiles/releases/tag/v1.3.0-unsigned>  
 Pinned engines: <https://github.com/vinchtech/editfiles/releases/tag/engines-v1>
 
 ## What's new in 1.3
@@ -21,6 +21,13 @@ Pinned engines: <https://github.com/vinchtech/editfiles/releases/tag/engines-v1>
   failing the whole batch, and web batch reads one file at a time.
 - **Versioned engines:** FFmpeg, Typst and DuckDB are served from content-hashed paths with
   immutable caching; the Worker's R2 list is generated from the staged files.
+- **Text editor:** syntax highlighting for JSON, YAML, XML, HTML, CSS, JavaScript,
+  Markdown, Python, Rust and SQL, and a collapsible tree view for JSON, YAML and XML.
+- **File details:** the Mac app shows a file's real type, details and SHA-256, and New from
+  Clipboard makes a file from what you copied.
+- **Usage stats and error reports, browser version only:** editfiles.app counts visits
+  without cookies (statsfor.app) and sends scrubbed error reports (alertfor.app); neither
+  includes file names, file contents or personal identifiers. The Mac app stays offline.
 - **Fixes:** a 60 MB XLSX shows a reading message instead of appearing stalled; a 250 MP
   native image edit completes without the image-library size limit; a 770 MB PDF save-back
   replaces the original and keeps Revert.
