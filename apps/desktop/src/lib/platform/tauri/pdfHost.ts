@@ -151,8 +151,8 @@ export function createTauriPdfHost(options: TauriPdfHostOptions): PdfHost {
     },
 
     async openSource() {
-      const { convertFileSrc } = await import("@tauri-apps/api/core");
-      return { url: convertFileSrc(currentVersionPath) };
+      const { freshAssetUrl } = await import("./hostSupport");
+      return { url: freshAssetUrl(currentVersionPath) };
     },
 
     async applyOp(op: PdfPageOp, jobOptions: JobOptions = {}) {

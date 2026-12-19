@@ -1,4 +1,3 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { formatBytes } from "../../format";
 import { openMenu } from "../../menu";
 import { copyName } from "../../vocabulary";
@@ -7,7 +6,7 @@ import { debugDestination, runTauriJob } from "./jobs";
 import { canStripMetadata, describeRemovedMetadata, STRIP_UNSUPPORTED } from "../../workspaces/image/metadata";
 import { isReadOnly } from "../../workspaces/image/limits";
 import { besideSource, describeWrite } from "./paths";
-import { invokeSave, revertOnDisk, saveError, writtenActions, type HostContext } from "./hostSupport";
+import { freshAssetUrl, invokeSave, revertOnDisk, saveError, writtenActions, type HostContext } from "./hostSupport";
 
 function imageExt(format: string): string {
   const value = format.toLowerCase();
@@ -30,7 +29,7 @@ type ImageResult = {
 
 function imageSnapshot(result: ImageResult, note?: string): ImageSnapshot {
   return {
-    ref: convertFileSrc(result.path),
+    ref: freshAssetUrl(result.path),
     saveRef: result.source,
     width: result.width,
     height: result.height,
@@ -66,7 +65,7 @@ export function createImageHost(context: HostContext): ImageHost {
             ? "HEIC is decoded locally for preview and editing. The original is untouched."
             : undefined;
       return {
-        ref: convertFileSrc(info.path),
+        ref: freshAssetUrl(info.path),
         saveRef: info.source,
         originalRef: context.doc.path,
         width: info.width,

@@ -60,7 +60,7 @@ test("handleClientErrorRelay rejects cross-origin and forwards valid same-origin
         message: "Failed for user@test.com",
         stack: "at blob:https://editfiles.app/uuid-1",
         route: "/desk",
-        release: "1.3.0",
+        release: "1.3.1",
         breadcrumbs: [{ at: 1, msg: "file_open:pdf" }],
         context: { subsystem: "pdf" },
       }),

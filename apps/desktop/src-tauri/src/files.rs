@@ -319,15 +319,33 @@ pub(crate) fn decode_text_bytes(bytes: &[u8]) -> Result<String, String> {
 }
 
 pub fn read_text_file(path: &Path) -> Result<String, String> {
+    use std::io::Read;
     let canonical = canonical_file(path)?;
-    let metadata = fs::metadata(&canonical)
+    let file = fs::File::open(&canonical)
         .map_err(|_| "This file could not be read.".to_string())?;
-    if let Some(cap) = limits::edit_limit("text") {
-        if metadata.len() > cap {
-            return Err(limits::read_only_message(metadata.len(), Some(cap)));
+    let metadata = file
+        .metadata()
+        .map_err(|_| "This file could not be read.".to_string())?;
+    let cap = limits::edit_limit("text");
+    if let Some(limit) = cap {
+        if metadata.len() > limit {
+            return Err(limits::read_only_message(metadata.len(), Some(limit)));
         }
     }
-    let bytes = fs::read(&canonical).map_err(|_| "This file could not be read.".to_string())?;
+    let mut bytes = Vec::with_capacity(metadata.len().min(cap.unwrap_or(u64::MAX)) as usize);
+    if let Some(limit) = cap {
+        file.take(limit.saturating_add(1))
+            .read_to_end(&mut bytes)
+            .map_err(|_| "This file could not be read.".to_string())?;
+        if (bytes.len() as u64) > limit {
+            return Err(limits::read_only_message(bytes.len() as u64, Some(limit)));
+        }
+    } else {
+        let mut reader = file;
+        reader
+            .read_to_end(&mut bytes)
+            .map_err(|_| "This file could not be read.".to_string())?;
+    }
     decode_text_bytes(&bytes)
 }
 

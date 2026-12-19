@@ -80,7 +80,7 @@
         find: (replace?: boolean) => Promise<void>;
         goToLine: () => Promise<void>;
         copyAll: () => Promise<void>;
-        reloadFromDisk: () => Promise<void>;
+        reloadFromDisk: () => Promise<boolean>;
         jumpToLine: (line: number) => void;
         zoomIn: () => void;
         zoomOut: () => void;
@@ -140,13 +140,15 @@
     return inspectorOpen;
   }
 
-  export async function reloadFromDisk() {
+  export async function reloadFromDisk(): Promise<boolean> {
     if (doc.kind === "text") {
-      await textWorkspace?.reloadFromDisk();
+      const reloaded = (await textWorkspace?.reloadFromDisk()) ?? false;
+      if (!reloaded) return false;
     }
     inspectorPathLoaded = "";
     sha256 = "";
     if (inspectorOpen && doc.path && !doc.untitled) void loadInspectorInfo(doc.path);
+    return true;
   }
 
   async function loadInspectorInfo(path: string) {

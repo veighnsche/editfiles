@@ -1,10 +1,24 @@
 // What every native per-kind host (text, table, image, archive, document, font) shares:
 // the context FileWorkspace hands each factory, and the small helpers they all use.
 
+import { convertFileSrc } from "@tauri-apps/api/core";
 import { formatBytes } from "../../format";
 import { copyName } from "../../vocabulary";
 import type { ToastAction } from "../../workspaces/capabilities";
 import { besideSource, describeWrite, writtenFileActions } from "./paths";
+
+let assetUrlNonce = 0;
+
+/**
+ * Convert a local path to a Tauri `asset://` URL with a unique query parameter so
+ * WKWebView never serves stale cached bytes or mismatched byte ranges after an external
+ * process modifies the file in place.
+ */
+export function freshAssetUrl(path: string): string {
+  assetUrlNonce += 1;
+  const base = convertFileSrc(path);
+  return `${base}${base.includes("?") ? "&" : "?"}v=${Date.now()}-${assetUrlNonce}`;
+}
 
 /** The open file, as FileWorkspace knows it. */
 export interface HostDoc {

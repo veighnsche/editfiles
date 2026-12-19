@@ -639,13 +639,17 @@
   }
 
   /** Reload the file from disk (for live reload when changed externally). */
-  export async function reloadFromDisk() {
-    if (loading || largeOpening) return;
+  export async function reloadFromDisk(): Promise<boolean> {
+    if (loading || largeOpening) return false;
     if (largeInfo) {
-      await host.closeLarge?.().catch(() => undefined);
-      largeInfo = null;
-      await openLargeDocument();
-      return;
+      try {
+        await host.closeLarge?.().catch(() => undefined);
+        largeInfo = null;
+        await openLargeDocument();
+        return true;
+      } catch {
+        return false;
+      }
     }
     try {
       const fresh = (await host.readText()).replace(/\r\n?/g, "\n");
@@ -657,19 +661,31 @@
         view.setState(makeState(fresh));
         view.dispatch({ selection: { anchor: head } });
         view.scrollDOM.scrollTop = scrollTop;
-        hasText = view.state.doc.length > 0;
-        lineCount = view.state.doc.lines;
         updateCaret(view.state);
-        refreshStatus();
-        scheduleValidation(0);
-        if (markdown && previewMode !== "off") queuePreviewFromEditor();
-        if (viewMode === "formatted") void enterFormattedView(true);
-        else if (viewMode === "tree") treeSource = fresh;
       }
+      hasText = fresh.length > 0;
+      lineCount = view ? view.state.doc.lines : fresh.split("\n").length;
+      refreshStatus();
+      scheduleValidation(0);
+      if (markdown && previewMode !== "off") queuePreviewFromEditor();
+      if (viewMode === "formatted") void enterFormattedView(true);
+      else if (viewMode === "tree") treeSource = fresh;
       host.noteChange?.(fresh);
       await host.saveWorking(fresh);
-    } catch {
+      return true;
+    } catch (err) {
+      // If an external writer grew the file past the edit cap, switch to the large-file reader.
+      const message = err instanceof Error ? err.message : String(err ?? "");
+      if (host.openLarge && /read-only|too large|limit/i.test(message)) {
+        try {
+          await openLargeDocument();
+          return true;
+        } catch {
+          return false;
+        }
+      }
       // Ignore transient read errors while another process finishes writing.
+      return false;
     }
   }
 

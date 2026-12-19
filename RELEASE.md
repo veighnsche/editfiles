@@ -1,9 +1,16 @@
-# EditFiles 1.3.0-unsigned — macOS release
+# EditFiles 1.3.1-unsigned — macOS release
 
 Built for Apple Silicon (arm64), macOS 14.4+. Licensed under **GPL-3.0-or-later** (`LICENSE`). Unsigned and not notarized.
 
-Release: <https://github.com/vinchtech/editfiles/releases/tag/v1.3.0-unsigned>  
+Release: <https://github.com/vinchtech/editfiles/releases/tag/v1.3.1-unsigned>  
 Pinned engines: <https://github.com/vinchtech/editfiles/releases/tag/engines-v1>
+
+## What's new in 1.3.1
+
+- **Stability with concurrent external edits (AI agents, build tools, formatters):**
+  - Fixed a macOS release crash (`SIGABRT`) when an open file changed on disk while WebKit requests were in flight (`panic = "unwind"` so `wry`'s `WKURLSchemeHandler` catches cancelled-task exceptions cleanly).
+  - Hardened live reload with a dedicated `DiskWatcher`: detects nanosecond mtime and Unix inode changes, coalesces rapid write bursts over a 400 ms settle window, retries transient read failures with backoff, tolerates atomic-replace unlinks, surfaces a non-destructive banner if a file is moved or deleted, and never clobbers unsaved edits.
+  - Added cache-busting `asset://` URLs across PDF, image, font, and media hosts, preserved PDF page/zoom across reloads, fixed non-raw text views (Markdown preview, formatted view, JSON tree) on reload, and switched `read_text_file` to bounded reads.
 
 ## What's new in 1.3
 

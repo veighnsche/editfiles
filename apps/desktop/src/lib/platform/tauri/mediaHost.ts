@@ -1,4 +1,4 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
+import { freshAssetUrl } from "./hostSupport";
 import { canPlayDirect, type MediaInfo, type Peak } from "../../media/media";
 import type {
   MediaActionResult,
@@ -88,7 +88,7 @@ export interface TauriMediaHostOptions {
 function toArtifact(result: NativeArtifact): MediaArtifact {
   return {
     ref: result.path,
-    url: convertFileSrc(result.path),
+    url: freshAssetUrl(result.path),
     bytes: result.bytes,
     width: result.width,
     height: result.height,
@@ -230,7 +230,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
       return {
         ref: path,
         ext: sourceExtension,
-        previewUrl: direct ? convertFileSrc(path) : "",
+        previewUrl: direct ? freshAssetUrl(path) : "",
         info,
         bytes: info.bytes,
         previewKind: direct ? "direct" : "proxy",
@@ -238,7 +238,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
     },
 
     previewUrl(ref) {
-      return convertFileSrc(ref);
+      return freshAssetUrl(ref);
     },
 
     async proxy(ref, operationOptions) {
@@ -282,7 +282,7 @@ export function createTauriMediaHost(options: TauriMediaHostOptions): MediaHost 
         return {
           ref: result.path,
           ext: extensionOf(result.path),
-          previewUrl: convertFileSrc(result.path),
+          previewUrl: freshAssetUrl(result.path),
           info: result.info,
           bytes: result.bytes,
           previewKind: "direct",

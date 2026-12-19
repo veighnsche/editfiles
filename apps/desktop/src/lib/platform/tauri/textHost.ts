@@ -34,6 +34,8 @@ export function createTextHost(context: HostContext): TextHost {
       text = text.replace(/\r\n?/g, "\n");
       textBaseline = text;
       textCurrent = text;
+      textFormat = {};
+      context.onUnsaved("text", false);
       return text;
     },
     async openLarge(options) {

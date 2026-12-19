@@ -252,11 +252,14 @@ fn new_untitled(app: tauri::AppHandle, kind: String) -> Result<(), String> {
     build_document_window(&app, format!("untitled-{count}"), display, document_script(&payload))
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct FileSignature {
+    exists: bool,
     size: u64,
     modified_ms: u64,
+    modified_nanos: u32,
+    inode: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -274,15 +277,60 @@ fn system_time_ms(time: std::time::SystemTime) -> u64 {
         .unwrap_or(0)
 }
 
-#[tauri::command]
-fn file_signature(path: String) -> Result<FileSignature, String> {
-    let canonical = files::canonical_file(Path::new(&path))?;
-    let meta = std::fs::metadata(&canonical).map_err(|_| "This file could not be read.".to_string())?;
-    let modified_ms = meta.modified().map(system_time_ms).unwrap_or(0);
+fn system_time_parts(time: std::time::SystemTime) -> (u64, u32) {
+    match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => (d.as_millis() as u64, d.subsec_nanos()),
+        Err(_) => (0, 0),
+    }
+}
+
+#[cfg(unix)]
+fn metadata_inode(meta: &std::fs::Metadata) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    Some(meta.ino().to_string())
+}
+
+#[cfg(not(unix))]
+fn metadata_inode(_meta: &std::fs::Metadata) -> Option<String> {
+    None
+}
+
+fn read_file_signature(path: &Path) -> Result<FileSignature, String> {
+    let meta = match std::fs::metadata(path) {
+        Ok(meta) => meta,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(FileSignature {
+                exists: false,
+                size: 0,
+                modified_ms: 0,
+                modified_nanos: 0,
+                inode: None,
+            });
+        }
+        Err(_) => return Err("This file could not be read.".to_string()),
+    };
+    if !meta.is_file() {
+        return Ok(FileSignature {
+            exists: false,
+            size: 0,
+            modified_ms: 0,
+            modified_nanos: 0,
+            inode: None,
+        });
+    }
+    let (modified_ms, modified_nanos) = meta.modified().map(system_time_parts).unwrap_or((0, 0));
     Ok(FileSignature {
+        exists: true,
         size: meta.len(),
         modified_ms,
+        modified_nanos,
+        inode: metadata_inode(&meta),
     })
+}
+
+#[tauri::command]
+fn file_signature(path: String) -> Result<FileSignature, String> {
+    read_file_signature(Path::new(&path))
 }
 
 #[tauri::command]
@@ -1892,6 +1940,32 @@ mod tests {
         let files = paths_from_arguments(arguments.into_iter());
         assert_eq!(files, vec![path.clone()]);
         let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn file_signature_tracks_missing_and_atomic_replacements() {
+        let path = temp_path("txt");
+        let missing = read_file_signature(&path).expect("missing file should not error");
+        assert!(!missing.exists);
+
+        std::fs::write(&path, b"alpha").expect("write initial");
+        let first = read_file_signature(&path).expect("first signature");
+        assert!(first.exists);
+        assert_eq!(first.size, 5);
+
+        // Atomic rename with the same byte length must still change signature on Unix via inode.
+        let replacement = temp_path("txt");
+        std::fs::write(&replacement, b"omega").expect("write replacement");
+        std::fs::rename(&replacement, &path).expect("atomic rename");
+        let second = read_file_signature(&path).expect("second signature");
+        assert!(second.exists);
+        assert_eq!(second.size, 5);
+        #[cfg(unix)]
+        assert_ne!(first.inode, second.inode);
+
+        let _ = std::fs::remove_file(&path);
+        let gone = read_file_signature(&path).expect("removed file should report exists=false");
+        assert!(!gone.exists);
     }
 
 }

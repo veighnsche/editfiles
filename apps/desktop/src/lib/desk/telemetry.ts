@@ -6,7 +6,7 @@
 // - Never sends file names, file contents, emails, or personal identifiers.
 // - Best-effort: never throws and never blocks user operations.
 
-const APP_VERSION = "1.3.0";
+const APP_VERSION = "1.3.1";
 const CANONICAL_HOST = "editfiles.app";
 const ERROR_RELAY_PATH = "/_ef/err";
 const TOKEN_RE = /^[a-z0-9][a-z0-9_.:-]{0,39}$/;

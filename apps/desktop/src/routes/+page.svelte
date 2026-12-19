@@ -25,7 +25,9 @@
   import SettingsWindow from "../lib/SettingsWindow.svelte";
   import type { MediaHost } from "../lib/workspaces/media/contracts";
   import PdfWorkspace from "../lib/workspaces/pdf/PdfWorkspace.svelte";
+  import type { PdfHost } from "../lib/workspaces/contracts";
   import { createTauriPdfHost } from "../lib/platform/tauri/pdfHost";
+  import { createDiskWatcher, type FileSignature } from "../lib/diskWatch";
   import ContextMenu from "../lib/ContextMenu.svelte";
   import { openMenu, type MenuItem } from "../lib/menu";
   import { editMenuItems } from "../lib/desk/editMenu";
@@ -246,7 +248,7 @@
         copyAll: () => void;
         toggleInspector: () => void;
         isInspectorOpen: () => boolean;
-        reloadFromDisk: () => Promise<void>;
+        reloadFromDisk: () => Promise<boolean>;
         runTool: (id: string) => void;
         runTransform: (id: string) => void;
         zoom: (mode: string) => void;
@@ -461,13 +463,17 @@
     mediaHost = null;
     mediaHostPath = "";
   }
-  $: pdfHost = doc && doc.kind === "pdf" && doc.path
-    ? createTauriPdfHost({
+  let pdfHost: PdfHost | null = null;
+  let pdfHostKey = "";
+  $: if (doc && doc.kind === "pdf" && doc.path) {
+    const nextKey = `${doc.path}:${reloadNonce}`;
+    if (pdfHostKey !== nextKey || !pdfHost) {
+      pdfHost = createTauriPdfHost({
         path: doc.path,
         name: doc.name,
         notify: showToast,
-        initialPage: 1,
-        initialZoom: 1,
+        initialPage: Math.max(1, page),
+        initialZoom: zoom > 0 ? zoom : 1,
         onView: (nextPage, nextZoom) => {
           page = nextPage;
           zoom = nextZoom;
@@ -482,8 +488,13 @@
         onStatus: (text) => {
           pdfStatus = text;
         },
-      })
-    : null;
+      });
+      pdfHostKey = nextKey;
+    }
+  } else if (pdfHost) {
+    pdfHost = null;
+    pdfHostKey = "";
+  }
   /** The PDF workspace's busy line ("Rotating pages…"), shown in the footer. */
   let pdfStatus = "";
   let pdfHistory: { edited: boolean; undo: string | null; redo: string | null } = { edited: false, undo: null, redo: null };
@@ -586,7 +597,7 @@
 
     return () => {
       cancelled = true;
-      clearInterval(diskPollTimer);
+      diskWatcher.stop();
       unlisteners.forEach((fn) => fn());
       systemTheme.removeEventListener("change", onSystemTheme);
       window.removeEventListener("storage", onStorage);
@@ -609,65 +620,75 @@
   }
 
   // ---- Live reload when a file changes on disk ----
-  let knownSignature: { size: number; modifiedMs: number } | null = null;
   let diskChanged = false;
-  let diskChecking = false;
-  let diskSaving = false;
+  let diskMissing = false;
   let reloadNonce = 0;
-  let diskPollTimer: ReturnType<typeof setInterval> | undefined;
 
-  function startDiskWatch(path: string) {
-    void refreshSignature(path);
-    clearInterval(diskPollTimer);
-    diskPollTimer = setInterval(() => {
-      if (document.visibilityState === "visible") void checkDiskChange();
-    }, 2500);
+  function hasUnsavedEdits(): boolean {
+    return $unsavedState || (doc?.kind === "pdf" ? pdfHistory.edited : imageHistory.edited) || mediaUndoName !== null;
   }
 
-  async function refreshSignature(path: string) {
-    if (!("__TAURI_INTERNALS__" in window) || !path) return;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      knownSignature = await invoke<{ size: number; modifiedMs: number }>("file_signature", { path });
-    } catch {
-      // Ignore if file moved/unavailable.
+  async function performDiskReload(): Promise<boolean> {
+    if (!doc) return false;
+    if (doc.kind === "text") {
+      const reloaded = (await fileWorkspace?.reloadFromDisk()) ?? false;
+      if (!reloaded) return false;
+    } else {
+      if (doc.kind === "pdf") {
+        pdfHistory = { edited: false, undo: null, redo: null };
+        setUnsaved("pdf", false);
+      } else if (doc.kind === "image") {
+        imageHistory = { undo: null, redo: null, edited: false };
+        setUnsaved("image", false);
+      } else if (doc.kind === "table") {
+        setUnsaved("table", false);
+      } else if (doc.kind === "media") {
+        mediaUndoName = null;
+        mediaRedoName = null;
+        setUnsaved("media", false);
+      }
+      reloadNonce += 1;
     }
+    diskChanged = false;
+    diskMissing = false;
+    showToast("Reloaded from disk.");
+    return true;
+  }
+
+  const diskWatcher = createDiskWatcher({
+    readSignature: async (path) => {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<FileSignature>("file_signature", { path });
+    },
+    hasUnsavedEdits,
+    isVisible: () => document.visibilityState === "visible",
+    onSizeChange: (size) => {
+      if (doc) doc = { ...doc, size: formatBytes(size) };
+    },
+    onConflict: () => {
+      diskChanged = true;
+    },
+    onMissingChange: (missing) => {
+      diskMissing = missing;
+    },
+    onReload: performDiskReload,
+  });
+
+  function startDiskWatch(path: string) {
+    if (!("__TAURI_INTERNALS__" in window) || !path) return;
+    diskChanged = false;
+    diskMissing = false;
+    diskWatcher.start(path);
   }
 
   async function checkDiskChange() {
-    if (!("__TAURI_INTERNALS__" in window) || !doc?.path || doc.untitled || diskChecking || diskSaving) return;
-    diskChecking = true;
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      const next = await invoke<{ size: number; modifiedMs: number }>("file_signature", { path: doc.path });
-      if (!knownSignature) {
-        knownSignature = next;
-        return;
-      }
-      if (next.modifiedMs === knownSignature.modifiedMs && next.size === knownSignature.size) return;
-      knownSignature = next;
-      doc = { ...doc, size: formatBytes(next.size) };
-      if (menuState.revert) {
-        diskChanged = true;
-        return;
-      }
-      await applyDiskReload();
-    } catch {
-      // Ignore transient errors while external writers replace the file.
-    } finally {
-      diskChecking = false;
-    }
+    if (!("__TAURI_INTERNALS__" in window) || !doc?.path || doc.untitled) return;
+    await diskWatcher.checkNow();
   }
 
-  async function applyDiskReload() {
-    diskChanged = false;
-    if (!doc) return;
-    if (doc.kind === "text") {
-      await fileWorkspace?.reloadFromDisk();
-    } else {
-      reloadNonce += 1;
-    }
-    showToast("Reloaded from disk.");
+  async function applyDiskReload(): Promise<boolean> {
+    if (!doc) return false;
+    return diskWatcher.applyManualReload();
   }
 
   async function updateTitle() {
@@ -1735,6 +1756,9 @@
   }
 
   function goStart() {
+    diskWatcher.stop();
+    diskChanged = false;
+    diskMissing = false;
     batchMode = false;
     batchKind = null;
     batchSeedPaths = [];
@@ -1770,16 +1794,15 @@
       mediaWorkspace?.exportCopy();
       return;
     }
-    diskSaving = true;
+    diskWatcher.beginSave();
     try {
       if (doc?.kind === "pdf" && doc.path) {
         await pdfWorkspace?.save();
       } else if (doc) {
         await fileWorkspace?.save();
       }
-      if (doc?.path && !doc.untitled) await refreshSignature(doc.path);
     } finally {
-      diskSaving = false;
+      await diskWatcher.endSave(doc?.path && !doc.untitled ? doc.path : undefined);
     }
   }
 
@@ -1809,16 +1832,15 @@
 
   /** Revert to Original: drop the edits; Undo brings them back where the workspace allows. */
   async function revertNow() {
-    diskSaving = true;
+    diskWatcher.beginSave();
     try {
       if (mode === "media") mediaWorkspace?.revert();
       else if (doc && doc.kind !== "pdf") await fileWorkspace?.revert();
       else if (doc?.kind === "pdf") await pdfWorkspace?.revert();
       else showToast("Open a file first.");
-      if (doc?.path && !doc.untitled) await refreshSignature(doc.path);
       diskChanged = false;
     } finally {
-      diskSaving = false;
+      await diskWatcher.endSave(doc?.path && !doc.untitled ? doc.path : undefined);
     }
   }
 
@@ -1948,7 +1970,15 @@
         </div>
       </section>
     {:else if doc && doc.kind === "pdf" && doc.path && pdfHost}
-      {#if diskChanged}
+      {#if diskMissing}
+        <div class="disk-banner" role="status">
+          <span>This file was moved or deleted on disk.</span>
+          <span class="disk-banner-actions">
+            <button type="button" class="btn-tool" onclick={saveCopyNow}>Save a Copy…</button>
+            <button type="button" class="btn-tool" onclick={() => (diskMissing = false)}>Dismiss</button>
+          </span>
+        </div>
+      {:else if diskChanged}
         <div class="disk-banner" role="status">
           <span>This file changed on disk.</span>
           <span class="disk-banner-actions">
@@ -1966,16 +1996,43 @@
         />
       {/key}
     {:else if doc && doc.kind === "media" && doc.path && mediaHost}
-      <MediaWorkspace
-        bind:this={mediaWorkspace}
-        doc={{ id: doc.path, name: doc.name, ext: doc.ext, size: doc.size, detail: doc.detail }}
-        host={mediaHost}
-        onNotify={showToast}
-        onStatus={handleMediaStatus}
-        onHistoryState={handleMediaHistory}
-      />
+      {#if diskMissing}
+        <div class="disk-banner" role="status">
+          <span>This file was moved or deleted on disk.</span>
+          <span class="disk-banner-actions">
+            <button type="button" class="btn-tool" onclick={saveCopyNow}>Save a Copy…</button>
+            <button type="button" class="btn-tool" onclick={() => (diskMissing = false)}>Dismiss</button>
+          </span>
+        </div>
+      {:else if diskChanged}
+        <div class="disk-banner" role="status">
+          <span>This file changed on disk.</span>
+          <span class="disk-banner-actions">
+            <button type="button" class="btn-tool" onclick={() => void applyDiskReload()}>Reload from Disk</button>
+            <button type="button" class="btn-tool" onclick={() => (diskChanged = false)}>Keep My Edits</button>
+          </span>
+        </div>
+      {/if}
+      {#key reloadNonce}
+        <MediaWorkspace
+          bind:this={mediaWorkspace}
+          doc={{ id: doc.path, name: doc.name, ext: doc.ext, size: doc.size, detail: doc.detail }}
+          host={mediaHost}
+          onNotify={showToast}
+          onStatus={handleMediaStatus}
+          onHistoryState={handleMediaHistory}
+        />
+      {/key}
     {:else if doc && doc.kind !== "pdf" && doc.path}
-      {#if diskChanged}
+      {#if diskMissing}
+        <div class="disk-banner" role="status">
+          <span>This file was moved or deleted on disk.</span>
+          <span class="disk-banner-actions">
+            <button type="button" class="btn-tool" onclick={saveCopyNow}>Save a Copy…</button>
+            <button type="button" class="btn-tool" onclick={() => (diskMissing = false)}>Dismiss</button>
+          </span>
+        </div>
+      {:else if diskChanged}
         <div class="disk-banner" role="status">
           <span>This file changed on disk.</span>
           <span class="disk-banner-actions">

@@ -1,16 +1,15 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { openMenu } from "../../menu";
 import { revealLabel } from "../../vocabulary";
 import type { FontHost } from "../../workspaces/contracts";
 import { revealPath } from "./paths";
-import type { HostContext } from "./hostSupport";
+import { freshAssetUrl, type HostContext } from "./hostSupport";
 
 export function createFontHost(context: HostContext): FontHost {
   const revealText = revealLabel(document.documentElement.dataset.os ?? "macos");
 
   return {
     async fontUrl() {
-      return convertFileSrc(context.doc.path);
+      return freshAssetUrl(context.doc.path);
     },
     async install() {
       const { ask } = await import("@tauri-apps/plugin-dialog");
