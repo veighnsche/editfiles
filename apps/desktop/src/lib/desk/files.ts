@@ -4,6 +4,7 @@ import type { JobOptions, JobProgress } from "../workspaces/jobs";
 import { showToast } from "./ui";
 import { editedDocs } from "./edited";
 import { ACCEPT_ATTRIBUTE } from "./fileTypes";
+import { reportError, trackEvent } from "./telemetry";
 
 export interface PickedFile {
   file: File;
@@ -125,6 +126,7 @@ export async function runImport(
     showToast(importSummary(result, mode));
     return result;
   } catch (error) {
+    reportError(error, { subsystem: "import", operation: "run_import" });
     showToast(error instanceof Error ? error.message : "The files could not be added.");
     return null;
   } finally {
@@ -150,10 +152,12 @@ export async function downloadOriginal(doc: import("./types").Doc): Promise<void
   try {
     blob = await readDocBlob(doc);
   } catch (error) {
+    reportError(error, { subsystem: "storage", operation: "download_original", kind: doc.kind, ext: doc.ext });
     showToast(error instanceof Error ? error.message : "This file could not be read.");
     return;
   }
   if (!blob) {
+    reportError(new Error("Missing document blob on downloadOriginal"), { subsystem: "storage", operation: "download_original", kind: doc.kind, ext: doc.ext });
     showToast("This file could not be read.");
     return;
   }
@@ -165,6 +169,7 @@ export async function downloadOriginal(doc: import("./types").Doc): Promise<void
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
+  trackEvent("file_export", `download:${doc.kind}`);
   showToast(
     get(editedDocs).has(doc.id)
       ? `Downloaded the original ${doc.name}, without your edits.`

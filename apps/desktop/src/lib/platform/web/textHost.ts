@@ -19,6 +19,7 @@ import type { DocKind } from "../../desk/types";
 import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
+import { trackEvent, wrapHostErrors } from "../../desk/telemetry";
 import type { TextHost, WorkspaceMenuItem } from "../../workspaces/contracts";
 import type { TextSaveFormat, TextTarget } from "../../workspaces/transforms";
 
@@ -81,6 +82,7 @@ export function createWebTextHost(doc: Doc): TextHost {
       setEdited(doc.id, isEdited(text));
     },
     transformText(text, op) {
+      trackEvent("file_edit", `text:${op.kind}`);
       return transformText(text, op);
     },
     validateText(text, format) {
@@ -100,6 +102,7 @@ export function createWebTextHost(doc: Doc): TextHost {
         blob = new Blob([await convertStructured(text, from, to, title)], { type: target.type });
       }
       const added = await addGeneratedDoc(name, blob, target.kind, target.ext);
+      trackEvent("file_convert", `${from}-to-${to}`);
       showToast(`Added ${added.name} to Files.`, [
         { label: ACTIONS.openFile, run: () => openFile(added) },
         { label: ACTIONS.download, run: () => download(blob, added.name) },
@@ -108,6 +111,12 @@ export function createWebTextHost(doc: Doc): TextHost {
     },
     markdownHtml(text) {
       return markdownHtml(text);
+    },
+    async openUrl(url) {
+      const parsed = new URL(url);
+      if (parsed.protocol === "http:" || parsed.protocol === "https:" || parsed.protocol === "mailto:") {
+        window.open(parsed.href, "_blank", "noopener,noreferrer");
+      }
     },
     setSaveFormat(next) {
       format = { ...next };
@@ -123,10 +132,12 @@ export function createWebTextHost(doc: Doc): TextHost {
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 3000);
+      trackEvent("file_export", `text:${doc.ext}`);
     },
     async save(text) {
       // The browser keeps the working copy; Save writes it now and offers the file itself.
       await host.saveWorking(text);
+      trackEvent("file_edit", "text:save");
       showToast("Saved in this browser.", [
         { label: ACTIONS.download, run: () => void host.saveCopy(text, doc.name) },
       ]);
@@ -165,5 +176,5 @@ export function createWebTextHost(doc: Doc): TextHost {
       openMenu(x, y, items);
     },
   };
-  return host;
+  return wrapHostErrors("text", host, { kind: doc.kind, ext: doc.ext });
 }

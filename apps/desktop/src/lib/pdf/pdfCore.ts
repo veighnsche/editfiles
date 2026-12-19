@@ -1,3 +1,5 @@
+import { reportError, reportWorkerError, trackEvent } from "../desk/telemetry";
+
 interface WorkerRequest {
   id: number;
   op: "count" | "extract" | "merge" | "rotate" | "split" | "compress";
@@ -25,6 +27,7 @@ const pending = new Map<number, Pending>();
 
 function ensureWorker(): Worker {
   if (worker) return worker;
+  trackEvent("engine_load", "pdf");
   worker = new Worker(new URL("./pdf-worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     const response = event.data;
@@ -32,14 +35,22 @@ function ensureWorker(): Worker {
     if (!request) return;
     pending.delete(response.id);
     if (response.ok) request.resolve(response.result);
-    else request.reject(new Error(response.error || "The PDF operation failed."));
+    else {
+      const error = new Error(response.error || "The PDF operation failed.");
+      reportError(error, { subsystem: "pdf", operation: "worker_op", kind: "pdf" });
+      request.reject(error);
+    }
   };
-  worker.onerror = () => {
+  worker.onerror = (event: ErrorEvent) => {
+    reportWorkerError("pdf", event);
     const error = new Error("The PDF engine stopped unexpectedly. Try again.");
     for (const request of pending.values()) request.reject(error);
     pending.clear();
     worker?.terminate();
     worker = null;
+  };
+  worker.onmessageerror = (event: MessageEvent) => {
+    reportWorkerError("pdf", event, "message_error");
   };
   return worker;
 }

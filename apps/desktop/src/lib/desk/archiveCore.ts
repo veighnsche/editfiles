@@ -6,6 +6,7 @@
 // still need the WASM core (7Z) and for the small generated archives other desks make.
 
 import { JobCancelledError, type JobOptions } from "../workspaces/jobs";
+import { reportError, reportWorkerError, trackEvent } from "./telemetry";
 
 export interface ArchiveEntry {
   name: string;
@@ -123,6 +124,7 @@ const pending = new Map<number, Pending>();
 
 function ensureWorker(): Worker {
   if (worker) return worker;
+  trackEvent("engine_load", "archive");
   worker = new Worker(new URL("./archive-worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = (event: MessageEvent<WorkerResponse | WorkerProgress>) => {
     const response = event.data;
@@ -139,10 +141,13 @@ function ensureWorker(): Worker {
     } else if (response.cancelled) {
       request.reject(new JobCancelledError());
     } else {
-      request.reject(new Error(response.error || "The archive operation failed."));
+      const error = new Error(response.error || "The archive operation failed.");
+      reportError(error, { subsystem: "archive", operation: "worker_op", kind: "archive" });
+      request.reject(error);
     }
   };
-  worker.onerror = () => {
+  worker.onerror = (event: ErrorEvent) => {
+    reportWorkerError("archive", event);
     const error = new Error("The archive engine stopped unexpectedly. Try again.");
     for (const request of pending.values()) {
       request.cleanup?.();
@@ -151,6 +156,9 @@ function ensureWorker(): Worker {
     pending.clear();
     worker?.terminate();
     worker = null;
+  };
+  worker.onmessageerror = (event: MessageEvent) => {
+    reportWorkerError("archive", event, "message_error");
   };
   return worker;
 }

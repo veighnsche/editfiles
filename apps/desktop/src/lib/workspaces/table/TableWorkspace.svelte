@@ -10,7 +10,7 @@
   } from "../contracts";
   import SheetGrid from "./SheetGrid.svelte";
   import VirtualSheetGrid from "./VirtualSheetGrid.svelte";
-  import { copyName } from "../../vocabulary";
+  import { ACTIONS, copyName } from "../../vocabulary";
   import SheetTabs from "./SheetTabs.svelte";
   import TransformPanel from "../TransformPanel.svelte";
   import FindBar from "../FindBar.svelte";
@@ -1073,6 +1073,7 @@
   });
 
   onDestroy(() => {
+    clearTimeout(copiedTimer);
     void host.close?.().catch(() => undefined);
   });
 
@@ -1312,6 +1313,39 @@
   }
 
   /** The grid's page reader: `count` rows from row `from` of the open sheet. */
+  let copied = false;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function formatTsvCell(value: string): string {
+    if (/[\t\r\n"]/.test(value)) return `"${value.replace(/"/g, '""')}"`;
+    return value;
+  }
+
+  /** Copy the active sheet as tab-separated values so it pastes cleanly into spreadsheets. */
+  export async function copyAll() {
+    if (loading || error) return;
+    const data = large ? largeSeed : rows;
+    if (!data.length) {
+      host.notify("Nothing to copy.");
+      return;
+    }
+    const tsv = data.map((row) => row.map((cell) => formatTsvCell(cell ?? "")).join("\t")).join("\n");
+    try {
+      await navigator.clipboard.writeText(tsv);
+      copied = true;
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => (copied = false), 1500);
+      const partial = large || sheets[activeSheet]?.truncated;
+      host.notify(
+        partial
+          ? `Copied the first ${data.length.toLocaleString("en-US")} rows of ${doc.name}.`
+          : `Copied ${doc.name} to the clipboard.`,
+      );
+    } catch {
+      host.notify("The clipboard isn't available here.");
+    }
+  }
+
   function readPage(from: number, count: number): Promise<string[][]> {
     return host.rows ? host.rows(from, count) : Promise.resolve([]);
   }
@@ -1348,6 +1382,9 @@
           <button type="button" class="btn-tool" onclick={() => void openGoToRow()} title="Go to a row by its number">Go to Row…</button>
         {/if}
       {/if}
+      <button type="button" class="btn-tool" onclick={() => void copyAll()} disabled={loading || !!error || !(large ? largeSeed.length : rows.length)} title={large ? "Copy the loaded rows as tab-separated values" : "Copy the active sheet as tab-separated values"}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={copied ? "#i-check" : "#i-copy"}></use></svg><span class="ws-label">{copied ? "Copied" : ACTIONS.copyTable}</span>
+      </button>
       <button type="button" class="btn-tool" onclick={() => void find()} title="⌘F">Find…</button>
       {#if sheets.length > 1 && host.exportAllCsv}
         <button type="button" class="btn-tool" onclick={() => void exportAllCsv()} title="Export All Sheets: one CSV file for each sheet">

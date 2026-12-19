@@ -1,5 +1,6 @@
 import type { FFmpeg, FFFSType } from "@ffmpeg/ffmpeg";
 import { engineAsset } from "./wasm";
+import { reportError, trackEvent } from "./telemetry";
 
 export type MediaProgress = (progress: number) => void;
 
@@ -40,9 +41,11 @@ async function loadEngine(): Promise<FFmpeg> {
         coreURL: engineAsset("media-core", "ffmpeg-core.js"),
         wasmURL: engineAsset("media-core", "ffmpeg-core.wasm"),
       });
+      trackEvent("engine_load", "media");
       return ffmpeg;
     })().catch((error) => {
       engine = null;
+      reportError(error, { subsystem: "media", operation: "load_ffmpeg", kind: "media" });
       throw error;
     });
   }
@@ -128,7 +131,9 @@ async function executeRun(job: RunJob): Promise<Uint8Array> {
         : null;
       const code = await ffmpeg.exec(args);
       if (code !== 0) {
-        throw new Error(lastLog || "The media operation failed.");
+        const error = new Error(lastLog || "The media operation failed.");
+        reportError(error, { subsystem: "media", operation: "ffmpeg_exec", kind: "media", extra: { exitCode: code } });
+        throw error;
       }
     }
     activeProgress = null;

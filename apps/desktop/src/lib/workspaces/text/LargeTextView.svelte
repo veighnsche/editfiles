@@ -18,14 +18,18 @@
   export let host: TextHost;
   export let info: LargeTextInfo;
   export let showFooter = true;
+  export let zoom = 1;
 
   /** Row height in pixels; it must match --large-line-height in the styles below. */
-  const LINE_HEIGHT = 20;
+  const BASE_LINE_HEIGHT = 20;
   /** Past this height browsers clamp or misplace scrollbars, so the scrollbar is scaled. */
   const MAX_TRACK = 8_000_000;
   const PAGE = 200;
   const OVERSCAN = 20;
   const MAX_RESULTS = 100;
+
+  let copied = false;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
 
   let scroller: HTMLDivElement | undefined;
   let viewportHeight = 600;
@@ -60,18 +64,20 @@
 
   let observer: ResizeObserver | undefined;
 
+  $: lineHeight = Math.max(14, Math.round(BASE_LINE_HEIGHT * zoom));
   $: lineTotal = Math.max(1, info.lines);
-  $: logicalHeight = lineTotal * LINE_HEIGHT;
+  $: logicalHeight = lineTotal * lineHeight;
   $: scaled = logicalHeight > MAX_TRACK;
   $: trackHeight = scaled ? MAX_TRACK : logicalHeight;
   $: numberWidth = Math.min(160, Math.max(44, `${lineTotal}`.length * 10 + 16));
   $: notice = info.readOnly ? readOnlyMessage(info.bytes) : "This file opens in a quick read-only view.";
   $: shownResults = results.slice(0, MAX_RESULTS);
+  $: if (scroller && lineHeight) scheduleRefresh();
 
   /** How many whole lines fit in the scroll viewport, plus a little slack. */
   function visibleLines(): number {
     const height = scroller?.clientHeight || viewportHeight;
-    return Math.max(1, Math.ceil(height / LINE_HEIGHT) + 2);
+    return Math.max(1, Math.ceil(height / lineHeight) + 2);
   }
 
   /** Scroll top, in the scaled mode, to the first line at (or after) `line`. */
@@ -79,7 +85,7 @@
     const element = scroller;
     if (!element) return 0;
     const maxScroll = Math.max(0, trackHeight - element.clientHeight);
-    if (!scaled) return Math.max(0, (line - 1) * LINE_HEIGHT);
+    if (!scaled) return Math.max(0, (line - 1) * lineHeight);
     const maxFirst = Math.max(1, lineTotal - visibleLines());
     return Math.round(((line - 1) / maxFirst) * maxScroll);
   }
@@ -87,7 +93,7 @@
   /** The first line shown at `top`. */
   function lineFor(top: number): number {
     const element = scroller;
-    if (!element || !scaled) return Math.max(0, Math.floor(top / LINE_HEIGHT));
+    if (!element || !scaled) return Math.max(0, Math.floor(top / lineHeight));
     const maxScroll = Math.max(1, trackHeight - element.clientHeight);
     const ratio = Math.min(1, Math.max(0, top / maxScroll));
     return Math.round(ratio * Math.max(0, lineTotal - visibleLines()));
@@ -167,7 +173,7 @@
       built.push({ number: index + 1, text: clipped?.text ?? "", clipped: !!clipped?.clipped });
     }
     rows = built;
-    windowTop = scaled ? Math.max(0, element.scrollTop - OVERSCAN * LINE_HEIGHT) : first * LINE_HEIGHT;
+    windowTop = scaled ? Math.max(0, element.scrollTop - OVERSCAN * lineHeight) : first * lineHeight;
   }
 
   function jumpTo(line: number) {
@@ -182,12 +188,43 @@
     void refreshNow();
   }
 
-  async function openGoTo() {
+  export async function openGoTo() {
     goOpen = true;
-    goValue = firstLine + 1;
+    goValue = markedLine > 0 ? markedLine : firstLine + 1;
     await tick();
     goInput?.focus();
     goInput?.select();
+  }
+
+  /** Copy the marked line (or the first visible line) unclipped from the page cache. */
+  export async function copyLine() {
+    const target = markedLine > 0 ? markedLine : firstLine + 1;
+    const zeroBased = Math.max(0, Math.min(target - 1, lineTotal - 1));
+    const pageIndex = Math.floor(zeroBased / PAGE);
+    try {
+      const lines = pages.get(pageIndex) ?? (await pageLines(pageIndex));
+      const full = lines[zeroBased % PAGE] ?? "";
+      if (host.copyText) await host.copyText(full);
+      else await navigator.clipboard.writeText(full);
+      copied = true;
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => (copied = false), 1500);
+      host.notify(`Copied line ${formatCount(target)}.`);
+    } catch {
+      host.notify("The clipboard isn't available here.");
+    }
+  }
+
+  async function copyMatches() {
+    if (!results.length) return;
+    const text = results.map((match) => `${match.line + 1}: ${match.preview}`).join("\n");
+    try {
+      if (host.copyText) await host.copyText(text);
+      else await navigator.clipboard.writeText(text);
+      host.notify(`Copied ${formatCount(results.length)} ${results.length === 1 ? "match" : "matches"}.`);
+    } catch {
+      host.notify("The clipboard isn't available here.");
+    }
   }
 
   function goKeydown(event: KeyboardEvent) {
@@ -319,6 +356,7 @@
 
   onDestroy(() => {
     clearTimeout(searchTimer);
+    clearTimeout(copiedTimer);
     searchController?.abort();
     cancelAnimationFrame(frame);
   });
@@ -328,6 +366,9 @@
   <div class="large-tools">
     <span class="badge">{SIZE.readOnly}</span>
     <span class="large-facts">{formatBytes(info.bytes)} · {formatCount(lineTotal)} {lineTotal === 1 ? "line" : "lines"}</span>
+    <button type="button" class="btn-tool" onclick={() => void copyLine()} title={markedLine > 0 ? `Copy line ${formatCount(markedLine)}` : "Copy the current line"}>
+      <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={copied ? "#i-check" : "#i-copy"}></use></svg><span class="ws-label">{copied ? "Copied" : "Copy Line"}</span>
+    </button>
     <button type="button" class="btn-tool" onclick={() => void openGoTo()}>{ACTIONS.goToLine}</button>
     <button type="button" class="btn-tool" onclick={() => void find()}>Find…</button>
     {#if goOpen}
@@ -377,6 +418,9 @@
         {results.length
           ? `${formatCount(results.length)} ${results.length === 1 ? "match" : "matches"}`
           : "No matches"}
+        {#if results.length}
+          <button type="button" class="btn-tool large-copy-matches" onclick={() => void copyMatches()}>Copy Matches</button>
+        {/if}
       </p>
     {/if}
     {#if shownResults.length}
@@ -401,6 +445,8 @@
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div
     class="large-scroll"
+    style:--large-line-height={`${lineHeight}px`}
+    style:--large-font-size={`calc(var(--text-sm) * ${zoom})`}
     bind:this={scroller}
     tabindex="0"
     role="region"
@@ -410,7 +456,8 @@
     <div class="large-spacer" style:height={`${trackHeight}px`}></div>
     <div class="large-window" style:top={`${windowTop}px`}>
       {#each rows as row (row.number)}
-        <div class="large-line" class:marked={row.number === markedLine} title={row.clipped ? "This line is longer than 10,000 characters; it is cut here." : undefined}>
+        <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
+        <div class="large-line" class:marked={row.number === markedLine} onclick={() => (markedLine = row.number)} title={row.clipped ? "This line is longer than 10,000 characters; it is cut here." : undefined}>
           <span class="large-line-number" style:width={`${numberWidth}px`}>{formatCount(row.number)}</span>
           <span class="large-line-text">{row.text}</span>
         </div>
@@ -482,7 +529,8 @@
     line-height: 1.5;
   }
   .large-job { flex: none; margin-bottom: 8px; }
-  .large-hint { margin: 0 0 8px; color: var(--text-secondary); font-size: var(--text-xs); }
+  .large-hint { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; color: var(--text-secondary); font-size: var(--text-xs); }
+  .large-copy-matches { margin-left: auto; }
   .large-error { margin: 0 0 8px; color: var(--text-danger); font-size: var(--text-xs); }
   .large-results {
     flex: none;
@@ -534,7 +582,7 @@
     background: var(--bg-surface);
     --large-line-height: 20px;
     font-family: var(--font-mono);
-    font-size: var(--text-sm);
+    font-size: var(--large-font-size, var(--text-sm));
     font-weight: 400;
     line-height: var(--large-line-height);
   }

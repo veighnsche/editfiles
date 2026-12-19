@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from "svelte";
   import TableWorkspace from "./workspaces/table/TableWorkspace.svelte";
   import TextWorkspace from "./workspaces/text/TextWorkspace.svelte";
   import FontWorkspace from "./workspaces/font/FontWorkspace.svelte";
@@ -60,17 +61,39 @@
         undo: () => void;
         redo: () => void;
         find: () => Promise<void>;
+        copyAll: () => Promise<void>;
         runTransform: (id: string) => void;
       })
     | undefined;
   let archiveWorkspace: { runTool: (id: string) => void } | undefined;
-  let documentWorkspace: { exportText: () => Promise<void> } | undefined;
-  let textWorkspace: (Saveable & { find: (replace?: boolean) => Promise<void>; runTransform: (id: string) => void }) | undefined;
+  let documentWorkspace:
+    | {
+        exportText: () => Promise<void>;
+        copyAll: () => Promise<void>;
+        zoomIn: () => void;
+        zoomOut: () => void;
+        actualSize: () => void;
+      }
+    | undefined;
+  let textWorkspace:
+    | (Saveable & {
+        find: (replace?: boolean) => Promise<void>;
+        goToLine: () => Promise<void>;
+        copyAll: () => Promise<void>;
+        reloadFromDisk: () => Promise<void>;
+        jumpToLine: (line: number) => void;
+        zoomIn: () => void;
+        zoomOut: () => void;
+        actualSize: () => void;
+        runTransform: (id: string) => void;
+      })
+    | undefined;
   let imageWorkspace:
     | (Saveable & {
         undoActive: () => void;
         redoActive: () => void;
         setMode: (mode: "fit" | "actual") => void;
+        copyImage: () => Promise<void>;
         runTool: (id: string) => void;
         openExport: () => void;
       })
@@ -78,6 +101,102 @@
 
   $: ext = (doc.ext || doc.name.split(".").pop() || "").toLowerCase();
   $: kindLabel = workspaceName(doc.kind);
+
+  // ---- Collapsible Inspector rail ----
+  const INSPECTOR_KEY = "ef-inspector-open";
+  let inspectorOpen = false;
+  let inspectorInfo: { size: number; modifiedMs: number; createdMs: number | null; readOnly: boolean } | null = null;
+  let inspectorPathLoaded = "";
+  let sha256 = "";
+  let shaBusy = false;
+  let textSummary: {
+    encoding: string;
+    lineEnding: string;
+    lines: number;
+    words: number;
+    characters: number;
+    headings: { level: number; text: string; line: number }[];
+  } | null = null;
+
+  onMount(() => {
+    try {
+      inspectorOpen = localStorage.getItem(INSPECTOR_KEY) === "1";
+    } catch {
+      inspectorOpen = false;
+    }
+  });
+
+  export function toggleInspector() {
+    inspectorOpen = !inspectorOpen;
+    try {
+      if (inspectorOpen) localStorage.setItem(INSPECTOR_KEY, "1");
+      else localStorage.removeItem(INSPECTOR_KEY);
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  export function isInspectorOpen(): boolean {
+    return inspectorOpen;
+  }
+
+  export async function reloadFromDisk() {
+    if (doc.kind === "text") {
+      await textWorkspace?.reloadFromDisk();
+    }
+    inspectorPathLoaded = "";
+    sha256 = "";
+    if (inspectorOpen && doc.path && !doc.untitled) void loadInspectorInfo(doc.path);
+  }
+
+  async function loadInspectorInfo(path: string) {
+    if (!("__TAURI_INTERNALS__" in window)) return;
+    inspectorPathLoaded = path;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      inspectorInfo = await invoke("file_inspector_info", { path });
+    } catch {
+      inspectorInfo = null;
+    }
+  }
+
+  $: if (inspectorOpen && doc.path && !doc.untitled && inspectorPathLoaded !== doc.path) {
+    sha256 = "";
+    void loadInspectorInfo(doc.path);
+  }
+
+  async function computeSha256() {
+    if (!doc.path || doc.untitled || shaBusy) return;
+    shaBusy = true;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      sha256 = await invoke<string>("file_sha256", { path: doc.path });
+    } catch {
+      onNotify("Could not compute SHA-256 for this file.");
+    } finally {
+      shaBusy = false;
+    }
+  }
+
+  async function copyInspectorValue(value: string, label: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      onNotify(`Copied ${label}.`);
+    } catch {
+      onNotify("The clipboard is not available.");
+    }
+  }
+
+  function formatDateTime(ms: number): string {
+    if (!ms) return "";
+    return new Date(ms).toLocaleString([], {
+      year: "numeric",
+      month: "short",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
 
   // The native hosts read `doc` and `ext` through these getters, so they see the current values.
   const hostContext: HostContext = {
@@ -169,6 +288,17 @@
     if (doc.kind === "text") void textWorkspace?.find(replace);
   }
 
+  export function goToLine() {
+    if (doc.kind === "text") void textWorkspace?.goToLine();
+  }
+
+  export function copyAll() {
+    if (doc.kind === "text") void textWorkspace?.copyAll();
+    else if (doc.kind === "document") void documentWorkspace?.copyAll();
+    else if (doc.kind === "table") void tableWorkspace?.copyAll();
+    else if (doc.kind === "image") void imageWorkspace?.copyImage();
+  }
+
   /** A Transform menu item (docs/REDESIGN.md 9), for Spreadsheet and Text. */
   export function runTransform(id: string) {
     if (doc.kind === "table") tableWorkspace?.runTransform(id);
@@ -180,13 +310,24 @@
     else if (doc.kind === "archive") archiveWorkspace?.runTool(id);
   }
 
-  /** View > Actual Size / Zoom to Fit, where the workspace supports them. */
+  /** View > Actual Size / Zoom In / Zoom Out / Zoom to Fit, where the workspace supports them. */
   export function zoomModes(): string[] {
-    return doc.kind === "image" ? ["actual", "fit"] : [];
+    if (doc.kind === "image") return ["actual", "fit"];
+    if (doc.kind === "text" || doc.kind === "document") return ["actual", "in", "out"];
+    return [];
   }
 
   export function zoom(mode: string) {
     if (doc.kind === "image" && (mode === "actual" || mode === "fit")) imageWorkspace?.setMode(mode);
+    else if (doc.kind === "text") {
+      if (mode === "in") textWorkspace?.zoomIn();
+      else if (mode === "out") textWorkspace?.zoomOut();
+      else if (mode === "actual") textWorkspace?.actualSize();
+    } else if (doc.kind === "document") {
+      if (mode === "in") documentWorkspace?.zoomIn();
+      else if (mode === "out") documentWorkspace?.zoomOut();
+      else if (mode === "actual") documentWorkspace?.actualSize();
+    }
   }
 
 </script>
@@ -201,13 +342,81 @@
   />
 {:else}
 <section class="fileworkspace">
-  <aside class="filerail" aria-label={`${kindLabel} tools`}>
-    <p class="rail-title">{kindLabel}</p>
-    <p class="file-detail">{doc.detail || ext.toUpperCase()}</p>
-    <p class="file-detail">{doc.size}</p>
+  {#if inspectorOpen}
+    <aside class="filerail" aria-label="File Info">
+      <div class="rail-head">
+        <p class="rail-title">File Info</p>
+        <button type="button" class="rail-close" title="Hide File Info (⌘I)" aria-label="Hide File Info" onclick={toggleInspector}>×</button>
+      </div>
+      <dl class="rail-facts">
+        <div><dt>Kind</dt><dd>{doc.detail || kindLabel}</dd></div>
+        <div>
+          <dt>Size</dt>
+          <dd>{doc.size}{#if inspectorInfo} ({inspectorInfo.size.toLocaleString("en-US")} B){/if}</dd>
+        </div>
+        {#if inspectorInfo?.modifiedMs}
+          <div><dt>Modified</dt><dd>{formatDateTime(inspectorInfo.modifiedMs)}</dd></div>
+        {/if}
+        {#if textSummary}
+          <div><dt>Encoding</dt><dd>{textSummary.encoding} · {textSummary.lineEnding}</dd></div>
+          <div><dt>Length</dt><dd>{textSummary.lines.toLocaleString("en-US")} lines · {textSummary.words.toLocaleString("en-US")} words</dd></div>
+        {/if}
+      </dl>
 
-    <p class="rail-note">Everything stays on this computer.</p>
-  </aside>
+      {#if doc.path && !doc.untitled}
+        <div class="rail-section">
+          <div class="rail-section-head">
+            <span>Path</span>
+            <button type="button" class="rail-action" onclick={() => void copyInspectorValue(doc.path, "path")}>Copy</button>
+          </div>
+          <p class="rail-mono" title={doc.path}>{doc.path}</p>
+        </div>
+
+        <div class="rail-section">
+          <div class="rail-section-head">
+            <span>SHA-256</span>
+            {#if sha256}
+              <button type="button" class="rail-action" onclick={() => void copyInspectorValue(sha256, "SHA-256")}>Copy</button>
+            {/if}
+          </div>
+          {#if sha256}
+            <p class="rail-mono" title={sha256}>{sha256}</p>
+          {:else}
+            <button type="button" class="btn-tool rail-btn" disabled={shaBusy} onclick={() => void computeSha256()}>
+              {shaBusy ? "Computing…" : "Compute SHA-256"}
+            </button>
+          {/if}
+        </div>
+      {/if}
+
+      {#if textSummary?.headings.length}
+        <div class="rail-section">
+          <div class="rail-section-head"><span>Outline</span></div>
+          <ul class="rail-outline">
+            {#each textSummary.headings as heading}
+              <li>
+                <button
+                  type="button"
+                  class="rail-heading"
+                  style:padding-left={`${(heading.level - 1) * 10 + 4}px`}
+                  title={`Line ${heading.line}`}
+                  onclick={() => textWorkspace?.jumpToLine(heading.line)}
+                >{heading.text}</button>
+              </li>
+            {/each}
+          </ul>
+        </div>
+      {/if}
+
+      <p class="rail-note">Everything stays on this computer.</p>
+    </aside>
+  {:else}
+    <div class="filerail-collapsed">
+      <button type="button" class="rail-expand" title="Show File Info (⌘I)" aria-label="Show File Info" onclick={toggleInspector}>
+        <svg class="ico" viewBox="0 0 256 256" aria-hidden="true"><use href="#i-info" /></svg>
+      </button>
+    </div>
+  {/if}
 
   <div class="filecanvas">
     {#if doc.kind === "table"}
@@ -223,6 +432,7 @@
         doc={{ id: doc.path || doc.name, name: doc.name, ext }}
         host={textHost}
         showFooter={false}
+        onSummary={(summary) => (textSummary = summary)}
       />
     {:else if doc.kind === "archive"}
       <ArchiveWorkspace
@@ -264,11 +474,38 @@
 <style>
   .fileworkspace{flex:1;min-height:0;display:flex;background:var(--bg-canvas)}
   .filerail{
-    width:200px;flex:none;overflow:auto;padding:16px 12px;
+    width:224px;flex:none;overflow:auto;padding:12px;
     background:var(--bg-surface);border-right:1px solid var(--border-subtle);
   }
-  .rail-title{margin:0 0 6px;font-size:var(--text-xs);font-weight:500;color:var(--text-secondary)}
-  .file-detail{margin:0 0 4px;font-size:var(--text-xs);color:var(--text-secondary)}
+  .filerail-collapsed{
+    flex:none;width:34px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;
+    background:var(--bg-surface);border-right:1px solid var(--border-subtle);
+  }
+  .rail-expand,.rail-close{
+    width:26px;height:26px;padding:0;border:0;border-radius:var(--radius-control);
+    background:transparent;color:var(--text-secondary);cursor:pointer;
+    display:inline-flex;align-items:center;justify-content:center;font-size:var(--text-sm);
+  }
+  .rail-expand:hover,.rail-close:hover{background:var(--bg-hover);color:var(--text-primary)}
+  .rail-expand .ico{width:16px;height:16px}
+  .rail-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+  .rail-title{margin:0;font-size:var(--text-xs);font-weight:500;color:var(--text-primary)}
+  .rail-facts{margin:0;display:flex;flex-direction:column;gap:8px;font-size:var(--text-xs)}
+  .rail-facts dt{color:var(--text-secondary);font-size:var(--text-2xs);margin-bottom:2px}
+  .rail-facts dd{margin:0;color:var(--text-primary);overflow-wrap:anywhere}
+  .rail-section{margin-top:14px;padding-top:12px;border-top:1px solid var(--border-subtle)}
+  .rail-section-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;font-size:var(--text-2xs);color:var(--text-secondary)}
+  .rail-action{border:0;background:transparent;color:var(--action-primary);font:500 var(--text-2xs) var(--font-ui);cursor:pointer;padding:2px 4px;border-radius:var(--radius-control)}
+  .rail-action:hover{background:var(--bg-hover)}
+  .rail-mono{margin:0;font-family:var(--font-mono);font-size:var(--text-2xs);line-height:1.45;color:var(--text-primary);word-break:break-all}
+  .rail-btn{width:100%;justify-content:center}
+  .rail-outline{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:2px}
+  .rail-heading{
+    width:100%;text-align:left;padding:3px 4px;border:0;border-radius:var(--radius-control);
+    background:transparent;color:var(--text-secondary);font:400 var(--text-xs)/1.35 var(--font-ui);
+    cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  .rail-heading:hover{background:var(--bg-hover);color:var(--text-primary)}
   .rail-note{margin:18px 0 0;font-size:var(--text-xs);line-height:1.5;color:var(--text-secondary)}
   .filecanvas{flex:1;min-width:0;overflow:auto;padding:24px;display:flex;flex-direction:column}
   .status{margin:12px 0 0;font-size:var(--text-xs);color:var(--text-secondary)}

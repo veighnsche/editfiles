@@ -46,6 +46,7 @@ export function workspaceName(kind: string | undefined): string {
  */
 export const ACTIONS = {
   new: "New…",
+  newFromClipboard: "New from Clipboard",
   open: "Open…",
   openFile: "Open",
   save: "Save",
@@ -75,6 +76,9 @@ export const ACTIONS = {
   find: "Find…",
   findReplace: "Find and Replace…",
   goToLine: "Go to Line…",
+  copyAllText: "Copy All Text",
+  copyImage: "Copy Image",
+  copyTable: "Copy Table",
   cancel: "Cancel",
   backUp: "Back Up Workspace…",
   restore: "Restore from Backup…",

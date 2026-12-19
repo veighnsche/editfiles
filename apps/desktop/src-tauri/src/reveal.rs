@@ -64,6 +64,43 @@ pub fn open_with_default_app(path: String) -> Result<(), String> {
     run(open_command(&existing(&path)?))
 }
 
+fn validated_external_url(url: &str) -> Result<&str, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty()
+        || trimmed.bytes().any(|b| {
+            b <= 0x20 || b == 0x7f || matches!(b, b'"' | b'<' | b'>' | b'`' | b'|' | b'^')
+        })
+    {
+        return Err("That link cannot be opened.".into());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:") {
+        Ok(trimmed)
+    } else {
+        Err("Only web and mail links can be opened.".into())
+    }
+}
+
+fn open_url_command(url: &str) -> (String, Vec<String>) {
+    if cfg!(target_os = "macos") {
+        ("open".into(), vec![url.to_string()])
+    } else if cfg!(target_os = "windows") {
+        // Avoid `cmd /C start` so shell metacharacters like `&` in query strings are never parsed.
+        (
+            "rundll32".into(),
+            vec!["url.dll,FileProtocolHandler".into(), url.to_string()],
+        )
+    } else {
+        ("xdg-open".into(), vec![url.to_string()])
+    }
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let safe = validated_external_url(&url)?;
+    run(open_url_command(safe))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -84,5 +121,17 @@ mod tests {
         assert!(existing("relative/file.txt").is_err());
         assert!(existing("/definitely/not/here/editfiles.txt").is_err());
         assert!(existing(&std::env::temp_dir().to_string_lossy()).is_ok());
+    }
+
+    #[test]
+    fn validates_external_urls() {
+        assert_eq!(validated_external_url("https://example.com/docs?a=1&b=2").unwrap(), "https://example.com/docs?a=1&b=2");
+        assert_eq!(validated_external_url("mailto:hi@example.com").unwrap(), "mailto:hi@example.com");
+        assert!(validated_external_url("file:///etc/passwd").is_err());
+        assert!(validated_external_url("javascript:alert(1)").is_err());
+        assert!(validated_external_url("https://example.com/a b").is_err());
+        assert!(validated_external_url("https://example.com/\"bad").is_err());
+        let (program, _) = open_url_command("https://example.com");
+        assert_ne!(program, "cmd");
     }
 }

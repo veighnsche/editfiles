@@ -4,6 +4,7 @@
 
   /** Called with the chosen kind of document. */
   export let onCreate: (choice: NewChoice) => void;
+  export let onClipboard: (() => void) | undefined = undefined;
   export let onClose: () => void = () => {};
 
   let dialogEl: HTMLDialogElement | undefined;
@@ -65,6 +66,16 @@
       </fieldset>
     </div>
     <div class="modal-actions">
+      {#if onClipboard}
+        <button
+          type="button"
+          class="btn2 modal-actions-left"
+          onclick={() => {
+            dialogEl?.close();
+            onClipboard?.();
+          }}>New from Clipboard</button
+        >
+      {/if}
       <button type="button" class="btn2" onclick={() => dialogEl?.close()}>Cancel</button>
       <button type="submit" class="btn2 primary">Create</button>
     </div>
@@ -143,5 +154,8 @@
   .new-option small {
     color: var(--text-secondary);
     font-size: var(--text-2xs);
+  }
+  .modal-actions-left {
+    margin-right: auto;
   }
 </style>

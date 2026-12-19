@@ -3,6 +3,7 @@ import type { Doc } from "../../desk/types";
 import { readDocBytes } from "../../desk/storage";
 import { downloadOriginal } from "../../desk/files";
 import { showToast } from "../../desk/ui";
+import { wrapHostErrors } from "../../desk/telemetry";
 import type { FontHost } from "../../workspaces/contracts";
 
 function mimeFor(ext: string): string {
@@ -13,7 +14,7 @@ function mimeFor(ext: string): string {
 }
 
 export function createWebFontHost(doc: Doc): FontHost {
-  return {
+  return wrapHostErrors("font", {
     async fontUrl() {
       const bytes = await readDocBytes(doc);
       return URL.createObjectURL(new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeFor(doc.ext) }));
@@ -30,5 +31,5 @@ export function createWebFontHost(doc: Doc): FontHost {
     showMenu(x, y, items) {
       openMenu(x, y, items);
     },
-  };
+  }, { kind: doc.kind, ext: doc.ext });
 }

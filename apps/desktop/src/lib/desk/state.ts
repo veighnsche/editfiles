@@ -10,9 +10,11 @@ import {
 import { cancelledMessage, storageMessage } from "../limits";
 import { formatCount } from "../format";
 import { isJobCancelled, reportProgress, type JobOptions } from "../workspaces/jobs";
-import { kindForExtension } from "./fileTypes";
+import { kindForFileName } from "./fileTypes";
+import { looksLikeTextBytes } from "../workspaces/text/textFormat";
 import { initEdited, setEdited } from "./edited";
 import { deskModeFor, REF_DESK } from "./layout";
+import { reportError, trackEvent } from "./telemetry";
 
 const PREFS_KEY = "ef-desk-prefs";
 const SAMPLE_DOCS: Doc[] = [
@@ -152,6 +154,7 @@ export function setPrefs(next: Partial<Prefs>) {
 /** Settings > Appearance: Match system, Light or Dark. */
 export function setAppearance(appearance: Prefs["appearance"]) {
   setPrefs({ appearance });
+  trackEvent("theme_change", appearance);
 }
 
 /** Follow the system theme while Appearance is Match system. */
@@ -167,6 +170,7 @@ export function followSystemTheme(): () => void {
 
 export function setWallpaper(wallpaper: string) {
   setPrefs({ wallpaper });
+  trackEvent("wallpaper_change", wallpaper);
 }
 
 export function markWelcomeSeen() {
@@ -268,6 +272,7 @@ export function openDoc(docId: string, deskW: number, deskH: number): DeskWin | 
   };
   windows.update((list) => [...list, win]);
   activeId.set(win.id);
+  trackEvent("file_open", doc.source === "sample" ? `sample:${doc.kind}` : doc.kind);
   saveSoon();
   return win;
 }
@@ -328,6 +333,7 @@ export function openPage(
   };
   windows.update((list) => [...list, win]);
   activeId.set(win.id);
+  trackEvent("page_open", page === "generator" && options.mode ? `generator:${options.mode}` : page);
   if (page !== "welcome") markWelcomeSeen();
   saveSoon();
   return win;
@@ -664,7 +670,19 @@ export async function importFiles(
     return { ...result, failed: files.length, error: NOT_WRITER_MESSAGE };
   }
   const linked = chromiumHandles() && !!options.links;
-  const supported = files.filter((file) => kindForExtension(extensionOf(file.name)));
+  const detectedKinds = await Promise.all(
+    files.map(async (file): Promise<DocKind | null> => {
+      const byName = kindForFileName(file.name);
+      if (byName) return byName;
+      try {
+        const sample = new Uint8Array(await file.slice(0, 8192).arrayBuffer());
+        return looksLikeTextBytes(sample) ? "text" : null;
+      } catch {
+        return null;
+      }
+    }),
+  );
+  const supported = files.filter((_, index) => detectedKinds[index] !== null);
   result.total = supported.length;
   const known = get(docs);
   const incoming = supported.filter((file) => {
@@ -703,8 +721,8 @@ export async function importFiles(
       result.cancelled = true;
       break;
     }
-    const ext = extensionOf(file.name);
-    const kind = kindForExtension(ext);
+    const ext = extensionOf(file.name) || (detectedKinds[index] === "text" ? "txt" : "");
+    const kind = detectedKinds[index];
     if (!kind) {
       result.skipped += 1;
       continue;
@@ -764,11 +782,12 @@ export async function importFiles(
             docs.update((list) => [...list, fresh]);
             result.sessionOnly = (result.sessionOnly ?? 0) + 1;
             listed = true;
-          } catch {
+          } catch (fallbackError) {
             forgetSessionFile(fresh.id);
             await removeDoc(fresh.id).catch(() => undefined);
             result.failed += 1;
             result.error ??= error instanceof Error ? error.message : "Browser storage refused this file.";
+            reportError(fallbackError, { subsystem: "storage", operation: "import_session_fallback", kind, ext });
             continue;
           }
         } else {
@@ -776,6 +795,7 @@ export async function importFiles(
           await removeDoc(fresh.id).catch(() => undefined);
           result.failed += 1;
           result.error ??= error instanceof Error ? error.message : "Browser storage refused this file.";
+          reportError(error, { subsystem: "storage", operation: "import_file", kind, ext });
           continue;
         }
       }
@@ -783,6 +803,7 @@ export async function importFiles(
         doc = fresh;
         docs.update((list) => [...list, fresh]);
       }
+      trackEvent("file_import", `${kind}:${ext}`);
     }
     if (!doc) continue;
     if (options.mode === "desktop") {
@@ -792,6 +813,9 @@ export async function importFiles(
     }
     result.count += 1;
   }
+  if (result.skipped) trackEvent("file_import", "skipped", result.skipped);
+  if (result.failed) trackEvent("file_import", "failed", result.failed);
+  if (result.sessionOnly) trackEvent("file_import", "session_only", result.sessionOnly);
   return result;
 }
 
@@ -889,8 +913,9 @@ export async function persistWorkspace() {
   };
   try {
     await saveWorkspace(workspace);
-  } catch {
+  } catch (error) {
     // The layout is saved again on the next change; a failed save must not break the desk.
+    reportError(error, { subsystem: "storage", operation: "persist_workspace" });
   }
 }
 

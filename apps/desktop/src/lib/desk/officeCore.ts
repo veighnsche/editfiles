@@ -1,3 +1,5 @@
+import { reportError, reportWorkerError, trackEvent } from "./telemetry";
+
 interface WorkerRequest {
   id: number;
   bytes: Uint8Array;
@@ -22,6 +24,7 @@ const pending = new Map<number, Pending>();
 
 function ensureWorker(): Worker {
   if (worker) return worker;
+  trackEvent("engine_load", "office");
   worker = new Worker(new URL("./office-worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     const response = event.data;
@@ -29,14 +32,22 @@ function ensureWorker(): Worker {
     if (!request) return;
     pending.delete(response.id);
     if (response.ok && typeof response.result === "string") request.resolve(response.result);
-    else request.reject(new Error(response.error || "This document could not be read."));
+    else {
+      const error = new Error(response.error || "This document could not be read.");
+      reportError(error, { subsystem: "office", operation: "worker_op", kind: "document" });
+      request.reject(error);
+    }
   };
-  worker.onerror = () => {
+  worker.onerror = (event: ErrorEvent) => {
+    reportWorkerError("office", event);
     const error = new Error("The document engine stopped unexpectedly. Try again.");
     for (const request of pending.values()) request.reject(error);
     pending.clear();
     worker?.terminate();
     worker = null;
+  };
+  worker.onmessageerror = (event: MessageEvent) => {
+    reportWorkerError("office", event, "message_error");
   };
   return worker;
 }

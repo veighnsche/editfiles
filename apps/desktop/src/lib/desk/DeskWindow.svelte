@@ -255,8 +255,9 @@
   function viewItems(): MenuItem[] {
     const image = doc?.kind === "image";
     const pdf = doc?.kind === "pdf";
+    const textZoom = doc?.kind === "text" || doc?.kind === "document";
     const rows: MenuItem[] = [
-      ...(image || pdf ? [{ label: "Actual Size", action: () => viewAction("actual") }] : []),
+      ...(image || pdf || textZoom ? [{ label: "Actual Size", action: () => viewAction("actual") }] : []),
       ...(image || pdf ? [{ label: pdf ? "Fit Page" : "Zoom to Fit", icon: "fit", action: () => viewAction("fit") }] : []),
       ...(pdf
         ? [
@@ -266,7 +267,18 @@
             { separator: true },
             { label: "Pages", icon: "list", action: () => viewAction("pages") },
           ]
-        : []),
+        : textZoom
+          ? [
+              { label: "Zoom In", icon: "zoom", action: () => viewAction("in") },
+              { label: "Zoom Out", icon: "magnifying-glass-minus", action: () => viewAction("out") },
+              ...(doc?.kind === "text"
+                ? [
+                    { separator: true },
+                    { label: ACTIONS.goToLine, shortcut: "⌥⌘G", action: () => runDocCommand("goToLine") },
+                  ]
+                : []),
+            ]
+          : []),
     ];
     if (rows.length) return rows;
     return [

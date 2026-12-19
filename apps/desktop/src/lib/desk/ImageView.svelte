@@ -13,6 +13,7 @@
         save: () => Promise<boolean>;
         saveCopy: (name?: string) => Promise<void>;
         revert: () => Promise<void>;
+        copyImage: () => Promise<void>;
         runTool: (id: string) => void;
         openExport: () => void;
       }
@@ -50,6 +51,7 @@
       else if (command === "saveCopy") void workspace.saveCopy();
       else if (command === "export") workspace.openExport();
       else if (command === "revert") void workspace.revert();
+      else if (command === "copyAll") void workspace.copyImage();
       else if (command.startsWith("tool:")) workspace.runTool(command.slice(5));
       else return false;
     });

@@ -5,6 +5,7 @@ import { addGeneratedDoc, deskMetrics, openDoc } from "../../desk/state";
 import { showToast } from "../../desk/ui";
 import { openMenu } from "../../desk/menu";
 import { setEdited } from "../../desk/edited";
+import { trackEvent, wrapHostErrors } from "../../desk/telemetry";
 import { operationLimit, tooLargeAtOpen, tooLargeForOperation } from "../../limits";
 import {
   cancelMediaOperation,
@@ -423,7 +424,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
     };
   }
 
-  return {
+  return wrapHostErrors("media", {
     async open() {
       if (originalRef) {
         const existing = entries.get(originalRef);
@@ -604,6 +605,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
                   : "compressed";
       const name = `${fileStem(doc.name)}-${suffix}.${outputExt}`;
       await persist(name, blob, "media", outputExt);
+      trackEvent("file_edit", `media:${edit.kind}`);
       return snapshotFrom(
         blob,
         outputExt,
@@ -638,6 +640,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
         "media",
         extension,
       );
+      trackEvent("file_edit", "media:trim");
       const probeUrl = URL.createObjectURL(blob);
       try {
         const probe = await probeMedia(
@@ -669,6 +672,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
         "image",
         format,
       );
+      trackEvent("file_export", `media:frame_${format}`);
       return { name, bytes: blob.size };
     },
 
@@ -689,6 +693,7 @@ export function createWebMediaHost(doc: Doc): MediaHost {
         "media",
         format,
       );
+      trackEvent("file_convert", `${entry.ext}-to-${format}`);
       return { name, bytes: blob.size };
     },
 
@@ -712,12 +717,14 @@ export function createWebMediaHost(doc: Doc): MediaHost {
         "media",
         extension,
       );
+      trackEvent("file_convert", `${entry.ext}-to-${extension}`);
       return { name, bytes: blob.size };
     },
 
     async saveCopy(ref, suggestedName) {
       const entry = entryFor(ref);
       downloadBlob(entry.blob, suggestedName, mimeFor(entry.ext));
+      trackEvent("file_export", `media:${entry.ext}`);
       showToast("Saved a copy. The original stays untouched.");
       return { name: suggestedName, bytes: entry.bytes };
     },
@@ -743,5 +750,5 @@ export function createWebMediaHost(doc: Doc): MediaHost {
     showMenu(x, y, items) {
       openMenu(x, y, items);
     },
-  };
+  }, { kind: doc.kind, ext: doc.ext });
 }

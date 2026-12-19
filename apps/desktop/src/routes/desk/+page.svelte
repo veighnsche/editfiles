@@ -3,13 +3,19 @@
   import "$lib/desk/desk.css";
   import Seo from "$lib/seo/Seo.svelte";
   import { webAppJsonLd, websiteJsonLd } from "$lib/seo/site";
+  import { reportError } from "$lib/desk/telemetry";
 
   // The desk uses browser-only APIs (OPFS, IndexedDB, workers), so it loads after mount.
   // Until then the prerendered intro below is the page: crawlers and link previews read it,
   // and people see it only if loading takes longer than a moment.
   let Desk = $state<Component | null>(null);
   onMount(async () => {
-    Desk = (await import("$lib/desk/Desk.svelte")).default;
+    try {
+      Desk = (await import("$lib/desk/Desk.svelte")).default;
+    } catch (error) {
+      reportError(error, { subsystem: "boot", operation: "load_desk" });
+      throw error;
+    }
   });
 </script>
 
@@ -40,7 +46,7 @@
     <noscript><p>EditFiles needs JavaScript and WebAssembly to run in the browser.</p></noscript>
     <nav aria-label="EditFiles">
       <a href="/download">Get the Mac App</a>
-      <a href="https://github.com/veighnsche/editfiles">Source code (GPL-3.0)</a>
+      <a href="https://github.com/veighnsche/editfiles" data-press="github-source">Source code (GPL-3.0)</a>
     </nav>
   </main>
 {/if}

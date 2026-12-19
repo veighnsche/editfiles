@@ -30,7 +30,7 @@
     </a>
     <nav>
       <a href="/desk">Web app</a>
-      <a href="https://github.com/veighnsche/editfiles" target="_blank" rel="noreferrer">Source</a>
+      <a href="https://github.com/veighnsche/editfiles" target="_blank" rel="noreferrer" data-press="github-source">Source</a>
     </nav>
   </header>
 

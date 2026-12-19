@@ -5,6 +5,7 @@
 
 import { JobCancelledError, type JobOptions } from "../workspaces/jobs";
 import type { TableOp } from "../workspaces/transforms";
+import { reportError, reportWorkerError, trackEvent } from "./telemetry";
 import type {
   DuckDbProgress,
   DuckDbTransformRequest,
@@ -41,6 +42,7 @@ let active: ActiveTransform | null = null;
 
 function ensureWorker(): Worker {
   if (worker) return worker;
+  trackEvent("engine_load", "duckdb");
   const instance = new Worker(new URL("./duckdb-worker.ts", import.meta.url), { type: "module" });
   worker = instance;
   instance.onmessage = (event: MessageEvent<DuckDbWorkerResponse>) => {
@@ -70,10 +72,13 @@ function ensureWorker(): Worker {
         csv,
       });
     } else {
-      current.reject(new Error(message.message));
+      const error = new Error(message.message);
+      reportError(error, { subsystem: "duckdb", operation: "transform", kind: "table" });
+      current.reject(error);
     }
   };
-  instance.onerror = () => {
+  instance.onerror = (event: ErrorEvent) => {
+    reportWorkerError("duckdb", event);
     const current = active;
     active = null;
     if (current) {
@@ -82,6 +87,9 @@ function ensureWorker(): Worker {
     }
     instance.terminate();
     if (worker === instance) worker = null;
+  };
+  instance.onmessageerror = (event: MessageEvent) => {
+    reportWorkerError("duckdb", event, "message_error");
   };
   return instance;
 }

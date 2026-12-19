@@ -17,6 +17,7 @@
   import { addCloseGuard, confirmDiscard, setSaveHandler, setUnsaved, unsavedState } from "../lib/platform/tauri/closeGuard";
   import { besideSource, describeWrite, folderOf, openWithDefaultApp, revealPath, writtenFileActions } from "../lib/platform/tauri/paths";
   import { ACTIONS, APPEARANCE, PLACES, revealLabel, workspaceName } from "../lib/vocabulary";
+  import { detectClipboardTextFormat } from "../lib/workspaces/text/textFormat";
   import { DANGER_TOOLS, TOOL_ICONS, TOOL_IDS, TOOL_LABELS, capabilitiesFor, toolMenu, type ToastAction } from "../lib/workspaces/capabilities";
   import { transformMenu, transformsFor } from "../lib/workspaces/transforms";
   import PromptDialog from "../lib/PromptDialog.svelte";
@@ -89,13 +90,20 @@
   };
 
   const SUPPORTED_EXTENSIONS = [
-    "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "epub",
+    "pdf", "docx", "doc", "odt", "rtf", "txt", "md", "markdown", "epub",
     "xlsx", "xls", "ods", "csv", "tsv", "pptx", "ppt", "odp",
     "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tiff", "tif", "bmp", "svg",
     "ico", "psd",
     "mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma",
     "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg",
-    "json", "xml", "yaml", "yml", "sql", "html", "htm", "css", "js", "ts", "py", "rs", "sh",
+    "json", "jsonc", "geojson", "ndjson", "jsonl",
+    "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "properties", "plist",
+    "html", "htm", "css", "scss", "less",
+    "js", "mjs", "cjs", "jsx", "ts", "tsx", "vue", "svelte",
+    "sql", "py", "rb", "go", "rs", "java", "kt", "c", "h", "cc", "cpp", "hpp", "cs", "swift",
+    "php", "lua", "pl", "r", "dart", "scala",
+    "sh", "bash", "zsh", "fish", "ps1", "bat",
+    "graphql", "proto", "log", "diff", "patch", "gitignore", "editorconfig", "npmrc", "srt", "vtt", "lock",
     "zip", "rar", "7z", "tar", "gz", "tgz", "ttf", "otf", "woff", "woff2",
   ];
 
@@ -234,6 +242,11 @@
         undo: () => void;
         redo: () => void;
         find: (replace?: boolean) => void;
+        goToLine: () => void;
+        copyAll: () => void;
+        toggleInspector: () => void;
+        isInspectorOpen: () => boolean;
+        reloadFromDisk: () => Promise<void>;
         runTool: (id: string) => void;
         runTransform: (id: string) => void;
         zoom: (mode: string) => void;
@@ -323,6 +336,13 @@
       shortcut: isMac ? "⌘N" : "Ctrl+N",
       run: openNew,
     },
+    {
+      id: "new-from-clipboard",
+      label: ACTIONS.newFromClipboard,
+      detail: "Inspect clipboard JSON, XML, Markdown, text or image",
+      shortcut: isMac ? "⇧⌘V" : "Ctrl+Shift+V",
+      run: () => void newFromClipboard(),
+    },
     ...(doc || generatorMode
       ? [
           { id: "save", label: ACTIONS.save, shortcut: isMac ? "⌘S" : "Ctrl+S", run: saveNow },
@@ -341,6 +361,31 @@
     ...(isPrintable
       ? [{ id: "print", label: ACTIONS.print, shortcut: isMac ? "⌘P" : "Ctrl+P", run: printCurrent }]
       : []),
+    ...(doc && doc.kind !== "pdf" && doc.kind !== "media" && doc.kind !== "image"
+      ? [{ id: "toggle-file-info", label: "Toggle File Info", shortcut: isMac ? "⌘I" : "Ctrl+I", run: () => fileWorkspace?.toggleInspector() }]
+      : []),
+    ...(doc?.kind === "text"
+      ? [
+          { id: "copy-all", label: ACTIONS.copyAllText, shortcut: isMac ? "⇧⌘C" : "Ctrl+Shift+C", run: () => fileWorkspace?.copyAll() },
+          { id: "find", label: ACTIONS.find, shortcut: isMac ? "⌘F" : "Ctrl+F", run: () => fileWorkspace?.find(false) },
+          { id: "find-replace", label: ACTIONS.findReplace, shortcut: isMac ? "⌥⌘F" : "Ctrl+Alt+F", run: () => fileWorkspace?.find(true) },
+          { id: "go-to-line", label: ACTIONS.goToLine, shortcut: isMac ? "⌥⌘G" : "Ctrl+Alt+G", run: () => fileWorkspace?.goToLine() },
+          { id: "zoom-actual", label: "Actual Size", shortcut: isMac ? "⌘0" : "Ctrl+0", run: () => fileWorkspace?.zoom("actual") },
+          { id: "zoom-in", label: "Zoom In", shortcut: isMac ? "⌘+" : "Ctrl++", run: () => fileWorkspace?.zoom("in") },
+          { id: "zoom-out", label: "Zoom Out", shortcut: isMac ? "⌘−" : "Ctrl+-", run: () => fileWorkspace?.zoom("out") },
+        ]
+      : doc?.kind === "document"
+        ? [
+            { id: "copy-all", label: ACTIONS.copyAllText, run: () => fileWorkspace?.copyAll() },
+            { id: "zoom-actual", label: "Actual Size", shortcut: isMac ? "⌘0" : "Ctrl+0", run: () => fileWorkspace?.zoom("actual") },
+            { id: "zoom-in", label: "Zoom In", shortcut: isMac ? "⌘+" : "Ctrl++", run: () => fileWorkspace?.zoom("in") },
+            { id: "zoom-out", label: "Zoom Out", shortcut: isMac ? "⌘−" : "Ctrl+-", run: () => fileWorkspace?.zoom("out") },
+          ]
+        : doc?.kind === "image"
+          ? [{ id: "copy-image", label: ACTIONS.copyImage, shortcut: isMac ? "⌘C" : "Ctrl+C", run: () => fileWorkspace?.copyAll() }]
+          : doc?.kind === "table"
+            ? [{ id: "copy-table", label: ACTIONS.copyTable, run: () => fileWorkspace?.copyAll() }]
+            : []),
     ...(doc?.kind === "pdf"
       ? [
           { id: "find", label: ACTIONS.find, shortcut: isMac ? "⌘F" : "Ctrl+F", run: () => void pdfWorkspace?.find() },
@@ -515,6 +560,7 @@
         );
         const unlistenFocus = await currentWindow.onFocusChanged(({ payload }) => {
           windowFocused = payload;
+          if (payload) void checkDiskChange();
         });
         windowFocused = await currentWindow.isFocused();
         const fresh = [unlisten, unlistenRecents, unlistenDrop, unlistenHome, unlistenFocus];
@@ -522,6 +568,9 @@
           fresh.forEach((fn) => fn());
         } else {
           unlisteners.push(...fresh);
+        }
+        if (doc?.path && !doc.untitled) {
+          startDiskWatch(doc.path);
         }
         if (currentWindow.label === "main") {
           const { invoke } = await import("@tauri-apps/api/core");
@@ -537,6 +586,7 @@
 
     return () => {
       cancelled = true;
+      clearInterval(diskPollTimer);
       unlisteners.forEach((fn) => fn());
       systemTheme.removeEventListener("change", onSystemTheme);
       window.removeEventListener("storage", onStorage);
@@ -554,7 +604,70 @@
   function adoptUntitled(info: { path: string; name: string; size: number }) {
     if (!doc) return;
     doc = { ...doc, id: info.path, path: info.path, name: info.name, size: formatBytes(info.size), untitled: false };
+    startDiskWatch(info.path);
     void updateTitle();
+  }
+
+  // ---- Live reload when a file changes on disk ----
+  let knownSignature: { size: number; modifiedMs: number } | null = null;
+  let diskChanged = false;
+  let diskChecking = false;
+  let diskSaving = false;
+  let reloadNonce = 0;
+  let diskPollTimer: ReturnType<typeof setInterval> | undefined;
+
+  function startDiskWatch(path: string) {
+    void refreshSignature(path);
+    clearInterval(diskPollTimer);
+    diskPollTimer = setInterval(() => {
+      if (document.visibilityState === "visible") void checkDiskChange();
+    }, 2500);
+  }
+
+  async function refreshSignature(path: string) {
+    if (!("__TAURI_INTERNALS__" in window) || !path) return;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      knownSignature = await invoke<{ size: number; modifiedMs: number }>("file_signature", { path });
+    } catch {
+      // Ignore if file moved/unavailable.
+    }
+  }
+
+  async function checkDiskChange() {
+    if (!("__TAURI_INTERNALS__" in window) || !doc?.path || doc.untitled || diskChecking || diskSaving) return;
+    diskChecking = true;
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      const next = await invoke<{ size: number; modifiedMs: number }>("file_signature", { path: doc.path });
+      if (!knownSignature) {
+        knownSignature = next;
+        return;
+      }
+      if (next.modifiedMs === knownSignature.modifiedMs && next.size === knownSignature.size) return;
+      knownSignature = next;
+      doc = { ...doc, size: formatBytes(next.size) };
+      if (menuState.revert) {
+        diskChanged = true;
+        return;
+      }
+      await applyDiskReload();
+    } catch {
+      // Ignore transient errors while external writers replace the file.
+    } finally {
+      diskChecking = false;
+    }
+  }
+
+  async function applyDiskReload() {
+    diskChanged = false;
+    if (!doc) return;
+    if (doc.kind === "text") {
+      await fileWorkspace?.reloadFromDisk();
+    } else {
+      reloadNonce += 1;
+    }
+    showToast("Reloaded from disk.");
   }
 
   async function updateTitle() {
@@ -655,6 +768,62 @@
     }
   }
 
+  function bytesToBase64(bytes: Uint8Array): string {
+    let binary = "";
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) {
+      binary += String.fromCharCode(...bytes.subarray(i, i + step));
+    }
+    return btoa(binary);
+  }
+
+  /** Open clipboard text (JSON/XML/HTML/Markdown/plain text) or image in a new untitled window. */
+  async function newFromClipboard() {
+    if (!("__TAURI_INTERNALS__" in window)) {
+      showToast("Open the desktop app to create a window from the clipboard.");
+      return;
+    }
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      if (typeof navigator.clipboard?.read === "function") {
+        try {
+          const items = await navigator.clipboard.read();
+          for (const item of items) {
+            const imageType = item.types.find((type) => type.startsWith("image/"));
+            if (imageType) {
+              const blob = await item.getType(imageType);
+              const bytes = new Uint8Array(await blob.arrayBuffer());
+              const ext = imageType === "image/jpeg" ? "jpg" : imageType.split("/")[1]?.split("+")[0] || "png";
+              await invoke("new_from_clipboard", {
+                name: `Clipboard.${ext}`,
+                extension: ext,
+                contentsBase64: bytesToBase64(bytes),
+                fileKind: "image",
+              });
+              return;
+            }
+          }
+        } catch {
+          // Fall through to readText when clipboard.read is restricted.
+        }
+      }
+      const text = await navigator.clipboard.readText();
+      if (!text) {
+        showToast("The clipboard is empty.");
+        return;
+      }
+      const detected = detectClipboardTextFormat(text);
+      await invoke("new_from_clipboard", {
+        name: detected.name,
+        extension: detected.ext,
+        contentsBase64: bytesToBase64(new TextEncoder().encode(text)),
+        fileKind: "text",
+      });
+    } catch (error) {
+      showToast(typeof error === "string" ? error : "The clipboard could not be read.");
+    }
+  }
+
   function openBatch(kind: BatchKind | null, paths: string[] = []) {
     batchMode = true;
     batchKind = kind;
@@ -696,7 +865,14 @@
         fromFolder = true;
         skipped += scan.skipped;
       } catch {
-        // Not a folder, or not readable; report it with the unsupported paths.
+        // Not a folder: let the backend sniff extensionless or unfamiliar plain-text files.
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          const info = await invoke<{ kind: string }>("inspect_file_path", { path });
+          if (info.kind !== "other") files.push(path);
+        } catch {
+          // Unreadable or unsupported; handled below.
+        }
       }
     }
 
@@ -796,11 +972,12 @@
         { name: "PDF", extensions: ["pdf"] },
         { name: "Images", extensions: ["jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tiff", "tif", "bmp", "svg", "ico"] },
         { name: "Tables", extensions: ["csv", "tsv", "xlsx", "xls", "ods"] },
-        { name: "Text", extensions: ["txt", "md", "json", "xml", "yaml", "yml", "html", "css", "js", "ts", "py", "rs", "sql", "sh"] },
+        { name: "Text", extensions: ["txt", "md", "markdown", "json", "jsonc", "jsonl", "ndjson", "xml", "yaml", "yml", "toml", "ini", "env", "log", "html", "css", "js", "ts", "py", "rs", "sql", "sh"] },
         { name: "Media", extensions: ["mp3", "wav", "ogg", "flac", "m4a", "aac", "opus", "aiff", "wma", "mp4", "mov", "webm", "avi", "mkv", "m4v", "wmv", "flv", "mpeg", "mpg"] },
         { name: "Archives", extensions: ["zip", "tar", "gz", "tgz", "7z", "rar"] },
         { name: "Fonts", extensions: ["ttf", "otf", "woff", "woff2"] },
         { name: "Documents", extensions: ["docx", "doc", "odt", "rtf", "epub", "pptx", "ppt", "odp"] },
+        { name: "All files", extensions: ["*"] },
       ];
       const preferredName =
         prefer === "pdf" ? "PDF" : prefer === "images" ? "Images" : prefer === "media" ? "Media" : null;
@@ -978,20 +1155,23 @@
         break;
       case "zoom-actual":
         if (doc?.kind === "pdf") pdfWorkspace?.actualSize();
-        else if (doc?.kind === "image") fileWorkspace?.zoom("actual");
+        else if (doc?.kind === "image" || doc?.kind === "text" || doc?.kind === "document") fileWorkspace?.zoom("actual");
         break;
       case "zoom-in":
         if (doc?.kind === "pdf") pdfWorkspace?.zoomIn();
+        else if (doc?.kind === "text" || doc?.kind === "document") fileWorkspace?.zoom("in");
         break;
       case "zoom-out":
         if (doc?.kind === "pdf") pdfWorkspace?.zoomOut();
+        else if (doc?.kind === "text" || doc?.kind === "document") fileWorkspace?.zoom("out");
         break;
       case "zoom-fit":
         if (doc?.kind === "pdf") pdfWorkspace?.fit();
         else if (doc?.kind === "image") fileWorkspace?.zoom("fit");
         break;
       case "go-to-page":
-        askGoToPage();
+        if (doc?.kind === "text") fileWorkspace?.goToLine();
+        else askGoToPage();
         break;
       case "undo":
         if (doc?.kind === "table" && mode !== "media") fileWorkspace?.undo();
@@ -1242,7 +1422,21 @@
         { label: "Zoom Out", icon: "magnifying-glass-minus", disabled: !zoom.includes("out"), action: () => handleMenu("zoom-out") },
         { label: "Zoom to Fit", icon: "fit", disabled: !zoom.includes("fit"), action: () => handleMenu("zoom-fit") },
         { separator: true },
-        { label: "Go to Page…", disabled: !menuState.goToPage, action: askGoToPage },
+        ...(doc?.kind === "text"
+          ? [{ label: ACTIONS.goToLine, shortcut: isMac ? "⌥⌘G" : "Ctrl+Alt+G", action: () => fileWorkspace?.goToLine() }]
+          : [{ label: "Go to Page…", disabled: !menuState.goToPage, action: askGoToPage }]),
+        ...(doc && doc.kind !== "pdf" && doc.kind !== "media" && doc.kind !== "image"
+          ? [
+              { separator: true },
+              {
+                label: "File Info",
+                checked: fileWorkspace?.isInspectorOpen() ?? false,
+                role: "checkbox" as const,
+                shortcut: isMac ? "⌘I" : "Ctrl+I",
+                action: () => fileWorkspace?.toggleInspector(),
+              },
+            ]
+          : []),
       ]);
       return;
     }
@@ -1307,7 +1501,14 @@
       findStep: pdf,
       findReplace: current?.kind === "text",
       goToPage: pdf,
-      zoom: pdf ? ["actual", "in", "out", "fit"] : current?.kind === "image" ? ["actual", "fit"] : [],
+      goToLine: current?.kind === "text",
+      zoom: pdf
+        ? ["actual", "in", "out", "fit"]
+        : current?.kind === "image"
+          ? ["actual", "fit"]
+          : current?.kind === "text" || current?.kind === "document"
+            ? ["actual", "in", "out"]
+            : [],
       // Text fields keep their own Undo, so Undo stays available wherever you can type.
       // The step's name ("Crop") makes the menu read "Undo Crop".
       undo: textual ? "" : current?.kind === "image" || pdf ? image.undo : current?.kind === "media" ? mediaUndo : null,
@@ -1457,6 +1658,16 @@
     }
 
     const key = event.key.toLowerCase();
+    if (key === "i" && !event.shiftKey && !event.altKey && doc && doc.kind !== "pdf" && doc.kind !== "media" && doc.kind !== "image") {
+      event.preventDefault();
+      fileWorkspace?.toggleInspector();
+      return;
+    }
+    if (key === "v" && event.shiftKey && !isEditableFocus()) {
+      event.preventDefault();
+      void newFromClipboard();
+      return;
+    }
     if (key === "f" && mode === "pdf" && doc?.kind === "pdf") {
       event.preventDefault();
       void pdfWorkspace?.find();
@@ -1545,7 +1756,7 @@
     else openFilePanel("open");
   }
 
-  function saveNow() {
+  async function saveNow() {
     if (generatorMode) {
       void generatorRef?.savePrimary();
       return;
@@ -1559,11 +1770,17 @@
       mediaWorkspace?.exportCopy();
       return;
     }
-    if (doc?.kind === "pdf" && doc.path) {
-      void pdfWorkspace?.save();
-      return;
+    diskSaving = true;
+    try {
+      if (doc?.kind === "pdf" && doc.path) {
+        await pdfWorkspace?.save();
+      } else if (doc) {
+        await fileWorkspace?.save();
+      }
+      if (doc?.path && !doc.untitled) await refreshSignature(doc.path);
+    } finally {
+      diskSaving = false;
     }
-    if (doc) void fileWorkspace?.save();
   }
 
   /** Save a Copy… (⇧⌘S): a new file with the current content; this window keeps the original. */
@@ -1591,11 +1808,18 @@
   }
 
   /** Revert to Original: drop the edits; Undo brings them back where the workspace allows. */
-  function revertNow() {
-    if (mode === "media") mediaWorkspace?.revert();
-    else if (doc && doc.kind !== "pdf") void fileWorkspace?.revert();
-    else if (doc?.kind === "pdf") void pdfWorkspace?.revert();
-    else showToast("Open a file first.");
+  async function revertNow() {
+    diskSaving = true;
+    try {
+      if (mode === "media") mediaWorkspace?.revert();
+      else if (doc && doc.kind !== "pdf") await fileWorkspace?.revert();
+      else if (doc?.kind === "pdf") await pdfWorkspace?.revert();
+      else showToast("Open a file first.");
+      if (doc?.path && !doc.untitled) await refreshSignature(doc.path);
+      diskChanged = false;
+    } finally {
+      diskSaving = false;
+    }
   }
 
   async function closeFile() {
@@ -1707,6 +1931,9 @@
           <div class="section">
             <div class="section-head"><h2>Tools</h2></div>
             <div class="home-tools">
+              <button class="home-tool" onclick={() => void newFromClipboard()}>
+                <svg class="ico" viewBox="0 0 24 24"><use href="#i-clipboard-text" /></svg>{ACTIONS.newFromClipboard}
+              </button>
               <button class="home-tool" onclick={() => openCombine()}>
                 <svg class="ico" viewBox="0 0 24 24"><use href="#i-combine" /></svg>{ACTIONS.combinePdfs}
               </button>
@@ -1721,12 +1948,23 @@
         </div>
       </section>
     {:else if doc && doc.kind === "pdf" && doc.path && pdfHost}
-      <PdfWorkspace
-        bind:this={pdfWorkspace}
-        doc={{ id: doc.path, name: doc.name, ext: doc.ext, size: doc.size, pages: doc.pages }}
-        host={pdfHost}
-        showFooter={false}
-      />
+      {#if diskChanged}
+        <div class="disk-banner" role="status">
+          <span>This file changed on disk.</span>
+          <span class="disk-banner-actions">
+            <button type="button" class="btn-tool" onclick={() => void applyDiskReload()}>Reload from Disk</button>
+            <button type="button" class="btn-tool" onclick={() => (diskChanged = false)}>Keep My Edits</button>
+          </span>
+        </div>
+      {/if}
+      {#key reloadNonce}
+        <PdfWorkspace
+          bind:this={pdfWorkspace}
+          doc={{ id: doc.path, name: doc.name, ext: doc.ext, size: doc.size, pages: doc.pages }}
+          host={pdfHost}
+          showFooter={false}
+        />
+      {/key}
     {:else if doc && doc.kind === "media" && doc.path && mediaHost}
       <MediaWorkspace
         bind:this={mediaWorkspace}
@@ -1737,13 +1975,24 @@
         onHistoryState={handleMediaHistory}
       />
     {:else if doc && doc.kind !== "pdf" && doc.path}
-      <FileWorkspace
-        bind:this={fileWorkspace}
-        doc={{ ...doc, path: doc.path }}
-        onNotify={showToast}
-        onAdopt={adoptUntitled}
-        onHistory={(state) => (imageHistory = state)}
-      />
+      {#if diskChanged}
+        <div class="disk-banner" role="status">
+          <span>This file changed on disk.</span>
+          <span class="disk-banner-actions">
+            <button type="button" class="btn-tool" onclick={() => void applyDiskReload()}>Reload from Disk</button>
+            <button type="button" class="btn-tool" onclick={() => (diskChanged = false)}>Keep My Edits</button>
+          </span>
+        </div>
+      {/if}
+      {#key reloadNonce}
+        <FileWorkspace
+          bind:this={fileWorkspace}
+          doc={{ ...doc, path: doc.path }}
+          onNotify={showToast}
+          onAdopt={adoptUntitled}
+          onHistory={(state) => (imageHistory = state)}
+        />
+      {/key}
     {/if}
   </main>
 
@@ -1919,7 +2168,7 @@
     <CombinePdfs paths={combineSeed} onNotify={showToast} onClose={() => (combineOpen = false)} />
   {/if}
   {#if newOpen}
-    <NewChooser onCreate={createNew} onClose={() => (newOpen = false)} />
+    <NewChooser onCreate={createNew} onClipboard={() => void newFromClipboard()} onClose={() => (newOpen = false)} />
   {/if}
 
   {#if formatsOpen}

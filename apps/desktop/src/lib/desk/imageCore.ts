@@ -6,6 +6,7 @@ import type {
   TransformSpec,
 } from "./imageCoreWasm";
 import { PREVIEW_MAX_SIDE } from "../workspaces/image/limits";
+import { reportError, reportWorkerError, trackEvent } from "./telemetry";
 export { CORE_INPUT_FORMATS, CORE_OUTPUT_FORMATS } from "./imageCoreWasm";
 
 interface WorkerRequest {
@@ -42,6 +43,7 @@ const pending = new Map<number, Pending>();
 
 function ensureWorker(): Worker {
   if (worker) return worker;
+  trackEvent("engine_load", "image");
   worker = new Worker(new URL("./image-worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
     const response = event.data;
@@ -49,14 +51,22 @@ function ensureWorker(): Worker {
     if (!request) return;
     pending.delete(response.id);
     if (response.ok) request.resolve(response.result);
-    else request.reject(new Error(response.error || "The image operation failed."));
+    else {
+      const error = new Error(response.error || "The image operation failed.");
+      reportError(error, { subsystem: "image", operation: "worker_op", kind: "image" });
+      request.reject(error);
+    }
   };
-  worker.onerror = () => {
+  worker.onerror = (event: ErrorEvent) => {
+    reportWorkerError("image", event);
     const error = new Error("The image engine stopped unexpectedly. Try again.");
     for (const request of pending.values()) request.reject(error);
     pending.clear();
     worker?.terminate();
     worker = null;
+  };
+  worker.onmessageerror = (event: MessageEvent) => {
+    reportWorkerError("image", event, "message_error");
   };
   return worker;
 }

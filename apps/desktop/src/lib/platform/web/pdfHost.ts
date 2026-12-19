@@ -7,6 +7,7 @@ import { activeId, addGeneratedDoc, deskMetrics, openDoc, updateDocMeta, updateW
 import { downloadOriginal, selectFiles } from "../../desk/files";
 import { showToast } from "../../desk/ui";
 import { openMenu } from "../../desk/menu";
+import { trackEvent, wrapHostErrors } from "../../desk/telemetry";
 import type { PdfHost, PdfSource, WorkspaceMenuItem } from "../../workspaces/contracts";
 
 function kindFor(name: string): { kind: "pdf" | "text" | "image"; ext: string } {
@@ -54,7 +55,7 @@ export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
     await saveWorkingBlob(doc.id, blob);
     setEdited(doc.id, true);
   }
-  return {
+  return wrapHostErrors("pdf", {
     async openSource() {
       const blob = current ?? await readWorkingBlob(doc.id) ?? await readDocBlob(doc);
       if (!blob) throw new Error("This PDF could not be read.");
@@ -78,6 +79,7 @@ export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
     async save(bytes) {
       const blob = new Blob([bytes as unknown as BlobPart], { type: "application/pdf" });
       await keep(blob);
+      trackEvent("file_edit", "pdf:save");
       showToast("Saved in this browser.", [
         { label: ACTIONS.download, run: () => downloadBytes(bytes, doc.name, "application/pdf") },
       ]);
@@ -99,6 +101,8 @@ export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
 
     async saveFile(name, bytes) {
       const saved = await addAndOpen(name, bytes);
+      const { ext } = kindFor(name);
+      trackEvent("file_export", `pdf:${ext}`);
       return saved;
     },
 
@@ -109,6 +113,7 @@ export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
         first ??= added;
       }
       if (!first) return "";
+      trackEvent("file_export", "pdf:split", files.length);
       const { w, h } = get(deskMetrics);
       openDoc(first.id, w, h);
       return first.name;
@@ -116,6 +121,7 @@ export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
 
     async savePageImage(name, bytes) {
       downloadBytes(bytes, name, "image/png");
+      trackEvent("file_convert", "pdf-to-png");
       return true;
     },
 
@@ -163,5 +169,5 @@ export function createWebPdfHost(win: DeskWin, doc: Doc): PdfHost {
     onPages(pages) {
       updateDocMeta(doc.id, { pages });
     },
-  };
+  }, { kind: doc.kind, ext: doc.ext });
 }

@@ -5,14 +5,26 @@
   // line endings. Files too large to edit open in the read-only LargeTextView.
   import { onDestroy, onMount, tick } from "svelte";
   import type { TextDoc, TextHost, WorkspaceMenuItem } from "../contracts";
-  import { copyName } from "../../vocabulary";
+  import { ACTIONS, copyName } from "../../vocabulary";
   import { cancelledMessage, readOnlyMessage } from "../../limits";
-  import { countText, findPattern, isCodeExt, isTooLargeForEditing, type LargeTextInfo, type TextDescription } from "./textFormat";
+  import {
+    MARKDOWN_PREVIEW_KEY,
+    TEXT_READ_ONLY_KEY,
+    countText,
+    findPattern,
+    isCodeExt,
+    isTooLargeForEditing,
+    looksMinified,
+    type LargeTextInfo,
+    type TextDescription,
+  } from "./textFormat";
+  import { foldExtensions, foldKeymap, languageExtensions } from "./textLanguage";
   import { isJobCancelled, type JobProgress } from "../jobs";
   import JobStatus from "../JobStatus.svelte";
   import TransformPanel from "../TransformPanel.svelte";
   import FindBar from "../FindBar.svelte";
   import LargeTextView from "./LargeTextView.svelte";
+  import StructuredTreeView from "./StructuredTreeView.svelte";
   import { Compartment, EditorState, StateEffect, StateField } from "@codemirror/state";
   import {
     Decoration,
@@ -34,6 +46,7 @@
     textFormatFor,
     transformById,
     type TextOp,
+    type TextProblem,
     type TextTarget,
     type TextSaveFormat,
     type TransformDef,
@@ -44,13 +57,56 @@
   export let doc: TextDoc;
   export let host: TextHost;
   export let showFooter = true;
+  export let onSummary:
+    | ((summary: {
+        encoding: string;
+        lineEnding: string;
+        lines: number;
+        words: number;
+        characters: number;
+        headings: { level: number; text: string; line: number }[];
+      }) => void)
+    | undefined = undefined;
 
   const code = isCodeExt(doc.ext);
-  const markdown = textFormatFor(doc.ext) === "markdown";
+  const structuredFormat = textFormatFor(doc.ext);
+  const markdown = structuredFormat === "markdown";
+  const formattable = structuredFormat === "json" || structuredFormat === "xml";
+  const validatable =
+    structuredFormat === "json" ||
+    structuredFormat === "ndjson" ||
+    structuredFormat === "yaml" ||
+    structuredFormat === "xml";
+  const formatName =
+    structuredFormat
+      ? ({ json: "JSON", ndjson: "NDJSON", yaml: "YAML", xml: "XML" } as Record<string, string>)[structuredFormat] ??
+        structuredFormat.toUpperCase()
+      : "";
   const FIND_LIMIT = 5000;
+  /** Above this, passive validation waits for explicit Validate so giant files stay snappy. */
+  const AUTO_VALIDATE_CAP = 5 * 1024 * 1024;
   /** Above this, edits still work but the whole-string status counts wait for a pause. */
   const STATUS_PAUSE = 400;
   const formatNumber = (value: number) => value.toLocaleString("en-US");
+
+  function initialReadOnly(): boolean {
+    try {
+      return typeof localStorage !== "undefined" && localStorage.getItem(TEXT_READ_ONLY_KEY) === "1";
+    } catch {
+      return false;
+    }
+  }
+
+  function initialPreviewMode(startReadOnly: boolean): "off" | "side" | "only" {
+    if (!markdown) return "off";
+    try {
+      const stored = typeof localStorage !== "undefined" ? localStorage.getItem(MARKDOWN_PREVIEW_KEY) : null;
+      if (stored === "off" || stored === "side" || stored === "only") return stored;
+    } catch {
+      // Ignore storage errors.
+    }
+    return startReadOnly ? "only" : "off";
+  }
 
   /** The text read before the editor mounted, and what Save a Copy/revert fall back to. */
   let text = "";
@@ -60,13 +116,38 @@
   let noteTimer: ReturnType<typeof setTimeout> | undefined;
   let countTimer: ReturnType<typeof setTimeout> | undefined;
   let selectionTimer: ReturnType<typeof setTimeout> | undefined;
+  let validateTimer: ReturnType<typeof setTimeout> | undefined;
+  let validateRun = 0;
   let description: TextDescription | null = null;
+  let validation: { state: "idle" | "valid" | "invalid"; problem: TextProblem | null } = {
+    state: "idle",
+    problem: null,
+  };
 
   let editorHost: HTMLDivElement | undefined;
   let view: EditorView | undefined;
+  let formattedHost: HTMLDivElement | undefined;
+  let formattedView: EditorView | undefined;
 
   let wrap = !code;
   let lineNumbersOn = code;
+  let readOnly = initialReadOnly();
+  let foldable = false;
+  let viewMode: "raw" | "formatted" | "tree" = "raw";
+  let formattedText = "";
+  let formattedAuto = false;
+  let treeSource = "";
+  let treeView: { focusFilter: () => Promise<void> } | undefined;
+  let hasText = false;
+  let zoom = 1;
+  const ZOOM_MIN = 0.75;
+  const ZOOM_MAX = 2;
+  const ZOOM_STEP = 0.125;
+  let copied = false;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let goOpen = false;
+  let goValue = 1;
+  let goInput: HTMLInputElement | undefined;
   let caret = { line: 1, column: 1 };
   let lineCount = 1;
   let counts = { words: 0, characters: 0 };
@@ -74,7 +155,7 @@
   let selectedCounts: { words: number; characters: number } | null = null;
 
   // ---- Markdown preview: beside the text, or instead of it ----
-  let previewMode: "off" | "side" | "only" = "off";
+  let previewMode: "off" | "side" | "only" = initialPreviewMode(readOnly);
   let previewHtml = "";
   let previewTimer: ReturnType<typeof setTimeout> | undefined;
   let previewRun = 0;
@@ -102,12 +183,24 @@
   let largeOpening = false;
   let openProgress: JobProgress = { done: 0, label: "Reading the file" };
   let openController: AbortController | null = null;
-  let largeView: { find: () => Promise<void> } | undefined;
+  let largeView: { find: () => Promise<void>; openGoTo: () => Promise<void>; copyLine: () => Promise<void> } | undefined;
 
   // ---- Editor wiring ----
 
   const wrapCompartment = new Compartment();
   const gutterCompartment = new Compartment();
+  const foldCompartment = new Compartment();
+  const languageCompartment = new Compartment();
+  const readOnlyCompartment = new Compartment();
+  const formattedWrapCompartment = new Compartment();
+  const formattedGutterCompartment = new Compartment();
+
+  /** The CodeMirror view currently shown to the user (Formatted read-only view or Raw editor). */
+  function activeView(): EditorView | undefined {
+    return viewMode === "formatted" ? formattedView ?? view : view;
+  }
+
+  $: effectiveReadOnly = readOnly || viewMode !== "raw";
 
   /** Highlights every match while Find is open, with the current one stronger. */
   const matchEffect = StateEffect.define<{ matches: Match[]; active: number }>();
@@ -142,7 +235,7 @@
         backgroundColor: "transparent",
         color: "var(--text-primary)",
         fontFamily: code ? "var(--font-mono)" : "var(--font-ui)",
-        fontSize: "var(--text-sm)",
+        fontSize: "calc(var(--text-sm) * var(--text-zoom, 1))",
         fontWeight: "400",
         lineHeight: code ? "1.6" : "1.65",
       },
@@ -158,6 +251,16 @@
         paddingTop: "16px",
       },
       ".cm-lineNumbers .cm-gutterElement": { padding: "0 8px 0 12px", minWidth: "20px" },
+      ".cm-foldGutter .cm-gutterElement": { padding: "0 4px 0 2px", cursor: "pointer" },
+      ".cm-matchingBracket": { backgroundColor: "var(--syntax-bracket-bg)", borderRadius: "var(--radius-inline)" },
+      ".cm-foldPlaceholder": {
+        backgroundColor: "var(--bg-subtle)",
+        border: "1px solid var(--border-strong)",
+        borderRadius: "var(--radius-inline)",
+        color: "var(--text-secondary)",
+        padding: "0 4px",
+        margin: "0 2px",
+      },
     });
   }
 
@@ -166,7 +269,7 @@
   }
 
   function gutterExtensions() {
-    return lineNumbersOn && !wrap ? lineNumbers() : [];
+    return lineNumbersOn ? lineNumbers() : [];
   }
 
   function findKeymap() {
@@ -202,8 +305,34 @@
         },
       },
       {
+        key: "Alt-Mod-g",
+        run: () => {
+          void goToLine();
+          return true;
+        },
+      },
+      {
+        key: "Shift-Mod-c",
+        run: () => {
+          void copyAll();
+          return true;
+        },
+      },
+      {
+        key: "Mod-e",
+        run: () => {
+          toggleReadOnly();
+          return true;
+        },
+      },
+      {
         key: "Escape",
         run: () => {
+          if (goOpen) {
+            goOpen = false;
+            activeView()?.focus();
+            return true;
+          }
           if (!findOpen) return false;
           closeFind();
           return true;
@@ -212,8 +341,9 @@
       {
         key: "Shift-F10",
         run: () => {
-          if (!host.showMenu || !view) return false;
-          const rect = view.dom.getBoundingClientRect();
+          const target = activeView();
+          if (!host.showMenu || !target) return false;
+          const rect = target.dom.getBoundingClientRect();
           openEditorMenu(rect.left + 32, rect.top + 44);
           return true;
         },
@@ -221,10 +351,15 @@
     ];
   }
 
-  function extensions() {
+  function extensions(sample = text) {
+    const lang = languageExtensions(doc.ext, sample.slice(0, 2048));
+    foldable = lang.foldable;
     return [
       wrapCompartment.of(wrapExtensions()),
       gutterCompartment.of(gutterExtensions()),
+      foldCompartment.of(foldExtensions(foldable)),
+      languageCompartment.of(lang.extensions),
+      readOnlyCompartment.of(EditorState.readOnly.of(readOnly)),
       history(),
       drawSelection(),
       highlightSpecialChars(),
@@ -238,6 +373,7 @@
       editorTheme(),
       keymap.of([
         ...findKeymap(),
+        ...foldKeymap,
         ...(code ? [indentWithTab] : []),
         ...defaultKeymap,
         ...historyKeymap,
@@ -251,6 +387,10 @@
           return true;
         },
         beforeinput(event) {
+          if (readOnly) {
+            event.preventDefault();
+            return true;
+          }
           // The shell's Undo/Redo menu sends document.execCommand; route it to editor history.
           if (event.inputType === "historyUndo" && view) {
             event.preventDefault();
@@ -268,16 +408,52 @@
     ];
   }
 
+  function formattedExtensions(sample: string) {
+    const lang = languageExtensions(doc.ext, sample.slice(0, 2048));
+    return [
+      formattedWrapCompartment.of(wrapExtensions()),
+      formattedGutterCompartment.of(gutterExtensions()),
+      foldExtensions(lang.foldable),
+      lang.extensions,
+      EditorState.readOnly.of(true),
+      drawSelection(),
+      highlightSpecialChars(),
+      matchField,
+      EditorState.tabSize.of(2),
+      EditorView.contentAttributes.of({
+        spellcheck: "false",
+        autocapitalize: "off",
+        "aria-label": `Formatted view of ${doc.name}`,
+      }),
+      editorTheme(),
+      keymap.of([...findKeymap(), ...foldKeymap, ...defaultKeymap]),
+      EditorView.updateListener.of((update) => {
+        if (update.selectionSet && viewMode === "formatted") updateCaret(update.state);
+      }),
+      EditorView.domEventHandlers({
+        contextmenu(event) {
+          if (!host.showMenu) return false;
+          event.preventDefault();
+          openEditorMenu(event.clientX, event.clientY);
+          return true;
+        },
+      }),
+    ];
+  }
+
   function makeState(value: string): EditorState {
-    return EditorState.create({ doc: value, extensions: extensions() });
+    return EditorState.create({ doc: value, extensions: extensions(value) });
   }
 
   function mountEditor(value: string) {
     if (view || !editorHost) return;
     view = new EditorView({ state: makeState(value), parent: editorHost });
+    hasText = view.state.doc.length > 0;
     lineCount = view.state.doc.lines;
     updateCaret(view.state);
     scheduleStatus();
+    scheduleValidation(0);
+    if (markdown && previewMode !== "off") queuePreviewFromEditor();
     if (findOpen) queueFind();
   }
 
@@ -296,13 +472,15 @@
 
   function onUpdate(update: ViewUpdate) {
     if (update.docChanged) {
+      hasText = update.state.doc.length > 0;
       lineCount = update.state.doc.lines;
       queueSave();
       scheduleStatus();
-      if (findOpen) queueFind();
+      scheduleValidation();
+      if (findOpen && viewMode === "raw") queueFind();
       if (markdown && previewMode !== "off") queuePreviewFromEditor();
     }
-    if (update.selectionSet || update.docChanged) updateCaret(update.state);
+    if ((update.selectionSet || update.docChanged) && viewMode === "raw") updateCaret(update.state);
   }
 
   function updateCaret(state: EditorState) {
@@ -333,11 +511,38 @@
     countTimer = setTimeout(refreshStatus, STATUS_PAUSE);
   }
 
+  function extractHeadings(source: string): { level: number; text: string; line: number }[] {
+    if (!markdown) return [];
+    const list: { level: number; text: string; line: number }[] = [];
+    let inFence = false;
+    const lines = source.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*```/.test(line)) {
+        inFence = !inFence;
+        continue;
+      }
+      if (inFence) continue;
+      const match = /^(#{1,4})\s+(.+?)\s*#*\s*$/.exec(line);
+      if (match) list.push({ level: match[1].length, text: match[2], line: i + 1 });
+    }
+    return list;
+  }
+
   /** Word and character counts are the one whole-file cost, so they wait for a pause. */
   function refreshStatus() {
     if (!view) return;
+    const currentText = view.state.doc.toString();
     lineCount = view.state.doc.lines;
-    counts = countText(view.state.doc.toString());
+    counts = countText(currentText);
+    onSummary?.({
+      encoding: shownDescription?.encoding ?? description?.encoding ?? "UTF-8",
+      lineEnding: shownDescription?.lineEnding ?? description?.lineEnding ?? "LF",
+      lines: lineCount,
+      words: counts.words,
+      characters: counts.characters,
+      headings: extractHeadings(currentText),
+    });
   }
 
   // ---- Saving ----
@@ -417,14 +622,72 @@
       text = original;
       if (view) {
         view.setState(makeState(original));
+        hasText = view.state.doc.length > 0;
         updateCaret(view.state);
         lineCount = view.state.doc.lines;
         refreshStatus();
+        scheduleValidation(0);
+        if (markdown && previewMode !== "off") queuePreviewFromEditor();
+        if (viewMode === "formatted") void enterFormattedView(true);
+        else if (viewMode === "tree") treeSource = original;
       }
       host.noteChange?.(original);
       await host.saveWorking(original);
     } catch (err) {
       host.notify(err instanceof Error ? err.message : String(err || "The original could not be restored."));
+    }
+  }
+
+  /** Reload the file from disk (for live reload when changed externally). */
+  export async function reloadFromDisk() {
+    if (loading || largeOpening) return;
+    if (largeInfo) {
+      await host.closeLarge?.().catch(() => undefined);
+      largeInfo = null;
+      await openLargeDocument();
+      return;
+    }
+    try {
+      const fresh = (await host.readText()).replace(/\r\n?/g, "\n");
+      text = fresh;
+      description = (await host.describeText?.().catch(() => null)) ?? description;
+      if (view) {
+        const scrollTop = view.scrollDOM.scrollTop;
+        const head = Math.min(view.state.selection.main.head, fresh.length);
+        view.setState(makeState(fresh));
+        view.dispatch({ selection: { anchor: head } });
+        view.scrollDOM.scrollTop = scrollTop;
+        hasText = view.state.doc.length > 0;
+        lineCount = view.state.doc.lines;
+        updateCaret(view.state);
+        refreshStatus();
+        scheduleValidation(0);
+        if (markdown && previewMode !== "off") queuePreviewFromEditor();
+        if (viewMode === "formatted") void enterFormattedView(true);
+        else if (viewMode === "tree") treeSource = fresh;
+      }
+      host.noteChange?.(fresh);
+      await host.saveWorking(fresh);
+    } catch {
+      // Ignore transient read errors while another process finishes writing.
+    }
+  }
+
+  /** Put the caret at `line` (1-based), e.g. from the File Info Markdown outline. */
+  export function jumpToLine(line: number) {
+    const switched = viewMode !== "raw" || (markdown && previewMode === "only");
+    if (viewMode !== "raw") exitFormattedView();
+    if (markdown && previewMode === "only") {
+      previewMode = "side";
+      queuePreviewFromEditor();
+    }
+    if (switched) {
+      void tick().then(() => {
+        view?.requestMeasure();
+        goTo(line, 1);
+      });
+    } else {
+      goTo(line, 1);
     }
   }
 
@@ -458,6 +721,243 @@
     if (view) {
       redoCommand(view);
       view.focus();
+    }
+  }
+
+  export function zoomIn() {
+    zoom = Math.min(ZOOM_MAX, Math.round((zoom + ZOOM_STEP) * 1000) / 1000);
+    void tick().then(() => {
+      view?.requestMeasure();
+      formattedView?.requestMeasure();
+    });
+  }
+
+  export function zoomOut() {
+    zoom = Math.max(ZOOM_MIN, Math.round((zoom - ZOOM_STEP) * 1000) / 1000);
+    void tick().then(() => {
+      view?.requestMeasure();
+      formattedView?.requestMeasure();
+    });
+  }
+
+  export function actualSize() {
+    zoom = 1;
+    void tick().then(() => {
+      view?.requestMeasure();
+      formattedView?.requestMeasure();
+    });
+  }
+
+  async function writeClipboard(value: string, message: string, flashButton = false) {
+    if (!value) {
+      host.notify("Nothing to copy.");
+      return;
+    }
+    try {
+      if (host.copyText) await host.copyText(value);
+      else await navigator.clipboard.writeText(value);
+      if (flashButton) {
+        copied = true;
+        clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => (copied = false), 1500);
+      }
+      host.notify(message);
+    } catch {
+      host.notify("The clipboard isn't available here. Select all and use ⌘C instead.");
+    }
+  }
+
+  export async function copyAll() {
+    if (largeInfo) {
+      await largeView?.copyLine();
+      return;
+    }
+    if (loading || largeOpening || error) return;
+    const value = viewMode === "formatted" && formattedText ? formattedText : docText();
+    const message =
+      viewMode === "formatted" && formattedText
+        ? `Copied formatted ${doc.name}.`
+        : `Copied all the text of ${doc.name}.`;
+    await writeClipboard(value, message, true);
+  }
+
+  async function copyFormattedVariant(kind: "pretty" | "minified") {
+    if (!formattable || !host.transformText) return;
+    try {
+      const op: TextOp =
+        kind === "pretty"
+          ? { kind: "pretty-print", format: structuredFormat!, indent: "2" }
+          : { kind: "minify", format: structuredFormat! };
+      const result = await host.transformText(docText(), op);
+      await writeClipboard(
+        result.text,
+        kind === "pretty" ? `Copied formatted ${doc.name}.` : `Copied minified ${doc.name}.`,
+      );
+    } catch (err) {
+      host.notify(err instanceof Error ? err.message : String(err || "Could not format this file."));
+    }
+  }
+
+  export async function goToLine() {
+    if (largeInfo) {
+      await largeView?.openGoTo();
+      return;
+    }
+    const target = activeView();
+    if (loading || largeOpening || error || !target) return;
+    goOpen = true;
+    goValue = caret.line;
+    await tick();
+    goInput?.focus();
+    goInput?.select();
+  }
+
+  function submitGoToLine() {
+    goOpen = false;
+    const targetLine = Math.round(Number(goValue) || 1);
+    if (viewMode === "tree") {
+      exitFormattedView();
+      void tick().then(() => {
+        view?.requestMeasure();
+        goTo(targetLine, 1);
+      });
+      return;
+    }
+    goTo(targetLine, 1);
+  }
+
+  function goKeydown(event: KeyboardEvent) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      submitGoToLine();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      goOpen = false;
+      activeView()?.focus();
+    }
+  }
+
+  // ---- Non-destructive Formatted view (JSON / XML) and Read-only toggle ----
+
+  function setReadOnly(next: boolean, announce = false) {
+    readOnly = next;
+    view?.dispatch({ effects: readOnlyCompartment.reconfigure(EditorState.readOnly.of(readOnly)) });
+    if (readOnly && replaceOpen) replaceOpen = false;
+    if (announce) host.notify(readOnly ? "Read-only mode on." : "Editing enabled.");
+  }
+
+  function toggleReadOnly() {
+    if (viewMode !== "raw") {
+      exitFormattedView();
+      if (readOnly) setReadOnly(false, true);
+      return;
+    }
+    setReadOnly(!readOnly, true);
+  }
+
+  function enterTreeView() {
+    if (!formattable) return;
+    formattedView?.destroy();
+    formattedView = undefined;
+    treeSource = docText();
+    viewMode = "tree";
+    if (replaceOpen) replaceOpen = false;
+  }
+
+  async function enterFormattedView(silent = false) {
+    if (!formattable || !host.transformText || !structuredFormat) return;
+    try {
+      const result = await host.transformText(docText(), {
+        kind: "pretty-print",
+        format: structuredFormat,
+        indent: "2",
+      });
+      formattedText = result.text;
+      formattedAuto = silent;
+      viewMode = "formatted";
+      if (replaceOpen) replaceOpen = false;
+      await tick();
+      formattedView?.destroy();
+      formattedView = undefined;
+      if (formattedHost) {
+        formattedView = new EditorView({
+          state: EditorState.create({ doc: formattedText, extensions: formattedExtensions(formattedText) }),
+          parent: formattedHost,
+        });
+        lineCount = formattedView.state.doc.lines;
+        updateCaret(formattedView.state);
+        if (findOpen) queueFind();
+      }
+    } catch (err) {
+      if (viewMode === "formatted") exitFormattedView();
+      if (!silent) {
+        host.notify(err instanceof Error ? err.message : String(err || "Fix syntax errors to view formatted."));
+      }
+    }
+  }
+
+  function exitFormattedView() {
+    if (viewMode === "raw") return;
+    viewMode = "raw";
+    formattedAuto = false;
+    formattedView?.destroy();
+    formattedView = undefined;
+    if (view) {
+      lineCount = view.state.doc.lines;
+      updateCaret(view.state);
+      if (findOpen) queueFind();
+      void tick().then(() => view?.requestMeasure());
+    }
+  }
+
+  function applyFormattedToFile() {
+    if (!view || !formattedText) return;
+    if (readOnly) setReadOnly(false);
+    const next = formattedText;
+    exitFormattedView();
+    view.dispatch({
+      changes: { from: 0, to: view.state.doc.length, insert: next },
+      selection: { anchor: 0 },
+    });
+    view.focus();
+    host.notify(`Formatted ${doc.name}.`);
+  }
+
+  // ---- Passive validation for JSON, NDJSON, YAML, XML ----
+
+  function scheduleValidation(delay = 500) {
+    if (!validatable || !host.validateText || !structuredFormat) return;
+    clearTimeout(validateTimer);
+    if (docLength() > AUTO_VALIDATE_CAP) {
+      validation = { state: "idle", problem: null };
+      return;
+    }
+    validateTimer = setTimeout(async () => {
+      if (!host.validateText || !structuredFormat) return;
+      const run = (validateRun += 1);
+      try {
+        const problem = await host.validateText(docText(), structuredFormat);
+        if (run !== validateRun) return;
+        validation = problem ? { state: "invalid", problem } : { state: "valid", problem: null };
+      } catch {
+        if (run === validateRun) validation = { state: "idle", problem: null };
+      }
+    }, delay);
+  }
+
+  function jumpToProblem() {
+    const problem = validation.problem;
+    if (!problem) return;
+    const switched = viewMode !== "raw";
+    if (switched) exitFormattedView();
+    host.notify(`Not valid ${formatName}. Line ${problem.line}, column ${problem.column}: ${problem.message}.`);
+    if (switched) {
+      void tick().then(() => {
+        view?.requestMeasure();
+        goTo(problem.line, problem.column);
+      });
+    } else {
+      goTo(problem.line, problem.column);
     }
   }
 
@@ -569,6 +1069,11 @@
       void refreshPreview();
       return;
     }
+    if (readOnly) {
+      host.notify("Turn off Read-only to transform this file.");
+      return;
+    }
+    if (viewMode === "formatted") exitFormattedView();
     if (needsPanel(def)) {
       setPanel(def, range);
       panelSettings = initialSettings(def);
@@ -602,15 +1107,16 @@
 
   /** Put the caret at a 1-based line and column and bring it into view. */
   function goTo(line: number, column: number) {
-    if (!view) return;
-    const target = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
+    const targetView = activeView();
+    if (!targetView) return;
+    const target = targetView.state.doc.line(Math.max(1, Math.min(line, targetView.state.doc.lines)));
     const at = Math.min(target.from + Math.max(0, column - 1), target.to);
-    view.dispatch({
+    targetView.dispatch({
       selection: { anchor: at },
       effects: EditorView.scrollIntoView(at, { y: "center" }),
     });
-    view.focus();
-    updateCaret(view.state);
+    targetView.focus();
+    updateCaret(targetView.state);
   }
 
   /** The new file's name: this file's name with the target's extension. */
@@ -709,13 +1215,18 @@
       await largeView?.find();
       return;
     }
+    if (viewMode === "tree") {
+      await treeView?.focusFilter();
+      return;
+    }
     findOpen = true;
-    if (replace) replaceOpen = true;
-    if (view) {
-      const selection = view.state.selection.main;
+    if (replace && !effectiveReadOnly) replaceOpen = true;
+    const target = activeView();
+    if (target) {
+      const selection = target.state.selection.main;
       const length = selection.to - selection.from;
       if (length > 0 && length <= 10_000) {
-        const selected = view.state.sliceDoc(selection.from, selection.to);
+        const selected = target.state.sliceDoc(selection.from, selection.to);
         if (!selected.includes("\n")) query = selected;
       }
     }
@@ -731,7 +1242,7 @@
     current = -1;
     patternError = "";
     applyHighlights();
-    view?.focus();
+    activeView()?.focus();
   }
 
   function queueFind() {
@@ -740,7 +1251,8 @@
   }
 
   function recomputeMatches() {
-    if (!view) return;
+    const target = activeView();
+    if (!target) return;
     patternError = "";
     if (!findOpen || !query) {
       matches = [];
@@ -761,7 +1273,7 @@
     const found: Match[] = [];
     try {
       if (useRegex) {
-        const cursor = new RegExpCursor(view.state.doc, query, { ignoreCase: !matchCase });
+        const cursor = new RegExpCursor(target.state.doc, query, { ignoreCase: !matchCase });
         cursor.next();
         while (!cursor.done && found.length < FIND_LIMIT) {
           const { from, to } = cursor.value;
@@ -770,7 +1282,7 @@
         }
       } else {
         const cursor = new SearchCursor(
-          view.state.doc,
+          target.state.doc,
           query,
           0,
           undefined,
@@ -792,13 +1304,15 @@
   }
 
   function applyHighlights() {
-    if (!view) return;
-    view.dispatch({ effects: matchEffect.of({ matches: findOpen ? matches : [], active: current }) });
+    const target = activeView();
+    if (!target) return;
+    target.dispatch({ effects: matchEffect.of({ matches: findOpen ? matches : [], active: current }) });
   }
 
   function reveal(match: Match) {
-    if (!view) return;
-    view.dispatch({
+    const target = activeView();
+    if (!target) return;
+    target.dispatch({
       selection: { anchor: match.from, head: match.to },
       effects: EditorView.scrollIntoView(match.from, { y: "center" }),
     });
@@ -862,21 +1376,22 @@
   }
 
   async function copySelection(cut: boolean) {
-    if (!view) return;
-    const selection = view.state.selection.main;
-    const value = view.state.sliceDoc(selection.from, selection.to);
+    const target = activeView();
+    if (!target) return;
+    const selection = target.state.selection.main;
+    const value = target.state.sliceDoc(selection.from, selection.to);
     if (!value) return;
     try {
       if (host.copyText) await host.copyText(value);
       else await navigator.clipboard.writeText(value);
-      if (cut) replaceRange(selection.from, selection.to, "");
+      if (cut && !effectiveReadOnly && target === view) replaceRange(selection.from, selection.to, "");
     } catch {
       host.notify("The clipboard isn't available here. Use ⌘C instead.");
     }
   }
 
   async function paste() {
-    if (!view) return;
+    if (!view || effectiveReadOnly) return;
     const selection = view.state.selection.main;
     try {
       const value = await navigator.clipboard.readText();
@@ -887,7 +1402,7 @@
   }
 
   function historyStep(kind: "undo" | "redo") {
-    if (!view) return;
+    if (!view || effectiveReadOnly) return;
     if (kind === "undo") undoCommand(view);
     else redoCommand(view);
     view.focus();
@@ -904,7 +1419,8 @@
   function openEditorMenu(x: number, y: number) {
     if (!host.showMenu) return;
     const show = host.showMenu;
-    const hasSelection = Boolean(view && !view.state.selection.main.empty);
+    const target = activeView();
+    const hasSelection = Boolean(target && !target.state.selection.main.empty);
     // A submenu row (docs/VISUAL_AUDIT.md 2.11): a menu with submenus opens `items`; a host
     // without them runs `action`, which reopens the menu in place with the child rows.
     const submenu = (label: string, children: WorkspaceMenuItem[]): WorkspaceMenuItem => ({
@@ -913,26 +1429,43 @@
       action: () => show(x, y, children),
     });
     const items: WorkspaceMenuItem[] = [
-      { label: "Undo", icon: "undo", shortcut: "⌘Z", action: () => historyStep("undo") },
-      { label: "Redo", icon: "redo", shortcut: "⇧⌘Z", action: () => historyStep("redo") },
-      { separator: true },
-      { label: "Cut", icon: "cut", shortcut: "⌘X", disabled: !hasSelection, action: () => void copySelection(true) },
+      ...(!effectiveReadOnly
+        ? [
+            { label: "Undo", icon: "undo", shortcut: "⌘Z", action: () => historyStep("undo") },
+            { label: "Redo", icon: "redo", shortcut: "⇧⌘Z", action: () => historyStep("redo") },
+            { separator: true },
+            { label: "Cut", icon: "cut", shortcut: "⌘X", disabled: !hasSelection, action: () => void copySelection(true) },
+          ]
+        : []),
       { label: "Copy", icon: "copy", shortcut: "⌘C", disabled: !hasSelection, action: () => void copySelection(false) },
-      { label: "Paste", icon: "clipboard-text", shortcut: "⌘V", action: () => void paste() },
+      { label: ACTIONS.copyAllText, icon: "copy", shortcut: "⇧⌘C", disabled: !docLength(), action: () => void copyAll() },
+      ...(formattable && host.transformText
+        ? [
+            ...(viewMode === "formatted"
+              ? [{ label: "Copy Raw Text", action: () => void writeClipboard(docText(), `Copied raw ${doc.name}.`) }]
+              : [{ label: "Copy Formatted", action: () => void copyFormattedVariant("pretty") }]),
+            { label: "Copy Minified", action: () => void copyFormattedVariant("minified") },
+          ]
+        : []),
+      ...(!effectiveReadOnly
+        ? [{ label: "Paste", icon: "clipboard-text", shortcut: "⌘V", action: () => void paste() }]
+        : []),
       {
         label: "Select All",
         shortcut: "⌘A",
         action: () => {
-          if (!view) return;
-          view.dispatch({ selection: { anchor: 0, head: view.state.doc.length } });
-          view.focus();
+          if (!target) return;
+          target.dispatch({ selection: { anchor: 0, head: target.state.doc.length } });
+          target.focus();
         },
       },
       { separator: true },
       { label: "Find…", icon: "search", shortcut: "⌘F", action: () => void find() },
-      { label: "Find and Replace…", shortcut: "⌥⌘F", action: () => void find(true) },
+      ...(!effectiveReadOnly
+        ? [{ label: "Find and Replace…", shortcut: "⌥⌘F", action: () => void find(true) }]
+        : []),
     ];
-    if (hasSelection && host.transformText) {
+    if (hasSelection && host.transformText && !effectiveReadOnly) {
       // The selected text: change its case, sort its lines, encode or decode it. Transform
       // rows carry no icon: the wand marks the Transform menu, not its items (2.11 R3).
       items.push(
@@ -959,14 +1492,88 @@
 
   function onPreviewMode(event: Event) {
     previewMode = (event.currentTarget as HTMLSelectElement).value as "off" | "side" | "only";
+    try {
+      localStorage.setItem(MARKDOWN_PREVIEW_KEY, previewMode);
+    } catch {
+      // Ignore storage errors.
+    }
     if (previewMode === "off") previewHtml = "";
     else queuePreviewFromEditor();
     void tick().then(() => view?.requestMeasure());
   }
 
-  /** Links in the preview don't navigate this window away. */
+  /** External links open in the system browser; anchor links jump inside the preview. */
   function previewClick(event: MouseEvent) {
-    if ((event.target as HTMLElement | null)?.closest("a")) event.preventDefault();
+    const link = (event.target as HTMLElement | null)?.closest("a");
+    if (!link) return;
+    event.preventDefault();
+    const href = link.getAttribute("href")?.trim() ?? "";
+    if (!href) return;
+    if (href.startsWith("#")) {
+      const container = event.currentTarget as HTMLElement;
+      const slug = decodeURIComponent(href.slice(1)).toLowerCase();
+      const target =
+        container.querySelector<HTMLElement>(`[id="${CSS.escape(slug)}"]`) ??
+        [...container.querySelectorAll<HTMLElement>("h1, h2, h3, h4, h5, h6")].find(
+          (heading) =>
+            (heading.textContent ?? "")
+              .trim()
+              .toLowerCase()
+              .replace(/[^\w\s-]/g, "")
+              .replace(/\s+/g, "-") === slug,
+        );
+      target?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
+    if (/^(https?:|mailto:)/i.test(href) && host.openUrl) {
+      void host.openUrl(href).catch(() => host.notify("That link could not be opened."));
+    }
+  }
+
+  /** Add a quiet Copy button to every fenced code block in Markdown preview. */
+  function enhancePreview(node: HTMLElement, _html: string) {
+    function wire() {
+      for (const pre of node.querySelectorAll("pre")) {
+        if (pre.querySelector(".md-code-copy")) continue;
+        const codeEl = pre.querySelector("code");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "md-code-copy";
+        button.textContent = "Copy";
+        button.title = "Copy code block";
+        button.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          const content = codeEl?.textContent ?? pre.textContent ?? "";
+          void writeClipboard(content, "Copied code block.").then(() => {
+            button.textContent = "Copied";
+            setTimeout(() => {
+              if (button.isConnected) button.textContent = "Copy";
+            }, 1500);
+          });
+        });
+        pre.appendChild(button);
+      }
+    }
+    wire();
+    return {
+      update() {
+        wire();
+      },
+    };
+  }
+
+  function openPreviewMenu(event: MouseEvent) {
+    if (!host.showMenu) return;
+    event.preventDefault();
+    const selected = window.getSelection()?.toString() ?? "";
+    const items: WorkspaceMenuItem[] = [
+      ...(selected
+        ? [{ label: "Copy", icon: "copy", shortcut: "⌘C", action: () => void writeClipboard(selected, "Copied.") }]
+        : []),
+      { label: ACTIONS.copyAllText, icon: "copy", shortcut: "⇧⌘C", action: () => void copyAll() },
+      { label: "Copy Rendered HTML", action: () => void writeClipboard(previewHtml, "Copied HTML.") },
+    ];
+    host.showMenu(event.clientX, event.clientY, items);
   }
 
   // ---- Layout toggles ----
@@ -978,7 +1585,16 @@
         gutterCompartment.reconfigure(gutterExtensions()),
       ],
     });
-    void tick().then(() => view?.requestMeasure());
+    formattedView?.dispatch({
+      effects: [
+        formattedWrapCompartment.reconfigure(wrapExtensions()),
+        formattedGutterCompartment.reconfigure(gutterExtensions()),
+      ],
+    });
+    void tick().then(() => {
+      view?.requestMeasure();
+      formattedView?.requestMeasure();
+    });
   }
 
   function onWrapChange(event: Event) {
@@ -1037,6 +1653,9 @@
       loading = false;
       await tick();
       mountEditor(text);
+      if ((structuredFormat === "json" || structuredFormat === "xml") && host.transformText && looksMinified(text, structuredFormat)) {
+        void enterFormattedView(true);
+      }
     } catch (err) {
       const message = messageOf(err, "This file could not be read.");
       if (host.openLarge && isTooLargeForEditing(message)) {
@@ -1073,25 +1692,63 @@
     clearTimeout(selectionTimer);
     clearTimeout(previewTimer);
     clearTimeout(findTimer);
+    clearTimeout(copiedTimer);
+    clearTimeout(validateTimer);
     openController?.abort();
+    formattedView?.destroy();
+    formattedView = undefined;
     view?.destroy();
     view = undefined;
     if (largeInfo) void host.closeLarge?.().catch(() => undefined);
   });
 </script>
 
-<div class="desk-text-shell">
+<div class="desk-text-shell" style:--text-zoom={zoom}>
 <div class="desk-text">
   {#if !loading && !largeOpening && !largeInfo && !error}
     <div class="desk-workspace-tools">
-      <label class="toggle" title={wrap ? "Line numbers show when lines don't wrap" : undefined}>
+      <label class="toggle">
         <input type="checkbox" bind:checked={wrap} onchange={onWrapChange} /> Wrap lines
       </label>
-      {#if !wrap}
-        <!-- CM numbers wrapped lines too, but wrapped prose reads better without them. -->
-        <label class="toggle"><input type="checkbox" bind:checked={lineNumbersOn} onchange={onLineNumbersChange} /> Line numbers</label>
+      <label class="toggle">
+        <input type="checkbox" bind:checked={lineNumbersOn} onchange={onLineNumbersChange} /> Line numbers
+      </label>
+      {#if viewMode === "raw"}
+        <label class="toggle" title="Lock editing (⌘E)">
+          <input type="checkbox" checked={readOnly} onchange={(event) => setReadOnly((event.currentTarget as HTMLInputElement).checked)} /> Read-only
+        </label>
+      {/if}
+      {#if !showFooter && validation.state === "valid"}
+        <span class="status-valid">{`Valid ${formatName}`}</span>
+      {:else if !showFooter && validation.state === "invalid" && validation.problem}
+        <button type="button" class="statusbar-btn status-invalid" title={validation.problem.message} onclick={jumpToProblem}>Invalid {formatName} (Line {validation.problem.line})</button>
+      {/if}
+      {#if goOpen}
+        <div class="goto">
+          <label>
+            <span>Line</span>
+            <input
+              bind:this={goInput}
+              bind:value={goValue}
+              type="number"
+              min="1"
+              max={lineCount}
+              aria-label="Line number"
+              onkeydown={goKeydown}
+            />
+          </label>
+          <button type="button" class="btn-tool" onclick={submitGoToLine}>Go</button>
+          <button type="button" class="btn-tool" aria-label="Close Go to Line" onclick={() => { goOpen = false; activeView()?.focus(); }}>×</button>
+        </div>
       {/if}
       <span class="tools-end">
+        {#if formattable && host.transformText}
+          <span class="seg-group" role="group" aria-label="View mode">
+            <button type="button" class:active={viewMode === "raw"} aria-pressed={viewMode === "raw"} onclick={exitFormattedView}>Raw</button>
+            <button type="button" class:active={viewMode === "formatted"} aria-pressed={viewMode === "formatted"} onclick={() => void enterFormattedView(false)}>Formatted</button>
+            <button type="button" class:active={viewMode === "tree"} aria-pressed={viewMode === "tree"} onclick={enterTreeView}>Tree</button>
+          </span>
+        {/if}
         {#if markdown && host.markdownHtml}
           <!-- Each option names the preview itself, so the select reads on its own at every width. -->
           <select bind:value={previewMode} onchange={onPreviewMode} aria-label="Markdown preview">
@@ -1100,9 +1757,22 @@
             <option value="only">Preview only</option>
           </select>
         {/if}
+        <button type="button" class="btn-tool" title={`${ACTIONS.copyAllText} (⇧⌘C)`} onclick={() => void copyAll()} disabled={!hasText}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={copied ? "#i-check" : "#i-copy"}></use></svg><span class="ws-label">{copied ? "Copied" : ACTIONS.copyAllText}</span>
+        </button>
+        <button type="button" class="btn-tool" title="⌥⌘G" onclick={() => void goToLine()}>{ACTIONS.goToLine}</button>
         <button type="button" class="btn-tool" title="⌘F" onclick={() => void find()}>Find…</button>
       </span>
     </div>
+
+    {#if viewMode === "formatted"}
+      <div class="formatted-banner" role="status">
+        <span>{formattedAuto ? "Formatted for reading — original minified file is unchanged." : "Formatted for reading — the file on disk is unchanged."}</span>
+        {#if formattedText && formattedText !== docText()}
+          <button type="button" class="btn-tool" onclick={applyFormattedToFile}>Apply to File</button>
+        {/if}
+      </div>
+    {/if}
 
     {#if findOpen}
       <FindBar
@@ -1118,7 +1788,7 @@
         errorDetail={patternError}
         caseOption
         regexOption
-        replaceOption
+        replaceOption={!effectiveReadOnly}
         onStep={stepFind}
         onClose={closeFind}
         onQueryChange={() => { current = -1; queueFind(); }}
@@ -1147,15 +1817,29 @@
       <p class="desk-empty"><button type="button" class="btn-tool" onclick={() => void openLargeDocument()}>Try Again</button></p>
     {/if}
   {:else if largeInfo}
-    <LargeTextView bind:this={largeView} {doc} {host} info={largeInfo} {showFooter} />
+    <LargeTextView bind:this={largeView} {doc} {host} info={largeInfo} {showFooter} {zoom} />
   {:else}
     <div class="editor-row">
-    <div class="editor-frame" class:mono={code} class:nowrap={!wrap} class:hidden={previewMode === "only"}>
+    <div class="editor-frame" class:mono={code} class:nowrap={!wrap} class:hidden={previewMode === "only" || viewMode !== "raw"}>
       <div class="editor-host" bind:this={editorHost}></div>
     </div>
+    {#if viewMode === "formatted"}
+      <div class="editor-frame mono" class:nowrap={!wrap}>
+        <div class="editor-host" bind:this={formattedHost}></div>
+      </div>
+    {:else if viewMode === "tree" && (structuredFormat === "json" || structuredFormat === "xml")}
+      <StructuredTreeView
+        bind:this={treeView}
+        text={treeSource}
+        format={structuredFormat}
+        onCopy={(value, message) => void writeClipboard(value, message)}
+        onOpenUrl={host.openUrl ? (url) => void host.openUrl?.(url) : undefined}
+        onShowMenu={host.showMenu}
+      />
+    {/if}
     {#if markdown && previewMode !== "off"}
       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
-      <article class="md-preview" aria-label="Preview" onclick={previewClick}>{@html previewHtml}</article>
+      <article class="md-preview" aria-label="Preview" onclick={previewClick} oncontextmenu={openPreviewMenu} use:enhancePreview={previewHtml}>{@html previewHtml}</article>
     {/if}
     </div>
   {/if}
@@ -1186,8 +1870,16 @@
 <!-- File facts on the left, live state on the right (docs/VISUAL_AUDIT.md 2.6). At narrow
      widths the ws-foot-opt cells drop, leaving encoding, words and the caret (2.3). -->
 <footer class="desk-window-footer statusbar">
-  <span class="statusbar-cell ws-foot-opt">{doc.ext.toUpperCase()}</span>
+  <span class="statusbar-cell ws-foot-opt">{doc.ext ? doc.ext.toUpperCase() : "TEXT"}</span>
   {#if shownDescription}<span class="statusbar-cell" title={Object.keys(saveFormat).length ? "Save changes the file to this encoding and these line endings" : "Save keeps this encoding and these line endings"}>{shownDescription.encoding} · {shownDescription.lineEnding}{Object.keys(saveFormat).length ? " (on Save)" : ""}</span>{/if}
+  {#if validation.state === "valid"}
+    <span class="statusbar-cell status-valid">Valid {formatName}</span>
+  {:else if validation.state === "invalid" && validation.problem}
+    <button type="button" class="statusbar-cell statusbar-btn status-invalid" title={validation.problem.message} onclick={jumpToProblem}>Invalid {formatName} (Line {validation.problem.line})</button>
+  {/if}
+  {#if effectiveReadOnly}
+    <span class="statusbar-cell ws-foot-opt">{viewMode === "formatted" ? "Formatted" : viewMode === "tree" ? "Tree" : "Read-only"}</span>
+  {/if}
   <span class="statusbar-end">
     {#if selectedCounts}
       <span class="statusbar-cell">Selected: {formatNumber(selectedCounts.words)} {selectedCounts.words === 1 ? "word" : "words"}, {formatNumber(selectedCounts.characters)} {selectedCounts.characters === 1 ? "character" : "characters"}</span>
@@ -1197,7 +1889,7 @@
     <span class="statusbar-cell ws-foot-opt">{formatNumber(lineCount)} {lineCount === 1 ? "line" : "lines"}</span>
     <span class="statusbar-cell" class:ws-foot-opt={!!selectedCounts}>{formatNumber(counts.words)} {counts.words === 1 ? "word" : "words"}</span>
     <span class="statusbar-cell ws-foot-opt">{formatNumber(counts.characters)} {counts.characters === 1 ? "character" : "characters"}</span>
-    <span class="statusbar-cell">Line {caret.line}, column {caret.column}</span>
+    <button type="button" class="statusbar-cell statusbar-btn" title={ACTIONS.goToLine} onclick={() => void goToLine()}>Line {caret.line}, column {caret.column}</button>
   </span>
 </footer>
 {/if}
@@ -1226,8 +1918,47 @@
     font-size: var(--text-xs);
     white-space: nowrap;
   }
-  .tools-end { margin-left: auto; display: flex; align-items: center; gap: 12px; }
+  .tools-end { margin-left: auto; display: flex; align-items: center; gap: 8px; }
   .toggle { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+  .goto { display: flex; align-items: center; gap: 6px; }
+  .goto label { display: inline-flex; align-items: center; gap: 6px; }
+  .goto input {
+    width: 84px;
+    height: var(--control-sm);
+    padding: 0 6px;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-control);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  .statusbar-btn {
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    padding: 0 4px;
+    border-radius: var(--radius-control);
+  }
+  .statusbar-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
+  .status-valid { color: var(--status-success); }
+  .status-invalid { color: var(--status-danger); font-weight: 500; }
+  .formatted-banner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex: none;
+    margin: 0 0 8px;
+    padding: 4px 10px;
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-control);
+    background: var(--bg-subtle);
+    color: var(--text-secondary);
+    font-size: var(--text-xs);
+  }
   .desk-workspace-tools select {
     height: var(--control-sm);
     padding: 0 6px;
@@ -1250,12 +1981,26 @@
     background: var(--bg-surface);
     color: var(--text-primary);
     overflow: auto;
-    font: 400 var(--text-sm)/1.6 var(--font-ui);
+    font: 400 calc(var(--text-sm) * var(--text-zoom, 1))/1.6 var(--font-ui);
   }
   .md-preview :global(h1), .md-preview :global(h2), .md-preview :global(h3) { line-height: 1.25; margin: 1.2em 0 0.5em; }
   .md-preview :global(:first-child) { margin-top: 0; }
-  .md-preview :global(pre) { padding: 8px 12px; border-radius: var(--radius-control); background: var(--bg-subtle); overflow: auto; }
-  .md-preview :global(code) { font: var(--text-xs)/1.5 var(--font-mono); }
+  .md-preview :global(pre) { position: relative; padding: 10px 56px 10px 12px; border-radius: var(--radius-control); background: var(--bg-subtle); overflow: auto; }
+  .md-preview :global(.md-code-copy) {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-control);
+    background: var(--bg-surface);
+    color: var(--text-secondary);
+    font: 500 var(--text-2xs) var(--font-ui);
+    cursor: pointer;
+  }
+  .md-preview :global(.md-code-copy:hover) { background: var(--bg-hover); color: var(--text-primary); }
+  .md-preview :global(code) { font: calc(var(--text-xs) * var(--text-zoom, 1))/1.5 var(--font-mono); }
   .md-preview :global(blockquote) { margin: 0; padding-left: 12px; border-left: 3px solid var(--border-subtle); color: var(--text-secondary); }
   .md-preview :global(table) { border-collapse: collapse; }
   .md-preview :global(th), .md-preview :global(td) { padding: 4px 8px; border: 1px solid var(--border-subtle); }

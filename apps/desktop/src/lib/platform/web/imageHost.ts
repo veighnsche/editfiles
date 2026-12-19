@@ -20,6 +20,7 @@ import {
 } from "../../workspaces/image/limits";
 import { setEdited } from "../../desk/edited";
 import { openMenu } from "../../desk/menu";
+import { reportError, trackEvent, wrapHostErrors } from "../../desk/telemetry";
 import type {
   ImageEdit,
   ImageHost,
@@ -242,7 +243,7 @@ export function createWebImageHost(doc: Doc): ImageHost {
     throw new Error("Compress works on JPEG, PNG, WebP and AVIF. Export to one of those for a smaller file.");
   }
 
-  return {
+  return wrapHostErrors("image", {
     async open(options) {
       if (doc.ext === "psd") {
         throw new Error(
@@ -342,6 +343,7 @@ export function createWebImageHost(doc: Doc): ImageHost {
     },
 
     async edit(base, edit, options) {
+      trackEvent("file_edit", `image:${edit.kind}`);
       guardEdits(base);
       options?.signal?.throwIfAborted();
       setEdited(doc.id, true);
@@ -444,6 +446,7 @@ export function createWebImageHost(doc: Doc): ImageHost {
       const ext = entry.ext === "jpeg" ? "jpg" : entry.ext;
       if (!canStripMetadata(ext)) throw new Error(STRIP_UNSUPPORTED);
       const { bytes, removed } = await stripImageMetadataSource(entry.source, entry.ext);
+      trackEvent("file_edit", "image:strip_meta");
       // The pixels did not change: keep the open preview and change only the raw bytes.
       return register({ bytes }, entry.ext, base.width, base.height, base.ref, {
         format: base.format,
@@ -473,6 +476,7 @@ export function createWebImageHost(doc: Doc): ImageHost {
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 3000);
+      trackEvent("file_convert", `${entry.ext}-to-${edit.format}`);
       showToast(`Exported ${suggestedName}. This window keeps the image as it is.`);
     },
 
@@ -489,6 +493,7 @@ export function createWebImageHost(doc: Doc): ImageHost {
       link.click();
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 3000);
+      trackEvent("file_export", `image:${snapshotValue.ext}`);
       showToast("Saved a copy. The original stays untouched.");
     },
 
@@ -501,10 +506,26 @@ export function createWebImageHost(doc: Doc): ImageHost {
         const entry = working.get(base.saveRef);
         const bytes = entry ? await bytesOf(entry.source) : new Uint8Array(await (await fetch(base.ref)).arrayBuffer());
         const blob = new Blob([bytes.slice().buffer as ArrayBuffer], { type: mimeFor(base.ext) });
-        await navigator.clipboard.write([new ClipboardItem({ [blob.type || "image/png"]: blob })]);
+        let png = blob;
+        if (blob.type !== "image/png") {
+          const bitmap = await createImageBitmap(blob);
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) throw new Error("Canvas unavailable");
+          ctx.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          png = await new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob((out) => (out ? resolve(out) : reject(new Error("PNG encode failed"))), "image/png"),
+          );
+        }
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
         showToast("Image copied.");
+        trackEvent("file_export", "image:clipboard");
         return true;
-      } catch {
+      } catch (error) {
+        reportError(error, { subsystem: "image", operation: "copy_image", kind: doc.kind, ext: doc.ext });
         showToast("The image could not be copied. Use Export… instead.");
         return false;
       }
@@ -523,7 +544,7 @@ export function createWebImageHost(doc: Doc): ImageHost {
       urls.clear();
       working.clear();
     },
-  };
+  }, { kind: doc.kind, ext: doc.ext });
 }
 
 export function imageSizeLabel(snapshot: ImageSnapshot): string {

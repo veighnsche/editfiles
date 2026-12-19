@@ -8,5 +8,14 @@
   "workers_dev": false,
   "routes": [
     { "pattern": "editfiles.app/blog*", "zone_name": "editfiles.app" }
-  ]
+  ],
+  "vars": {
+    "APP_RELEASE": "1.2.0"
+  },
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  }
 }

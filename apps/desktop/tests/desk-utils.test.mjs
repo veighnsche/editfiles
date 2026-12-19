@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { ACCEPT_ATTRIBUTE, kindForExtension } from "../src/lib/desk/fileTypes.ts";
+import { ACCEPT_ATTRIBUTE, kindForExtension, kindForFileName } from "../src/lib/desk/fileTypes.ts";
 import { formatBytes } from "../src/lib/format.ts";
 
 test("the browser picker and importer agree on supported extensions", () => {
@@ -24,6 +24,13 @@ test("the browser picker and importer agree on supported extensions", () => {
   assert.equal(kindForExtension("mp4"), "media");
   assert.equal(kindForExtension("wav"), "media");
   assert.equal(kindForExtension("mkv"), "media");
+  assert.equal(kindForExtension("jsonl"), "text");
+  assert.equal(kindForExtension("toml"), "text");
+  assert.equal(kindForFileName("LICENSE"), "text");
+  assert.equal(kindForFileName("Makefile"), "text");
+  assert.equal(kindForFileName(".env.local"), "text");
+  assert.equal(kindForFileName(".gitignore"), "text");
+  assert.equal(kindForFileName("unknown.bin"), null);
 });
 
 test("byte formatting has stable user-facing units", () => {

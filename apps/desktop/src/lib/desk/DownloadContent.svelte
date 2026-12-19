@@ -50,8 +50,8 @@
         <span>Apple Silicon · macOS 14.4+ · {RELEASE.version.replace(/-unsigned$/, "")} · unsigned, not notarized</span>
       </div>
       <div class="dl-platform-actions">
-        <a class={macPrimary ? "btn-primary" : "btn-outline"} href={RELEASE.dmg} target="_blank" rel="noopener noreferrer">Download DMG</a>
-        <a class="btn-outline" href={RELEASE.zip} target="_blank" rel="noopener noreferrer">ZIP</a>
+        <a class={macPrimary ? "btn-primary" : "btn-outline"} href={RELEASE.dmg} target="_blank" rel="noopener noreferrer" data-event="download_mac_click" data-event-group="dmg" data-press="mac-dmg">Download DMG</a>
+        <a class="btn-outline" href={RELEASE.zip} target="_blank" rel="noopener noreferrer" data-event="download_mac_click" data-event-group="zip" data-press="mac-zip">ZIP</a>
       </div>
     </div>
 
@@ -100,10 +100,10 @@
   </div>
 
   <div class="dl-links">
-    <a href={release} target="_blank" rel="noopener noreferrer">Release notes</a>
-    <a href={release} target="_blank" rel="noopener noreferrer">Checksums</a>
-    <a href={repo} target="_blank" rel="noopener noreferrer">Source</a>
-    <a href={`${repo}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer">GPL-3.0 license</a>
+    <a href={release} target="_blank" rel="noopener noreferrer" data-press="release-notes">Release notes</a>
+    <a href={release} target="_blank" rel="noopener noreferrer" data-press="checksums">Checksums</a>
+    <a href={repo} target="_blank" rel="noopener noreferrer" data-press="github-source">Source</a>
+    <a href={`${repo}/blob/main/LICENSE`} target="_blank" rel="noopener noreferrer" data-press="gpl-license">GPL-3.0 license</a>
   </div>
 </div>
 

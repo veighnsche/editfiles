@@ -25,6 +25,7 @@ import { askConfirm, askName, showToast } from "./ui";
 import { docKindLabel, formatBytes } from "./labels";
 import { createNew, openNewChooser } from "./create";
 import { BLANK_OPTIONS, TEMPLATE_OPTIONS } from "../newChoices";
+import { reportError, trackEvent } from "./telemetry";
 
 function metrics() {
   return get(deskMetrics);
@@ -69,6 +70,7 @@ export async function duplicateFile(doc: Doc) {
     const copy = await addGeneratedDoc(copyName(doc.name), blob, doc.kind, doc.ext, doc.origin === "batch" ? "batch" : "created");
     showToast(`Made ${copy.name}.`, [{ label: ACTIONS.openFile, run: () => openFile(copy) }]);
   } catch (error) {
+    reportError(error, { subsystem: "storage", operation: "duplicate_file", kind: doc.kind, ext: doc.ext });
     showToast(error instanceof Error ? error.message : "The file could not be duplicated.");
   }
 }
@@ -119,6 +121,7 @@ async function shareFile(doc: Doc) {
     await navigator.share({ files: [new File([blob], doc.name, { type: blob.type })], title: doc.name });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") return;
+    reportError(error, { subsystem: "share", operation: "share_file", kind: doc.kind, ext: doc.ext });
     showToast(error instanceof Error ? error.message : "This file could not be shared.");
   }
 }
@@ -142,6 +145,7 @@ export function confirmDelete(list: Doc[]) {
         for (const doc of deletable) await deleteDoc(doc.id);
         showToast(one ? `Deleted ${deletable[0].name}.` : `Deleted ${deletable.length} files.`);
       } catch (error) {
+        reportError(error, { subsystem: "storage", operation: "delete_file" });
         showToast(error instanceof Error ? error.message : "The file could not be deleted.");
       }
     },
@@ -235,10 +239,12 @@ export async function combinePdfs(list: Doc[]) {
     const output = await mergePdfs(sources);
     const blob = new Blob([output.slice().buffer as ArrayBuffer], { type: "application/pdf" });
     const doc = await addGeneratedDoc("Combined.pdf", blob, "pdf", "pdf");
+    trackEvent("pdf_combine", "files", pdfs.length);
     showToast(`Made ${doc.name} from ${pdfs.length} PDFs. The originals are unchanged.`, [
       { label: ACTIONS.openFile, run: () => openFile(doc) },
     ]);
   } catch (error) {
+    reportError(error, { subsystem: "pdf", operation: "combine_pdfs", kind: "pdf", ext: "pdf" });
     showToast(error instanceof Error ? error.message : "These PDFs could not be combined.");
   }
 }
@@ -255,8 +261,10 @@ export async function compressFiles(list: Doc[]) {
     const bytes = await createArchive("zip", entries);
     const name = list.length === 1 ? `${list[0].name.replace(/\.[^.]+$/, "")}.zip` : "Archive.zip";
     const doc = await addGeneratedDoc(name, new Blob([bytes.slice().buffer as ArrayBuffer], { type: "application/zip" }), "archive", "zip");
+    trackEvent("archive_action", "compress", list.length);
     showToast(`Made ${doc.name}.`, [{ label: ACTIONS.openFile, run: () => openFile(doc) }]);
   } catch (error) {
+    reportError(error, { subsystem: "archive", operation: "compress_files", kind: "archive", ext: "zip" });
     showToast(error instanceof Error ? error.message : "The archive could not be made.");
   }
 }

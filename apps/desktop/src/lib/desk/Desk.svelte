@@ -30,7 +30,7 @@
   import { editMenuItems } from "./editMenu";
   import { runDocCommand } from "./commands";
   import { transformsFor } from "../workspaces/transforms";
-  import { createNew, openNewChooser } from "./create";
+  import { createFromClipboard, createNew, openNewChooser } from "./create";
   import NewChooser from "../NewChooser.svelte";
   import { linkMenuItems, windowMenuItems } from "./menus";
   import {
@@ -41,6 +41,8 @@
   import DeskWindow from "./DeskWindow.svelte";
   import CommandPalette from "./CommandPalette.svelte";
   import DeskDialog from "./DeskDialog.svelte";
+  import { reportError, sanitizeToken, trackEvent } from "./telemetry";
+  import { TEXT_READ_ONLY_KEY } from "../workspaces/text/textFormat";
 
   let deskAreaEl: HTMLDivElement | undefined;
   let deskW = 0;
@@ -52,6 +54,19 @@
   let dropCopy = "The file icon lands where you drop it.";
   let pendingBackup: WorkspaceBackup | null = null;
   let backupBusy = false;
+  let textReadOnly = false;
+  $: if ($settingsOpen && typeof localStorage !== "undefined") {
+    textReadOnly = localStorage.getItem(TEXT_READ_ONLY_KEY) === "1";
+  }
+  function setTextReadOnly(next: boolean) {
+    textReadOnly = next;
+    try {
+      if (next) localStorage.setItem(TEXT_READ_ONLY_KEY, "1");
+      else localStorage.removeItem(TEXT_READ_ONLY_KEY);
+    } catch {
+      // Storage unavailable.
+    }
+  }
   let backupJob: { active: boolean; label: string; done: number; total?: number } = { active: false, label: "", done: 0 };
   let backupController: AbortController | null = null;
   let storageText = "Checking this browser’s storage…";
@@ -146,12 +161,28 @@
         run: () => void runDocCommand(frontDoc!, `transform:${def.id}`),
       }))
     : [];
+  $: frontActions = frontDoc
+    ? [
+        ...(frontDoc.kind === "text" || frontDoc.kind === "document"
+          ? [{ label: ACTIONS.copyAllText, icon: "copy", hint: frontDoc.kind === "text" ? "⇧⌘C" : undefined, run: () => void runDocCommand(frontDoc!, "copyAll") }]
+          : frontDoc.kind === "image"
+            ? [{ label: ACTIONS.copyImage, icon: "copy", hint: "⌘C", run: () => void runDocCommand(frontDoc!, "copyAll") }]
+            : frontDoc.kind === "table"
+              ? [{ label: ACTIONS.copyTable, icon: "copy", run: () => void runDocCommand(frontDoc!, "copyAll") }]
+              : []),
+        ...(frontDoc.kind === "text"
+          ? [{ label: ACTIONS.goToLine, hint: "⌥⌘G", run: () => void runDocCommand(frontDoc!, "goToLine") }]
+          : []),
+      ]
+    : [];
   $: commandItems = [
+    ...frontActions,
     ...transformItems,
     { label: PLACES.files, icon: "folder", run: () => shortcut("files") },
     { label: ACTIONS.open, icon: "open", hint: "⌘O", run: () => void addFiles("open") },
     { label: "Add Files to Desktop…", run: () => void addFiles("desktop") },
     { label: ACTIONS.new, icon: "plus", hint: "Alt N", run: openNewChooser },
+    { label: ACTIONS.newFromClipboard, icon: "clipboard-text", hint: "⇧⌘V", run: () => void createFromClipboard() },
     { label: PLACES.templates, icon: "layout", run: () => shortcut("generator") },
     { label: ACTIONS.batch, icon: "stack", run: () => shortcut("batch") },
     { label: "Show Desktop", icon: "window", run: showDesktop },
@@ -614,10 +645,14 @@
         signal: controller.signal,
         onProgress: (progress) => { backupJob = { active: true, ...progress }; },
       });
+      trackEvent("backup_action", "export");
       showToast("Backup saved. Keep it somewhere safe.");
     } catch (err) {
       if ((err as { name?: string } | null)?.name === "AbortError") showToast("Cancelled. Nothing was written.");
-      else showToast(err instanceof Error ? err.message : "The workspace backup could not be saved.");
+      else {
+        reportError(err, { subsystem: "backup", operation: "export" });
+        showToast(err instanceof Error ? err.message : "The workspace backup could not be saved.");
+      }
     } finally {
       backupBusy = false;
       backupController = null;
@@ -634,6 +669,7 @@
     try {
       pendingBackup = await parseWorkspaceBackup(files[0]);
     } catch (err) {
+      reportError(err, { subsystem: "backup", operation: "parse" });
       showToast(err instanceof Error ? err.message : "That backup could not be opened.");
     } finally {
       backupBusy = false;
@@ -647,14 +683,19 @@
     backupController = controller;
     backupJob = { active: true, label: "Restoring the workspace…", done: 0 };
     try {
+      const version = pendingBackup.format === "editfiles-backup" ? "restore_v2" : "restore_v1";
       await restoreWorkspaceBackup(pendingBackup, {
         signal: controller.signal,
         onProgress: (progress) => { backupJob = { active: true, ...progress }; },
       });
+      trackEvent("backup_action", version);
       location.reload();
     } catch (err) {
       if ((err as { name?: string } | null)?.name === "AbortError") showToast("Cancelled. The workspace was not changed.");
-      else showToast(err instanceof Error ? err.message : "The workspace could not be restored.");
+      else {
+        reportError(err, { subsystem: "backup", operation: "restore" });
+        showToast(err instanceof Error ? err.message : "The workspace could not be restored.");
+      }
       backupBusy = false;
       backupController = null;
       backupJob = { active: false, label: "", done: 0 };
@@ -736,6 +777,7 @@
       } else {
         closeMenu();
         commandOpen.set(true);
+        trackEvent("command_palette", "open");
       }
       return;
     }
@@ -752,6 +794,11 @@
       return;
     }
     if (event.target instanceof Element && event.target.closest("input, textarea, [contenteditable='true']")) return;
+    if (mod && event.shiftKey && event.key.toLowerCase() === "v") {
+      event.preventDefault();
+      void createFromClipboard();
+      return;
+    }
     if (event.altKey && event.code === "KeyN") {
       event.preventDefault();
       openNewChooser();
@@ -781,9 +828,16 @@
       const { w, h } = metrics();
       if (!(await claimDeskWriter())) {
         blocked = true;
+        trackEvent("desk_boot", "blocked");
         return;
       }
-      await initDesk(w, h);
+      try {
+        await initDesk(w, h);
+        trackEvent("desk_boot", isStandalone() ? "standalone" : get(deskMode));
+      } catch (err) {
+        reportError(err, { subsystem: "boot", operation: "init_desk" });
+        throw err;
+      }
       const requested = new URLSearchParams(location.search).get("open");
       if (requested === "files" || requested === "download" || requested === "welcome" || requested === "batch") {
         openPage(requested, w, h);
@@ -934,7 +988,13 @@
         </div>
         <div class="desk-sponsor-grid">
           {#each SPONSORS as sponsor}
-            <a class="desk-sponsor" href={sponsor.url} target="_blank" rel="noopener noreferrer">
+            <a
+              class="desk-sponsor"
+              href={sponsor.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-press={`sponsor-${sanitizeToken(sponsor.name) ?? "link"}`}
+            >
               <b>{sponsor.name}</b>
               <span>{sponsor.note}</span>
             </a>
@@ -1080,7 +1140,7 @@
 
   <CommandPalette items={commandItems} />
   {#if $newOpen}
-    <NewChooser onCreate={(choice) => void createNew(choice)} onClose={() => newOpen.set(false)} />
+    <NewChooser onCreate={(choice) => void createNew(choice)} onClipboard={() => void createFromClipboard()} onClose={() => newOpen.set(false)} />
   {/if}
   {/if}
 </div>
@@ -1174,6 +1234,18 @@
     <div class="settings-row">
       <button type="button" class="btn-outline" onclick={() => { settingsOpen.set(false); openWallpaperPicker(); }}>Wallpaper…</button>
     </div>
+  </section>
+  <section class="settings-section">
+    <h3 class="settings-section-title">Text files</h3>
+    <label class="settings-check">
+      <input
+        type="checkbox"
+        checked={textReadOnly}
+        onchange={(event) => setTextReadOnly((event.currentTarget as HTMLInputElement).checked)}
+      />
+      Open text files read-only
+    </label>
+    <p class="settings-section-note">Prevents accidental edits when opening JSON, XML, Markdown or plain text to inspect and copy. Unlock any window with ⌘E.</p>
   </section>
   <section class="settings-section">
     <h3 class="settings-section-title">Backups</h3>

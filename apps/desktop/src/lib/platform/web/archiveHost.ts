@@ -20,6 +20,7 @@ import {
 } from "../../desk/archiveCore";
 import type { ExtractedFile } from "../../desk/archiveCoreWasm";
 import { extractRar, listRar } from "../../desk/rarCore";
+import { trackEvent, wrapHostErrors } from "../../desk/telemetry";
 import {
   formatBytes,
 } from "../../format";
@@ -320,7 +321,7 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
     return message;
   }
 
-  return {
+  return wrapHostErrors("archive", {
     async list(options: JobOptions = {}): Promise<ArchiveData> {
       resetSession();
       const kind = streamingKind(doc.name);
@@ -346,8 +347,9 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
     async extract(options: { only?: string[]; ask?: boolean } & JobOptions = {}): Promise<string> {
       const job: JobOptions = { signal: options.signal, onProgress: options.onProgress };
       const kind = streamingKind(doc.name);
-      if (!kind) return extractMemoryToDestination(options.only, job);
-      return extractStreaming(options.only, job);
+      const summary = !kind ? await extractMemoryToDestination(options.only, job) : await extractStreaming(options.only, job);
+      trackEvent("archive_action", "extract");
+      return summary;
     },
 
     async openEntry(name: string): Promise<void> {
@@ -357,6 +359,7 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
         const file = result.files.find((item) => !item.dir);
         if (!file) throw new Error("That entry could not be extracted.");
         await openGenerated(file.name, new Blob([file.bytes as unknown as BlobPart]));
+        trackEvent("archive_action", "open_entry");
         return;
       }
       const active = await ensureSession();
@@ -365,6 +368,7 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
       await gateSelection(selection);
       const entry = await active.openEntry(name, MAX_EXTRACT_BYTES);
       await openGenerated(entry.name, entry.blob);
+      trackEvent("archive_action", "open_entry");
     },
 
     async saveCopy(): Promise<void> {
@@ -387,7 +391,7 @@ export function createWebArchiveHost(doc: Doc): ArchiveHost {
     dispose(): void;
     cancellableList: boolean;
     cancellableExtract: boolean;
-  };
+  }, { kind: doc.kind, ext: doc.ext });
 }
 
 async function openGenerated(name: string, blob: Blob): Promise<void> {

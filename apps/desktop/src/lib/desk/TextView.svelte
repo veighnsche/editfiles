@@ -25,6 +25,11 @@
         setText: (text: string) => void;
         currentText: () => string;
         find: (replace?: boolean) => Promise<void>;
+        goToLine: () => Promise<void>;
+        copyAll: () => Promise<void>;
+        zoomIn: () => void;
+        zoomOut: () => void;
+        actualSize: () => void;
         runTransform: (id: string) => void;
       }
     | undefined;
@@ -36,18 +41,32 @@
     showToast("Back to the original.", [{ label: ACTIONS.undo, run: () => workspace?.setText(before) }]);
   }
 
-  onMount(() =>
-    onDocCommand(() => doc.id, (command) => {
+  onMount(() => {
+    const onView = (event: Event) => {
+      const detail = (event as CustomEvent<{ docId?: string; action: string }>).detail;
+      if (detail?.docId && detail.docId !== doc.id) return;
+      if (detail?.action === "in") workspace?.zoomIn();
+      else if (detail?.action === "out") workspace?.zoomOut();
+      else if (detail?.action === "actual") workspace?.actualSize();
+    };
+    window.addEventListener("desk:view", onView);
+    const offCommand = onDocCommand(() => doc.id, (command) => {
       if (!workspace) return false;
       if (command === "save") void workspace.save();
       else if (command === "saveCopy" || command === "export") void workspace.saveCopy();
       else if (command === "download") void host.saveCopy(workspace.currentText(), doc.name);
       else if (command === "revert") void revert();
       else if (command === "find") void workspace.find();
+      else if (command === "goToLine") void workspace.goToLine();
+      else if (command === "copyAll") void workspace.copyAll();
       else if (command.startsWith("transform:")) workspace.runTransform(command.slice(10));
       else return false;
-    }),
-  );
+    });
+    return () => {
+      window.removeEventListener("desk:view", onView);
+      offCommand();
+    };
+  });
 </script>
 
 <TextWorkspace bind:this={workspace} doc={textDoc} {host} />

@@ -1,6 +1,7 @@
 import type { CombineOther, SheetTransformResult, TableData } from "./tableCoreWasm";
 import type { ColumnStats, CombineOp, CombinePreview, TableFormat, TableOp, WriteOptions } from "../workspaces/transforms";
 import { JobCancelledError, reportProgress, type JobOptions, type JobProgress } from "../workspaces/jobs";
+import { reportError, reportWorkerError, trackEvent } from "./telemetry";
 
 type WorkerRequest = { id: number } & RequestBody;
 
@@ -60,6 +61,7 @@ function stopWorker(error: Error) {
 
 function ensureWorker(): Worker {
   if (worker) return worker;
+  trackEvent("engine_load", "table");
   worker = new Worker(new URL("./table-worker.ts", import.meta.url), { type: "module" });
   worker.onmessage = (event: MessageEvent<WorkerResponse | WorkerProgress>) => {
     const message = event.data;
@@ -73,10 +75,18 @@ function ensureWorker(): Worker {
     settle(request);
     if (message.ok) request.resolve(message.result);
     else if (message.cancelled) request.reject(new JobCancelledError());
-    else request.reject(new Error(message.error || "The table could not be read."));
+    else {
+      const error = new Error(message.error || "The table could not be read.");
+      reportError(error, { subsystem: "table", operation: "worker_op", kind: "table" });
+      request.reject(error);
+    }
   };
-  worker.onerror = () => {
+  worker.onerror = (event: ErrorEvent) => {
+    reportWorkerError("table", event);
     stopWorker(new Error("The table engine stopped unexpectedly. Try again."));
+  };
+  worker.onmessageerror = (event: MessageEvent) => {
+    reportWorkerError("table", event, "message_error");
   };
   return worker;
 }

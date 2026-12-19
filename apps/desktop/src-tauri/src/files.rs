@@ -83,9 +83,24 @@ pub struct FileInfo {
 }
 
 const TEXT_EXTENSIONS: &[&str] = &[
-    "txt", "md", "markdown", "log", "json", "xml", "yaml", "yml", "html", "htm", "css", "js",
-    "mjs", "ts", "tsx", "jsx", "py", "rs", "go", "java", "c", "h", "cpp", "hpp", "swift", "kt",
-    "sql", "toml", "ini", "cfg", "conf", "sh", "zsh", "bash", "env", "gitignore", "csv", "tsv",
+    "txt", "md", "markdown", "log",
+    "json", "jsonc", "geojson", "ndjson", "jsonl",
+    "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "env", "properties", "plist",
+    "html", "htm", "css", "scss", "less",
+    "js", "mjs", "cjs", "jsx", "ts", "tsx", "vue", "svelte",
+    "sql", "py", "rb", "go", "rs", "java", "kt", "c", "h", "cc", "cpp", "hpp", "cs", "swift",
+    "php", "lua", "pl", "r", "dart", "scala",
+    "sh", "bash", "zsh", "fish", "ps1", "bat",
+    "graphql", "proto", "diff", "patch", "gitignore", "editorconfig", "npmrc", "srt", "vtt", "lock",
+    "csv", "tsv",
+];
+const KNOWN_TEXT_FILENAMES: &[&str] = &[
+    "license", "readme", "changelog", "makefile", "dockerfile", "vagrantfile", "procfile",
+    "gemfile", "rakefile", "justfile", "brewfile", "authors", "notice", "copying",
+];
+const KNOWN_TEXT_DOTFILES: &[&str] = &[
+    "env", "gitignore", "dockerignore", "npmignore", "prettierrc", "eslintrc", "npmrc",
+    "editorconfig", "bashrc", "zshrc", "profile",
 ];
 const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "png", "gif", "webp", "avif", "heic", "heif", "tiff", "tif", "bmp", "svg",
@@ -102,6 +117,65 @@ const DOCUMENT_EXTENSIONS: &[&str] = &[
     "keynote",
 ];
 const SPREADSHEET_EXTENSIONS: &[&str] = &["xlsx", "xls", "ods"];
+
+fn is_known_text_filename(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if KNOWN_TEXT_FILENAMES.contains(&lower.as_str()) {
+        return true;
+    }
+    if let Some(rest) = lower.strip_prefix('.') {
+        let first = rest.split('.').next().unwrap_or("");
+        if KNOWN_TEXT_DOTFILES.contains(&first) || TEXT_EXTENSIONS.contains(&rest) {
+            return true;
+        }
+    }
+    false
+}
+
+/// True when a prefix sample looks like plain text: empty, UTF-8/UTF-16 BOM, or valid UTF-8
+/// without NUL bytes and with at most 2% unexpected control bytes.
+pub(crate) fn looks_like_text(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return true;
+    }
+    if bytes.starts_with(&[0xEF, 0xBB, 0xBF])
+        || bytes.starts_with(&[0xFF, 0xFE])
+        || bytes.starts_with(&[0xFE, 0xFF])
+    {
+        return true;
+    }
+    let limit = bytes.len().min(8192);
+    let sample = &bytes[..limit];
+    let mut suspicious = 0usize;
+    for &b in sample {
+        if b == 0 {
+            return false;
+        }
+        if b < 0x20 && !matches!(b, b'\t' | b'\n' | 0x0B | 0x0C | b'\r' | 0x1B) {
+            suspicious += 1;
+        }
+    }
+    if suspicious > limit / 50 {
+        return false;
+    }
+    match std::str::from_utf8(sample) {
+        Ok(_) => true,
+        // A fixed-size prefix read can split a multi-byte UTF-8 character at the very end.
+        Err(err) => err.error_len().is_none() && bytes.len() >= limit,
+    }
+}
+
+fn sniff_text_file(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = [0u8; 8192];
+    let Ok(read) = file.read(&mut buf) else {
+        return false;
+    };
+    looks_like_text(&buf[..read])
+}
 
 pub(crate) fn extension(path: &Path) -> String {
     if let Some(ext) = path.extension().and_then(|extension| extension.to_str()) {
@@ -208,6 +282,13 @@ pub fn inspect_file(path: &Path) -> Result<FileInfo, String> {
             "document",
             format!("{} document", extension.to_uppercase()),
         )
+    } else if is_known_text_filename(&name) || sniff_text_file(&canonical) {
+        let label = if extension.is_empty() {
+            "Plain text".to_string()
+        } else {
+            format!("{} text", extension.to_uppercase())
+        };
+        ("text", label)
     } else {
         ("other", "Unsupported format".to_string())
     };
@@ -467,6 +548,24 @@ mod tests {
         let ignore_info = inspect_file(&ignore_file).expect("inspect .gitignore");
         assert_eq!(ignore_info.kind, "text");
         assert_eq!(ignore_info.extension, "gitignore");
+
+        let env_local = dir.join(".env.local");
+        fs::write(&env_local, "PORT=3000\n").expect("write .env.local");
+        assert_eq!(inspect_file(&env_local).expect("inspect .env.local").kind, "text");
+
+        let license = dir.join("LICENSE");
+        fs::write(&license, "GNU GENERAL PUBLIC LICENSE\n").expect("write LICENSE");
+        let license_info = inspect_file(&license).expect("inspect LICENSE");
+        assert_eq!(license_info.kind, "text");
+        assert_eq!(license_info.detail, "Plain text");
+
+        let custom = dir.join("settings.customconf");
+        fs::write(&custom, "theme = dark\n").expect("write custom");
+        assert_eq!(inspect_file(&custom).expect("inspect custom").kind, "text");
+
+        let binary = dir.join("blob.bin");
+        fs::write(&binary, b"\x00\x01\x02\x03binary\x00data").expect("write binary");
+        assert_eq!(inspect_file(&binary).expect("inspect binary").kind, "other");
 
         let _ = fs::remove_dir_all(&dir);
     }

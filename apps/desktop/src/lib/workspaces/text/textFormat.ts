@@ -166,6 +166,91 @@ export function clipLargeLine(line: string, max = LARGE_LINE_CHARS): { text: str
 }
 
 /**
+ * Guess a sensible file extension and name for text pasted from the clipboard so
+ * JSON, XML, HTML and Markdown immediately open with highlighting and structured views.
+ */
+export function detectClipboardTextFormat(text: string): { ext: string; name: string } {
+  const trimmed = text.trim();
+  if (!trimmed) return { ext: "txt", name: "Clipboard.txt" };
+  if ((trimmed.startsWith("{") && trimmed.endsWith("}")) || (trimmed.startsWith("[") && trimmed.endsWith("]"))) {
+    try {
+      JSON.parse(trimmed);
+      return { ext: "json", name: "Clipboard.json" };
+    } catch {
+      // Not valid JSON; continue checking other formats.
+    }
+  }
+  if (/^<!doctype\s+html\b|^<html[\s>]/i.test(trimmed)) {
+    return { ext: "html", name: "Clipboard.html" };
+  }
+  if (trimmed.startsWith("<?xml") || /^<([A-Za-z_][\w:.-]*)(?:\s[^>]*)?>[\s\S]*<\/\1>\s*$/.test(trimmed)) {
+    return { ext: "xml", name: "Clipboard.xml" };
+  }
+  if (/^#{1,6}\s+\S/m.test(trimmed) && (/```|\[[^\]]+\]\([^)]+\)|^\s*[-*]\s+\S/m.test(trimmed))) {
+    return { ext: "md", name: "Clipboard.md" };
+  }
+  return { ext: "txt", name: "Clipboard.txt" };
+}
+
+/** Shared localStorage keys for text viewer preferences across windows. */
+export const TEXT_READ_ONLY_KEY = "ef-text-read-only";
+export const MARKDOWN_PREVIEW_KEY = "ef-md-preview";
+
+/**
+ * Whether a JSON or XML document looks minified (dense single-line or very long lines)
+ * so the viewer can offer or default to a non-destructive Formatted reading view.
+ */
+export function looksMinified(text: string, format: "json" | "xml"): boolean {
+  const trimmed = text.trim();
+  if (trimmed.length < 160) return false;
+  let newlines = 0;
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed.charCodeAt(i) === 0x0a) newlines += 1;
+  }
+  const lines = newlines + 1;
+  if (lines > 2 && trimmed.length / lines < 400) return false;
+  if (format === "json") {
+    return (trimmed.startsWith("{") || trimmed.startsWith("[")) && /[:,]/.test(trimmed);
+  }
+  return trimmed.startsWith("<") && trimmed.includes("><");
+}
+
+/**
+ * Whether a sample of bytes looks like plain text (empty, UTF-8/UTF-16 BOM, or valid UTF-8
+ * without NUL bytes and with at most a tiny share of unexpected control characters).
+ * Used as a fallback so extensionless or unfamiliar plain-text files open cleanly.
+ */
+export function looksLikeTextBytes(bytes: Uint8Array): boolean {
+  if (bytes.length === 0) return true;
+  if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) return true;
+  if (bytes.length >= 2 && ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff))) {
+    return true;
+  }
+  const limit = Math.min(bytes.length, 8192);
+  let suspicious = 0;
+  for (let i = 0; i < limit; i++) {
+    const b = bytes[i];
+    if (b === 0x00) return false;
+    if (b < 0x20 && b !== 0x09 && b !== 0x0a && b !== 0x0b && b !== 0x0c && b !== 0x0d && b !== 0x1b) {
+      suspicious += 1;
+    }
+  }
+  if (suspicious > Math.floor(limit * 0.02)) return false;
+  // A sliced sample may end mid-sequence for a multi-byte UTF-8 character; trim up to 3 trailing bytes.
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  const maxTrim = bytes.length > limit ? Math.min(3, limit) : 0;
+  for (let trim = 0; trim <= maxTrim; trim++) {
+    try {
+      decoder.decode(bytes.subarray(0, limit - trim));
+      return true;
+    } catch {
+      // Retry with one fewer trailing byte in case the 8 KB slice split a multi-byte char.
+    }
+  }
+  return false;
+}
+
+/**
  * Whether a read error means "too large to edit": the agreed size or read-only message
  * (limits.ts). It is what makes the workspace try the read-only view.
  */

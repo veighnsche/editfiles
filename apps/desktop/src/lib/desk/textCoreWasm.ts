@@ -10,6 +10,7 @@ import init, {
 import type { TextFormatId, TextOp, TextProblem, TransformSummary } from "../workspaces/transforms";
 import { createWasmLoader, type BatchFileResult } from "./wasm";
 import { JobCancelledError, reportProgress, type JobOptions, type JobProgress } from "../workspaces/jobs";
+import { reportError, reportWorkerError, trackEvent } from "./telemetry";
 
 const load = createWasmLoader("desk-assets/text-core/core_text_bg.wasm", (url) =>
   init({ module_or_path: url }),
@@ -129,6 +130,7 @@ function stopTextWorker(error: Error) {
 
 function textWorkerInstance(): Worker {
   if (textWorker) return textWorker;
+  trackEvent("engine_load", "text");
   textWorker = new Worker(new URL("./text-worker.ts", import.meta.url), { type: "module" });
   textWorker.onmessage = (event: MessageEvent<TextWorkerResponse | TextWorkerProgress>) => {
     const message = event.data;
@@ -143,10 +145,18 @@ function textWorkerInstance(): Worker {
     if (request.signal && request.onAbort) request.signal.removeEventListener("abort", request.onAbort);
     if (message.ok) request.resolve(message.result);
     else if (message.cancelled) request.reject(new JobCancelledError());
-    else request.reject(new Error(message.error || "This file could not be read."));
+    else {
+      const error = new Error(message.error || "This file could not be read.");
+      reportError(error, { subsystem: "text", operation: "worker_op", kind: "text" });
+      request.reject(error);
+    }
   };
-  textWorker.onerror = () => {
+  textWorker.onerror = (event: ErrorEvent) => {
+    reportWorkerError("text", event);
     stopTextWorker(new Error("The text engine stopped unexpectedly. Try again."));
+  };
+  textWorker.onmessageerror = (event: MessageEvent) => {
+    reportWorkerError("text", event, "message_error");
   };
   return textWorker;
 }

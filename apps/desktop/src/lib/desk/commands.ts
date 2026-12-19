@@ -18,6 +18,8 @@ export type DocCommand =
   | "revert"
   | "print"
   | "find"
+  | "goToLine"
+  | "copyAll"
   /** Edit > Undo / Redo for workspaces that keep their own history (PDF pages, spreadsheet cells). */
   | "undo"
   | "redo"

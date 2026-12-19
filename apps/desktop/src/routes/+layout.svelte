@@ -7,8 +7,10 @@
   import { sprite } from "../lib/sprite";
   import { mediaSprite } from "../lib/media/sprite";
   import { initPwa, isDesktopHost } from "../lib/desk/pwa";
+  import { installGlobalErrorCapture } from "../lib/desk/telemetry";
 
   onMount(() => {
+    installGlobalErrorCapture();
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", document.documentElement.dataset.theme === "dark" ? "#1b2125" : "#f4f2ed");
     initPwa();

@@ -5,6 +5,7 @@ import { loadWorking, readDocBlob, readDocBytes, saveDocBlobStreamed, saveWorkin
 import { openMenu } from "../../desk/menu";
 import { showToast } from "../../desk/ui";
 import { setEdited } from "../../desk/edited";
+import { reportError, trackEvent, wrapHostErrors } from "../../desk/telemetry";
 import {
   closeTableSession,
   columnStats,
@@ -286,6 +287,7 @@ export function createWebTableHost(doc: Doc): TableHost {
           sessionOpen = true;
           sessionFile = resultCsv;
           previewRows = result.rows;
+          trackEvent("file_edit", `table:duckdb_${op.kind}`);
           return {
             rows: result.rows,
             totalRows: result.totalRows + (header ? 1 : 0),
@@ -293,6 +295,7 @@ export function createWebTableHost(doc: Doc): TableHost {
           };
         } catch (error) {
           if (isJobCancelled(error)) throw error;
+          reportError(error, { subsystem: "duckdb", operation: `fallback_${op.kind}`, kind: doc.kind, ext: doc.ext });
           engineError = error;
         }
         // The file is under the cap, so the in-memory fallback can still run it.
@@ -349,6 +352,7 @@ export function createWebTableHost(doc: Doc): TableHost {
 
     async exportCsv(rows, delimiter, suggestedName, sheet, base): Promise<boolean> {
       downloadCsv(await fullRows(rows, sheet, base), delimiter, suggestedName);
+      trackEvent("file_export", "table:csv");
       return true;
     },
 
@@ -357,6 +361,7 @@ export function createWebTableHost(doc: Doc): TableHost {
         const full = await fullRows(item.rows, item.sheet, item.base);
         await addGeneratedDoc(item.name, new Blob([csvText(full, ",")], { type: "text/csv" }), "table", "csv");
       }
+      trackEvent("file_export", "table:all_csv", list.length);
       showToast(`Added ${list.length} CSV files from ${doc.name} to Files.`, [
         { label: ACTIONS.showInFiles, run: () => { const { w, h } = get(deskMetrics); openPage("files", w, h); } },
       ]);
@@ -367,6 +372,7 @@ export function createWebTableHost(doc: Doc): TableHost {
       const result = truncated || base
         ? await transformSheet(await readDocBytes(doc), doc.ext, sheet, baseRows(base), rows, op)
         : await transformRows(rows, op);
+      if (!dryRun) trackEvent("file_edit", `table:${op.kind}`);
       return {
         rows: result.rows,
         truncated: result.truncated,
@@ -380,6 +386,7 @@ export function createWebTableHost(doc: Doc): TableHost {
       const target = CONVERTED[format];
       const bytes = format === "pdf" ? await typesetTable(await typstTableData(full, options)) : await writeRows(full, format, options);
       const added = await addGeneratedDoc(name, blobOf(bytes, target.type), target.kind, target.ext);
+      trackEvent("file_convert", `${doc.ext}-to-${format}`);
       showToast(`Added ${added.name} to Files.`, [
         { label: ACTIONS.openFile, run: () => openFile(added) },
         { label: ACTIONS.download, run: () => downloadBlob(blobOf(bytes, target.type), added.name) },
@@ -404,8 +411,14 @@ export function createWebTableHost(doc: Doc): TableHost {
         {
           label: "Download as XLSX",
           run: () => void writeWorkbook(sheets, options).then(
-            (bytes) => downloadBlob(blobOf(bytes, XLSX_TYPE), name),
-            (err) => showToast(err instanceof Error ? err.message : String(err)),
+            (bytes) => {
+              trackEvent("file_export", "table:xlsx");
+              downloadBlob(blobOf(bytes, XLSX_TYPE), name);
+            },
+            (err) => {
+              reportError(err, { subsystem: "table", operation: "write_workbook", kind: doc.kind, ext: doc.ext });
+              showToast(err instanceof Error ? err.message : String(err));
+            },
           ),
         },
       ]);
@@ -421,6 +434,7 @@ export function createWebTableHost(doc: Doc): TableHost {
         try {
           rows = await readFirstSheet(new Uint8Array(await file.arrayBuffer()), extension);
         } catch (err) {
+          reportError(err, { subsystem: "table", operation: "pick_tables", kind: "table", ext: extension });
           showToast(`${file.name}: ${err instanceof Error ? err.message : String(err)}`);
           continue;
         }
@@ -447,6 +461,7 @@ export function createWebTableHost(doc: Doc): TableHost {
         const added = await addGeneratedDoc(name, blobOf(bytes, target.type), target.kind, target.ext);
         written.push({ name: added.name, bytes, added });
       }
+      trackEvent("file_edit", `table:combine_${op.kind}`);
       if (written.length === 1) {
         const [{ bytes, added }] = written;
         const type = CONVERTED[(added.ext as "csv" | "tsv" | "xlsx")]?.type ?? "application/octet-stream";
@@ -464,7 +479,10 @@ export function createWebTableHost(doc: Doc): TableHost {
           run: () =>
             void import("../../desk/archiveCore")
               .then(({ createArchive }) => createArchive("zip", written.map((file) => ({ name: file.added.name, bytes: file.bytes, dir: false }))))
-              .then((zip) => downloadZip(zip, `${stem} parts.zip`), (err) => showToast(err instanceof Error ? err.message : String(err))),
+              .then((zip) => downloadZip(zip, `${stem} parts.zip`), (err) => {
+                reportError(err, { subsystem: "table", operation: "combine_zip", kind: doc.kind, ext: doc.ext });
+                showToast(err instanceof Error ? err.message : String(err));
+              }),
         },
       ]);
       return true;
@@ -492,5 +510,5 @@ export function createWebTableHost(doc: Doc): TableHost {
       openMenu(x, y, items);
     },
   };
-  return host;
+  return wrapHostErrors("table", host, { kind: doc.kind, ext: doc.ext });
 }

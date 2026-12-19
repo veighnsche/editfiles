@@ -209,6 +209,8 @@ export interface TextHost {
   convertText?(request: { text: string; from: TextFormatId; to: TextTarget; name: string; title: string }): Promise<boolean>;
   /** The Markdown preview's HTML. */
   markdownHtml?(text: string): Promise<string>;
+  /** Open an external http(s) or mailto link from a preview in the system browser. */
+  openUrl?(url: string): Promise<void>;
   /**
    * Open a file too large to edit as one string: build a line index as a job and describe
    * the file. The workspace then reads it with `lines` and `search`. Phase 3 implements it.

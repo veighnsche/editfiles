@@ -1,5 +1,6 @@
 import type { Doc, Workspace } from "./types";
 import { checkJob, isJobCancelled, JobCancelledError, reportProgress, type JobOptions } from "../workspaces/jobs";
+import { reportError, reportWorkerError } from "./telemetry";
 
 const DB_NAME = "editfiles-desk";
 const DB_VERSION = 1;
@@ -75,8 +76,9 @@ function openDb(): Promise<IDBDatabase> {
     request.onerror = () => reject(request.error);
   });
   // Let a later call retry after a failed open instead of caching the failure.
-  dbPromise.catch(() => {
+  dbPromise.catch((error) => {
     dbPromise = null;
+    reportError(error, { subsystem: "storage", operation: "idb_open" });
   });
   return dbPromise;
 }
@@ -270,7 +272,10 @@ function writeBlobViaWorker(id: string, blob: Blob, options: JobOptions): Promis
         else finish({ status: "error", name: message.name });
       }
     };
-    worker.onerror = () => finish({ status: "unavailable" });
+    worker.onerror = (event: ErrorEvent) => {
+      reportWorkerError("storage", event, "opfs_worker_crash");
+      finish({ status: "unavailable" });
+    };
     if (options.signal?.aborted) {
       finish({ status: "aborted" });
       return;

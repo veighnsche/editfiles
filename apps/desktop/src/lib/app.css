@@ -883,11 +883,18 @@ input[type=range]::-moz-range-thumb{
 .pdf-print-pages{display:none}
 .textLayer .pdf-find-active{background:var(--highlight-match-active)!important;border-radius:var(--radius-inline)}
 
+.disk-banner{
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex:none;
+  padding:6px 16px;border-bottom:1px solid var(--border-subtle);
+  background:var(--status-warning-bg);color:var(--text-primary);font-size:var(--text-xs);
+}
+.disk-banner-actions{display:flex;align-items:center;gap:8px}
+
 /* ---------------- print ---------------- */
 @media print{
   body{background:var(--paper);color:var(--paper-ink)}
   .app{height:auto;min-height:0;overflow:visible;background:var(--paper)}
-  .shell,.rail,.filerail,.sidepanel,.imagepanel,.docbar,.footer,.toast,.filepanel,.palette-scrim,.gen-form,.gen-export,.gen-bar,.sheet-tabs,.status{display:none!important}
+  .shell,.rail,.filerail,.filerail-collapsed,.disk-banner,.sidepanel,.imagepanel,.docbar,.footer,.toast,.filepanel,.palette-scrim,.gen-form,.gen-export,.gen-bar,.sheet-tabs,.status{display:none!important}
   .main,.workspace,.canvas,.fileworkspace,.filecanvas,.generator,.gen-stage,.paper-stage{
     display:block!important;overflow:visible!important;padding:0!important;margin:0!important;background:var(--paper)!important;
   }

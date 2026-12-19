@@ -450,7 +450,7 @@
     }
   }
 
-  async function copyImage() {
+  export async function copyImage() {
     if (!host.copyImage || !state) return;
     await host.copyImage(state);
   }
@@ -476,7 +476,7 @@
     event.stopPropagation();
     const items: WorkspaceMenuItem[] = [];
     if (host.copyImage) {
-      items.push({ label: "Copy Image", icon: "copy", shortcut: "⌘C", action: () => void copyImage() });
+      items.push({ label: ACTIONS.copyImage, icon: "copy", shortcut: "⌘C", action: () => void copyImage() });
     }
     items.push({ label: ACTIONS.saveCopy, icon: "save", action: () => void saveImageCopy() });
     items.push({ label: ACTIONS.export, icon: "export", action: () => openTool("export") });
@@ -664,6 +664,11 @@
         onkeydown={(event) => { if (event.key === " " || event.key === "Enter") { event.preventDefault(); comparing = true; } }}
         onkeyup={() => (comparing = false)}
       >Compare</button>
+      {#if host.copyImage}
+        <button type="button" class="btn-tool" onclick={() => void copyImage()} disabled={!state} title={`${ACTIONS.copyImage} (⌘C)`}>
+          <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-copy"></use></svg><span class="ws-label">{ACTIONS.copyImage}</span>
+        </button>
+      {/if}
       <button type="button" class="btn-tool image-export" onclick={() => openTool("export")} disabled={!state || readOnly} title={readOnly ? state?.note : ACTIONS.export}>{ACTIONS.export}</button>
       <span class="seg-group" role="group" aria-label="Zoom">
         <button type="button" class:active={mode === "fit"} aria-pressed={mode === "fit"} onclick={() => (mode = "fit")}>Fit</button>

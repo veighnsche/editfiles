@@ -112,6 +112,10 @@ export function createTextHost(context: HostContext): TextHost {
       const { invoke } = await import("@tauri-apps/api/core");
       return invoke<string>("markdown_preview_html", { text });
     },
+    async openUrl(url) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("open_external_url", { url });
+    },
     setSaveFormat(format) {
       textFormat = { ...format };
       context.onUnsaved("text", textUnsaved());

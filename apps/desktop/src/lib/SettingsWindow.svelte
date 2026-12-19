@@ -5,18 +5,27 @@
   import { onMount } from "svelte";
   import { APPEARANCE } from "./vocabulary";
   import { DEFAULT_FOLDER_KEY } from "./platform/tauri/paths";
+  import { TEXT_READ_ONLY_KEY } from "./workspaces/text/textFormat";
 
   type Appearance = "system" | "light" | "dark";
 
   let appearance: Appearance = "system";
   let folder = "";
+  let textReadOnly = false;
 
   onMount(() => {
     const stored = localStorage.getItem("ef-theme");
     appearance = stored === "light" || stored === "dark" ? stored : "system";
     folder = localStorage.getItem(DEFAULT_FOLDER_KEY) ?? "";
+    textReadOnly = localStorage.getItem(TEXT_READ_ONLY_KEY) === "1";
     applyAppearance();
   });
+
+  function setTextReadOnly(next: boolean) {
+    textReadOnly = next;
+    if (next) localStorage.setItem(TEXT_READ_ONLY_KEY, "1");
+    else localStorage.removeItem(TEXT_READ_ONLY_KEY);
+  }
 
   function applyAppearance() {
     const dark =
@@ -82,6 +91,19 @@
     </div>
     <p class="settings-section-note">Save panels for new documents and templates open here first.</p>
   </section>
+
+  <section class="settings-section" aria-labelledby="settings-reading">
+    <h2 class="settings-section-title" id="settings-reading">Text files</h2>
+    <label class="settings-check">
+      <input
+        type="checkbox"
+        checked={textReadOnly}
+        onchange={(event) => setTextReadOnly((event.currentTarget as HTMLInputElement).checked)}
+      />
+      Open text files read-only
+    </label>
+    <p class="settings-section-note">Prevents accidental edits when opening JSON, XML, Markdown or plain text to inspect and copy. Unlock any window with ⌘E.</p>
+  </section>
 </div>
 
 <style>
@@ -108,5 +130,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: var(--text-sm);
+  }
+  .settings-check {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-size: var(--text-sm);
+    cursor: pointer;
   }
 </style>

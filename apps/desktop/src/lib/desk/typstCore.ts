@@ -7,6 +7,7 @@ import template from "../../../src-tauri/templates/generator.typ?raw";
 import tableTemplate from "../../../src-tauri/templates/table.typ?raw";
 import markdownTemplate from "../../../src-tauri/templates/markdown.typ?raw";
 import { engineAsset, wasmAssetUrl } from "./wasm";
+import { reportError, trackEvent } from "./telemetry";
 
 let compilerPromise: Promise<TypstCompiler> | null = null;
 
@@ -28,9 +29,11 @@ async function getCompiler(): Promise<TypstCompiler> {
         getModule: () => engineAsset("typst-core", "typst_ts_web_compiler_bg.wasm"),
         beforeBuild: [await loadFontsFromAssets()],
       });
+      trackEvent("engine_load", "typst");
       return compiler;
     })().catch((error) => {
       compilerPromise = null;
+      reportError(error, { subsystem: "typst", operation: "load_compiler" });
       throw error;
     });
   }
@@ -67,7 +70,9 @@ async function compile(source: string, data: string, failure: string): Promise<U
       typeof result?.diagnostics === "string"
         ? result.diagnostics
         : failure;
-    throw new Error(message);
+    const error = new Error(message);
+    reportError(error, { subsystem: "typst", operation: "compile" });
+    throw error;
   }
   return new Uint8Array(result.result);
 }

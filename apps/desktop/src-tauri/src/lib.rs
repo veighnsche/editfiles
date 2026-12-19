@@ -252,6 +252,147 @@ fn new_untitled(app: tauri::AppHandle, kind: String) -> Result<(), String> {
     build_document_window(&app, format!("untitled-{count}"), display, document_script(&payload))
 }
 
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileSignature {
+    size: u64,
+    modified_ms: u64,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct FileInspectorInfo {
+    size: u64,
+    modified_ms: u64,
+    created_ms: Option<u64>,
+    read_only: bool,
+}
+
+fn system_time_ms(time: std::time::SystemTime) -> u64 {
+    time.duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+#[tauri::command]
+fn file_signature(path: String) -> Result<FileSignature, String> {
+    let canonical = files::canonical_file(Path::new(&path))?;
+    let meta = std::fs::metadata(&canonical).map_err(|_| "This file could not be read.".to_string())?;
+    let modified_ms = meta.modified().map(system_time_ms).unwrap_or(0);
+    Ok(FileSignature {
+        size: meta.len(),
+        modified_ms,
+    })
+}
+
+#[tauri::command]
+fn file_inspector_info(path: String) -> Result<FileInspectorInfo, String> {
+    let canonical = files::canonical_file(Path::new(&path))?;
+    let meta = std::fs::metadata(&canonical).map_err(|_| "This file could not be read.".to_string())?;
+    let modified_ms = meta.modified().map(system_time_ms).unwrap_or(0);
+    let created_ms = meta.created().ok().map(system_time_ms);
+    Ok(FileInspectorInfo {
+        size: meta.len(),
+        modified_ms,
+        created_ms,
+        read_only: meta.permissions().readonly(),
+    })
+}
+
+#[tauri::command]
+async fn file_sha256(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use sha2::{Digest, Sha256};
+        use std::io::Read;
+        let canonical = files::canonical_file(Path::new(&path))?;
+        let mut file =
+            std::fs::File::open(&canonical).map_err(|_| "This file could not be read.".to_string())?;
+        let mut hasher = Sha256::new();
+        let mut buf = [0u8; 65536];
+        loop {
+            let n = file
+                .read(&mut buf)
+                .map_err(|_| "This file could not be read.".to_string())?;
+            if n == 0 {
+                break;
+            }
+            hasher.update(&buf[..n]);
+        }
+        let digest = hasher.finalize();
+        let mut hex = String::with_capacity(digest.len() * 2);
+        for byte in digest {
+            use std::fmt::Write;
+            let _ = write!(&mut hex, "{byte:02x}");
+        }
+        Ok(hex)
+    })
+    .await
+    .map_err(|_| "Checksum stopped unexpectedly.".to_string())?
+}
+
+/// Create a new untitled window pre-populated from the clipboard (text or image).
+#[tauri::command]
+fn new_from_clipboard(
+    app: tauri::AppHandle,
+    name: String,
+    extension: String,
+    contents_base64: String,
+    file_kind: String,
+) -> Result<(), String> {
+    use base64::Engine;
+    if !matches!(file_kind.as_str(), "text" | "image") {
+        return Err("EditFiles can't open that clipboard content.".into());
+    }
+    let clean_ext: String = extension
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .collect::<String>()
+        .to_ascii_lowercase();
+    let ext = if clean_ext.is_empty() { "txt".to_string() } else { clean_ext };
+    let clean_name = Path::new(&name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("Clipboard.{ext}"));
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(contents_base64.trim())
+        .map_err(|_| "The clipboard content could not be decoded.".to_string())?;
+    let count = UNTITLED_WINDOWS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let folder = untitled_root(&app)?.join(count.to_string());
+    std::fs::create_dir_all(&folder)
+        .map_err(|_| "The new document could not be created.".to_string())?;
+    let path = folder.join(&clean_name);
+    std::fs::write(&path, &bytes)
+        .map_err(|_| "The new document could not be created.".to_string())?;
+    let path_text = path.to_string_lossy().to_string();
+    let display = if count == 1 {
+        clean_name
+    } else if let Some(dot) = clean_name.rfind('.') {
+        format!("{} {}{}", &clean_name[..dot], count, &clean_name[dot..])
+    } else {
+        format!("{clean_name} {count}")
+    };
+    let detail = if file_kind == "image" {
+        format!("{} image", ext.to_uppercase())
+    } else {
+        format!("{} text", ext.to_uppercase())
+    };
+    let payload = serde_json::json!({
+        "kind": "file",
+        "path": path_text,
+        "name": display,
+        "size": bytes.len(),
+        "fileKind": file_kind,
+        "extension": ext,
+        "pages": 0,
+        "entries": [],
+        "detail": detail,
+        "untitled": true
+    });
+    build_document_window(&app, format!("untitled-{count}"), display, document_script(&payload))
+}
+
 /// After an untitled document's first Save: `path` is now the window's file.
 #[tauri::command]
 fn adopt_untitled(
@@ -317,6 +458,13 @@ fn open_file_info(app: &tauri::AppHandle, state: &AppState, info: FileInfo) -> R
     }
     recents_changed(app);
     Ok(())
+}
+
+#[tauri::command]
+async fn inspect_file_path(path: String) -> Result<FileInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || files::inspect_file(Path::new(&path)))
+        .await
+        .map_err(|_| "Reading the file stopped unexpectedly.".to_string())?
 }
 
 #[tauri::command]
@@ -1038,6 +1186,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             os_name,
+            inspect_file_path,
             open_document,
             list_recents,
             documents::read_pdf_bytes,
@@ -1071,7 +1220,11 @@ pub fn run() {
             batch_files::scan_batch_folder,
             open_generator,
             new_untitled,
+            new_from_clipboard,
             adopt_untitled,
+            file_signature,
+            file_inspector_info,
+            file_sha256,
             remove_recent,
             clear_recents,
             rename_file,
@@ -1132,6 +1285,7 @@ pub fn run() {
             cancel_quit,
             reveal::reveal_in_finder,
             reveal::open_with_default_app,
+            reveal::open_external_url,
             fonts::install_font,
             files::available_file_path,
             save_in_place::save_text_in_place,

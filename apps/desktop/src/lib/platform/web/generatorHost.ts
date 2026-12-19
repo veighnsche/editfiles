@@ -3,6 +3,7 @@ import { addGeneratedDoc, deskMetrics, openDoc } from "../../desk/state";
 import { showToast } from "../../desk/ui";
 import { generateTypstPdf } from "../../desk/typstCore";
 import { qrPng, qrSvg } from "../../desk/qrCoreWasm";
+import { trackEvent, wrapHostErrors } from "../../desk/telemetry";
 import type { GeneratorHost } from "../../workspaces/generator/contracts";
 import type { TemplateStorage } from "../../workspaces/generator/templates";
 
@@ -51,11 +52,12 @@ export function createWebGeneratorHost(): GeneratorHost {
     return next.name;
   }
 
-  return {
+  return wrapHostErrors("generator", {
     surface: "web",
     storage,
-    async renderDocument(_mode, data) {
+    async renderDocument(mode, data) {
       const bytes = await generateTypstPdf(JSON.parse(data));
+      trackEvent("template_generate", mode);
       return { bytes };
     },
 
@@ -69,6 +71,7 @@ export function createWebGeneratorHost(): GeneratorHost {
     },
 
     async saveQr(text, format, size, suggestedName) {
+      trackEvent("template_generate", `qr_${format}`);
       if (format === "svg") {
         const svg = await qrSvg(text, size);
         const bytes = new TextEncoder().encode(svg);
@@ -103,5 +106,5 @@ export function createWebGeneratorHost(): GeneratorHost {
       for (const url of urls) URL.revokeObjectURL(url);
       urls.clear();
     },
-  };
+  });
 }

@@ -5,6 +5,7 @@ import { downloadOriginal } from "../../desk/files";
 import { batchOutputName, tooLargeBatchMessage } from "../../workspaces/batch/naming";
 import { openLimit, tooLargeAtOpen, type KindId } from "../../limits";
 import { showToast } from "../../desk/ui";
+import { reportError, trackEvent, wrapHostErrors } from "../../desk/telemetry";
 import { IMAGE_EXTENSIONS, MEDIA_EXTENSIONS, TABLE_EXTENSIONS, TEXT_EXTENSIONS } from "../../desk/fileTypes";
 import { batchText } from "../../desk/textCoreWasm";
 import { batchTable } from "../../desk/tableCoreWasm";
@@ -342,7 +343,7 @@ export function createWebBatchHost(): BatchHost {
     return { bytes: output.length, destination: written.name, output: written.output };
   }
 
-  return {
+  return wrapHostErrors("batch", {
     // "doc:<id>" refs are files already in EditFiles, sent from Files.
     async resolveRefs(refs) {
       const all = get(docs);
@@ -539,6 +540,7 @@ export function createWebBatchHost(): BatchHost {
               error: null,
             });
           } catch (error) {
+            reportError(error, { subsystem: "batch", operation: `process_${settings.kind}`, kind: item.kind });
             results.push({
               ref: item.ref,
               source: item.name,
@@ -555,6 +557,7 @@ export function createWebBatchHost(): BatchHost {
         if (options.signal.aborted) {
           canceled = true;
         }
+        trackEvent("batch_run", settings.kind, list.length);
         return { results, canceled };
       } finally {
         options.signal.removeEventListener("abort", stopMedia);
@@ -569,5 +572,5 @@ export function createWebBatchHost(): BatchHost {
     guardClose() {
       return () => undefined;
     },
-  };
+  });
 }

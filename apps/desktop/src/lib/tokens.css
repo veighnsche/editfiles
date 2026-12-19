@@ -106,6 +106,17 @@
   --highlight-match:color-mix(in srgb, var(--find-highlight) 26%, transparent);
   --highlight-match-active:color-mix(in srgb, var(--find-highlight) 60%, transparent);
 
+  /* syntax highlighting (light) */
+  --syntax-keyword:var(--color-blue-600);
+  --syntax-property:var(--color-steel-600);
+  --syntax-string:var(--color-green-600);
+  --syntax-number:var(--color-orange-600);
+  --syntax-atom:var(--color-purple-600);
+  --syntax-tag:var(--color-blue-700);
+  --syntax-comment:var(--color-gray-500);
+  --syntax-punctuation:var(--color-gray-600);
+  --syntax-bracket-bg:color-mix(in srgb, var(--action-primary) 16%, transparent);
+
   /* radii: inline marks, controls, panels, dialogs, pills */
   --radius-inline:2px;
   --radius-control:4px;
@@ -242,6 +253,16 @@
     --highlight-match:color-mix(in srgb, var(--find-highlight) 22%, transparent);
     --highlight-match-active:color-mix(in srgb, var(--find-highlight) 45%, transparent);
 
+    --syntax-keyword:#8bb6ea;
+    --syntax-property:#9dbbd8;
+    --syntax-string:#7cc79a;
+    --syntax-number:#e89a76;
+    --syntax-atom:#b3a6df;
+    --syntax-tag:#78c4d2;
+    --syntax-comment:#8a959d;
+    --syntax-punctuation:#a8b2b9;
+    --syntax-bracket-bg:color-mix(in srgb, var(--focus-ring) 22%, transparent);
+
     --toast-bg:#e7ebee;
     --toast-text:#171b1e;
 
@@ -321,6 +342,16 @@
   --status-danger-bg:color-mix(in srgb, var(--status-danger) 16%, transparent);
   --highlight-match:color-mix(in srgb, var(--find-highlight) 22%, transparent);
   --highlight-match-active:color-mix(in srgb, var(--find-highlight) 45%, transparent);
+
+  --syntax-keyword:#8bb6ea;
+  --syntax-property:#9dbbd8;
+  --syntax-string:#7cc79a;
+  --syntax-number:#e89a76;
+  --syntax-atom:#b3a6df;
+  --syntax-tag:#78c4d2;
+  --syntax-comment:#8a959d;
+  --syntax-punctuation:#a8b2b9;
+  --syntax-bracket-bg:color-mix(in srgb, var(--focus-ring) 22%, transparent);
 
   --toast-bg:#e7ebee;
   --toast-text:#171b1e;

@@ -237,6 +237,32 @@ export function createImageHost(context: HostContext): ImageHost {
       await revertOnDisk(context);
       context.onUnsaved("image", false);
     },
+    async copyImage(base) {
+      try {
+        const response = await fetch(base.ref);
+        const blob = await response.blob();
+        let png = blob;
+        if (blob.type !== "image/png") {
+          const bitmap = await createImageBitmap(blob);
+          const canvas = document.createElement("canvas");
+          canvas.width = bitmap.width;
+          canvas.height = bitmap.height;
+          const ctx = canvas.getContext("2d");
+          if (!ctx) throw new Error("Canvas unavailable");
+          ctx.drawImage(bitmap, 0, 0);
+          bitmap.close();
+          png = await new Promise<Blob>((resolve, reject) =>
+            canvas.toBlob((out) => (out ? resolve(out) : reject(new Error("PNG encode failed"))), "image/png"),
+          );
+        }
+        await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+        context.onNotify("Image copied.");
+        return true;
+      } catch {
+        context.onNotify("The image could not be copied. Use Export… instead.");
+        return false;
+      }
+    },
     showMenu(x, y, items) {
       openMenu(x, y, items);
     },

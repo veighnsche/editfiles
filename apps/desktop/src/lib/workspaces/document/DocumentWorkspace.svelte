@@ -19,6 +19,24 @@
   let error = "";
   let progress: JobProgress | null = null;
   let controller: AbortController | null = null;
+  let zoom = 1;
+  let copied = false;
+  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  const ZOOM_MIN = 0.75;
+  const ZOOM_MAX = 2;
+  const ZOOM_STEP = 0.125;
+
+  export function zoomIn() {
+    zoom = Math.min(ZOOM_MAX, Math.round((zoom + ZOOM_STEP) * 1000) / 1000);
+  }
+
+  export function zoomOut() {
+    zoom = Math.max(ZOOM_MIN, Math.round((zoom - ZOOM_STEP) * 1000) / 1000);
+  }
+
+  export function actualSize() {
+    zoom = 1;
+  }
 
   function firstParagraphs(source: string, limit: number): { list: string[]; truncated: boolean } {
     const list: string[] = [];
@@ -51,6 +69,7 @@
   });
 
   onDestroy(() => {
+    clearTimeout(copiedTimer);
     controller?.abort();
   });
 
@@ -81,9 +100,13 @@
     controller?.abort();
   }
 
-  async function copyText() {
+  export async function copyAll() {
+    if (!text) return;
     try {
       await navigator.clipboard.writeText(text);
+      copied = true;
+      clearTimeout(copiedTimer);
+      copiedTimer = setTimeout(() => (copied = false), 1500);
       host.notify(`Copied all the text of ${doc.name}.`);
     } catch {
       host.notify("The text could not be copied. Select it and use Copy from the Edit menu.");
@@ -123,7 +146,7 @@
     const items: WorkspaceMenuItem[] = [
       selected
         ? { label: "Copy", icon: "copy", shortcut: "⌘C", action: () => void copySelection(selected) }
-        : { label: "Copy All Text", icon: "copy", disabled: !text, action: () => void copyText() },
+        : { label: ACTIONS.copyAllText, icon: "copy", disabled: !text, action: () => void copyAll() },
       { separator: true },
       { label: "Export as Text…", icon: "export", disabled: !text, action: () => void exportText() },
     ];
@@ -134,12 +157,12 @@
   }
 </script>
 
-<div class="desk-document">
+<div class="desk-document" style:--doc-zoom={zoom}>
   <div class="desk-workspace-tools">
     <span class="preview-label" title="EditFiles shows this document's text. It can't edit this format.">Read-only preview</span>
     <span class="doc-actions">
-      <button type="button" class="btn-tool" title="Copy All Text" onclick={copyText} disabled={!text}>
-        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-copy"></use></svg><span class="ws-label">Copy All Text</span>
+      <button type="button" class="btn-tool" title={ACTIONS.copyAllText} onclick={() => void copyAll()} disabled={!text}>
+        <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href={copied ? "#i-check" : "#i-copy"}></use></svg><span class="ws-label">{copied ? "Copied" : ACTIONS.copyAllText}</span>
       </button>
       <button type="button" class="btn-tool" title="Export as Text…" onclick={() => void exportText()} disabled={!text}>
         <svg aria-hidden="true" class="ico" viewBox="0 0 256 256"><use href="#i-export"></use></svg><span class="ws-label">Export as Text…</span>
@@ -228,7 +251,7 @@
     border: 1px solid var(--border-strong);
     background: var(--paper);
     color: var(--paper-ink);
-    font: 400 var(--text-base)/1.6 var(--font-doc);
+    font: 400 calc(var(--text-base) * var(--doc-zoom, 1))/1.6 var(--font-doc);
     overflow-wrap: break-word;
   }
   .doc-paper p {

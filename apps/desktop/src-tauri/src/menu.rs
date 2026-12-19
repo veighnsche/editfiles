@@ -21,6 +21,7 @@ pub struct MenuState {
     pub find_step: bool,
     pub find_replace: bool,
     pub go_to_page: bool,
+    pub go_to_line: bool,
     /// Which of "actual", "in", "out" and "fit" the workspace supports.
     pub zoom: Vec<String>,
     /// "Crop" for "Undo Crop"; None disables Undo.
@@ -416,7 +417,10 @@ mod native {
         set("find-replace", state.find_replace);
         set("find-next", state.find_step);
         set("find-previous", state.find_step);
-        set("go-to-page", state.go_to_page);
+        if let Some(item) = handles.items.get("go-to-page") {
+            let _ = item.set_text(if state.go_to_line { "Go to Line…" } else { "Go to Page…" });
+            let _ = item.set_enabled(state.go_to_page || state.go_to_line);
+        }
         set("close-file", true);
         for (id, key) in [("zoom-actual", "actual"), ("zoom-in", "in"), ("zoom-out", "out"), ("zoom-fit", "fit")] {
             set(id, state.zoom.iter().any(|value| value == key));

@@ -8,6 +8,7 @@ import { openFile } from "../../desk/fileActions";
 import { showToast } from "../../desk/ui";
 import { ACTIONS, exportName } from "../../vocabulary";
 import { checkJob, JobCancelledError, reportProgress, type JobOptions } from "../../workspaces/jobs";
+import { trackEvent, wrapHostErrors } from "../../desk/telemetry";
 import type { DocumentHost } from "../../workspaces/contracts";
 
 /** The text cap shared with the native reader (docs/LARGE_FILES_PLAN.md 4D). */
@@ -334,7 +335,7 @@ async function readText(doc: Doc, options: JobOptions): Promise<string> {
 }
 
 export function createWebDocumentHost(doc: Doc): DocumentHost {
-  return {
+  return wrapHostErrors("document", {
     async readText(options = {}) {
       return readText(doc, options);
     },
@@ -345,6 +346,7 @@ export function createWebDocumentHost(doc: Doc): DocumentHost {
         "text",
         "txt",
       );
+      trackEvent("file_convert", `${doc.ext}-to-txt`);
       showToast(`Added ${added.name} to Files.`, [{ label: ACTIONS.openFile, run: () => openFile(added) }]);
     },
     async download() {
@@ -356,5 +358,5 @@ export function createWebDocumentHost(doc: Doc): DocumentHost {
     showMenu(x, y, items) {
       openMenu(x, y, items);
     },
-  };
+  }, { kind: doc.kind, ext: doc.ext });
 }
